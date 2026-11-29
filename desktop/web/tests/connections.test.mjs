@@ -66,19 +66,22 @@ for (const approved of [true,false]) test('calendar create requires direct reque
       if(url.endsWith('/verify'))return Response.json({ok:true,connected:true,connection_id:'google-connection'});
       if(url.endsWith('/tools'))return Response.json({ok:true,tools:[{name:'calendar_event_create',description:'Create calendar event',inputSchema:{type:'object'}}]});
       assert.ok(url.endsWith('/call'));
-      return Response.json({ok:true,text:'{"created":true,"event":{"id":"new-event"}}'});
+      return Response.json({ok:true,isError:false,text:JSON.stringify({created:true,event:{id:'new-event',url:'https://www.google.com/calendar/event?eid=test'}})});
     };
     const event={title:'Investor call',start:'2027-01-01T12:00:00+03:00',end:'2027-01-01T13:00:00+03:00'};
-    const steps=[{tool:'calendar_event_create',arguments:event},{answer:'Создала событие.'}];
+    let plans=0;
     const user={role:'user',content:'Создай встречу Investor call',requestId:'calendar-req-1'};
     const answer=await runCloudAgent({provider:'google',model:'velia-flash',user,history:[user],signal:new AbortController().signal,
       progress:()=>{},persist:async()=>{},request:async()=>{
-        const plan=steps.shift();
+        assert.equal(++plans,1,'creation must finish from the Calendar receipt');
+        const plan={tool:'calendar_event_create',arguments:event};
         return new Response('data: '+JSON.stringify({choices:[{delta:{content:JSON.stringify(plan)},finish_reason:'stop'}]})+'\n\ndata: [DONE]\n\n',
           {headers:{'Content-Type':'text/event-stream'}});
       }});
     assert.equal(calls.filter(url=>url.endsWith('/call')).length,approved?1:0);
     assert.ok(answer.includes(approved?'Создала':'отменено'));
+    if(approved)assert.match(answer,/\[Открыть событие в Google Calendar\]\(https:\/\/www\.google\.com\/calendar\/event\?eid=test\)/);
+    assert.ok(!answer.includes('new-event'));
   }finally{globalThis.fetch=previousFetch;globalThis.window=previousWindow;}
 });
 
