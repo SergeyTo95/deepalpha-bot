@@ -289,7 +289,7 @@ def setup_web_routes(app, *, origin, upstream, authenticate, allowed, valid_sess
                 ("velia-local-history-v1:" + origin + ":" + str(session.user_id)).encode(),
                 hashlib.sha256).hexdigest(), "name": session.name, "language": session.language, "credits": credits,
             "web_search": bool(web_search and web_search.available),
-            "external_models": external_store is not None,
+            **({"external_models": True} if external_store is not None else {}),
             "selected_model_inputs": session.selected_model_inputs,
             **({"free_api_tiers": True} if session.free_api else {}),
             **({"background_tasks": True} if session.background_tasks and session.free_api else {}),
