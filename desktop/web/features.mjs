@@ -234,7 +234,7 @@ function display(value, depth = 0) {
   return box;
 }
 
-export function setupFeatures({notebook,pulse,webPush,openPulseResource=()=>{},openMemorySource=()=>{},openSavedMiniApp=()=>{},previewFile=async()=>{},discussNote=()=>{},signedIn, openAuth, openIncomePlanner, toast, isBusy, voiceSettings, openImage, openConversation, prepareMedicalChat, openTopic, prepareAgentixChat=()=>{}, prepareFigmaChat=()=>{}, prepareConnectionChat=()=>{}, missionClient=null,prepareMissionChat=()=>{}, remindMission,productEvent,taskState=()=>null, prepareTask=()=>{}, onUnauthorized = () => {}}) {
+export function setupFeatures({notebook,pulse,webPush,openPulseResource=()=>{},openMemorySource=()=>{},openSavedMiniApp=()=>{},previewFile=async()=>{},discussNote=()=>{},signedIn, openAuth, openIncomePlanner, toast, isBusy, voiceSettings, openImage, openConversation, prepareMedicalChat, openTopic, prepareAgentixChat=()=>{}, prepareFigmaChat=()=>{}, prepareConnectionChat=()=>{}, missionClient=null,prepareMissionChat=()=>{}, remindMission,productEvent,taskState=()=>null, prepareTask=()=>{}, externalModelSettings=()=>{}, onUnauthorized = () => {}}) {
   const root = document.getElementById('feature-view'), nav = document.getElementById('feature-nav');
   let epoch = 0, section = null, controller = null, inlineBody = null, cleanup=()=>{};
   const close = () => {epoch++; cleanup();cleanup=()=>{};controller?.abort(); inlineBody?.remove(); inlineBody=null; root.replaceChildren(); root.hidden = true; section = null; nav.querySelectorAll('button').forEach(b=>b.removeAttribute('aria-current')); document.getElementById('conversation-scroll').hidden = false; document.querySelector('.composer-area').hidden = false;};
@@ -373,7 +373,14 @@ export function setupFeatures({notebook,pulse,webPush,openPulseResource=()=>{},o
         return;
       }
       if (name === 'profile') {
-        const r = await call('profile'); if (ticket !== epoch) return; body.replaceChildren(form([['preferred_name','Как обращаться'],['about_me','О себе','textarea']], 'Сохранить', d=>call('profile',{method:'PATCH',data:d}), r.profile));
+        body.replaceChildren();
+        const preferences = node('div');
+        body.append(preferences);
+        void externalModelSettings(body, controller.signal);
+        const r = await call('profile');
+        if (ticket !== epoch) return;
+        preferences.replaceChildren(form([['preferred_name','Как обращаться'],['about_me','О себе','textarea']],
+          'Сохранить', d=>call('profile',{method:'PATCH',data:d}), r.profile));
       } else if (name === 'plugins') {
         body.replaceChildren();
         const intro=node('p','Подключи сервисы и давай задания в общем чате. Доступ проверяется автоматически при работе.','connections-intro');

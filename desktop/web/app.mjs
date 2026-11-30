@@ -1,4 +1,5 @@
 import {mountStarter} from './starter.mjs';
+import {EXTERNAL_MODEL, externalModelMessages, mountExternalModelSettings} from './external-models.mjs';
 import {setupClientUpdates} from './client-updates.mjs';
 import {setupWebPush} from './web-push.mjs';
 import {setupPulse,wantsPulse,pulseWhen,pulseDateReply,pulseMessageContext,localParts} from './pulse.mjs';
@@ -98,18 +99,19 @@ let profile = null,
   backgroundTakeover = null,
   takeoverBusy = false;
 let model = "velia-flash",
+  externalModel = null,
   agentMode = false,
   theme = "dark",
   toastTimer,
   saveTimer,
   slowTimer;
 try {
-  model = MODELS[localStorage.getItem("velia-web-model")]
-    ? localStorage.getItem("velia-web-model")
-    : model;
+  const savedModel = localStorage.getItem("velia-web-model");
+  if (MODELS[savedModel] && savedModel !== EXTERNAL_MODEL) model = savedModel;
   theme =
     localStorage.getItem("velia-web-theme") === "light" ? "light" : "dark";
 } catch {}
+let lastVeliaModel = model;
 const request = (path, data, signal) =>
   fetch("/web-api/v1/" + path, {
     method: data === undefined ? "GET" : "POST",
@@ -254,7 +256,16 @@ function openMissionReminder(m){
   const schedule=m.due_at*1000>Date.now()+60000?{kind:'once',...localParts(m.due_at*1000,timezone)}:undefined;
   return features.open('pulse',{title:m.title,timezone,schedule,resource:{kind:'mission',id:m.id}});
 }
-const features = setupFeatures({missionClient:missions,remindMission:openMissionReminder,productEvent:recordProductEvent,prepareMissionChat:(project=null)=>{
+const features = setupFeatures({externalModelSettings: (parent, signal) => {
+  const owner = profile?.account;
+  if (!profile?.external_models) return;
+  return mountExternalModelSettings(parent, {
+    signal, toast,
+    request: (action, data) => jsonRequest("external-model/" + action, data,
+      AbortSignal.any([signal, AbortSignal.timeout(25000)])),
+    update: value => { if (profile?.account === owner) updateExternalModel(value); },
+  });
+}, missionClient:missions,remindMission:openMissionReminder,productEvent:recordProductEvent,prepareMissionChat:(project=null)=>{
   if(busy){toast('Дождись завершения ответа.');return;}
   if($('prompt').value.trim()){toast('Сохрани или очисти черновик сообщения перед переходом.');return;}
   setAgentMode(false,true);newChat();missionProjectDraft=project;$('prompt').value='Выполни миссию: ';resizePrompt();$('prompt').focus();
@@ -314,6 +325,8 @@ const clientUpdates=setupClientUpdates({version:document.documentElement.dataset
   refresh:async()=>{await save();location.reload();}});
 const authChannel = typeof BroadcastChannel === 'function' ? new BroadcastChannel('velia-auth-v1') : null;
 function lockHistory() {
+  externalModel = null;
+  if (model === EXTERNAL_MODEL) model = lastVeliaModel;
   incomeToSave = null;
   missionHistoryReady=false;taskNoticeSeen.clear();
   missions.reset();
@@ -380,11 +393,30 @@ function closeModels() {
   $("model-menu").hidden = true;
   $("model-button").setAttribute("aria-expanded", "false");
 }
+function syncModelControls() {
+  const own = model === EXTERNAL_MODEL;
+  $("external-model-option").hidden = !profile?.external_models;
+  $("external-model-availability").textContent = externalModel || "Подключить OpenRouter";
+  $("voice-open").disabled = own;
+  $("attach").disabled = busy || own;
+  $("attachment-input").disabled = busy || own;
+  $("agent-toggle").disabled = busy || own || !profile?.browser_agent;
+}
+function updateExternalModel(value) {
+  externalModel = value || null;
+  if (model === EXTERNAL_MODEL && !externalModel) setModel(lastVeliaModel);
+  else if (!busy) setModel(model);
+  syncModelControls();
+}
 function setModel(value) {
-  if (busy || !MODELS[value] || (!profile && value !== "velia-flash")) return;
+  if (busy || !MODELS[value] || (!profile && value !== "velia-flash")
+      || (value === EXTERNAL_MODEL && (!profile?.external_models || !externalModel))) return;
   if (value === "velia-quantum" && selectedFiles.length && !wantsMeeting($('prompt').value,selectedFiles.map(item=>item.file)) && !profile?.quantum_attachments) { toast(apiError("quantum_attachments_unsupported")); return; }
   model = value;
-  background.modelChanged(value);
+  if (value !== EXTERNAL_MODEL) {
+    lastVeliaModel = value;
+    background.modelChanged(value);
+  }
   $('background-enabled').disabled=agentMode&&value!=='velia-flash';
   if($('background-enabled').disabled)$('background-enabled').checked=true;
   $("model-label").textContent = MODELS[value];
@@ -394,16 +426,19 @@ function setModel(value) {
       "aria-selected",
       String(option.dataset.model === value),
     );
-    option.disabled = (agentMode && !profile?.background_agent && option.dataset.model !== "velia-flash") || (profile ? !profile.models.includes(option.dataset.model) : option.dataset.model !== "velia-flash");
+    option.disabled = option.dataset.model === EXTERNAL_MODEL ? !profile?.external_models
+      : (agentMode && !profile?.background_agent && option.dataset.model !== "velia-flash") ||
+        (profile ? !profile.models.includes(option.dataset.model) : option.dataset.model !== "velia-flash");
     option.setAttribute("aria-disabled", String(option.disabled));
   }
   try {
-    localStorage.setItem("velia-web-model", value);
+    if (value !== EXTERNAL_MODEL) localStorage.setItem("velia-web-model", value);
   } catch {}
+  syncModelControls();
   closeModels();
 }
 function setAgentMode(value, preserveChat=false) {
-  let enabled = !!value && !!profile?.browser_agent;
+  let enabled = !!value && !!profile?.browser_agent && model !== EXTERNAL_MODEL;
   if (enabled && model !== "velia-flash" && !profile?.background_agent) { toast("Agent с выбранной моделью сейчас недоступен."); enabled = false; }
   if (agentMode !== enabled && !busy && !preserveChat && !(model!=='velia-flash'&&profile?.background_agent)) {
     currentId = null;
@@ -530,7 +565,7 @@ function messageNode(message, index) {
     heading.innerHTML = '<img src="/web/favicon.svg" alt="">VELIA';
     const badge = document.createElement("span");
     badge.className = "message-model";
-    badge.textContent = message.agent ? "AGENT" : message.model === "velia-flash" ? "FLASH" : message.model === "velia-quantum" ? "QUANTUM" : "PRO";
+    badge.textContent = message.agent ? "AGENT" : message.model === "velia-flash" ? "FLASH" : message.model === "velia-quantum" ? "QUANTUM" : message.model === EXTERNAL_MODEL ? "СВОЯ МОДЕЛЬ" : "PRO";
     if(!message.local)heading.append(badge);
     article.append(heading);
   }
@@ -839,10 +874,8 @@ function setBusy(value) {
   $("send").hidden = value;
   $("stop").hidden = !value;
   $("prompt").disabled = value;
-  $("attach").disabled = value;
-  $("attachment-input").disabled = value;
+  syncModelControls();
   $("model-button").disabled = value;
-  $("agent-toggle").disabled = value || !profile?.browser_agent;
   $("new-chat").disabled = value;
   $("account").disabled = value;
   $("send").disabled = value || !$("prompt").value.trim();
@@ -918,8 +951,8 @@ function openAuth(linking = false) {
       $("auth-error").textContent = signinMessages.signin_unavailable;
   });
 }
-async function jsonRequest(path, data) {
-  const response = await request(path, data, AbortSignal.timeout(25000));
+async function jsonRequest(path, data, signal = AbortSignal.timeout(25000)) {
+  const response = await request(path, data, signal);
   const value = await response.json();
   if (!response.ok) {
     if (response.status === 401 && profile) {
@@ -1049,7 +1082,13 @@ async function openChat(chat, background = false) {
   if (busy || (!profile && !guest)) return;
   const account = profile?.account;
   currentId = chat.id;
-  if (!background) sidebar(false);
+  if (!background) {
+    if (chat.externalModel && chat.externalModel === externalModel) {
+      setAgentMode(false, true);
+      setModel(EXTERNAL_MODEL);
+    } else if (model === EXTERNAL_MODEL) setModel(lastVeliaModel);
+    sidebar(false);
+  }
   if (chat.remote) {
     $("generation-status").textContent = "Загружаю диалог…";
     try {
@@ -1179,7 +1218,19 @@ async function applyProfile(value) {
   const small = document.createElement("small");
   small.textContent = (Number.isInteger(value.credits) ? value.credits + " токенов · " : "") + "Выйти из аккаунта";
   $("account-label").append(small);
-  if (!value.models.includes(model)) toast("Выбранная модель сейчас недоступна. Выбери другую модель.");
+  if (model !== EXTERNAL_MODEL && !value.models.includes(model)) toast("Выбранная модель сейчас недоступна. Выбери другую модель.");
+  if (changed && value.external_models) {
+    const owner = value.account;
+    const active = currentId;
+    jsonRequest("external-model/status", undefined, AbortSignal.timeout(8000)).then(({model: connected}) => {
+      if (profile?.account !== owner) return;
+      updateExternalModel(connected);
+      if (!busy && active === currentId && current()?.externalModel === connected && connected) {
+        setAgentMode(false, true);
+        setModel(EXTERNAL_MODEL);
+      }
+    }).catch(() => {});
+  }
   $("pro-availability").textContent = value.pro_locked_reason ?
     apiError(value.pro_locked_reason) : "Доступен с токенами на балансе";
   $("quantum-availability").textContent = value.models.includes("velia-quantum") ?
@@ -1436,9 +1487,94 @@ async function runMeetingChat(text,voiceTurn,retryInput=null){
   }catch(error){if(profile?.account===owner){answer.content=error.name==='AbortError'?'Обработка встречи остановлена.':error.message;answer.failed=true;answer.pending=false;render();save();if(voiceTurn)voice.failure(false,answer.content);}}
   finally{if(abort?.signal===signal){abort=null;setBusy(false);}if(profile?.account===owner)render();}
 }
+async function generateExternal(retry, voiceTurn) {
+  if (!profile?.external_models || !externalModel) {
+    toast("Подключи OpenRouter в разделе «Персонализация».");
+    return;
+  }
+  if (voiceTurn || selectedFiles.length) {
+    toast("Своя модель сейчас доступна в текстовом чате. Для голоса и файлов выбери модель VELIA.");
+    return;
+  }
+  const text = $("prompt").value.trim();
+  if (!retry && !text) return;
+  let chat = current();
+  if (chat?.externalModel !== externalModel) {
+    if (retry) return;
+    chat = {id: crypto.randomUUID(), title: text.slice(0, 70), updated: Date.now(),
+      messages: [], externalModel};
+  }
+  const messages = chat.messages.slice();
+  if (retry) {
+    if (messages.at(-1)?.role !== "assistant") return;
+    messages.pop();
+  } else messages.push({role: "user", content: text, sentAt: Date.now()});
+
+  let context;
+  try { context = externalModelMessages(messages); }
+  catch (error) { toast(error.message); return; }
+  if (chat !== current()) {
+    chats.unshift(chat);
+    chats = chats.slice(0, 100);
+    currentId = chat.id;
+  }
+  const answer = {role: "assistant", content: "", model: EXTERNAL_MODEL, pending: true, sentAt: Date.now()};
+  chat.messages = [...messages.slice(-255), answer];
+  chat.updated = Date.now();
+  if (!retry) {
+    $("prompt").value = "";
+    resizePrompt();
+  }
+  const controller = new AbortController();
+  abort = controller;
+  const owner = profile.account;
+  setBusy(true);
+  render();
+  scrollDown(true);
+  save();
+  $("generation-status").textContent = "OpenRouter готовит ответ…";
+  const content = $("messages").lastElementChild.querySelector(".message-content");
+  try {
+    const response = await request("external-model/chat", {model: chat.externalModel, messages: context}, controller.signal);
+    const result = await readCompletion(response, delta => {
+      if (profile?.account !== owner) return;
+      answer.content = delta;
+      content.textContent = delta;
+      $("generation-status").textContent = "";
+      scheduleSave();
+    });
+    answer.finish = result.finish;
+  } catch (error) {
+    if (error.name === "AbortError") answer.stopped = true;
+    else answer.failed = error.message || "Не удалось получить ответ от OpenRouter.";
+    if (error.status === 401 && profile?.account === owner) {
+      lockHistory();
+      profile = null;
+      notifyAuthChange('lock');
+      openAuth();
+    }
+  } finally {
+    answer.pending = false;
+    if (abort === controller) abort = null;
+    setBusy(false);
+    $("generation-status").textContent = "";
+    if (profile?.account === owner) save();
+    render();
+    scrollDown();
+  }
+}
+
 async function generate(retry = false, voiceTurn = false) {
   if(clientUpdates.stale()&&!voiceTurn){toast('Доступно обновление. Скопируй черновик и обнови страницу кнопкой выше.');return;}
   if (busy || !ready) return;
+  if (model === EXTERNAL_MODEL) {
+    await generateExternal(retry, voiceTurn);
+    return;
+  }
+  if (current()?.externalModel) {
+    toast("Для этого диалога выбери его модель или начни новый чат.");
+    return;
+  }
   if (agentMode && !profile) { openAuth(); return; }
   if (agentMode && current()?.medicalNoSearch) {toast('Для действий в браузере открой новый чат.');return;}
   if (!profile) {
@@ -1869,11 +2005,31 @@ $("model-button").onclick = () => {
   const open = $("model-menu").hidden;
   $("model-menu").hidden = !open;
   $("model-button").setAttribute("aria-expanded", String(open));
-  if (open) $("model-menu").querySelector("[aria-selected=true]").focus();
+  if (open) $("model-menu").querySelector("[aria-selected=true]")?.focus();
 };
 for (const option of document.querySelectorAll("[data-model]"))
   option.onclick = () => {
-    setModel(option.dataset.model);
+    const target = option.dataset.model;
+    if (target === EXTERNAL_MODEL && !externalModel) {
+      closeModels();
+      features.open("profile");
+      return;
+    }
+    if (target === EXTERNAL_MODEL && selectedFiles.length) {
+      toast("Убери прикреплённые файлы перед переключением на свою модель.");
+      return;
+    }
+    if (current() && (target === EXTERNAL_MODEL
+        ? current().externalModel !== externalModel : current().externalModel)) {
+      currentId = null;
+      render();
+      save();
+    }
+    if (target === EXTERNAL_MODEL) {
+      voice.stop();
+      setAgentMode(false, true);
+    }
+    setModel(target);
     $("model-button").focus();
   };
 document.addEventListener("click", (e) => {

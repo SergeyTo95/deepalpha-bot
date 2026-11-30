@@ -39,14 +39,15 @@ class AuthAdmission:
         self.slots = asyncio.Semaphore(concurrent)
         self.sources = OrderedDict()
 
-    def admit(self, request):
+    def admit(self, request, *, source=None):
         if self.slots.locked():
             return False
         now = time.monotonic()
         cutoff = now - WINDOW_SECONDS
         while self.sources and next(iter(self.sources.values()))[-1] <= cutoff:
             self.sources.popitem(last=False)
-        source = network_key(request)
+        if source is None:
+            source = network_key(request)
         recent = self.sources.get(source)
         if recent is None:
             if len(self.sources) >= MAX_SOURCES:

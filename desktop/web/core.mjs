@@ -1,5 +1,16 @@
 import {highlightCode, CODE_RENDER_BUDGET} from './syntax.mjs';
 
+const EXTERNAL_MODEL_ERRORS = {
+  external_model_invalid_request: "Сократи сообщение и попробуй ещё раз.",
+  external_model_invalid_connection: "Проверь API-ключ OpenRouter и выбери модель.",
+  external_model_key_rejected: "OpenRouter отклонил ключ. Проверь его в настройках.",
+  external_model_provider_balance: "OpenRouter не смог оплатить запрос. Проверь баланс и лимит ключа.",
+  external_model_not_supported: "Выбранная модель сейчас недоступна в OpenRouter.",
+  external_model_rate_limit: "Своя модель занята или достигнут лимит запросов. Попробуй чуть позже.",
+  external_model_connection_changed: "Подключение изменилось. Выбери свою модель заново.",
+  external_model_unavailable: "Подключение к OpenRouter временно недоступно.",
+};
+
 export const CONTINUE_TRUNCATED_RESPONSE =
   'Продолжи предыдущий ответ с места обрыва. Не повторяй уже написанное. ' +
   'Если предложение не закончено, закончи его, затем заверши оставшуюся мысль. ' +
@@ -29,6 +40,7 @@ export const MODELS = Object.freeze(
     "velia-pro": "VELIA PRO",
     "velia-flash": "VELIA FLASH",
     "velia-quantum": "VELIA QUANTUM",
+    "velia-external": "СВОЯ МОДЕЛЬ",
   }),
 );
 export const escapeHTML = (value) =>
@@ -169,6 +181,7 @@ export function maintenanceNotice(model) {
   return name ? name + " сейчас на техническом обслуживании. Попробуй немного позже." : null;
 }
 export function apiError(code) {
+  if (Object.hasOwn(EXTERNAL_MODEL_ERRORS, code)) return EXTERNAL_MODEL_ERRORS[code];
   if (typeof code === "string") {
     const match = /^(flash|quantum|pro)_(?:unavailable|provider_error|overloaded|timeout|invalid_response|rate_limited)$/.exec(code);
     if (match && code !== "flash_overloaded" && code !== "flash_rate_limited") return maintenanceNotice("velia-" + match[1]);

@@ -164,6 +164,9 @@ def setup_web_routes(app, *, origin, upstream, authenticate, allowed, valid_sess
         client_digest.update(path.name.encode()+b'\0'+path.read_bytes())
     client_version=client_digest.hexdigest()
     cipher = Fernet(os.environ["VELIA_WEB_SESSION_KEY"].encode())
+    from desktop.external_models import ExternalModelStore, MODEL_ID as EXTERNAL_MODEL_ID, setup_external_models
+    external_db = os.getenv("VELIA_WEB_GUEST_DATABASE_URL", "")
+    external_store = ExternalModelStore(external_db, session_key=os.environ["VELIA_WEB_SESSION_KEY"]) if external_db else None
     sessions, revoked = {}, {}
     exchanges = AuthAdmission(attempts=30, concurrent=4)
     def decode(request, *, include_revoked=False):
@@ -286,6 +289,7 @@ def setup_web_routes(app, *, origin, upstream, authenticate, allowed, valid_sess
                 ("velia-local-history-v1:" + origin + ":" + str(session.user_id)).encode(),
                 hashlib.sha256).hexdigest(), "name": session.name, "language": session.language, "credits": credits,
             "web_search": bool(web_search and web_search.available),
+            "external_models": external_store is not None,
             "selected_model_inputs": session.selected_model_inputs,
             **({"free_api_tiers": True} if session.free_api else {}),
             **({"background_tasks": True} if session.background_tasks and session.free_api else {}),
@@ -529,7 +533,7 @@ def setup_web_routes(app, *, origin, upstream, authenticate, allowed, valid_sess
     async def asset(request):
         name = {"/privacy":"privacy.html", "/terms":"terms.html", "/pricing":"pricing.html", "/content-policy":"content-policy.html", "/thanks":"thanks.html"}.get(
             request.path, request.match_info.get("name", "index.html"))
-        if name not in {"thanks.html", "thanks.css", "privacy.html", "terms.html", "pricing.html", "content-policy.html", "legal.css", "index.html", "velia-sw.js", "manifest.webmanifest", "icon-192.png", "icon-512.png", "badge-96.png", "web-push.mjs", "app.mjs", "starter.mjs", "autoloop.mjs", "core.mjs", "syntax.mjs", "syntax-vendor.mjs", "local-history.mjs", "notebook.mjs", "notebook-ui.mjs", "pulse.mjs", "pulse-ui.mjs", "pulse-agent.mjs", "place-history.mjs", "place-card.mjs", "notebook-materials.mjs", "place-agent.mjs", "map.mjs", "map-agent.mjs", "map-result.mjs", "map-routing.mjs", "route-planner.mjs", "memory.mjs", "memory-schema.mjs", "memory-ui.mjs", "mini-app-core.mjs", "mini-apps.mjs", "mini-app-ui.mjs", "game-preview.mjs", "missions.mjs", "mission-ui.mjs", "task-results.mjs", "client-updates.mjs", "visits.mjs", "visit-ui.mjs", "visit-agent.mjs", "leaflet-vendor.js", "leaflet-vendor.css", "leaflet-LICENSE.txt", "document-recognition-license.txt", "pr-review.mjs", "project-tools.mjs", "table-tools.mjs", "file-table-preview.mjs", "pdf-preview.mjs", "history-search.mjs", "document-tools.mjs", "diagram-preview.mjs", "diagram-engine.mjs", "diagram-engine.mjs.LEGAL.txt", "diagram-LICENSE.txt", "table-worker.mjs", "table-worker.mjs.LEGAL.txt", "productivity-index.mjs", "productivity-index.mjs.LEGAL.txt", "pdf-engine.mjs", "pdf-worker.mjs", "pdf-LICENSE.txt", "productivity-LICENSES.txt", "features.mjs", "token-purchase.mjs", "subscription-plans.mjs", "sandbox-billing.mjs", "balance-overview.mjs", "figma.mjs", "connections.mjs", "connection-ui.mjs", "service-icons.mjs", "document-exports.mjs", "agentix.mjs", "agentix-business-builder.mjs", "work.mjs", "income-planner.mjs", "finance.mjs", "crm.mjs", "meetings.mjs", "meeting-ui.mjs", "voice.mjs", "voice-channel.mjs", "voice-capture.mjs", "voice-text.mjs", "speech-audio.mjs", "background-tasks.mjs", "files.mjs", "style.css", "favicon.svg"}:
+        if name not in {"thanks.html", "thanks.css", "privacy.html", "terms.html", "pricing.html", "content-policy.html", "legal.css", "index.html", "velia-sw.js", "manifest.webmanifest", "icon-192.png", "icon-512.png", "badge-96.png", "web-push.mjs", "app.mjs", "external-models.mjs", "starter.mjs", "autoloop.mjs", "core.mjs", "syntax.mjs", "syntax-vendor.mjs", "local-history.mjs", "notebook.mjs", "notebook-ui.mjs", "pulse.mjs", "pulse-ui.mjs", "pulse-agent.mjs", "place-history.mjs", "place-card.mjs", "notebook-materials.mjs", "place-agent.mjs", "map.mjs", "map-agent.mjs", "map-result.mjs", "map-routing.mjs", "route-planner.mjs", "memory.mjs", "memory-schema.mjs", "memory-ui.mjs", "mini-app-core.mjs", "mini-apps.mjs", "mini-app-ui.mjs", "game-preview.mjs", "missions.mjs", "mission-ui.mjs", "task-results.mjs", "client-updates.mjs", "visits.mjs", "visit-ui.mjs", "visit-agent.mjs", "leaflet-vendor.js", "leaflet-vendor.css", "leaflet-LICENSE.txt", "document-recognition-license.txt", "pr-review.mjs", "project-tools.mjs", "table-tools.mjs", "file-table-preview.mjs", "pdf-preview.mjs", "history-search.mjs", "document-tools.mjs", "diagram-preview.mjs", "diagram-engine.mjs", "diagram-engine.mjs.LEGAL.txt", "diagram-LICENSE.txt", "table-worker.mjs", "table-worker.mjs.LEGAL.txt", "productivity-index.mjs", "productivity-index.mjs.LEGAL.txt", "pdf-engine.mjs", "pdf-worker.mjs", "pdf-LICENSE.txt", "productivity-LICENSES.txt", "features.mjs", "token-purchase.mjs", "subscription-plans.mjs", "sandbox-billing.mjs", "balance-overview.mjs", "figma.mjs", "connections.mjs", "connection-ui.mjs", "service-icons.mjs", "document-exports.mjs", "agentix.mjs", "agentix-business-builder.mjs", "work.mjs", "income-planner.mjs", "finance.mjs", "crm.mjs", "meetings.mjs", "meeting-ui.mjs", "voice.mjs", "voice-channel.mjs", "voice-capture.mjs", "voice-text.mjs", "speech-audio.mjs", "background-tasks.mjs", "files.mjs", "style.css", "favicon.svg"}:
             raise web.HTTPNotFound()
         if name=='index.html':
             html=(STATIC/name).read_text().replace('<html ', '<html data-client-version="'+client_version+'" ',1).replace('/web/app.mjs"','/web/app.mjs?v='+client_version+'"',1).replace('/web/style.css"','/web/style.css?v='+client_version+'"',1)
@@ -614,6 +618,15 @@ def setup_web_routes(app, *, origin, upstream, authenticate, allowed, valid_sess
                         complete_signin=complete_signin)
     app.router.add_post("/web-api/v1/auth/logout", logout)
     app.router.add_post("/web-api/v1/chat/completions", chat)
+
+    async def external_frames(request, source):
+        request[WEB_CHAT] = True
+        request[WEB_MODEL] = EXTERNAL_MODEL_ID
+        async for frame in public_web_stream(request, source):
+            yield frame
+
+    setup_external_models(app, store=external_store, session_for=session_for, same_origin=same_origin,
+                          json_response=json_response, stream_frames=external_frames, persona=PERSONA)
     app.router.add_post("/web-api/v1/figma/plan", chat)
     app.router.add_post("/web-api/v1/map/plan", chat)
     app.router.add_post("/web-api/v1/connections/{provider:railway|vercel|notion|google|shopify}/plan", chat)
