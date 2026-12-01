@@ -145,6 +145,36 @@ class MissionStore(GuestStore):
                 m.update(parent_id=parent_id,revision_text=revision_text)
             doc['missions'].insert(0,m);return m
         return self.transaction(user,change)
+    def templates(self, user):
+        return self.transaction(user, lambda doc: doc.get('templates', []))
+
+    def save_template(self, user, mission_id):
+        def change(doc):
+            mission = self.find(doc, mission_id)
+            require(mission['status'] == 'completed', 'mission_template_requires_completion', 409)
+            templates = doc.setdefault('templates', [])
+            existing = next((item for item in templates if item['mission_id'] == mission_id), None)
+            if existing:
+                return existing
+            require(len(templates) < 20, 'mission_template_limit', 409)
+            template = {
+                'id': str(uuid.uuid4()),
+                'mission_id': mission_id,
+                'title': mission['title'],
+                'goal': mission['goal'],
+            }
+            templates.insert(0, template)
+            return template
+
+        return self.transaction(user, change)
+
+    def delete_template(self, user, template_id):
+        def change(doc):
+            templates = doc.get('templates', [])
+            doc['templates'] = [item for item in templates if item['id'] != template_id]
+
+        self.transaction(user, change)
+
     def detail(self,user,id):return self.transaction(user,lambda doc:self.find(doc,id))
     def set_deadline(self,user,id,revision,due_at):
         def change(doc):

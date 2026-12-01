@@ -218,6 +218,23 @@ def test_mission_http_auth_origin_owner_download_and_run(tmp_path):
             download=await client.get(url+'/files/s2',headers=h);assert download.status==200 and (await download.read()).startswith(b'%PDF')
             assert download.headers['Cache-Control']=='private, no-store'
             assert (await client.get(url+'/files/s2',headers={'X-User':'8'})).status==404
+            other_headers={'Origin':'https://velia.example','X-User':'8'}
+            other_account=hashlib.sha256(b':8').hexdigest()[:24]
+            base='/web-api/v1/missions/templates'
+            response=await client.post(url+'/template',headers=h,json={'account':account})
+            assert response.status==201
+            template=(await response.json())['template']
+            assert set(template)=={'id','mission_id','title','goal'}
+            assert template['goal']=='План' and template['mission_id']==m['id']
+            duplicate=await client.post(url+'/template',headers=h,json={'account':account})
+            assert (await duplicate.json())['template']==template
+            assert (await client.post(url+'/template',headers=other_headers,json={'account':other_account})).status==404
+            assert (await (await client.get(base,headers=other_headers)).json())['templates']==[]
+            assert (await client.delete(base+'/'+template['id'],headers=other_headers,json={'account':other_account})).status==200
+            assert (await (await client.get(base,headers=h)).json())['templates']==[template]
+            assert (await client.delete(base+'/'+template['id'],headers=h,json={'account':account})).status==200
+            assert (await (await client.get(base,headers=h)).json())['templates']==[]
+            assert store.detail(7,m['id'])['status']=='completed'
             assert (await client.delete(url,headers=h,json={'revision':m['revision'],'account':account})).status==200
             assert (await client.get(url,headers=h)).status==404
     asyncio.run(scenario())

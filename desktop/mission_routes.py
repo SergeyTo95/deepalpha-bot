@@ -81,6 +81,20 @@ def setup_mission_routes(app,*,session_for,same_origin,json_response,upstream,up
         configured();data=request[BODY];require(set(data)=={'goal','plan','model','time_zone','request_id'})
         m=await asyncio.to_thread(store.create,request[SESSION].user_id,data['goal'],data['plan'],data['model'],data['time_zone'],data['request_id'])
         return json_response({'ok':True,'mission':store.public(m)},201)
+    async def templates(request):
+        configured()
+        user = request[SESSION].user_id
+        if request.method == 'GET':
+            return json_response({'ok': True, 'templates': await asyncio.to_thread(store.templates, user)})
+        require(not request[BODY], 'mission_invalid_request')
+        if request.method == 'DELETE':
+            template_id = request.match_info['template_id']
+            require(ID.fullmatch(template_id), 'mission_template_not_found', 404)
+            await asyncio.to_thread(store.delete_template, user, template_id)
+            return json_response({'ok': True})
+        template = await asyncio.to_thread(store.save_template, user, request.match_info['mission_id'])
+        return json_response({'ok': True, 'template': template}, 201)
+
     async def detail(request):
         configured();m=await asyncio.to_thread(store.detail,request[SESSION].user_id,request.match_info['mission_id'])
         return json_response({'ok':True,'mission':store.public(m)})
@@ -450,6 +464,9 @@ def setup_mission_routes(app,*,session_for,same_origin,json_response,upstream,up
     app.router.add_post('/web-api/v1/missions/detach-chat',detach_chat)
     app.router.add_post('/web-api/v1/missions/{mission_id}/answer',answer)
     app.router.add_get('/web-api/v1/missions/catalog',catalog)
+    app.router.add_get('/web-api/v1/missions/templates', templates)
+    app.router.add_delete('/web-api/v1/missions/templates/{template_id}', templates)
+    app.router.add_post('/web-api/v1/missions/{mission_id}/template', templates)
     app.router.add_get('/web-api/v1/missions',listing)
     app.router.add_post('/web-api/v1/missions',create)
     app.router.add_get('/web-api/v1/missions/{mission_id}',detail)

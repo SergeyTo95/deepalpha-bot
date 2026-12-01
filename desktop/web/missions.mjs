@@ -2,6 +2,9 @@ import {readCompletion,apiError} from './core.mjs';
 export const MISSION_LABELS={queued:'В очереди',planning:'Составляю план',waiting_input:'Нужно уточнение',draft:'План готов',running:'Выполняется',pausing:'Останавливаюсь после текущего шага',paused:'На паузе',awaiting_approval:'Жду подтверждения',completed:'Завершена',failed:'Нужна помощь',interrupted:'Можно продолжить',uncertain:'Результат действия нужно проверить',cancelling:'Отменяю после текущего шага',cancelled:'Отменена'};
 export const MISSION_ERRORS={
   mission_project_unavailable:'Проект временно недоступен или не найден в этом аккаунте.',
+  mission_template_requires_completion:'Сохранить шаблон можно после завершения миссии.',
+  mission_template_not_found:'Шаблон недоступен.',
+  mission_template_limit:'В аккаунте уже 20 шаблонов. Удали один, чтобы сохранить новый.',
   mission_cannot_revise:'Доработка доступна для завершённой задачи с текстовым результатом.',
   mission_invalid_deadline:'Укажи корректные дату и время.',
   game_github_branch_exists:'Ветка этой игры уже существует с другими файлами. Проверь её на GitHub.',
@@ -81,6 +84,9 @@ export function setupMissionClient({profile,request=missionRequest,onUnauthorize
     projectBrief:(id,signal)=>call('/project/'+encodeURIComponent(id)+'/brief',{signal}),
     saveProjectBrief:(id,brief,signal)=>call('/project/'+encodeURIComponent(id)+'/brief',{method:'PATCH',data:brief,signal}),
     deadline:async(m,due_at,signal)=>{const result=await call('/'+m.id+'/deadline',{method:'PATCH',data:{revision:m.revision,due_at},signal});remember(result.mission);return result.mission;},
+    templates:async signal=>(await call('/templates',{signal})).templates,
+    saveTemplate:async (m,signal)=>(await call('/'+m.id+'/template',{method:'POST',data:{},signal})).template,
+    deleteTemplate:(id,signal)=>call('/templates/'+encodeURIComponent(id),{method:'DELETE',data:{},signal}),
     revise:async(m,data,signal)=>{const result=await call('/'+m.id+'/revise',{method:'POST',data,signal});remember(result.mission);return result.mission;},
     answer:async(m,answer,key)=>{const result=await call('/'+m.id+'/answer',{method:'POST',data:{revision:m.revision,answer,request_id:key}});remember(result.mission);return result.mission;},
     status:()=>lastError,loaded:()=>loaded,catalog:()=>call('/catalog'),list:()=>rows,get:id=>details.get(id),subscribe:fn=>{listeners.add(fn);return ()=>listeners.delete(fn);},

@@ -88,6 +88,7 @@ let profile = null,
   internetAvailable = false,
   medicalDraftMode = false,
   missionProjectDraft = null,
+  missionTemplateDraft = false,
   chats = [],
   currentId = null,
   storageKey = null,
@@ -265,10 +266,16 @@ const features = setupFeatures({externalModelSettings: (parent, signal) => {
       AbortSignal.any([signal, AbortSignal.timeout(25000)])),
     update: value => { if (profile?.account === owner) updateExternalModel(value); },
   });
-}, missionClient:missions,remindMission:openMissionReminder,productEvent:recordProductEvent,prepareMissionChat:(project=null)=>{
+}, missionClient:missions,remindMission:openMissionReminder,productEvent:recordProductEvent,prepareMissionChat:(project=null,goal=null)=>{
   if(busy){toast('Дождись завершения ответа.');return;}
   if($('prompt').value.trim()){toast('Сохрани или очисти черновик сообщения перед переходом.');return;}
-  setAgentMode(false,true);newChat();missionProjectDraft=project;$('prompt').value='Выполни миссию: ';resizePrompt();$('prompt').focus();
+  if(model===EXTERNAL_MODEL)setModel(lastVeliaModel);
+  setAgentMode(false,true);
+  newChat();
+  missionProjectDraft=project;
+  missionTemplateDraft=typeof goal==='string';
+  $('prompt').value=goal??'Выполни миссию: ';
+  resizePrompt();$('prompt').focus();
   if(project)toast('Выбранные материалы проекта будут приложены к поручению.');
 },notebook,pulse,webPush,openPulseResource,openMemorySource,openSavedMiniApp,previewFile:file=>fileTools.previewFile(file),discussNote:entry=>{
   if(busy)return;
@@ -325,6 +332,7 @@ const clientUpdates=setupClientUpdates({version:document.documentElement.dataset
   refresh:async()=>{await save();location.reload();}});
 const authChannel = typeof BroadcastChannel === 'function' ? new BroadcastChannel('velia-auth-v1') : null;
 function lockHistory() {
+  missionTemplateDraft=false;
   externalModel = null;
   if (model === EXTERNAL_MODEL) model = lastVeliaModel;
   incomeToSave = null;
@@ -884,6 +892,7 @@ function setBusy(value) {
   renderHistory();
 }
 function newChat() {
+  missionTemplateDraft=false;
   medicalDraftMode=false;
   missionProjectDraft=null;
   legacyTopic=null;
@@ -1078,7 +1087,7 @@ async function resumeBackgroundAgent(job){
 }
 
 async function openChat(chat, background = false) {
-  if (!background) { voice.stop(); features.close(); clearFiles(); legacyTopic=null; medicalDraftMode=false; missionProjectDraft=null; topicViews.clear(); }
+  if (!background) { voice.stop(); features.close(); clearFiles(); legacyTopic=null; medicalDraftMode=false; missionProjectDraft=null; missionTemplateDraft=false; topicViews.clear(); }
   if (busy || (!profile && !guest)) return;
   const account = profile?.account;
   currentId = chat.id;
@@ -1300,6 +1309,7 @@ function miniAppMessageContext(message){
 async function runMissionChat(text,voiceTurn,{game=false,gameParent=null}={}){
   const owner=profile.account,turnModel=model;let chat=current();
   const project=gameParent?null:missionProjectDraft;
+  missionTemplateDraft=false;
   const started=performance.now();
   const context=(chat?.messages||[]).filter(m=>!m.pending&&!m.failed&&!m.missionId).slice(-4).map(m=>m.role+': '+m.content).join('\n').slice(-2000);
   const goal=!game&&chat?.missionPending&&!wantsMission(text)?chat.missionPending.goal+'\nУточнение: '+text:text;
@@ -1606,7 +1616,7 @@ async function generate(retry = false, voiceTurn = false) {
     if(!profile.models.includes(model)){toast(apiError(profile.pro_locked_reason||'pro_tokens_required'));return;}
     await runMiniAppChat(text,voiceTurn);return;
   }
-  if(!retry&&(missionProjectDraft||wantsMission(text)||!agentMode&&!selectedFiles.length&&wantsBackgroundTask(text)||current()?.missionPending&&missionClarification(text))){
+  if(!retry&&((missionTemplateDraft&&text)||missionProjectDraft||wantsMission(text)||!agentMode&&!selectedFiles.length&&wantsBackgroundTask(text)||current()?.missionPending&&missionClarification(text))){
     if(!profile){toast('Войди, чтобы сохранить поручение и вернуться к результату.');openAuth();return;}
     if(selectedFiles.length){toast('Для первой версии миссий опиши исходные данные текстом или сохрани их в заметках.');return;}
     if(!profile.models.includes(model)){toast(apiError(profile.pro_locked_reason||'pro_tokens_required'));return;}

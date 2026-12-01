@@ -4,6 +4,12 @@ import {financeReport} from './finance.mjs';
 const node=(tag,text,className)=>{const e=document.createElement(tag);if(text!==undefined)e.textContent=text;if(className)e.className=className;return e;};
 const button=(text,action)=>{const e=node('button',text);e.type='button';e.onclick=action;return e;};
 const active=activeMission;
+const meetingBrief = {
+  title: 'Брифинг к встречам',
+  goal: 'Проверь мой Google Календарь на завтра по часовому поясу устройства. ' +
+    'Для каждой встречи подготовь короткий брифинг: время, цель по календарю, вопросы для обсуждения и что нужно подготовить. ' +
+    'Отдельно отметь, где информации не хватает. Если встреч нет, скажи об этом. Только прочитай календарь и подготовь текст.',
+};
 function resultText(step){
   const data=step.result?.data;if(!data)return '';
   if(step.result.kind==='draft')return data.text;
@@ -18,7 +24,7 @@ function resultText(step){
   return '';
 }
 const projectFields={goal:'цель',audience:'аудитория',style:'стиль',constraints:'ограничения',decisions:'решения'};
-export function mountMissionCard(parent,{client,id,signal,toast=()=>{},remind,openTask,openProject,openChat}){
+export function mountMissionCard(parent,{client,id,signal,toast=()=>{},remind,openTask,openProject,openChat,onTemplateSaved}){
   const root=node('article',undefined,'mission-card feature-card');parent.append(root);let signature='',working=false;const games=new Map();
   const unwatch=client.watch(id);
   async function run(m,name,b){
@@ -101,6 +107,23 @@ export function mountMissionCard(parent,{client,id,signal,toast=()=>{},remind,op
       form.onsubmit=event=>{event.preventDefault();if(date.value)change(Math.floor(new Date(date.value).getTime()/1000));};deadline.append(form);actions.append(deadline);
     }
     if(remind)actions.append(button('Напомнить в Пульсе',()=>remind(m)));
+    if (client.saveTemplate && m.status === 'completed') {
+      const save = button('Сохранить как шаблон', async () => {
+        save.disabled = true;
+        try {
+          const template = await client.saveTemplate(m, signal);
+          if (!signal.aborted) {
+            toast('Шаблон сохранён в разделе «Задачи → Миссии».');
+            onTemplateSaved?.(template);
+          }
+        } catch (error) {
+          if (!signal.aborted) toast(error.message);
+        } finally {
+          if (!signal.aborted) save.disabled = false;
+        }
+      });
+      actions.append(save);
+    }
     if(client.revise&&m.status==='completed'&&m.steps.some(s=>s.result?.kind==='draft')){
       const edit=node('details'),form=node('form',undefined,'feature-form'),input=node('textarea'),send=node('button','Создать доработку');
       edit.append(node('summary','Доработать'));input.maxLength=1500;input.required=true;input.rows=3;input.setAttribute('aria-label','Что изменить в результате');input.placeholder='Например, сократи отчёт до одной страницы';send.type='submit';
@@ -126,9 +149,55 @@ export function mountMissionCard(parent,{client,id,signal,toast=()=>{},remind,op
   return root;
 }
 export async function mountMissionList(parent,{client,signal,toast,prepare,selectedId,remind,openProject,openChat}){
-  const list=node('div'),detail=node('div');parent.append(button('Новое поручение в чате',()=>prepare()),button('Обновить поручения',()=>client.poll().catch(e=>toast(e.message))),detail,list);
+  const list=node('div'),detail=node('div'),templates=node('section');
+  parent.append(button('Новое поручение в чате',()=>prepare()),
+    button('Обновить поручения',()=>client.poll().catch(e=>toast(e.message))),templates,detail,list);
+  const saved = new Map();
+  function drawTemplates() {
+    templates.replaceChildren(node('h3','Шаблоны поручений'));
+    for (const template of [meetingBrief, ...saved.values()]) {
+      const card = node('article', undefined, 'feature-card');
+      const actions = node('div', undefined, 'feature-actions');
+      card.append(node('strong', template.title), actions);
+      actions.append(button('Открыть черновик', () => prepare(null, template.goal)));
+      if (template.id) {
+        const remove = button('Удалить шаблон', async () => {
+          if (!confirm('Удалить сохранённый шаблон?')) return;
+          remove.disabled = true;
+          try {
+            await client.deleteTemplate(template.id, signal);
+            if (!signal.aborted) {
+              saved.delete(template.id);
+              drawTemplates();
+            }
+          } catch (error) {
+            if (!signal.aborted) {
+              remove.disabled = false;
+              toast(error.message);
+            }
+          }
+        });
+        actions.append(remove);
+      }
+      templates.append(card);
+    }
+  }
+  function templateSaved(template) {
+    saved.set(template.id, template);
+    drawTemplates();
+  }
+  drawTemplates();
+  if (client.templates) {
+    client.templates(signal).then(rows => {
+      if (signal.aborted) return;
+      for (const template of rows) saved.set(template.id, template);
+      drawTemplates();
+    }).catch(error => {
+      if (!signal.aborted) templates.append(node('p', error.message, 'feature-notice'));
+    });
+  }
   let controller=null,signature='';
-  function open(id){controller?.abort();controller=new AbortController();detail.replaceChildren();mountMissionCard(detail,{client,id,signal:controller.signal,toast,remind,openProject,openChat,openTask:open});}
+  function open(id){controller?.abort();controller=new AbortController();detail.replaceChildren();mountMissionCard(detail,{client,id,signal:controller.signal,toast,remind,openProject,openChat,openTask:open,onTemplateSaved:templateSaved});}
   function draw(){
     if(signal.aborted)return;const rows=client.list(),next=rows.map(m=>m.id+':'+m.revision).join('|');if(next===signature&&list.childNodes.length)return;signature=next;
     list.replaceChildren();if(!rows.length)list.append(node('p','Миссий пока нет. Опиши в чате цель и нужные результаты.','feature-empty'));
