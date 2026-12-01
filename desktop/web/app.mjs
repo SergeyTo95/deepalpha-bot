@@ -23,6 +23,7 @@ import {
   canContinuePartialAnswer,
   continuationPrompt,
 } from "./core.mjs";
+import {secretaryCommand} from './secretary.mjs';
 import {setupFeatures, featureRequest, chatSpecialty} from "./features.mjs";
 import {isAgentixBusinessBrief,businessContinuationReminder} from "./agentix-business-builder.mjs";
 import {prepareFile, fileSize, setupFileTools} from "./files.mjs";
@@ -209,6 +210,7 @@ const webPush=setupWebPush({profile:()=>profile,pulse});
 async function openPulseResource(resource){
   if(busy){toast('Дождись завершения текущего ответа.');return;}
   try{if(resource.kind==='chat'){let chat=chats.find(p=>p.id===resource.id);if(!chat){await syncHistory();chat=chats.find(p=>p.id===resource.id);}if(!chat)throw Error('Диалог не найден в этом аккаунте.');features.close();await openChat(chat);return;}
+    if(resource.kind==='secretary'){const [projectId,itemId]=resource.id.split(':');await features.open('secretary',{projectId,itemId});return;}
     if(resource.kind==='mission'){const m=await missions.refresh(resource.id);if(!profile)return;if(m.status==='completed')recordProductEvent('result_opened','mission');restoreTaskMessages();const chat=chats.find(c=>c.id===m.source?.chat_id);if(chat&&!m.source?.detached){await openChat(chat);Array.from(document.querySelectorAll('[data-mission-id="'+m.id+'"][data-task-event]')).at(-1)?.scrollIntoView({block:'center'});}else await features.open('autopilot',{tab:'missions',missionId:m.id});return;}
     const entry=(await notebook.load()).find(p=>p.id===resource.id);if(!entry)throw Error('Связанная запись удалена. Само напоминание сохранено.');
     if(entry.kind==='place')await features.open('map',{placeId:entry.id});else if(entry.kind==='visit')await features.open('map',{tab:'visits',date:entry.date});else await features.open('notes',{id:entry.id});
@@ -266,6 +268,11 @@ const features = setupFeatures({externalModelSettings: (parent, signal) => {
       AbortSignal.any([signal, AbortSignal.timeout(25000)])),
     update: value => { if (profile?.account === owner) updateExternalModel(value); },
   });
+}, secretaryAccount:()=>profile?.account,
+secretaryModel:(messages,signal)=>{
+  const active=current()?.externalModel||profile?.external_models?.model;
+  if(model===EXTERNAL_MODEL&&active)return request('external-model/chat',{model:active,messages},signal);
+  return request('missions/plan',{model:model===EXTERNAL_MODEL?lastVeliaModel:model,messages,stream:true,web_search:false},signal);
 }, missionClient:missions,remindMission:openMissionReminder,productEvent:recordProductEvent,prepareMissionChat:(project=null,goal=null)=>{
   if(busy){toast('Дождись завершения ответа.');return;}
   if($('prompt').value.trim()){toast('Сохрани или очисти черновик сообщения перед переходом.');return;}
@@ -1577,6 +1584,15 @@ async function generateExternal(retry, voiceTurn) {
 async function generate(retry = false, voiceTurn = false) {
   if(clientUpdates.stale()&&!voiceTurn){toast('Доступно обновление. Скопируй черновик и обнови страницу кнопкой выше.');return;}
   if (busy || !ready) return;
+  const secretary=!retry&&!selectedFiles.length&&secretaryCommand($('prompt').value);
+  if(secretary){
+    if(!profile){openAuth();return;}
+    const composer=$('prompt'),original=composer.value;
+    await features.open('secretary',secretary);
+    if(composer.value===original){composer.value='';resizePrompt();}
+    if(voiceTurn) voice.backgroundAccepted('Открыла секретаря. Выбери проект.');
+    return;
+  }
   if (model === EXTERNAL_MODEL) {
     await generateExternal(retry, voiceTurn);
     return;

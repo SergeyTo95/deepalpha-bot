@@ -52,6 +52,7 @@ SENSITIVE = {
     "authorization", "clientsecret", "webhooksecret", "privatekey",
     "workerurl", "workertoken", "workerapikey",
 }
+PULSE_SECRETARY_REF = re.compile(r'secretary:([a-f0-9-]{36}:[a-f0-9-]{36})\Z')
 PULSE_MISSION_REF = re.compile(r'mission:([a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12})\Z')
 
 
@@ -62,6 +63,10 @@ def pulse_mission_resource(entry):
     match = PULSE_MISSION_REF.fullmatch(str(resource.get('id', '')))
     if match:
         entry['resource'] = {'kind': 'mission', 'id': match[1]}
+        return
+    match = PULSE_SECRETARY_REF.fullmatch(str(resource.get('id', '')))
+    if match:
+        entry['resource'] = {'kind': 'secretary', 'id': match[1]}
 
 def safe_result(value):
     if isinstance(value, dict):

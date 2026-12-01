@@ -20,7 +20,7 @@ BODY=web.RequestKey('mission_body',dict)
 ID=re.compile(r'[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}\Z')
 PROJECT_FIELDS={'goal':'Цель','audience':'Аудитория','style':'Стиль','constraints':'Ограничения','decisions':'Решения'}
 
-def setup_mission_routes(app,*,session_for,same_origin,json_response,upstream,upstream_stream,authorize_model,authenticate,handlers,google=None,web_search=None,store=None,tools=None,origin='',session_identity=None):
+def setup_mission_routes(app,*,session_for,same_origin,json_response,upstream,upstream_stream,authorize_model,authenticate,handlers,google=None,connections=None,web_search=None,store=None,tools=None,origin='',session_identity=None):
     dsn,key=os.getenv('VELIA_WEB_GUEST_DATABASE_URL'),os.getenv('VELIA_WEB_SESSION_KEY')
     if store is None and dsn and key:store=MissionStore(dsn,session_key=key)
     if tools is None:
@@ -224,6 +224,11 @@ def setup_mission_routes(app,*,session_for,same_origin,json_response,upstream,up
                 return brief
             brief=await asyncio.to_thread(store.transaction,user,change)
         return json_response({'ok':True,'brief':brief})
+
+    from desktop.secretary_routes import setup_secretary_routes
+    setup_secretary_routes(app, workspace=store, google=google, connections=connections or {}, upstream=upstream,
+                           origin=origin, session_key=SESSION, body_key=BODY, require_project=owned_project,
+                           json_response=json_response)
 
     async def deadline(request):
         configured();data=request[BODY];require(set(data)=={'revision','due_at'})

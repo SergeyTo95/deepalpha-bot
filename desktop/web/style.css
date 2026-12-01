@@ -1876,3 +1876,11 @@ dialog::backdrop {
 .file-redaction-preview { display:block; width:100%; min-height:12rem; resize:vertical; }
 .diagram-preview { padding: .75rem; }
 .diagram-preview img { display:block; max-width:100%; margin-block-end:.5rem; background:#fafafa; }
+.secretary-settings fieldset {display:grid;gap:.5rem;border:1px solid var(--border);border-radius:.75rem;padding:.75rem}
+.secretary-settings legend {padding:0 .4rem}
+.secretary-analysis textarea,.secretary-review textarea,.secretary-entry textarea {min-height:5rem}
+.secretary-mail,.secretary-review,.secretary-source {border-top:1px solid var(--border);padding-top:.8rem;margin-top:.8rem}
+.secretary-mail small,.secretary-source small,.secretary-entry small {display:block;margin-block:.25rem}
+.secretary-entry {margin-block:.75rem;scroll-margin:1rem}
+.secretary-text {white-space:pre-wrap;overflow-wrap:anywhere}
+.secretary-review blockquote,.secretary-entry blockquote {overflow-wrap:anywhere;margin:.3rem 0;padding:.5rem .8rem;border-inline-start:2px solid var(--border)}

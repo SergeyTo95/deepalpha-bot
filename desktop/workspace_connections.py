@@ -322,6 +322,18 @@ class WorkspaceConnector(FigmaConnector):
             raise FigmaError('connection_operation_failed',400)
         return result.get('data',{})
 
+    async def secretary_read(self, owner, action, args):
+        from desktop.secretary_mail import read
+        if self.provider != 'google':
+            raise FigmaError('connection_unknown_tool')
+        return await read(self, owner, action, args)
+
+    async def secretary_draft(self, owner, args):
+        from desktop.secretary_mail import save_draft
+        if self.provider != 'google':
+            raise FigmaError('connection_unknown_tool')
+        return await save_draft(self, owner, args)
+
     async def execute(self,c,name,a):
         api=self.api_request
         if name=='drive_search':
@@ -412,7 +424,7 @@ class WorkspaceConnector(FigmaConnector):
             return {'event':calendar_event_view(result),'created':True,
                     'invitations_sent':False}
         if name=='shopify_products':return await self.graphql(c,'{products(first:30){nodes{id title description totalInventory status}}}')
-        if name=='shopify_orders':return await self.graphql(c,'{orders(first:30,sortKey:CREATED_AT,reverse:true){nodes{id name createdAt displayFinancialStatus currentTotalPriceSet{shopMoney{amount currencyCode}}}}}')
+        if name=='shopify_orders':return await self.graphql(c,'{orders(first:30,sortKey:CREATED_AT,reverse:true){nodes{id name createdAt displayFinancialStatus displayFulfillmentStatus currentTotalPriceSet{shopMoney{amount currencyCode}}}}}')
         if name=='shopify_product_update':
             pid=text(a,'product_id',100)
             if not re.fullmatch(r'gid://shopify/Product/[0-9]+',pid) or not ({'title','description_html'} & set(a)):
