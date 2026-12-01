@@ -85,18 +85,20 @@ class BigModelVideo:
             for candidate in candidates:
                 if url := media_url(candidate):
                     return {"status": "ready", "url": url}
-            host = None
+            details = {"entries": len(candidates), "result_type": type(result).__name__}
             for candidate in candidates:
                 if isinstance(candidate, str):
                     try:
-                        host = urlsplit(candidate).hostname
+                        parts = urlsplit(candidate)
+                        host = parts.hostname
                     except ValueError:
                         continue
                     if host and re.fullmatch(r"[a-z0-9.-]{1,253}", host):
+                        details.update(host=host, mp4=parts.path.lower().endswith(".mp4"),
+                                       https=parts.scheme == "https")
                         break
-                    host = None
-            LOG.warning("VELIA_STUDIO_VIDEO_ASSET_UNAVAILABLE entries=%d host=%s", len(candidates), host)
-            return {"status": "failed", "error": "video_file_unavailable"}
+            LOG.warning("VELIA_STUDIO_VIDEO_ASSET_UNAVAILABLE %s", details)
+            return {"status": "failed", "error": "video_file_unavailable", "asset_status": details}
         return None
 
 
@@ -161,7 +163,8 @@ class StudioVideoStore:
                 job.update(changes)
                 if job["status"] == "ready":
                     job.pop("error", None)
-                next_poll = now + POLL_INTERVAL if job["status"] == "running" else 0
+                    job.pop("asset_status", None)
+                next_poll = now + POLL_INTERVAL if job["status"] == "running" else -1
                 self.db.execute(cur, """UPDATE velia_studio_video_jobs SET status=?, next_poll=?, data=?
                       WHERE owner=? AND id=? AND status=?""",
                     (job["status"], next_poll, self.encode(job), owner, id, previous))
@@ -172,9 +175,9 @@ class StudioVideoStore:
         with closing(self.db.connect()) as conn, closing(conn.cursor()) as cur:
             # Jobs rejected by the previous URL parser get one new lookup without a generation request.
             self.db.execute(cur, """UPDATE velia_studio_video_jobs
-                   SET next_poll=CASE WHEN status='running' THEN ? ELSE 0 END
+                   SET next_poll=CASE WHEN status='running' THEN ? ELSE -1 END
                    WHERE owner=? AND created>=? AND next_poll<=?
-                   AND (status='running' OR (status='failed' AND next_poll>0)) RETURNING data""",
+                   AND (status='running' OR (status='failed' AND next_poll>=0)) RETURNING data""",
                             (now + POLL_INTERVAL, owner, now - DAY, now))
             rows = cur.fetchall()
             conn.commit()

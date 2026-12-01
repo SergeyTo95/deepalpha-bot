@@ -27,9 +27,15 @@ def test_video_only_submits_the_free_model_and_rejects_untrusted_media(monkeypat
                 {"url": " " + URL.replace("https:", "http:") + " "},
             ]})
 
+        async def invalid_result(_request):
+            return web.json_response({"task_status": "SUCCESS", "video_result": [
+                {"url": "https://untrusted.example/clip.mp4?token=signed-result"},
+            ]})
+
         remote = web.Application()
         remote.router.add_post("/videos/generations", submit)
         remote.router.add_get("/async-result/task-1", result)
+        remote.router.add_get("/async-result/task-2", invalid_result)
         async with TestServer(remote) as upstream, ClientSession() as session:
             monkeypatch.setattr(video, "API", str(upstream.make_url("")).rstrip("/"))
             provider = video.BigModelVideo(session, "test-key")
@@ -38,6 +44,11 @@ def test_video_only_submits_the_free_model_and_rejects_untrusted_media(monkeypat
             assert requests == [("Bearer test-key", {"model": "cogvideox-flash", "prompt": "Morning light",
                                                      "request_id": "unique-request", "size": "720x480"})]
             assert await provider.status(task) == {"status": "ready", "url": URL}
+            assert await provider.status("task-2") == {
+                "status": "failed", "error": "video_file_unavailable",
+                "asset_status": {"entries": 1, "result_type": "list", "host": "untrusted.example",
+                                 "mp4": True, "https": True},
+            }
 
         for url in ["http://sfile.chatglm.cn:80/clip.mp4", "https://sfile.chatglm.cn.example/clip.mp4",
                     "https://key@sfile.chatglm.cn/clip.mp4", "https://@sfile.chatglm.cn/clip.mp4",
@@ -56,7 +67,7 @@ def test_video_rechecks_previous_file_error_once_for_the_owner(tmp_path):
     store.reserve(11, id, "Morning light")
     store.update(11, id, "submitting", {"status": "failed", "task": "task-1", "error": "video_file_unavailable"})
     with db.connect() as conn:
-        conn.execute("UPDATE velia_studio_video_jobs SET next_poll=? WHERE id=?", (now, id))
+        conn.execute("UPDATE velia_studio_video_jobs SET next_poll=0 WHERE id=?", (id,))
     assert store.pollable(12) == []
     assert [job["task"] for job in store.pollable(11)] == ["task-1"]
     assert store.pollable(11) == []
