@@ -17,10 +17,12 @@ API = "https://open.bigmodel.cn/api/paas/v4"
 MODEL = "cogvideox-flash"
 ID = r"[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}"
 MEDIA_DOMAINS = ("bigmodel.cn", "chatglm.cn")
-MEDIA_CSP = " ".join(f"https://*.{domain}" for domain in MEDIA_DOMAINS)
+WATERMARK_MEDIA_HOST = "maas-watermark-prod-new.cn-wlcb.ufileos.com"
+MEDIA_CSP = " ".join([*(f"https://*.{domain}" for domain in MEDIA_DOMAINS), f"https://{WATERMARK_MEDIA_HOST}"])
 DAY = 86400
 MAX_AGE = 20 * 60
 POLL_INTERVAL = 15
+FINISHED_POLL = -2
 LOG = logging.getLogger(__name__)
 
 
@@ -34,7 +36,8 @@ def media_url(value):
         parts = urlsplit(value)
         if (parts.scheme in {"http", "https"} and parts.hostname and "@" not in parts.netloc
                 and parts.port in {None, 443} and not parts.fragment
-                and any(parts.hostname.endswith("." + domain) for domain in MEDIA_DOMAINS)
+                and (parts.hostname == WATERMARK_MEDIA_HOST
+                     or any(parts.hostname.endswith("." + domain) for domain in MEDIA_DOMAINS))
                 and parts.path.lower().endswith(".mp4")):
             return "https:" + value[value.index(":") + 1:]
     except ValueError:
@@ -164,7 +167,7 @@ class StudioVideoStore:
                 if job["status"] == "ready":
                     job.pop("error", None)
                     job.pop("asset_status", None)
-                next_poll = now + POLL_INTERVAL if job["status"] == "running" else -1
+                next_poll = now + POLL_INTERVAL if job["status"] == "running" else FINISHED_POLL
                 self.db.execute(cur, """UPDATE velia_studio_video_jobs SET status=?, next_poll=?, data=?
                       WHERE owner=? AND id=? AND status=?""",
                     (job["status"], next_poll, self.encode(job), owner, id, previous))
@@ -175,10 +178,10 @@ class StudioVideoStore:
         with closing(self.db.connect()) as conn, closing(conn.cursor()) as cur:
             # Jobs rejected by the previous URL parser get one new lookup without a generation request.
             self.db.execute(cur, """UPDATE velia_studio_video_jobs
-                   SET next_poll=CASE WHEN status='running' THEN ? ELSE -1 END
+                   SET next_poll=CASE WHEN status='running' THEN ? ELSE ? END
                    WHERE owner=? AND created>=? AND next_poll<=?
-                   AND (status='running' OR (status='failed' AND next_poll>=0)) RETURNING data""",
-                            (now + POLL_INTERVAL, owner, now - DAY, now))
+                   AND (status='running' OR (status='failed' AND next_poll>?)) RETURNING data""",
+                            (now + POLL_INTERVAL, FINISHED_POLL, owner, now - DAY, now, FINISHED_POLL))
             rows = cur.fetchall()
             conn.commit()
             jobs = [self.decode(row[0]) for row in rows]

@@ -10,7 +10,7 @@ from desktop.mission_store import MissionStore
 
 PATH = "/web-api/v1/studio-video"
 ORIGIN = "https://velyoncore.ai"
-URL = "https://sfile.chatglm.cn/video/test.mp4?signed=result"
+URL = "https://maas-watermark-prod-new.cn-wlcb.ufileos.com/video/test.mp4?signed=result"
 
 
 def test_video_only_submits_the_free_model_and_rejects_untrusted_media(monkeypatch):
@@ -52,8 +52,11 @@ def test_video_only_submits_the_free_model_and_rejects_untrusted_media(monkeypat
 
         for url in ["http://sfile.chatglm.cn:80/clip.mp4", "https://sfile.chatglm.cn.example/clip.mp4",
                     "https://key@sfile.chatglm.cn/clip.mp4", "https://@sfile.chatglm.cn/clip.mp4",
-                    "https://sfile.chatglm.cn/index.html"]:
+                    "https://sfile.chatglm.cn/index.html",
+                    "https://another-bucket.cn-wlcb.ufileos.com/clip.mp4",
+                    "https://maas-watermark-prod-new.cn-wlcb.ufileos.com.example/clip.mp4"]:
             assert video.media_url(url) is None
+        assert "https://maas-watermark-prod-new.cn-wlcb.ufileos.com" in video.MEDIA_CSP.split()
 
     asyncio.run(run())
 
@@ -67,7 +70,7 @@ def test_video_rechecks_previous_file_error_once_for_the_owner(tmp_path):
     store.reserve(11, id, "Morning light")
     store.update(11, id, "submitting", {"status": "failed", "task": "task-1", "error": "video_file_unavailable"})
     with db.connect() as conn:
-        conn.execute("UPDATE velia_studio_video_jobs SET next_poll=0 WHERE id=?", (id,))
+        conn.execute("UPDATE velia_studio_video_jobs SET next_poll=-1 WHERE id=?", (id,))
     assert store.pollable(12) == []
     assert [job["task"] for job in store.pollable(11)] == ["task-1"]
     assert store.pollable(11) == []
