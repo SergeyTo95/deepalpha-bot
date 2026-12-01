@@ -29,6 +29,17 @@ FINISHED_POLL = -2
 LOG = logging.getLogger(__name__)
 
 
+class VideoProviderError(MissionError):
+    def __init__(self, http_status):
+        self.http_status = http_status
+        if http_status == 429:
+            super().__init__("video_provider_limit", 429)
+        elif http_status in {400, 422}:
+            super().__init__("video_prompt_rejected", 400)
+        else:
+            super().__init__("video_provider_unavailable", 503)
+
+
 def media_url(value, *, agnes=False):
     if not isinstance(value, str) or len(value) > 8192:
         return None
@@ -53,12 +64,8 @@ def media_url(value, *, agnes=False):
 
 async def video_request(client, method, url, headers, **kwargs):
     async with client.request(method, url, headers=headers, allow_redirects=False, **kwargs) as reply:
-        if reply.status == 429:
-            raise MissionError("video_provider_limit", 429)
-        if reply.status in {400, 422}:
-            raise MissionError("video_prompt_rejected", 400)
         if reply.status not in {200, 201, 202}:
-            raise MissionError("video_provider_unavailable", 503)
+            raise VideoProviderError(reply.status)
         data = bytearray()
         async for chunk in reply.content.iter_chunked(8192):
             data.extend(chunk)
@@ -94,6 +101,26 @@ class AgnesVideo:
     def __init__(self, client, key):
         self.client = client
         self.headers = {"Authorization": "Bearer " + key}
+        self._access_lock = asyncio.Lock()
+        self._checked_until = 0
+        self._access = None
+
+    async def access_status(self):
+        async with self._access_lock:
+            if time.monotonic() >= self._checked_until:
+                try:
+                    result = await video_request(self.client, "GET", AGNES_API + "/v1/models", self.headers)
+                    models = result.get("data")
+                    listed = isinstance(models, list) and any(
+                        isinstance(item, dict) and item.get("id") == AGNES_MODEL for item in models)
+                    self._access = {"http_status": 200, "model_listed": listed}
+                except VideoProviderError as exc:
+                    self._access = {"http_status": exc.http_status}
+                except (ClientError, TimeoutError, ValueError, TypeError):
+                    self._access = {"http_status": None}
+                self._checked_until = time.monotonic() + 60
+                LOG.info("VELIA_STUDIO_VIDEO_PROVIDER_ACCESS %s", self._access)
+            return self._access
 
     async def submit(self, prompt, _id):
         response = await video_request(self.client, "POST", AGNES_API + "/v1/videos", self.headers, json={
@@ -273,6 +300,11 @@ def setup_studio_video(app, *, store, session_for, same_origin, json_response, k
                 if await asyncio.to_thread(store.reserve, user, id, prompt.strip()):
                     try:
                         task = await provider.submit(prompt.strip(), id)
+                    except VideoProviderError as exc:
+                        LOG.warning("VELIA_STUDIO_VIDEO_SUBMISSION_REJECTED status=%d", exc.http_status)
+                        await asyncio.to_thread(store.update, user, id, "submitting", {
+                            "status": "failed", "error": exc.code, "provider_status": exc.http_status,
+                        })
                     except MissionError as exc:
                         await asyncio.to_thread(store.update, user, id, "submitting", {"status": "failed", "error": exc.code})
                     except (ClientError, TimeoutError, ValueError, TypeError):
@@ -293,7 +325,13 @@ def setup_studio_video(app, *, store, session_for, same_origin, json_response, k
                         result = {"status": "failed", "error": "video_result_timeout"}
                     if result:
                         await asyncio.to_thread(store.update, user, row["id"], row["status"], result)
-            return respond({"ok": True, "enabled": True, "jobs": await asyncio.to_thread(store.recent, user)})
+            jobs = await asyncio.to_thread(store.recent, user)
+            response = {"ok": True, "enabled": True, "jobs": jobs}
+            if (request.method == "GET" and request.query.get("check_provider") == "1"
+                    and isinstance(provider, AgnesVideo)
+                    and any(job.get("error") == "video_provider_unavailable" for job in jobs)):
+                response["provider_access"] = await provider.access_status()
+            return respond(response)
         except MissionError as exc:
             return respond({"ok": False, "error": exc.code}, exc.status)
         except (ValueError, TypeError, web.HTTPRequestEntityTooLarge):

@@ -14,6 +14,29 @@ URL = "https://maas-watermark-prod-new.cn-wlcb.ufileos.com/video/test.mp4?signed
 AGNES_URL = "https://platform-outputs.agnes-ai.space/videos/agnes-video-2.5/task-1.mp4?signed=result"
 
 
+def test_agnes_access_check_is_read_only_and_returns_safe_metadata(monkeypatch):
+    async def run():
+        checks = []
+
+        async def models(request):
+            checks.append(request.method)
+            if request.headers["Authorization"] != "Bearer test-key":
+                return web.json_response({"error": "private details"}, status=403)
+            return web.json_response({"data": [{"id": video.AGNES_MODEL}]})
+
+        remote = web.Application()
+        remote.router.add_get("/v1/models", models)
+        async with TestServer(remote) as upstream, ClientSession() as session:
+            monkeypatch.setattr(video, "AGNES_API", str(upstream.make_url("")).rstrip("/"))
+            provider = video.AgnesVideo(session, "test-key")
+            assert await provider.access_status() == {"http_status": 200, "model_listed": True}
+            assert await provider.access_status() == {"http_status": 200, "model_listed": True}
+            assert await video.AgnesVideo(session, "denied").access_status() == {"http_status": 403}
+            assert checks == ["GET", "GET"]
+
+    asyncio.run(run())
+
+
 def test_video_submits_only_agnes_flash_and_polls_using_video_id(monkeypatch):
     async def run():
         requests = []
