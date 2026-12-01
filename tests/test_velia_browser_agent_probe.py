@@ -39,18 +39,18 @@ def scenario(responses):
 def test_transient_503_restarts_with_two_verified_turns_and_no_sensitive_output(capsys):
     run, calls, waits = scenario([503, 200, 200])
     asyncio.run(run())
-    assert waits == [1] and len(calls) == 3
+    assert waits == [30] and len(calls) == 3
     assert calls[0]['session_id'] != calls[1]['session_id'] == calls[2]['session_id']
     assert [c['prompt'] for c in calls] == [PROMPTS[0], *PROMPTS]
     output = capsys.readouterr().out
-    assert 'attempt=2' in output and 'private' not in output
+    assert 'turn=1 status=503 reason=upstream_unavailable' in output and 'private' not in output
     assert all(c['session_id'] not in output for c in calls)
 
 
 def test_second_turn_failure_restarts_entire_read_only_acceptance():
     run, calls, waits = scenario([200, 504, 200, 200])
     asyncio.run(run())
-    assert waits == [1]
+    assert waits == [30]
     assert [c['prompt'] for c in calls] == PROMPTS * 2
     assert calls[0]['session_id'] == calls[1]['session_id']
     assert calls[2]['session_id'] == calls[3]['session_id'] != calls[0]['session_id']
@@ -60,7 +60,7 @@ def test_persistent_failure_is_bounded_and_still_blocks_release():
     run, calls, waits = scenario([503, 502, 503])
     with pytest.raises(RuntimeError, match='unavailable_after_3_attempts'):
         asyncio.run(run())
-    assert waits == [1, 2] and len(calls) == 3
+    assert waits == [30, 60] and len(calls) == 3
 
 
 @pytest.mark.parametrize('status', [400, 401, 403, 429, 500])
@@ -108,7 +108,7 @@ def test_connection_failure_and_cancellation_have_separate_retry_behavior():
     client = Client(ClientConnectionError('private connection details'))
     with pytest.raises(RuntimeError, match='unavailable_after_3_attempts'):
         asyncio.run(probe_turns(client, 'unused', {}, PROMPTS, wait=wait))
-    assert client.calls == 3 and waits == [1, 2]
+    assert client.calls == 3 and waits == [30, 60]
     client = Client(asyncio.CancelledError())
     with pytest.raises(asyncio.CancelledError):
         asyncio.run(probe_turns(client, 'unused', {}, PROMPTS, wait=wait))

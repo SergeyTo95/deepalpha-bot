@@ -13,7 +13,7 @@ import os
 import secrets
 import uuid
 
-from aiohttp import ClientConnectionError, ClientSession, DummyCookieJar, web
+from aiohttp import ClientConnectionError, ClientError, ClientSession, DummyCookieJar, web
 from aiohttp.test_utils import TestServer
 
 from desktop.gateway import GatewayConfig, create_app
@@ -24,6 +24,11 @@ PAIRING = "ABCDEFGH23456789"
 ACCESS = "va_" + "a" * 48
 REFRESH = "vr_" + "r" * 48
 ORIGIN = "https://velia-agent-probe.invalid"
+RETRY_DELAYS = (30, 60)
+UPSTREAM_ERRORS = {
+    "browser_agent_failed", "browser_agent_invalid_response", "browser_agent_timeout",
+    "browser_agent_unavailable", "browser_profile_capacity", "browser_storage_capacity",
+}
 
 
 class TransientProbeFailure(RuntimeError):
@@ -36,7 +41,7 @@ async def probe_turns(client, url, headers, prompts, *, wait=asyncio.sleep):
     A transient upstream outage must still produce two verified turns before a
     release can pass. Never apply this retry policy to actual user Agent jobs.
     """
-    for attempt in range(1, 4):
+    for attempt in range(len(RETRY_DELAYS) + 1):
         agent_chat_id = str(uuid.uuid4())
         turns = []
         try:
@@ -44,7 +49,13 @@ async def probe_turns(client, url, headers, prompts, *, wait=asyncio.sleep):
                 async with client.post(url, headers=headers,
                         json={"prompt": prompt, "session_id": agent_chat_id}) as response:
                     if response.status in {502, 503, 504}:
-                        raise TransientProbeFailure()
+                        try:
+                            failure = await response.json()
+                        except (ValueError, ClientError):
+                            failure = None
+                        code = failure.get("error") if isinstance(failure, dict) else None
+                        reason = code if isinstance(code, str) and code in UPSTREAM_ERRORS else "upstream_unavailable"
+                        raise TransientProbeFailure(f"turn={index} status={response.status} reason={reason}")
                     if response.status != 200:
                         raise RuntimeError(f"browser_agent_web_turn_{index}_status_{response.status}")
                     body = await response.json()
@@ -55,11 +66,12 @@ async def probe_turns(client, url, headers, prompts, *, wait=asyncio.sleep):
                         raise RuntimeError(f"browser_agent_web_turn_{index}_result_invalid")
                     turns.append(body)
             return turns
-        except (TransientProbeFailure, ClientConnectionError, TimeoutError):
-            if attempt == 3:
+        except (TransientProbeFailure, ClientConnectionError, TimeoutError) as exc:
+            detail = str(exc) if isinstance(exc, TransientProbeFailure) else type(exc).__name__
+            print(f"VELIA_WEB_BROWSER_AGENT_PROBE_FAILURE attempt={attempt + 1} detail={detail}", flush=True)
+            if attempt == len(RETRY_DELAYS):
                 raise RuntimeError("browser_agent_web_unavailable_after_3_attempts") from None
-            print(f"VELIA_WEB_BROWSER_AGENT_PROBE_RETRY attempt={attempt+1} reason=upstream_unavailable", flush=True)
-            await wait(attempt)
+            await wait(RETRY_DELAYS[attempt])
 
 
 @asynccontextmanager
@@ -118,6 +130,13 @@ async def run():
             health = await response.json()
             if response.status != 200 or health.get("durable_storage") is not True:
                 raise RuntimeError("browser_agent_storage_not_durable")
+            storage = health.get("storage")
+            low_space = storage.get("low_space") if isinstance(storage, dict) else None
+            count = health.get("active_sessions")
+            print("VELIA_WEB_BROWSER_AGENT_PROBE_HEALTH " + json.dumps({
+                "active_sessions": count if type(count) is int else None,
+                "low_space": low_space if type(low_space) is bool else None,
+            }), flush=True)
 
     previous = {
         key: os.environ.get(key)
