@@ -59,7 +59,6 @@ def test_project_scope_exact_quote_and_gmail_approval(tmp_path):
     async def scenario():
         mail = Mail()
         workspace = MissionStore(sqlite_path=tmp_path/"missions.sqlite", session_key="test"*12)
-        secretary = SecretaryStore(workspace)
         pulse = []
 
         async def upstream(method, path, token=None, data=None):
@@ -216,3 +215,33 @@ def test_cloud_connector_can_repeat_structured_data_in_content():
     bridge = SimpleNamespace(status=lambda _: {"connection_id":"railway-demo"}, call=call)
     response = asyncio.run(connected(bridge, ("7","web"), "list-deployments", {"projectId": PROJECT}))
     assert response == {"deployments":[{"id":"demo","status":"SUCCESS"}]}
+
+
+def test_workspace_worker_waits_for_new_checks_while_idle():
+    async def scenario():
+        class IdleStore:
+            count = 0
+            def next_due(self):
+                self.count += 1
+                return None
+
+        store = IdleStore()
+        service = Secretary(store, None, {}, None, ORIGIN)
+        task = asyncio.create_task(service.worker())
+        try:
+            for _ in range(20):
+                await asyncio.sleep(.005)
+                if store.count:
+                    break
+            prior = store.count
+            assert prior == 1
+            service.wakeup.set()
+            for _ in range(20):
+                await asyncio.sleep(.005)
+                if store.count > prior:
+                    break
+            assert store.count == 2
+        finally:
+            task.cancel()
+            await asyncio.gather(task, return_exceptions=True)
+    asyncio.run(scenario())

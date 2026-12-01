@@ -3,6 +3,7 @@ from contextlib import closing
 from copy import deepcopy
 import json
 import time
+from uuid import uuid4
 
 from desktop.mission_schema import require
 
@@ -56,6 +57,11 @@ class SecretaryStore:
             conn.commit()
             return deepcopy(result)
 
+    def next_due(self):
+        with closing(self.workspace.connect()) as conn, closing(conn.cursor()) as cur:
+            cur.execute("SELECT MIN(next_check) FROM velia_secretary_workspace WHERE next_check > 0")
+            return cur.fetchone()[0]
+
     def claim(self):
         now = int(self.clock())
         with closing(self.workspace.connect()) as conn, closing(conn.cursor()) as cur:
@@ -68,7 +74,7 @@ class SecretaryStore:
                 for key, item in project["items"].items():
                     if 0 < item.get("next_check", 0) <= now:
                         item["next_check"] = now + 180
-                        item["revision"] += 1
+                        item["check_lease"] = uuid4().hex
                         return doc["user"], project_id, key, item
             return None
 

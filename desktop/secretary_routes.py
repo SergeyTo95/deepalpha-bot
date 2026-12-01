@@ -74,7 +74,7 @@ def project(doc, project_id, *, create=False):
 
 
 def public_item(item):
-    return {key: value for key, value in item.items() if key not in {"next_check", "mailbox", "baseline", "baseline_at", "retry", "writing_at"}}
+    return {key: value for key, value in item.items() if key not in {"next_check", "mailbox", "baseline", "baseline_at", "retry", "writing_at", "check_lease"}}
 
 
 def public_project(value):
@@ -128,6 +128,7 @@ class Secretary:
         self.connections = connections
         self.upstream = upstream
         self.origin = origin
+        self.wakeup = asyncio.Event()
 
     async def gmail(self, owner, name, arguments):
         # Trusted server-only adapter. Scheduled reads need no live web session.
@@ -273,22 +274,39 @@ class Secretary:
 
         def save(doc):
             current = project(doc, project_id)["items"].get(key)
-            if current and current["status"] == "open" and current["revision"] == item["revision"]:
-                current.update(outcome)
-                current["revision"] += 1
+            if current and current["status"] == "open" and current.get("check_lease") == item["check_lease"]:
+                if outcome.get("status", "open") != "open":
+                    current["revision"] += 1
+                current.update(outcome, check_lease=None)
 
         await asyncio.to_thread(self.store.change, user, save)
 
     async def worker(self):
         while True:
+            self.wakeup.clear()
             try:
-                claims = await asyncio.to_thread(self.store.claim)
-                await asyncio.gather(*(self.reply(*claim) for claim in claims))
+                due = await asyncio.to_thread(self.store.next_due)
+                delay = None
+                if due is not None:
+                    delay = due - self.store.clock()
+                    if delay <= 0:
+                        claims = await asyncio.to_thread(self.store.claim)
+                        if claims:
+                            await asyncio.gather(*(self.reply(*claim) for claim in claims))
+                            continue
+                    # Railway can suspend the gateway after five minutes without
+                    # egress. Avoid idle DB traffic unless there is a pending watch.
+                    delay = min(240, max(1, delay))
             except asyncio.CancelledError:
                 raise
             except Exception:
                 LOG.error("VELIA_SECRETARY_WORKER_FAILED")
-            await asyncio.sleep(25)
+                delay = 30
+            try:
+                await asyncio.wait_for(self.wakeup.wait(), timeout=delay)
+            except TimeoutError:
+                continue
+
 
 def setup_secretary_routes(app, *, workspace, google, connections, upstream, origin, session_key, body_key,
                            require_project, json_response):
@@ -343,9 +361,11 @@ def setup_secretary_routes(app, *, workspace, google, connections, upstream, ori
                 if "gmail" not in value["profile"]["sources"]:
                     for item in value["items"].values():
                         if item["kind"] == "reply" and item["status"] == "open":
-                            item.update(status="needs_check", next_check=0, revision=item["revision"] + 1)
+                            item.update(status="needs_check", next_check=0, check_lease=None, revision=item["revision"] + 1)
                 return public_project(value)
-            return json_response({"ok": True, **await mutate(save_profile, create=True)})
+            updated = await mutate(save_profile, create=True)
+            service.wakeup.set()
+            return json_response({"ok": True, **updated})
         if action == "read":
             value = await mutate(public_project)
             result = await service.evidence(session, value, data)
@@ -412,7 +432,10 @@ def setup_secretary_routes(app, *, workspace, google, connections, upstream, ori
                 entries[key] = item
                 return item
 
-            return json_response({"ok": True, "item": public_item(await mutate(add, create=True))}, 201)
+            saved = await mutate(add, create=True)
+            if kind == "reply":
+                service.wakeup.set()
+            return json_response({"ok": True, "item": public_item(saved)}, 201)
 
         key = uuid_key(request.match_info["item_id"])
 
@@ -426,11 +449,11 @@ def setup_secretary_routes(app, *, workspace, google, connections, upstream, ori
             require(type(data.get("revision")) is int and data["revision"] == item["revision"], "mission_revision_conflict", 409)
             if action == "done":
                 require(item.get("draft_state") != "writing", "mission_revision_conflict", 409)
-                item.update(status="done", next_check=0, completed_at=int(db.clock()))
+                item.update(status="done", next_check=0, check_lease=None, completed_at=int(db.clock()))
             elif action == "retry":
                 require(item["kind"] == "reply" and item["status"] == "needs_check", "secretary_invalid")
                 require("gmail" in value["profile"]["sources"], "secretary_source_disabled", 409)
-                item.update(status="open", retry=0, next_check=int(db.clock()))
+                item.update(status="open", retry=0, check_lease=None, next_check=int(db.clock()))
             else:
                 require(action == "gmail-draft" and item["status"] == "draft" and not item.get("draft_state")
                         and item["kind"] == "reply", "secretary_invalid")
@@ -446,6 +469,7 @@ def setup_secretary_routes(app, *, workspace, google, connections, upstream, ori
                         and item.get("draft_state") != "writing", "mission_revision_conflict", 409)
                 del value["items"][key]
             await mutate(delete)
+            service.wakeup.set()
             return json_response({"ok": True})
 
         if action == "remind":
@@ -470,6 +494,8 @@ def setup_secretary_routes(app, *, workspace, google, connections, upstream, ori
             return json_response({"ok": True, "item": public_item(await mutate(save))})
 
         item = await mutate(update)
+        if action in {"done", "retry"}:
+            service.wakeup.set()
         if action == "gmail-draft":
             owner = (str(user), session.id)
             arguments = {"to": item["recipient"],
