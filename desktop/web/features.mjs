@@ -2,6 +2,7 @@ import {mountPullRequestReview} from "./pr-review.mjs";
 import {mountProjectTests, openProjectCloudShell} from './project-tools.mjs';
 import {mountMissionList} from './mission-ui.mjs';
 import {mountSecretary} from './secretary.mjs';
+import {mountProjectChecks} from './project-checks.mjs';
 import {MISSION_LABELS} from './missions.mjs';
 import {mountPulse} from './pulse-ui.mjs';
 import {mountPlaceCard} from './place-card.mjs';
@@ -447,7 +448,9 @@ export function setupFeatures({notebook,pulse,webPush,openPulseResource=()=>{},o
           const work=node('section',undefined,'feature-card'),resources=node('div'),resourcePath='project-resources?project_id='+encodeURIComponent(p.id);
           card.append(work,form([['kind','Тип','select',[['chat','Диалог'],['deepalpha','DeepAlpha'],['image','Изображения'],['video','Видео'],['music','Музыка']]],['title','Название'],['query','Запрос','textarea']],'Добавить ресурс',async d=>{await call('project-resources',{method:'POST',data:{...d,project_id:p.id},key:crypto.randomUUID()});await detail(p,card);}),resources);
           const materialsRequest=call(resourcePath);
-          await Promise.all([collection(resourcePath,'resources',resources,undefined,0,materialsRequest),mountProjectTasks()]);
+          const mountChecks=mountProjectChecks(work,{projectId:p.id,selected:draft.projectId===p.id?draft.checkId:null,
+            expanded:draft.handoff===true||Boolean(draft.checkId&&draft.projectId===p.id),signal:controller.signal,account:secretaryAccount(),toast});
+          await Promise.all([collection(resourcePath,'resources',resources,undefined,0,materialsRequest),mountProjectTasks(),mountChecks]);
           async function mountProjectTasks(){
             if(!missionClient)return;
             const signal=controller.signal;
@@ -502,7 +505,15 @@ export function setupFeatures({notebook,pulse,webPush,openPulseResource=()=>{},o
           }
         };
         const refresh=()=>collection('projects','projects',list,detail);
-        try{await refresh();if(draft.projectId&&ticket===epoch){const selected=node('article',undefined,'feature-card');list.prepend(selected);await detail({id:draft.projectId},selected);}}catch(e){if(e.name==='AbortError')throw e;if(ticket===epoch)list.replaceChildren(node('p','Не удалось загрузить материалы проектов. Подключённые репозитории можно открыть ниже.','feature-notice'));}
+        try{
+          const value=await call('projects');
+          if(ticket!==epoch)return;
+          const projects=value.projects||[];
+          const selectedId=draft.projectId||(draft.handoff&&projects.length===1?projects[0].id:null);
+          await collection('projects','projects',list,detail,0,Promise.resolve(value));
+          if(selectedId&&ticket===epoch){const selected=node('article',undefined,'feature-card');list.prepend(selected);await detail({id:selectedId},selected);}
+          else if(draft.handoff&&projects.length>1)list.prepend(node('p','Открой проект, для которого нужна проверка.'));
+        }catch(e){if(e.name==='AbortError')throw e;if(ticket===epoch)list.replaceChildren(node('p','Не удалось загрузить материалы проектов. Подключённые репозитории можно открыть ниже.','feature-notice'));}
         if(ticket!==epoch)return;
         const repositories=node('details',undefined,'feature-advanced');
         repositories.append(node('summary','Репозитории и разработка'));

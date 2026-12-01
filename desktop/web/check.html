@@ -1,0 +1,37 @@
+<!doctype html>
+<html lang="ru" data-theme="dark">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="robots" content="noindex,nofollow">
+  <title>Проверка входа · VELIA</title>
+  <link rel="stylesheet" href="/web/style.css">
+  <script type="module" src="/web/check-page.mjs"></script>
+</head>
+<body class="check-page">
+  <main class="check-shell">
+    <a class="check-brand" href="/">VELIA</a>
+    <section class="feature-card check-card" aria-labelledby="check-title">
+      <h1 id="check-title">Проверка входа через Google</h1>
+      <p id="check-status" role="status">Открываю поручение…</p>
+      <p id="check-instructions" class="secretary-text" hidden></p>
+      <div class="feature-actions" id="check-actions" hidden>
+        <button type="button" id="check-start" class="feature-primary" hidden>Проверить вход</button>
+        <button type="button" id="check-pass" class="feature-primary" hidden>Всё работает</button>
+        <button type="button" id="check-issue" hidden>Есть проблема</button>
+      </div>
+      <form id="check-report" class="feature-form" hidden>
+        <label class="feature-input">Что произошло?
+          <textarea id="check-note" maxlength="900" rows="3" placeholder="Комментарий по желанию"></textarea>
+        </label>
+        <button type="button" id="check-voice" hidden>Сказать голосом</button>
+        <label class="feature-input">Скриншот по желанию
+          <input type="file" id="check-image" accept="image/png,image/jpeg,image/webp">
+        </label>
+        <div class="feature-actions"><button type="submit" class="feature-primary">Отправить результат</button></div>
+      </form>
+      <p id="check-error" class="feature-notice" role="alert" hidden></p>
+    </section>
+  </main>
+</body>
+</html>

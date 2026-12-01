@@ -1889,3 +1889,13 @@ dialog::backdrop {
 .pulse-attention-card {display:grid;gap:.45rem;overflow-wrap:anywhere}
 .pulse-notice-title {justify-self:start;font-weight:600;text-align:start;max-width:100%;overflow-wrap:anywhere}
 .pulse-notice[data-unread="true"] .pulse-notice-title::before {content:"";display:inline-block;width:.48rem;height:.48rem;margin-inline-end:.5rem;border-radius:50%;background:currentColor;vertical-align:middle}
+.check-page {display:block;overflow:auto;min-height:100dvh}
+.check-shell {max-width:38rem;margin:auto;padding:clamp(1rem,4vw,2.5rem)}
+.check-brand {display:inline-block;margin:.8rem 0 1.5rem;font-weight:700;letter-spacing:.12em}
+.check-card {display:grid;gap:1rem}
+.check-card [hidden] {display:none}
+.check-card h1,.check-card p {margin:0}
+.check-card button {min-height:44px}
+.project-checks summary {cursor:pointer}
+.project-checks input[readonly] {width:100%;max-width:100%;margin:.6rem 0}
+.check-results {display:grid;gap:.7rem;margin-block:1rem}

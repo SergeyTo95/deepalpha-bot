@@ -111,7 +111,7 @@ export async function mountPulse(parent,{pulse,webPush,notebook,toast,signal,dra
       else if(notice.kind!=='task'&&notice.delivery&&notice.delivery!=='off')
         card.append(node('small','Telegram · '+({pending:'В очереди',sending:'Отправляется',sent:'Отправлено',failed:'Не отправлено',
           unknown:'Доставка не подтверждена'})[notice.delivery]));
-      const action=notice.kind==='secretary'&&notice.secretary_status==='draft'?'Проверить черновик':
+      const action=notice.kind==='check'?'Открыть результат':notice.kind==='secretary'&&notice.secretary_status==='draft'?'Проверить черновик':
         notice.kind==='secretary'&&notice.secretary_status==='needs_check'?'Проверить подключение':
         notice.kind==='task'&&notice.task_status==='completed'?'Открыть результат':
         notice.kind==='digest'||item&&weeklyDigest(item)?'Открыть сводку':
@@ -142,7 +142,7 @@ export async function mountPulse(parent,{pulse,webPush,notebook,toast,signal,dra
         if(detail.length)entry.append(node('small',detail.join(' · ')));
         const actions=node('div',null,'feature-actions');
         const label=row.state==='draft'?'Проверить черновик':row.state==='needs_check'?'Проверить подключение':
-          row.resource?.kind==='mission'?'Открыть задачу':row.resource?.kind==='secretary'?'Открыть поручение':'Открыть напоминание';
+          row.resource?.kind==='check'?'Открыть результат':row.resource?.kind==='mission'?'Открыть задачу':row.resource?.kind==='secretary'?'Открыть поручение':'Открыть напоминание';
         actions.append(button(label,async()=>{
           const notice=data.notifications.find(n=>n.id===row.notice_id)||
             data.notifications.find(n=>row.item&&n.status==='unread'&&n.item_id===row.item.item_id);

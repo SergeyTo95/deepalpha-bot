@@ -66,6 +66,11 @@ export function pulseAttention(data, missions, {now=Date.now(),timezone=pulseTim
     active.set(key,{...previous,key,title:entry.title,at:previous?.at??entry.due_at,project:entry.project_title,
       state,kind:entry.kind,resource:entry.resource,notice_id:entry.notice_id,decision});
   }
+  for(const notice of data.notifications||[]) {
+    if(notice.kind!=='check'||!notice.check_issue||notice.status!=='unread'||!notice.resource)continue;
+    const key='check:'+notice.resource.id;
+    active.set(key,{key,title:notice.title,at:notice.at,resource:notice.resource,notice_id:notice.id,decision:true});
+  }
   for(const row of active.values()) {
     if(row.decision)result.decisions.push(row);
     else if(row.at!=null&&row.at*1000<=now)result.overdue.push(row);

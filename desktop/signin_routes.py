@@ -1,5 +1,7 @@
 """Browser OAuth and email verification, using the existing VELIA session."""
+import asyncio
 import hashlib
+import logging
 import hmac
 import json
 import os
@@ -12,6 +14,7 @@ from aiohttp import web
 from cryptography.fernet import InvalidToken
 
 from desktop.auth_admission import AuthAdmission
+from desktop.mission_schema import MissionError
 from velia_desktop_routes import AuthenticationUnavailable
 
 AUTHORITY = "/mobile-api/v1/auth/web-signin"
@@ -26,7 +29,7 @@ ERRORS = {"signin_rate_limit", "signin_invalid_email", "signin_invalid_code",
 
 
 def setup_signin_routes(app, *, origin, cipher, same_origin, session_for, upstream, json_response,
-                        complete_signin):
+                        complete_signin, project_checks=None):
     starts = AuthAdmission(attempts=8, concurrent=4)
     verifies = AuthAdmission(attempts=30, concurrent=6)
 
@@ -87,14 +90,40 @@ def setup_signin_routes(app, *, origin, cipher, same_origin, session_for, upstre
             return error("signin_unavailable", 503)
         return json_response({"ok": True, "email": email, "google": google is not None})
 
+    def check_redirect(response=None):
+        if response is None:
+            response = redirect("signin_google_failed")
+        response.headers["Location"] = "/check"
+        return response
+
+    async def record(request, check, state, stage, device=None):
+        await asyncio.to_thread(project_checks.callback, check, project_checks.actor(request), state,
+                                stage=stage, device=device)
+
     async def start_google(request, body):
-        if set(body) != {"link"} or type(body["link"]) is not bool:
+        is_check = "check" in body
+        expected = {"link", "check"} if is_check else {"link"}
+        if set(body) != expected or type(body["link"]) is not bool or is_check and (body["link"] or not project_checks):
             return error("signin_invalid_request", 400)
         member = await link_session(request, body["link"])
-        _, google = await options()
-        if not google:
-            return error("signin_unavailable", 503)
         state = secrets.token_urlsafe(32)
+        check = None
+        if is_check:
+            try:
+                check = await asyncio.to_thread(project_checks.claim, body["check"], project_checks.actor(request), state)
+            except MissionError as exc:
+                return error(exc.code, exc.status)
+        try:
+            _, google = await options()
+        except AuthenticationUnavailable:
+            google = None
+        if not google:
+            if check:
+                try:
+                    await record(request, check, state, "unavailable")
+                except MissionError:
+                    pass
+            return error("signin_unavailable", 503)
         verifier = secrets.token_urlsafe(32)
         challenge = urlsafe_b64encode(hashlib.sha256(verifier.encode()).digest()).rstrip(b"=").decode()
         url = "https://accounts.google.com/o/oauth2/v2/auth?" + urlencode({
@@ -102,37 +131,69 @@ def setup_signin_routes(app, *, origin, cipher, same_origin, session_for, upstre
             "code_challenge": challenge, "code_challenge_method": "S256", "prompt": "select_account",
         })
         response = json_response({"ok": True, "url": url})
-        save_flow(response, GOOGLE_COOKIE, {"state": state, "verifier": verifier, "member": member.user_id if member else None})
+        flow = {"state": state, "verifier": verifier, "member": member.user_id if member else None}
+        if check:
+            flow["check"] = check
+        save_flow(response, GOOGLE_COOKIE, flow)
         return response
 
     async def finish_google(request):
         result = "signin_google_failed"
         flow = read_flow(request, GOOGLE_COOKIE)
+        state, code = request.query.get("state", ""), request.query.get("code", "")
+        if not flow or not OPAQUE.fullmatch(state) or not hmac.compare_digest(state, flow["state"]):
+            return redirect(result)
+        check = flow.get("check") if project_checks else None
+
+        async def failed(outcome, stage="failed"):
+            if not check:
+                return redirect(outcome)
+            try:
+                await record(request, check, state, stage)
+            except MissionError:
+                pass
+            return check_redirect()
+
         try:
-            state, code = request.query.get("state", ""), request.query.get("code", "")
-            if (not code or len(code) > 2048 or not flow or not OPAQUE.fullmatch(state)
-                    or not hmac.compare_digest(state, flow["state"])):
-                return redirect(result)
+            if check:
+                try:
+                    await record(request, check, state, "returned")
+                except MissionError:
+                    return check_redirect()
+            if not code or len(code) > 2048:
+                return await failed(result, "cancelled" if request.query.get("error") == "access_denied" else "failed")
             if not verifies.admit(request):
-                return redirect("signin_rate_limit")
+                return await failed("signin_rate_limit")
             async with verifies.slots:
                 member = await link_session(request, flow["member"] is not None)
                 if (member.user_id if member else None) != flow["member"]:
-                    return redirect("unauthorized")
+                    return await failed("unauthorized")
                 device = "velia-web:" + secrets.token_hex(16)
                 fields = {"link_token": member.access} if member else {}
                 status, data = await authority("google_verify", code=code, verifier=flow["verifier"], device_id=device, **fields)
                 if status != 200 or data.get("ok") is not True:
-                    return redirect(data.get("error") if data.get("error") in ERRORS else result)
+                    return await failed(data.get("error") if data.get("error") in ERRORS else result)
                 if member:
                     return redirect("linked" if data.get("linked") is True else result)
-                response = redirect("signed_in")
-                completed = await complete_signin(request, data, device, response)
-                return completed if completed.status == 303 else redirect(result)
+                completed = await complete_signin(request, data, device, redirect("signed_in"))
+                if completed.status != 303:
+                    return await failed(result)
+                if check:
+                    try:
+                        await record(request, check, state, "signed_in", device)
+                    except Exception:
+                        logging.getLogger(__name__).error("VELIA_PROJECT_CHECK_RESULT_FAILED")
+                    return check_redirect(completed)
+                return completed
         except PermissionError:
-            return redirect("unauthorized")
+            return await failed("unauthorized")
         except AuthenticationUnavailable:
-            return redirect("signin_unavailable")
+            return await failed("signin_unavailable")
+        except Exception:
+            if not check:
+                raise
+            logging.getLogger(__name__).error("VELIA_PROJECT_CHECK_CALLBACK_FAILED")
+            return check_redirect()
 
     async def google_callback(request):
         response = await finish_google(request)

@@ -531,14 +531,14 @@ def setup_web_routes(app, *, origin, upstream, authenticate, allowed, valid_sess
             return error("authentication_unavailable", 503)
 
     async def asset(request):
-        name = {"/privacy":"privacy.html", "/terms":"terms.html", "/pricing":"pricing.html", "/content-policy":"content-policy.html", "/thanks":"thanks.html"}.get(
+        name = {"/privacy":"privacy.html", "/terms":"terms.html", "/pricing":"pricing.html", "/content-policy":"content-policy.html", "/thanks":"thanks.html", "/check":"check.html"}.get(
             request.path, request.match_info.get("name", "index.html"))
-        if name not in {"thanks.html", "thanks.css", "privacy.html", "terms.html", "pricing.html", "content-policy.html", "legal.css", "index.html", "velia-sw.js", "manifest.webmanifest", "icon-192.png", "icon-512.png", "badge-96.png", "web-push.mjs", "app.mjs", "external-models.mjs", "starter.mjs", "autoloop.mjs", "core.mjs", "syntax.mjs", "syntax-vendor.mjs", "local-history.mjs", "notebook.mjs", "notebook-ui.mjs", "pulse.mjs", "pulse-ui.mjs", "pulse-agent.mjs", "place-history.mjs", "place-card.mjs", "notebook-materials.mjs", "place-agent.mjs", "map.mjs", "map-agent.mjs", "map-result.mjs", "map-routing.mjs", "route-planner.mjs", "memory.mjs", "memory-schema.mjs", "memory-ui.mjs", "mini-app-core.mjs", "mini-apps.mjs", "mini-app-ui.mjs", "game-preview.mjs", "missions.mjs", "mission-ui.mjs", "secretary.mjs", "task-results.mjs", "client-updates.mjs", "visits.mjs", "visit-ui.mjs", "visit-agent.mjs", "leaflet-vendor.js", "leaflet-vendor.css", "leaflet-LICENSE.txt", "document-recognition-license.txt", "pr-review.mjs", "project-tools.mjs", "table-tools.mjs", "file-table-preview.mjs", "pdf-preview.mjs", "history-search.mjs", "document-tools.mjs", "diagram-preview.mjs", "diagram-engine.mjs", "diagram-engine.mjs.LEGAL.txt", "diagram-LICENSE.txt", "table-worker.mjs", "table-worker.mjs.LEGAL.txt", "productivity-index.mjs", "productivity-index.mjs.LEGAL.txt", "pdf-engine.mjs", "pdf-worker.mjs", "pdf-LICENSE.txt", "productivity-LICENSES.txt", "features.mjs", "token-purchase.mjs", "subscription-plans.mjs", "sandbox-billing.mjs", "balance-overview.mjs", "figma.mjs", "connections.mjs", "connection-ui.mjs", "service-icons.mjs", "document-exports.mjs", "agentix.mjs", "agentix-business-builder.mjs", "work.mjs", "income-planner.mjs", "finance.mjs", "crm.mjs", "meetings.mjs", "meeting-ui.mjs", "voice.mjs", "voice-channel.mjs", "voice-capture.mjs", "voice-text.mjs", "speech-audio.mjs", "background-tasks.mjs", "files.mjs", "style.css", "favicon.svg"}:
+        if name not in {"check.html", "check-page.mjs", "project-checks.mjs", "thanks.html", "thanks.css", "privacy.html", "terms.html", "pricing.html", "content-policy.html", "legal.css", "index.html", "velia-sw.js", "manifest.webmanifest", "icon-192.png", "icon-512.png", "badge-96.png", "web-push.mjs", "app.mjs", "external-models.mjs", "starter.mjs", "autoloop.mjs", "core.mjs", "syntax.mjs", "syntax-vendor.mjs", "local-history.mjs", "notebook.mjs", "notebook-ui.mjs", "pulse.mjs", "pulse-ui.mjs", "pulse-agent.mjs", "place-history.mjs", "place-card.mjs", "notebook-materials.mjs", "place-agent.mjs", "map.mjs", "map-agent.mjs", "map-result.mjs", "map-routing.mjs", "route-planner.mjs", "memory.mjs", "memory-schema.mjs", "memory-ui.mjs", "mini-app-core.mjs", "mini-apps.mjs", "mini-app-ui.mjs", "game-preview.mjs", "missions.mjs", "mission-ui.mjs", "secretary.mjs", "task-results.mjs", "client-updates.mjs", "visits.mjs", "visit-ui.mjs", "visit-agent.mjs", "leaflet-vendor.js", "leaflet-vendor.css", "leaflet-LICENSE.txt", "document-recognition-license.txt", "pr-review.mjs", "project-tools.mjs", "table-tools.mjs", "file-table-preview.mjs", "pdf-preview.mjs", "history-search.mjs", "document-tools.mjs", "diagram-preview.mjs", "diagram-engine.mjs", "diagram-engine.mjs.LEGAL.txt", "diagram-LICENSE.txt", "table-worker.mjs", "table-worker.mjs.LEGAL.txt", "productivity-index.mjs", "productivity-index.mjs.LEGAL.txt", "pdf-engine.mjs", "pdf-worker.mjs", "pdf-LICENSE.txt", "productivity-LICENSES.txt", "features.mjs", "token-purchase.mjs", "subscription-plans.mjs", "sandbox-billing.mjs", "balance-overview.mjs", "figma.mjs", "connections.mjs", "connection-ui.mjs", "service-icons.mjs", "document-exports.mjs", "agentix.mjs", "agentix-business-builder.mjs", "work.mjs", "income-planner.mjs", "finance.mjs", "crm.mjs", "meetings.mjs", "meeting-ui.mjs", "voice.mjs", "voice-channel.mjs", "voice-capture.mjs", "voice-text.mjs", "speech-audio.mjs", "background-tasks.mjs", "files.mjs", "style.css", "favicon.svg"}:
             raise web.HTTPNotFound()
         if name=='index.html':
             html=(STATIC/name).read_text().replace('<html ', '<html data-client-version="'+client_version+'" ',1).replace('/web/app.mjs"','/web/app.mjs?v='+client_version+'"',1).replace('/web/style.css"','/web/style.css?v='+client_version+'"',1)
             response=web.Response(text=html,content_type='text/html',headers={'Cache-Control':'no-store'})
-        elif name == 'thanks.html':
+        elif name in {'thanks.html','check.html'}:
             response = web.FileResponse(STATIC / name, headers={"Cache-Control": "no-store", "X-Robots-Tag": "noindex, nofollow"})
         else:response = web.FileResponse(STATIC / name, headers={"Cache-Control": "no-cache"})
         if name=="velia-sw.js":response.headers["Service-Worker-Allowed"]="/"
@@ -604,6 +604,7 @@ def setup_web_routes(app, *, origin, upstream, authenticate, allowed, valid_sess
     app.router.add_get("/pricing", asset)
     app.router.add_get("/content-policy", asset)
     app.router.add_get("/thanks", asset)
+    app.router.add_get("/check", asset)
     app.router.add_get("/web/{name}", asset)
     app.router.add_get(r"/{name:velia-sw\.js|manifest\.webmanifest}", asset)
     app.router.add_get("/web-api/v1/session", current)
@@ -613,9 +614,14 @@ def setup_web_routes(app, *, origin, upstream, authenticate, allowed, valid_sess
         upstream=upstream, json_response=json_response)
     app.router.add_post("/web-api/v1/auth/exchange", login)
     from desktop.signin_routes import setup_signin_routes
+    from desktop.project_checks import ProjectChecks, setup_project_checks
+    from desktop.mission_store import MissionStore
+    project_checks = ProjectChecks(MissionStore(external_db, session_key=os.environ["VELIA_WEB_SESSION_KEY"]), origin) if external_db else None
+    setup_project_checks(app, store=project_checks, session_for=session_for, same_origin=same_origin,
+                         upstream=upstream, json_response=json_response)
     setup_signin_routes(app, origin=origin, cipher=cipher, same_origin=same_origin,
                         session_for=session_for, upstream=upstream, json_response=json_response,
-                        complete_signin=complete_signin)
+                        complete_signin=complete_signin, project_checks=project_checks)
     app.router.add_post("/web-api/v1/auth/logout", logout)
     app.router.add_post("/web-api/v1/chat/completions", chat)
 
@@ -699,7 +705,7 @@ def setup_web_routes(app, *, origin, upstream, authenticate, allowed, valid_sess
     from desktop.creem_webhook_relay import setup_creem_webhook_relay
     setup_creem_webhook_relay(app, upstream=upstream, json_response=json_response)
     setup_feature_routes(app, session_for=session_for, same_origin=same_origin, upstream=upstream,
-        json_response=json_response, binary_upstream=binary_upstream, origin=origin, secretary_store=mission_service['secretary_store'])
+        json_response=json_response, binary_upstream=binary_upstream, origin=origin, secretary_store=mission_service['secretary_store'], project_checks=project_checks)
     setup_account_routes(app, session_for=session_for, same_origin=same_origin, upstream=upstream,
         upstream_stream=upstream_stream, authorize_model=authorize_model, handlers=handlers,
         json_response=json_response, web_search=web_search, missions=mission_service)

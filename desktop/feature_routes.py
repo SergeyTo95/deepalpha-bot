@@ -112,7 +112,7 @@ async def secretary_pulse_snapshot(store, session, account, result, upstream):
 
 
 def setup_feature_routes(app, *, session_for, same_origin, upstream, json_response, binary_upstream=None, origin="",
-                         secretary_store=None):
+                         secretary_store=None, project_checks=None):
     from desktop.platform_status import setup_platform_status
     setup_platform_status(app, session_for=session_for, upstream=upstream, json_response=json_response)
     async def relay(request):
@@ -182,6 +182,9 @@ def setup_feature_routes(app, *, session_for, same_origin, upstream, json_respon
             if key and not re.fullmatch(r'[A-Za-z0-9:_-]{8,128}', key):
                 return error('invalid_request', 400)
             read_match = PULSE_READ.fullmatch(path) if request.method == "POST" else None
+            if project_checks and read_match and await asyncio.to_thread(
+                    project_checks.read_pulse, session.user_id, read_match[1]):
+                return json_response({"ok": True, "account": account}, 200)
             if secretary_store and read_match and await asyncio.to_thread(
                     secretary_store.read_pulse_notice, session.user_id, read_match[1]):
                 return json_response({"ok": True, "account": account}, 200)
@@ -196,6 +199,9 @@ def setup_feature_routes(app, *, session_for, same_origin, upstream, json_respon
                             pulse_mission_resource(entry)
                     if secretary_store and request.method == "GET" and path == "pulse":
                         result = await secretary_pulse_snapshot(secretary_store, session, result["account"], result, upstream)
+                    if project_checks and request.method == "GET" and path == "pulse":
+                        reports = await asyncio.to_thread(project_checks.pulse, session.user_id)
+                        result["notifications"] = [*result.get("notifications", []), *reports]
             return json_response(safe_result(result), status)
         except web.HTTPRequestEntityTooLarge:
             return error("request_too_large", 413)

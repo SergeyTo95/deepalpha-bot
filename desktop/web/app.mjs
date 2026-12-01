@@ -24,6 +24,7 @@ import {
   continuationPrompt,
 } from "./core.mjs";
 import {secretaryCommand} from './secretary.mjs';
+import {wantsProjectCheck} from './project-checks.mjs';
 import {setupFeatures, featureRequest, chatSpecialty} from "./features.mjs";
 import {isAgentixBusinessBrief,businessContinuationReminder} from "./agentix-business-builder.mjs";
 import {prepareFile, fileSize, setupFileTools} from "./files.mjs";
@@ -225,6 +226,11 @@ const webPush=setupWebPush({profile:()=>profile,pulse});
 async function openPulseResource(resource){
   if(busy){toast('Дождись завершения текущего ответа.');return;}
   try{if(resource.kind==='chat'){let chat=chats.find(p=>p.id===resource.id);if(!chat){await syncHistory();chat=chats.find(p=>p.id===resource.id);}if(!chat)throw Error('Диалог не найден в этом аккаунте.');features.close();await openChat(chat);return;}
+    if(resource.kind==='check'){
+      const [projectId,checkId]=resource.id.split(':');
+      await features.open('projects',{projectId,checkId});
+      return;
+    }
     if(resource.kind==='secretary'){const [projectId,itemId]=resource.id.split(':');await features.open('secretary',{projectId,itemId});return;}
     if(resource.kind==='mission'){const m=await missions.refresh(resource.id);if(!profile)return;if(m.status==='completed')recordProductEvent('result_opened','mission');restoreTaskMessages();const chat=chats.find(c=>c.id===m.source?.chat_id);if(chat&&!m.source?.detached){await openChat(chat);Array.from(document.querySelectorAll('[data-mission-id="'+m.id+'"][data-task-event]')).at(-1)?.scrollIntoView({block:'center'});}else await features.open('autopilot',{tab:'missions',missionId:m.id});return;}
     const entry=(await notebook.load()).find(p=>p.id===resource.id);if(!entry)throw Error('Связанная запись удалена. Само напоминание сохранено.');
@@ -1598,6 +1604,13 @@ async function generateExternal(retry, voiceTurn) {
 async function generate(retry = false, voiceTurn = false) {
   if(clientUpdates.stale()&&!voiceTurn){toast('Доступно обновление. Скопируй черновик и обнови страницу кнопкой выше.');return;}
   if (busy || !ready) return;
+  if(!retry&&!selectedFiles.length&&wantsProjectCheck($('prompt').value)){
+    if(!profile){openAuth();return;}
+    $('prompt').value='';resizePrompt();
+    await features.open('projects',{handoff:true});
+    if(voiceTurn) voice.backgroundAccepted('Открыла проекты. Выбери, куда сохранить проверку.');
+    return;
+  }
   const secretary=!retry&&!selectedFiles.length&&secretaryCommand($('prompt').value);
   if(secretary){
     if(!profile){openAuth();return;}
