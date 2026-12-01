@@ -13,12 +13,15 @@ from aiohttp import ClientError, ClientSession, ClientTimeout, DummyCookieJar, w
 from desktop.mission_schema import MissionError, require
 from velia_desktop_routes import AuthenticationUnavailable
 
-API = "https://open.bigmodel.cn/api/paas/v4"
-MODEL = "cogvideox-flash"
+AGNES_API = "https://apihub.agnes-ai.com"
+AGNES_MODEL = "agnes-video-2.5-flash"
+BIGMODEL_API = "https://open.bigmodel.cn/api/paas/v4"
+AGNES_MEDIA_HOSTS = ("platform-outputs.agnes-ai.space", "cos-platform-outputs.agnes-ai.cn")
 ID = r"[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}"
 MEDIA_DOMAINS = ("bigmodel.cn", "chatglm.cn")
 WATERMARK_MEDIA_HOST = "maas-watermark-prod-new.cn-wlcb.ufileos.com"
-MEDIA_CSP = " ".join([*(f"https://*.{domain}" for domain in MEDIA_DOMAINS), f"https://{WATERMARK_MEDIA_HOST}"])
+MEDIA_CSP = " ".join([*(f"https://*.{domain}" for domain in MEDIA_DOMAINS),
+                      *(f"https://{host}" for host in (WATERMARK_MEDIA_HOST, *AGNES_MEDIA_HOSTS))])
 DAY = 86400
 MAX_AGE = 20 * 60
 POLL_INTERVAL = 15
@@ -26,7 +29,7 @@ FINISHED_POLL = -2
 LOG = logging.getLogger(__name__)
 
 
-def media_url(value):
+def media_url(value, *, agnes=False):
     if not isinstance(value, str) or len(value) > 8192:
         return None
     value = value.strip()
@@ -36,13 +39,81 @@ def media_url(value):
         parts = urlsplit(value)
         if (parts.scheme in {"http", "https"} and parts.hostname and "@" not in parts.netloc
                 and parts.port in {None, 443} and not parts.fragment
-                and (parts.hostname == WATERMARK_MEDIA_HOST
-                     or any(parts.hostname.endswith("." + domain) for domain in MEDIA_DOMAINS))
                 and parts.path.lower().endswith(".mp4")):
-            return "https:" + value[value.index(":") + 1:]
+            if agnes:
+                if parts.scheme == "https" and parts.hostname in AGNES_MEDIA_HOSTS:
+                    return value
+            elif parts.hostname == WATERMARK_MEDIA_HOST or any(
+                    parts.hostname.endswith("." + domain) for domain in MEDIA_DOMAINS):
+                return "https:" + value[value.index(":") + 1:]
     except ValueError:
         pass
     return None
+
+
+async def video_request(client, method, url, headers, **kwargs):
+    async with client.request(method, url, headers=headers, allow_redirects=False, **kwargs) as reply:
+        if reply.status == 429:
+            raise MissionError("video_provider_limit", 429)
+        if reply.status in {400, 422}:
+            raise MissionError("video_prompt_rejected", 400)
+        if reply.status not in {200, 201, 202}:
+            raise MissionError("video_provider_unavailable", 503)
+        data = bytearray()
+        async for chunk in reply.content.iter_chunked(8192):
+            data.extend(chunk)
+            if len(data) > 65536:
+                raise ValueError("video provider response too large")
+    value = json.loads(data)
+    if not isinstance(value, dict):
+        raise ValueError("invalid provider result")
+    return value
+
+
+def video_asset(candidates, result_type, *, agnes=False):
+    for candidate in candidates:
+        if url := media_url(candidate, agnes=agnes):
+            return {"status": "ready", "url": url}
+    details = {"entries": len(candidates), "result_type": result_type}
+    for candidate in candidates:
+        if not isinstance(candidate, str):
+            continue
+        try:
+            parts = urlsplit(candidate)
+            host = parts.hostname
+        except ValueError:
+            continue
+        if host and re.fullmatch(r"[a-z0-9.-]{1,253}", host):
+            details.update(host=host, mp4=parts.path.lower().endswith(".mp4"), https=parts.scheme == "https")
+            break
+    LOG.warning("VELIA_STUDIO_VIDEO_ASSET_UNAVAILABLE %s", details)
+    return {"status": "failed", "error": "video_file_unavailable", "asset_status": details}
+
+
+class AgnesVideo:
+    def __init__(self, client, key):
+        self.client = client
+        self.headers = {"Authorization": "Bearer " + key}
+
+    async def submit(self, prompt, _id):
+        response = await video_request(self.client, "POST", AGNES_API + "/v1/videos", self.headers, json={
+            "model": AGNES_MODEL, "prompt": prompt, "mode": "text", "seconds": "5",
+            "size": "720P", "aspect_ratio": "16:9",
+        })
+        task = response.get("video_id")
+        if response.get("error") or not isinstance(task, str) or not re.fullmatch(r"[A-Za-z0-9_-]{1,150}", task):
+            raise ValueError("invalid video task id")
+        return task
+
+    async def status(self, task):
+        response = await video_request(self.client, "GET", AGNES_API + "/agnesapi", self.headers,
+                                       params={"video_id": task, "model_name": AGNES_MODEL})
+        if response.get("status") == "failed":
+            return {"status": "failed", "error": "video_generation_failed"}
+        if response.get("status") == "completed":
+            candidate = response.get("url")
+            return video_asset([candidate] if candidate else [], type(candidate).__name__, agnes=True)
+        return None
 
 
 class BigModelVideo:
@@ -50,58 +121,16 @@ class BigModelVideo:
         self.client = client
         self.headers = {"Authorization": "Bearer " + key}
 
-    async def request(self, method, path, **kwargs):
-        async with self.client.request(method, API + path, headers=self.headers, allow_redirects=False, **kwargs) as reply:
-            if reply.status == 429:
-                raise MissionError("video_provider_limit", 429)
-            if reply.status == 400:
-                raise MissionError("video_prompt_rejected", 400)
-            if reply.status != 200:
-                raise MissionError("video_provider_unavailable", 503)
-            data = bytearray()
-            async for chunk in reply.content.iter_chunked(8192):
-                data.extend(chunk)
-                if len(data) > 65536:
-                    raise ValueError("video provider response too large")
-        value = json.loads(data)
-        if not isinstance(value, dict) or ("error" in value and value["error"]):
-            raise ValueError("invalid provider result")
-        return value
-
-    async def submit(self, prompt, id):
-        response = await self.request("POST", "/videos/generations", json={
-            "model": MODEL, "prompt": prompt, "request_id": id, "size": "720x480",
-        })
-        task = response.get("id")
-        if not isinstance(task, str) or not re.fullmatch(r"[A-Za-z0-9_-]{1,150}", task):
-            raise ValueError("invalid video task id")
-        return task
-
     async def status(self, task):
-        response = await self.request("GET", "/async-result/" + quote(task, safe=""))
+        response = await video_request(self.client, "GET", BIGMODEL_API + "/async-result/" + quote(task, safe=""),
+                                       self.headers)
         state = response.get("task_status")
         if state == "FAIL":
             return {"status": "failed", "error": "video_generation_failed"}
         if state == "SUCCESS":
             result = response.get("video_result")
             candidates = [item.get("url") for item in result if isinstance(item, dict)] if isinstance(result, list) else []
-            for candidate in candidates:
-                if url := media_url(candidate):
-                    return {"status": "ready", "url": url}
-            details = {"entries": len(candidates), "result_type": type(result).__name__}
-            for candidate in candidates:
-                if isinstance(candidate, str):
-                    try:
-                        parts = urlsplit(candidate)
-                        host = parts.hostname
-                    except ValueError:
-                        continue
-                    if host and re.fullmatch(r"[a-z0-9.-]{1,253}", host):
-                        details.update(host=host, mp4=parts.path.lower().endswith(".mp4"),
-                                       https=parts.scheme == "https")
-                        break
-            LOG.warning("VELIA_STUDIO_VIDEO_ASSET_UNAVAILABLE %s", details)
-            return {"status": "failed", "error": "video_file_unavailable", "asset_status": details}
+            return video_asset(candidates, type(result).__name__)
         return None
 
 
@@ -127,7 +156,7 @@ class StudioVideoStore:
     def decode(self, data):
         return json.loads(self.db.cipher.decrypt(data.encode()))
 
-    def reserve(self, user, id, prompt):
+    def reserve(self, user, id, prompt, *, provider="agnes"):
         owner, now = self.db.owner(user), int(self.clock())
         with closing(self.db.connect()) as conn, closing(conn.cursor()) as cur:
             if self.db.sqlite_path is not None:
@@ -149,7 +178,7 @@ class StudioVideoStore:
             self.db.execute(cur, """SELECT 1 FROM velia_studio_video_jobs
                   WHERE owner=? AND created>=? AND status IN ('submitting','running')""", (owner, now - MAX_AGE))
             require(not cur.fetchone(), "video_in_progress", 409)
-            job = {"id": id, "prompt": prompt, "status": "submitting", "created": now}
+            job = {"id": id, "prompt": prompt, "status": "submitting", "created": now, "provider": provider}
             self.db.execute(cur, "INSERT INTO velia_studio_video_jobs VALUES (?,?,?,?,?,?)",
                             (owner, id, now, "submitting", 0, self.encode(job)))
             conn.commit()
@@ -196,24 +225,28 @@ class StudioVideoStore:
             jobs = [self.decode(row[0]) for row in cur.fetchall()]
         for row in jobs:
             row.pop("task", None)
+            row.pop("provider", None)
             if row["status"] == "submitting" and row["created"] < now - MAX_AGE:
                 row.update(status="failed", error="video_result_timeout")
         return jobs
 
 
-def setup_studio_video(app, *, store, session_for, same_origin, json_response, key=None, provider=None):
-    key = os.getenv("VELIA_BIGMODEL_VIDEO_API_KEY", "").strip() if key is None else key.strip()
+def setup_studio_video(app, *, store, session_for, same_origin, json_response, key=None, provider=None, legacy=None):
+    key = os.getenv("VELIA_AGNES_VIDEO_API_KEY", "").strip() if key is None else key.strip()
     enabled = bool(store and (key or provider))
     if enabled:
         async def lifecycle(_app):
-            nonlocal provider
+            nonlocal provider, legacy
             await asyncio.to_thread(store.initialize)
             if provider:
                 yield
                 return
             timeout = ClientTimeout(total=12, connect=4)
             async with ClientSession(timeout=timeout, cookie_jar=DummyCookieJar()) as client:
-                provider = BigModelVideo(client, key)
+                provider = AgnesVideo(client, key)
+                legacy_key = os.getenv("VELIA_BIGMODEL_VIDEO_API_KEY", "").strip()
+                if legacy_key:
+                    legacy = BigModelVideo(client, legacy_key)
                 yield
 
         app.cleanup_ctx.append(lifecycle)
@@ -250,10 +283,12 @@ def setup_studio_video(app, *, store, session_for, same_origin, json_response, k
                                                 {"status": "running", "task": task})
             else:
                 for row in await asyncio.to_thread(store.pollable, user):
+                    poller = provider if row.get("provider") == "agnes" else legacy
                     try:
-                        result = await provider.status(row["task"])
+                        result = (await poller.status(row["task"]) if poller else
+                                  {"status": "failed", "error": "video_provider_unavailable"})
                     except (MissionError, ClientError, TimeoutError, ValueError, TypeError):
-                        continue
+                        result = None
                     if not result and row["created"] < int(store.clock()) - MAX_AGE:
                         result = {"status": "failed", "error": "video_result_timeout"}
                     if result:

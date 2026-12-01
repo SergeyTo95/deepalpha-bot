@@ -1,7 +1,7 @@
 const copy={
   ru:{
     title:'Видео по описанию', label:'Опиши видео', example:'Например, капли дождя на стекле. Камера медленно приближается, мягкий вечерний свет.',
-    create:'Создать видео', recent:'Недавние видео', open:'Открыть ролик', ready:'Видео готово', waiting:'Готовлю видео…',
+    create:'Создать видео', recent:'Недавние видео', open:'Открыть ролик', ready:'Видео готово · Создано ИИ', waiting:'Готовлю видео…',
     failed:'Не удалось создать видео.', timeout:'Видео готовится слишком долго. Попробуй ещё раз позже.',
     unavailable:'Видео сейчас недоступно.', limit:'Дневной лимит Studio исчерпан. Попробуй завтра.',
     account:'Твой дневной лимит видео исчерпан. Попробуй завтра.',
@@ -11,7 +11,7 @@ const copy={
   },
   en:{
     title:'Video from a description', label:'Describe the video', example:'For example, raindrops on a window. A slow camera push-in and warm evening light.',
-    create:'Create video', recent:'Recent videos', open:'Open video', ready:'Video is ready', waiting:'Creating video…',
+    create:'Create video', recent:'Recent videos', open:'Open video', ready:'Video is ready · AI-generated', waiting:'Creating video…',
     failed:'Could not create the video.', timeout:'This video is taking too long. Try again later.',
     unavailable:'Video is temporarily unavailable.', limit:'Studio has reached its daily limit. Try again tomorrow.',
     account:'You have reached your daily video limit. Try again tomorrow.',

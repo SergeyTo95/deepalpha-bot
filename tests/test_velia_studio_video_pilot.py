@@ -11,16 +11,51 @@ from desktop.mission_store import MissionStore
 PATH = "/web-api/v1/studio-video"
 ORIGIN = "https://velyoncore.ai"
 URL = "https://maas-watermark-prod-new.cn-wlcb.ufileos.com/video/test.mp4?signed=result"
+AGNES_URL = "https://platform-outputs.agnes-ai.space/videos/agnes-video-2.5/task-1.mp4?signed=result"
 
 
-def test_video_only_submits_the_free_model_and_rejects_untrusted_media(monkeypatch):
+def test_video_submits_only_agnes_flash_and_polls_using_video_id(monkeypatch):
     async def run():
         requests = []
 
         async def submit(request):
             requests.append((request.headers["Authorization"], await request.json()))
-            return web.json_response({"id": "task-1", "task_status": "PROCESSING"})
+            return web.json_response({"id": "task-1", "video_id": "video-1", "status": "queued"}, status=202)
 
+        async def result(request):
+            assert request.headers["Authorization"] == "Bearer test-key"
+            assert request.query["model_name"] == "agnes-video-2.5-flash"
+            if request.query["video_id"] == "video-1":
+                return web.json_response({"status": "completed", "url": AGNES_URL})
+            if request.query["video_id"] == "video-2":
+                return web.json_response({"status": "failed", "error": {"message": "provider error"}})
+            return web.json_response({"status": "queued"})
+
+        remote = web.Application()
+        remote.router.add_post("/v1/videos", submit)
+        remote.router.add_get("/agnesapi", result)
+        async with TestServer(remote) as upstream, ClientSession() as session:
+            monkeypatch.setattr(video, "AGNES_API", str(upstream.make_url("")).rstrip("/"))
+            provider = video.AgnesVideo(session, "test-key")
+            task = await provider.submit("Morning light", "unique-request")
+            assert task == "video-1"
+            assert requests == [("Bearer test-key", {"model": "agnes-video-2.5-flash", "prompt": "Morning light",
+                                                     "mode": "text", "seconds": "5", "size": "720P",
+                                                     "aspect_ratio": "16:9"})]
+            assert await provider.status(task) == {"status": "ready", "url": AGNES_URL}
+            assert await provider.status("video-2") == {"status": "failed", "error": "video_generation_failed"}
+            assert await provider.status("video-3") is None
+
+        assert video.media_url(URL, agnes=True) is None
+        assert video.media_url(AGNES_URL.replace("https:", "http:"), agnes=True) is None
+        assert video.media_url("https://untrusted.agnes-ai.space/clip.mp4", agnes=True) is None
+        assert "https://platform-outputs.agnes-ai.space" in video.MEDIA_CSP.split()
+
+    asyncio.run(run())
+
+
+def test_video_preserves_bigmodel_results_for_legacy_jobs(monkeypatch):
+    async def run():
         async def result(_request):
             return web.json_response({"task_status": "SUCCESS", "video_result": [
                 {"url": "https://untrusted.example/clip.mp4"},
@@ -33,17 +68,12 @@ def test_video_only_submits_the_free_model_and_rejects_untrusted_media(monkeypat
             ]})
 
         remote = web.Application()
-        remote.router.add_post("/videos/generations", submit)
         remote.router.add_get("/async-result/task-1", result)
         remote.router.add_get("/async-result/task-2", invalid_result)
         async with TestServer(remote) as upstream, ClientSession() as session:
-            monkeypatch.setattr(video, "API", str(upstream.make_url("")).rstrip("/"))
+            monkeypatch.setattr(video, "BIGMODEL_API", str(upstream.make_url("")).rstrip("/"))
             provider = video.BigModelVideo(session, "test-key")
-            task = await provider.submit("Morning light", "unique-request")
-            assert task == "task-1"
-            assert requests == [("Bearer test-key", {"model": "cogvideox-flash", "prompt": "Morning light",
-                                                     "request_id": "unique-request", "size": "720x480"})]
-            assert await provider.status(task) == {"status": "ready", "url": URL}
+            assert await provider.status("task-1") == {"status": "ready", "url": URL}
             assert await provider.status("task-2") == {
                 "status": "failed", "error": "video_file_unavailable",
                 "asset_status": {"entries": 1, "result_type": "list", "host": "untrusted.example",
@@ -83,7 +113,7 @@ def test_video_uses_signed_in_account_shared_quota_and_idempotency(tmp_path):
         now = [2 * video.DAY]
         db = MissionStore(sqlite_path=tmp_path / "jobs.db", session_key="test-video" * 8)
         store = video.StudioVideoStore(db, clock=lambda: now[0], daily_limit=2, account_limit=1)
-        submitted, polls = [], []
+        submitted, polls, legacy_polls = [], [], []
 
         async def submit(prompt, id):
             submitted.append(id)
@@ -91,6 +121,10 @@ def test_video_uses_signed_in_account_shared_quota_and_idempotency(tmp_path):
 
         async def poll(task):
             polls.append(task)
+            return {"status": "ready", "url": AGNES_URL}
+
+        async def poll_legacy(task):
+            legacy_polls.append(task)
             return {"status": "ready", "url": URL}
 
         async def session(request):
@@ -100,6 +134,7 @@ def test_video_uses_signed_in_account_shared_quota_and_idempotency(tmp_path):
         app = web.Application()
         video.setup_studio_video(app, store=store, session_for=session, key="",
                                  provider=SimpleNamespace(submit=submit, status=poll),
+                                 legacy=SimpleNamespace(status=poll_legacy),
                                  same_origin=lambda request: request.headers.get("Origin") == ORIGIN,
                                  json_response=lambda data, code: web.json_response(data, status=code))
         async with TestClient(TestServer(app)) as client:
@@ -123,13 +158,14 @@ def test_video_uses_signed_in_account_shared_quota_and_idempotency(tmp_path):
                 assert code == 200
                 assert result["jobs"][0]["status"] == "running"
                 assert "task" not in result["jobs"][0]
+                assert "provider" not in result["jobs"][0]
             assert submitted == [first["id"]]
             assert (await call(11, {**first, "prompt": "A different prompt"}))[0] == 409
             assert (await call(12))[1]["jobs"] == []
             assert (await call(11))[1]["jobs"][0]["status"] == "running"
             assert polls == []
             now[0] += video.MAX_AGE + 20
-            assert (await call(11))[1]["jobs"][0]["url"] == URL
+            assert (await call(11))[1]["jobs"][0]["url"] == AGNES_URL
             assert (await call(11))[1]["jobs"][0]["status"] == "ready"
             assert polls == [first["id"]]
             assert first["prompt"].encode() not in (tmp_path / "jobs.db").read_bytes()
@@ -140,5 +176,12 @@ def test_video_uses_signed_in_account_shared_quota_and_idempotency(tmp_path):
             assert (await call(13, third))[1]["error"] == "video_daily_limit"
             now[0] += video.DAY
             assert (await call(13, third))[0] == 200
+            old_job = str(uuid4())
+            store.reserve(14, old_job, "Old video", provider="bigmodel")
+            store.update(14, old_job, "submitting", {"status": "running", "task": "old-task"})
+            now[0] += video.POLL_INTERVAL
+            assert (await call(14))[1]["jobs"][0]["url"] == URL
+            assert legacy_polls == ["old-task"]
+            assert polls == [first["id"]]
 
     asyncio.run(run())
