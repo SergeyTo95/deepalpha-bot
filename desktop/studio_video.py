@@ -25,15 +25,18 @@ LOG = logging.getLogger(__name__)
 
 
 def media_url(value):
-    if not isinstance(value, str) or len(value) > 2500 or any(c.isspace() or c == "\\" for c in value):
+    if not isinstance(value, str) or len(value) > 8192:
+        return None
+    value = value.strip()
+    if any(c.isspace() or c == "\\" or ord(c) < 32 or ord(c) == 127 for c in value):
         return None
     try:
         parts = urlsplit(value)
-        if (parts.scheme == "https" and parts.hostname and not parts.username and not parts.password
+        if (parts.scheme in {"http", "https"} and parts.hostname and "@" not in parts.netloc
                 and parts.port in {None, 443} and not parts.fragment
                 and any(parts.hostname.endswith("." + domain) for domain in MEDIA_DOMAINS)
                 and parts.path.lower().endswith(".mp4")):
-            return value
+            return "https:" + value[value.index(":") + 1:]
     except ValueError:
         pass
     return None
@@ -78,8 +81,22 @@ class BigModelVideo:
             return {"status": "failed", "error": "video_generation_failed"}
         if state == "SUCCESS":
             result = response.get("video_result")
-            url = media_url(result[0].get("url")) if isinstance(result, list) and result and isinstance(result[0], dict) else None
-            return {"status": "ready", "url": url} if url else {"status": "failed", "error": "video_file_unavailable"}
+            candidates = [item.get("url") for item in result if isinstance(item, dict)] if isinstance(result, list) else []
+            for candidate in candidates:
+                if url := media_url(candidate):
+                    return {"status": "ready", "url": url}
+            host = None
+            for candidate in candidates:
+                if isinstance(candidate, str):
+                    try:
+                        host = urlsplit(candidate).hostname
+                    except ValueError:
+                        continue
+                    if host and re.fullmatch(r"[a-z0-9.-]{1,253}", host):
+                        break
+                    host = None
+            LOG.warning("VELIA_STUDIO_VIDEO_ASSET_UNAVAILABLE entries=%d host=%s", len(candidates), host)
+            return {"status": "failed", "error": "video_file_unavailable"}
         return None
 
 
@@ -142,20 +159,28 @@ class StudioVideoStore:
             if row:
                 job = self.decode(row[0])
                 job.update(changes)
+                if job["status"] == "ready":
+                    job.pop("error", None)
+                next_poll = now + POLL_INTERVAL if job["status"] == "running" else 0
                 self.db.execute(cur, """UPDATE velia_studio_video_jobs SET status=?, next_poll=?, data=?
                       WHERE owner=? AND id=? AND status=?""",
-                    (job["status"], now + POLL_INTERVAL, self.encode(job), owner, id, previous))
+                    (job["status"], next_poll, self.encode(job), owner, id, previous))
                 conn.commit()
 
     def pollable(self, user):
         owner, now = self.db.owner(user), int(self.clock())
         with closing(self.db.connect()) as conn, closing(conn.cursor()) as cur:
-            self.db.execute(cur, """UPDATE velia_studio_video_jobs SET next_poll=?
-                   WHERE owner=? AND status='running' AND created>=? AND next_poll<=? RETURNING data""",
+            # Jobs rejected by the previous URL parser get one new lookup without a generation request.
+            self.db.execute(cur, """UPDATE velia_studio_video_jobs
+                   SET next_poll=CASE WHEN status='running' THEN ? ELSE 0 END
+                   WHERE owner=? AND created>=? AND next_poll<=?
+                   AND (status='running' OR (status='failed' AND next_poll>0)) RETURNING data""",
                             (now + POLL_INTERVAL, owner, now - DAY, now))
             rows = cur.fetchall()
             conn.commit()
-            return [self.decode(row[0]) for row in rows]
+            jobs = [self.decode(row[0]) for row in rows]
+            return [job for job in jobs if job["status"] == "running"
+                    or (job.get("error") == "video_file_unavailable" and job.get("task"))]
 
     def recent(self, user):
         now = int(self.clock())
@@ -226,7 +251,7 @@ def setup_studio_video(app, *, store, session_for, same_origin, json_response, k
                     if not result and row["created"] < int(store.clock()) - MAX_AGE:
                         result = {"status": "failed", "error": "video_result_timeout"}
                     if result:
-                        await asyncio.to_thread(store.update, user, row["id"], "running", result)
+                        await asyncio.to_thread(store.update, user, row["id"], row["status"], result)
             return respond({"ok": True, "enabled": True, "jobs": await asyncio.to_thread(store.recent, user)})
         except MissionError as exc:
             return respond({"ok": False, "error": exc.code}, exc.status)

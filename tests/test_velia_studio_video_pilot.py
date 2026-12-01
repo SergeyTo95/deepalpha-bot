@@ -22,7 +22,10 @@ def test_video_only_submits_the_free_model_and_rejects_untrusted_media(monkeypat
             return web.json_response({"id": "task-1", "task_status": "PROCESSING"})
 
         async def result(_request):
-            return web.json_response({"task_status": "SUCCESS", "video_result": [{"url": URL}]})
+            return web.json_response({"task_status": "SUCCESS", "video_result": [
+                {"url": "https://untrusted.example/clip.mp4"},
+                {"url": " " + URL.replace("https:", "http:") + " "},
+            ]})
 
         remote = web.Application()
         remote.router.add_post("/videos/generations", submit)
@@ -36,11 +39,29 @@ def test_video_only_submits_the_free_model_and_rejects_untrusted_media(monkeypat
                                                      "request_id": "unique-request", "size": "720x480"})]
             assert await provider.status(task) == {"status": "ready", "url": URL}
 
-        for url in ["http://sfile.chatglm.cn/clip.mp4", "https://sfile.chatglm.cn.example/clip.mp4",
-                    "https://key@sfile.chatglm.cn/clip.mp4", "https://sfile.chatglm.cn/index.html"]:
+        for url in ["http://sfile.chatglm.cn:80/clip.mp4", "https://sfile.chatglm.cn.example/clip.mp4",
+                    "https://key@sfile.chatglm.cn/clip.mp4", "https://@sfile.chatglm.cn/clip.mp4",
+                    "https://sfile.chatglm.cn/index.html"]:
             assert video.media_url(url) is None
 
     asyncio.run(run())
+
+
+def test_video_rechecks_previous_file_error_once_for_the_owner(tmp_path):
+    now = 2 * video.DAY
+    db = MissionStore(sqlite_path=tmp_path / "jobs.db", session_key="test-video" * 8)
+    store = video.StudioVideoStore(db, clock=lambda: now)
+    store.initialize()
+    id = str(uuid4())
+    store.reserve(11, id, "Morning light")
+    store.update(11, id, "submitting", {"status": "failed", "task": "task-1", "error": "video_file_unavailable"})
+    with db.connect() as conn:
+        conn.execute("UPDATE velia_studio_video_jobs SET next_poll=? WHERE id=?", (now, id))
+    assert store.pollable(12) == []
+    assert [job["task"] for job in store.pollable(11)] == ["task-1"]
+    assert store.pollable(11) == []
+    store.update(11, id, "failed", {"status": "ready", "url": URL})
+    assert store.recent(11) == [{"status": "ready", "url": URL, "id": id, "prompt": "Morning light", "created": now}]
 
 
 def test_video_uses_signed_in_account_shared_quota_and_idempotency(tmp_path):
