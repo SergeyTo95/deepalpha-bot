@@ -1908,3 +1908,10 @@ dialog::backdrop {
 .tutor-roadmap li {padding:.6rem 0;overflow-wrap:anywhere}
 .tutor-roadmap li p,.tutor-feedback p,.tutor-session h3,.tutor-session h4 {margin:.3rem 0}
 .tutor-roadmap blockquote,.tutor-feedback blockquote {margin:.4rem 0;padding:.3rem .65rem;border-inline-start:2px solid var(--border);overflow-wrap:anywhere}
+
+.tutor-options>label,.tutor-material-inputs>label{margin-block:.65rem}
+.tutor-options>summary,.tutor-roadmap summary,.tutor-sources summary{cursor:pointer}
+.tutor-page-range:not([hidden]){display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:.7rem;margin-block:.6rem}
+.tutor-page-range input,.tutor-material-inputs input[type=file]{width:100%;min-width:0}
+.tutor-roadmap details,.tutor-sources{margin-block:.5rem}
+.tutor-sources blockquote{white-space:pre-wrap}

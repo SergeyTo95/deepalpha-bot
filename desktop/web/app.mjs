@@ -24,7 +24,7 @@ import {
   continuationPrompt,
 } from "./core.mjs";
 import {secretaryCommand} from './secretary.mjs';
-import {tutorCommand} from './tutor.mjs';
+import {tutorIntent} from './tutor.mjs';
 import {collaborationClient,pendingCollaborationInvite,clearCollaborationInvite} from './collaboration.mjs';
 import {wantsProjectCheck} from './project-checks.mjs';
 import {setupFeatures, featureRequest, chatSpecialty} from "./features.mjs";
@@ -336,9 +336,9 @@ const features = setupFeatures({collab,openLinkedChat,collectLocalHistory,closeI
 secretaryModel:(messages,signal)=>{
   if(model===EXTERNAL_MODEL)return request('external-model/chat',{model:externalModel,messages},signal);
   return request('missions/plan',{model,messages,stream:true,web_search:false},signal);
-}, tutorReminder:(course,due)=>{
+}, tutorLanguage:()=>profile?.language, tutorReminder:(course,due,locale)=>{
   const timezone=pulse.state().settings?.timezone||Intl.DateTimeFormat().resolvedOptions().timeZone||'UTC';
-  return features.open('pulse',{title:('Повторить · '+course.goal).slice(0,500),timezone,
+  return features.open('pulse',{title:((locale==='ru'?'Повторить · ':'Review · ')+course.goal).slice(0,500),timezone,
     schedule:{kind:'once',...localParts(Math.max(Date.now()+120000,due*1000),timezone)},
     resource:{kind:'tutor',id:course.id}});
 }, missionClient:missions,remindMission:openMissionReminder,productEvent:recordProductEvent,prepareMissionChat:(project=null,goal=null)=>{
@@ -1660,13 +1660,13 @@ async function generate(retry = false, voiceTurn = false) {
     if(voiceTurn) voice.backgroundAccepted('Открыла проекты. Выбери, куда сохранить проверку.');
     return;
   }
-  const learn=!retry&&!selectedFiles.length&&tutorCommand($('prompt').value);
+  const learn=!retry&&!selectedFiles.length&&tutorIntent($('prompt').value);
   if(learn){
     if(!profile){openAuth();return;}
     const composer=$('prompt'),original=composer.value;
-    await features.open('tutor',{goal:learn});
+    await features.open('tutor',learn);
     if(composer.value===original){composer.value='';resizePrompt();}
-    if(voiceTurn)voice.backgroundAccepted('Открыла учёбу. Начнём с короткой диагностики.');
+    if(voiceTurn)voice.backgroundAccepted(learn.language==='ru'?'Открыла учёбу. Начнём с короткой диагностики.':'Study is open. We’ll start with a short assessment.');
     return;
   }
   const secretary=!retry&&!selectedFiles.length&&secretaryCommand($('prompt').value);
