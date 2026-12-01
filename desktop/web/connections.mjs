@@ -193,7 +193,7 @@ export async function runCloudAgent({
   if (user.connectionAttempted)
     throw new Error(
       provider === "google"
-        ? googleUncertain(user.connectionTool, user.content)
+        ? "Это задание уже выполнялось. " + googleUncertain(user.connectionTool, user.content)
         : "Это задание уже выполнялось. Проверь результат и отправь новое поручение.",
     );
   const status = await connectionRequest(provider, "verify", {}, signal);
