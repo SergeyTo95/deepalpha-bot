@@ -270,9 +270,8 @@ const features = setupFeatures({externalModelSettings: (parent, signal) => {
   });
 }, secretaryAccount:()=>profile?.account,
 secretaryModel:(messages,signal)=>{
-  const active=current()?.externalModel||profile?.external_models?.model;
-  if(model===EXTERNAL_MODEL&&active)return request('external-model/chat',{model:active,messages},signal);
-  return request('missions/plan',{model:model===EXTERNAL_MODEL?lastVeliaModel:model,messages,stream:true,web_search:false},signal);
+  if(model===EXTERNAL_MODEL)return request('external-model/chat',{model:externalModel,messages},signal);
+  return request('missions/plan',{model,messages,stream:true,web_search:false},signal);
 }, missionClient:missions,remindMission:openMissionReminder,productEvent:recordProductEvent,prepareMissionChat:(project=null,goal=null)=>{
   if(busy){toast('Дождись завершения ответа.');return;}
   if($('prompt').value.trim()){toast('Сохрани или очисти черновик сообщения перед переходом.');return;}

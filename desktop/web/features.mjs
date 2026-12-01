@@ -859,12 +859,17 @@ export function setupFeatures({notebook,pulse,webPush,openPulseResource=()=>{},o
     const templates=[['velia.tasks.list','Обзор моих задач'],['velia.tasks.create_draft','Создать черновик задачи']].filter(([key])=>available.has(key));
     if(available.has('google.calendar.events.list')){const calendar=await call('agent/connectors/google-calendar/status');if(calendar.connected)templates.push(['google.calendar.events.list','События календаря на ближайшие 7 дней']);}
     const list=node('div');
-    if(templates.length) {
+    const calendarAvailable=templates.some(([key])=>key==='google.calendar.events.list');
+    if(draft.secretaryCalendar&&!calendarAvailable) {
+      body.append(node('p','Календарь недоступен для расписания. Проверь подключение Google в настройках.','feature-notice'),
+        button('Открыть подключения',()=>open('plugins')));
+    }
+    if(templates.length&&(!draft.secretaryCalendar||calendarAvailable)) {
       const f=form([['instruction','Название задачи'],['template','Что выполнять','select',templates],['notes','Описание черновика','textarea'],['kind','Повторять','select',[['daily','Ежедневно'],['weekly','Еженедельно'],['interval_hours','Через интервал']]],['time','Время','time'],['weekday','День недели','select',['Понедельник','Вторник','Среда','Четверг','Пятница','Суббота','Воскресенье'].map((t,i)=>[String(i),t])],['hours','Интервал, часов','number'],['timezone','Часовой пояс']], 'Создать расписание',async d=>{
         const schedule=d.kind==='interval_hours'?{kind:d.kind,hours:d.hours}:{kind:d.kind,time:d.time,...(d.kind==='weekly'?{weekdays:[Number(d.weekday)]}:{})};
         const argumentsFor=d.template==='velia.tasks.create_draft'?{title:d.instruction,notes:d.notes}:d.template==='velia.tasks.list'?{limit:50}:{max_results:20};
         await call('agent/schedules',{method:'POST',data:{instruction:d.instruction,timezone:d.timezone,schedule,actions:[{tool_name:d.template,arguments:argumentsFor}]}});await refresh();
-      },{instruction:draft.secretaryCalendar?'Брифинг к встречам':draft.instruction||'',template:draft.secretaryCalendar&&templates.some(([key])=>key==='google.calendar.events.list')?'google.calendar.events.list':draft.instruction?'velia.tasks.create_draft':templates[0][0],time:'09:00',hours:24,timezone:Intl.DateTimeFormat().resolvedOptions().timeZone||'UTC'});
+      },{instruction:draft.secretaryCalendar?'Брифинг к встречам':draft.instruction||'',template:draft.secretaryCalendar?'google.calendar.events.list':draft.instruction?'velia.tasks.create_draft':templates[0][0],time:'09:00',hours:24,timezone:Intl.DateTimeFormat().resolvedOptions().timeZone||'UTC'});
       const kind=f.elements.kind,template=f.elements.template;
       const update=()=>{for(const [key,visible] of [['time',kind.value!=='interval_hours'],['weekday',kind.value==='weekly'],['hours',kind.value==='interval_hours'],['notes',template.value==='velia.tasks.create_draft']]){const input=f.elements[key];input.closest('label').hidden=!visible;input.disabled=!visible;} };
       f.elements.hours.min=1;f.elements.hours.max=168;kind.onchange=update;template.onchange=update;update();body.append(f);

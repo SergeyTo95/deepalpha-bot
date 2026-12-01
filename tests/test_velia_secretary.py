@@ -16,7 +16,7 @@ from desktop.figma_connector import FigmaError
 from desktop.mission_routes import setup_mission_routes
 from desktop.mission_store import MissionStore
 from desktop.secretary_mail import save_draft
-from desktop.secretary_routes import Secretary, available_slots, check_reply, project
+from desktop.secretary_routes import Secretary, available_slots, check_reply, connected, project
 from desktop.secretary_store import SecretaryStore
 
 ORIGIN = "https://velyoncore.ai"
@@ -205,3 +205,14 @@ def test_calculated_slots_use_verified_gaps_and_duration():
     busy=[{"start":"2026-12-12T13:30:00+03:00","end":"2026-12-12T14:30:00+03:00"}]
     slots=available_slots(busy,start,end,30)
     assert [s["start"] for s in slots]==["2026-12-12T10:00:00+00:00","2026-12-12T11:30:00+00:00"]
+
+
+def test_cloud_connector_can_repeat_structured_data_in_content():
+    raw = '{"deployments":[{"id":"demo","status":"SUCCESS"}]}'
+    async def call(owner, data):
+        assert data["connection_id"] == "railway-demo"
+        assert data["arguments"] == {"projectId": PROJECT}
+        return {"isError": False, "text": raw + "\n" + raw}
+    bridge = SimpleNamespace(status=lambda _: {"connection_id":"railway-demo"}, call=call)
+    response = asyncio.run(connected(bridge, ("7","web"), "list-deployments", {"projectId": PROJECT}))
+    assert response == {"deployments":[{"id":"demo","status":"SUCCESS"}]}

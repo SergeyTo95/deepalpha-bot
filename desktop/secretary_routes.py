@@ -92,8 +92,9 @@ async def connected(bridge, owner, name, arguments):
     result = await bridge.call(owner, {"connection_id": connection, "request_id": run_id, "run_id": run_id,
                                       "operation_id": "secretary:" + run_id, "name": name, "arguments": arguments})
     require(result.get("isError") is False and isinstance(result.get("text"), str), "secretary_source_unverified", 502)
-    raw = result["text"]
-    return json.loads(raw)
+    raw = result["text"].lstrip()
+    # MCP may include the same structured result again as a text content item.
+    return json.JSONDecoder().raw_decode(raw)[0]
 
 
 def check_reply(messages, baseline, counterparty):
@@ -220,15 +221,19 @@ class Secretary:
             require("projectId" in properties and set(tool.get("inputSchema", {}).get("required", [])) <= set(fields),
                     "secretary_source_unverified", 502)
             args = {key: uuid_key(data[fields[key]]) for key in fields if key in properties and data.get(fields[key])}
-            require(set(tool.get("inputSchema", {}).get("required", [])) <= set(args), "secretary_invalid")
+            require("projectId" in args and set(tool.get("inputSchema", {}).get("required", [])) <= set(args), "secretary_invalid")
             if "limit" in properties:
                 args["limit"] = 5
             result = await connected(bridge, owner, "list-deployments", args)
             require(isinstance(result, (dict, list)), "secretary_source_unverified", 502)
             entries = result.get("deployments", result.get("nodes")) if isinstance(result, dict) else result
             require(isinstance(entries, list), "secretary_source_unverified", 502)
-            result = {"deployments": [{key: entry[key] for key in ("id", "status", "createdAt", "updatedAt", "commitHash", "environmentId",
-                       "serviceId") if key in entry} for entry in entries[:5] if isinstance(entry, dict)]}
+            result = {"deployments": [
+                {**{key: entry[key] for key in ("id", "status", "createdAt", "updatedAt", "environmentId", "serviceId") if key in entry},
+                 **{key: meta[key] for key in ("branch", "commitHash") if key in meta}}
+                for entry in entries[:5] if isinstance(entry, dict)
+                for meta in [entry["meta"] if isinstance(entry.get("meta"), dict) else {}]
+            ]}
             url = "https://railway.com/project/" + args["projectId"]
         raw = result if isinstance(result, str) else json.dumps(result, ensure_ascii=False, indent=2)
         return {"text": raw[:9500], "truncated": len(raw)>9500, "url": url, "checked_at": int(self.store.clock())}
