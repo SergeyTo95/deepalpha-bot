@@ -1915,3 +1915,6 @@ dialog::backdrop {
 .tutor-page-range input,.tutor-material-inputs input[type=file]{width:100%;min-width:0}
 .tutor-roadmap details,.tutor-sources{margin-block:.5rem}
 .tutor-sources blockquote{white-space:pre-wrap}
+
+.studio-video-list{display:grid;gap:.9rem}
+.studio-video-result{display:block;width:100%;max-width:42rem;margin:.65rem 0;border-radius:.65rem;background:#000}

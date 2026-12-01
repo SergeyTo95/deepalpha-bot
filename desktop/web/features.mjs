@@ -6,6 +6,7 @@ import {mountProjectChecks} from './project-checks.mjs';
 import {mountAttachChat,mountProjectChatLinks,mountSharedRooms} from './collaboration.mjs';
 import {mountTutor} from './tutor.mjs';
 import {tutorCopy,tutorLocale} from './tutor-copy.mjs';
+import {mountStudioVideo,studioVideoRequest} from './studio-video.mjs';
 import {MISSION_LABELS} from './missions.mjs';
 import {mountPulse} from './pulse-ui.mjs';
 import {mountPlaceCard} from './place-card.mjs';
@@ -933,7 +934,13 @@ export function setupFeatures({notebook,pulse,webPush,openPulseResource=()=>{},o
     await refresh();
   }
   async function studio(body) {
-    const ticket=epoch,status=await call('studio/status');if(ticket!==epoch)return;if(status.enabled===false)throw new Error('Studio сейчас отключена.');
+    const ticket=epoch,signal=controller.signal;
+    const pilot=await studioVideoRequest(signal).catch(()=>null);
+    if(ticket!==epoch)return;
+    if(pilot?.enabled){mountStudioVideo(body,{initial:pilot,signal});return;}
+    const status=await call('studio/status');
+    if(ticket!==epoch)return;
+    if(status.enabled===false)throw new Error('Studio сейчас отключена.');
     body.replaceChildren();let list=node('div');const options=node('div'),messages=node('div');let currentSession=null,mode='image',references=[],generationKey=null;
     const modes=node('div',undefined,'feature-tabs'); modes.setAttribute('aria-label','Тип материала');body.append(modes,options,list,messages);
     const refresh=()=>collection('studio/sessions?mode='+mode,'sessions',list,select);
