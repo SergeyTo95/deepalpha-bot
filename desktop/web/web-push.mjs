@@ -94,10 +94,24 @@ export function setupWebPush({profile,pulse}){
     else return activate();
   }
   pulse.subscribe(()=>{
-    if(current&&current.owner===profile()?.account){current={...current,preview:pulse.state().settings?.preview===true};message({type:'PREVIEW',...current}).catch(()=>{});}
+    const preview=pulse.state().settings?.preview;
+    if(current&&current.owner===profile()?.account&&typeof preview==='boolean'&&current.preview!==preview){
+      current={...current,preview};message({type:'PREVIEW',...current}).catch(()=>{});
+    }
   });
   if(typeof document!=='undefined')document.addEventListener('visibilitychange',()=>{if(!document.hidden&&profile()?.account&&!busy)sync().catch(()=>{});});
-  return {sync,disable,toggle,state:()=>({support,active:!!current,busy,ready,error,permission:typeof Notification==='undefined'?'default':Notification.permission}),subscribe:fn=>{listeners.add(fn);return()=>listeners.delete(fn);}};
+  async function dismissNotice(id) {
+    const binding=current,scope=registration;
+    if(!binding||binding.owner!==profile()?.account||!scope?.getNotifications)return;
+    const notifications=await scope.getNotifications();
+    if(current?.binding_id!==binding.binding_id||profile()?.account!==binding.owner)return;
+    for(const notice of notifications) {
+      const data=notice.data;
+      if(data?.owner===binding.owner&&data.binding_id===binding.binding_id
+          &&data.device_id===binding.device_id&&data.notification_id===id)notice.close();
+    }
+  }
+  return {sync,disable,toggle,dismissNotice,state:()=>({support,active:!!current,busy,ready,error,permission:typeof Notification==='undefined'?'default':Notification.permission}),subscribe:fn=>{listeners.add(fn);return()=>listeners.delete(fn);}};
 }
 
 export function mountWebPush(parent,{webPush,signal}){

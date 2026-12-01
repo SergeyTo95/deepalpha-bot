@@ -245,3 +245,97 @@ def test_workspace_worker_waits_for_new_checks_while_idle():
             task.cancel()
             await asyncio.gather(task, return_exceptions=True)
     asyncio.run(scenario())
+
+
+def test_pulse_has_one_owned_result_and_persists_reads(tmp_path):
+    from desktop.feature_routes import setup_feature_routes
+    from desktop.secretary_routes import Secretary
+    from desktop.secretary_store import update_reply_event
+
+    async def scenario():
+        legacy_id, deadline_id, early_id = (str(uuid4()) for _ in range(3))
+        mailbox = Mail()
+        now = int(time.time())
+        workspace = MissionStore(sqlite_path=tmp_path/"pulse.sqlite", session_key="test"*12)
+        store = SecretaryStore(workspace, clock=lambda: now)
+        store.initialize()
+
+        def seed(doc):
+            value = project(doc, PROJECT, create=True)
+            value["title"] = "Студия"
+            for key, due in [(deadline_id, now-5), (early_id, now+600)]:
+                value["items"][key] = {
+                    "id": key, "kind": "reply", "status": "open", "revision": 1, "title": "Договор",
+                    "created_at": now-100, "due_at": due, "next_check": now, "pulse_enabled": True,
+                    "subject": "Договор", "recipient": "client@example.com", "mailbox": "fixture@example.com",
+                    "thread_id": "thread1", "baseline": "old", "baseline_at": 5000,
+                }
+            value["items"][early_id]["pulse_id"] = legacy_id
+        store.change(7, seed)
+        service = Secretary(store, mailbox, {}, None, ORIGIN)
+        await service.reply(*store.claim()[0])
+        early_claim = store.claim()[0]
+        mailbox.reply = True
+        await service.reply(*early_claim)
+        snapshot = store.pulse_snapshot(7)
+        assert len(snapshot["attention"]) == 1
+        assert snapshot["attention"][0]["project_title"] == "Студия"
+        draft = next(n for n in snapshot["notifications"] if n["secretary_status"] == "draft")
+        reply = next(n for n in snapshot["notifications"] if n["secretary_status"] == "replied")
+        assert draft["status"] == "unread" and reply["status"] == "read"
+        assert len(mailbox.writes) == 0
+
+        old_resource = {"kind": "chat", "id": "secretary:" + PROJECT + ":" + early_id}
+        cancellations = []
+        async def upstream(method, path, token, data):
+            if method == "GET":
+                old = ({"item_id": legacy_id, "revision": 1, "state": "active", "due_at": now+600, "resource": old_resource}
+                       if token == "owner7" else None)
+                return 200, {"ok": True, "items": [old] if old else [],
+                             "notifications": [{"id": "legacy", "item_id": old["item_id"], "status": "unread"}] if old else []}
+            if path == "/mobile-api/v1/pulse/" + legacy_id:
+                assert token == "owner7" and data["revision"] == 1 and data["action"] == "cancel"
+                cancellations.append(path)
+                return 200, {"ok": True}
+            return 404, {"ok": False}
+
+        async def auth(request):
+            user = int(request.headers.get("Test-User", "7"))
+            return SimpleNamespace(user_id=user, access="owner"+str(user))
+
+        app = web.Application()
+        setup_feature_routes(app, session_for=auth, same_origin=lambda r:r.headers.get("Origin") == ORIGIN,
+                             upstream=upstream, json_response=lambda value,status=200:web.json_response(value,status=status),
+                             origin=ORIGIN, secretary_store=store)
+        async with TestClient(TestServer(app)) as client:
+            base = "/web-api/v1/features/pulse"
+            headers = {"Origin": ORIGIN}
+            r = await client.get(base)
+            inbox = await r.json()
+            assert inbox["items"] == [] and len(inbox["notifications"]) == 2 and len(cancellations) == 1
+            assert "legacy" not in [notice["id"] for notice in inbox["notifications"]]
+            assert inbox["secretary_links"]["legacy"] == {"kind":"secretary", "id":PROJECT+":"+early_id}
+            other = hashlib.sha256((ORIGIN + ":8").encode()).hexdigest()[:24]
+            route = base + "/notifications/" + draft["id"] + "/read"
+            r = await client.post(route, json={"account": ACCOUNT}, headers={**headers, "Test-User": "8"})
+            assert r.status == 403
+            r = await client.post(route, json={"account": other}, headers={**headers, "Test-User": "8"})
+            assert r.status == 404
+            r = await client.post(route, json={"account": ACCOUNT}, headers=headers)
+            assert r.status == 200 and (await r.json())["account"] == ACCOUNT
+            second = SecretaryStore(workspace).pulse_snapshot(7)
+            assert {n["status"] for n in second["notifications"]} == {"read"}
+            assert len(second["attention"]) == 1  # Reading does not resolve a decision.
+            r = await client.get(base, headers={"Test-User": "8"})
+            assert (await r.json())["notifications"] == []
+
+        def new_decision(doc):
+            item = project(doc, PROJECT)["items"][deadline_id]
+            item.update(status="needs_check", revision=item["revision"]+1)
+            update_reply_event(item, "draft", now+5)
+        store.change(7, new_decision)
+        new = next(n for n in store.pulse_snapshot(7)["notifications"] if n["secretary_status"] == "needs_check")
+        assert new["id"] != draft["id"] and new["status"] == "unread"
+        assert not store.read_pulse_notice(7, draft["id"])
+
+    asyncio.run(scenario())

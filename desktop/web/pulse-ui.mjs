@@ -1,5 +1,5 @@
 import {mountWebPush} from './web-push.mjs';
-import {localParts,pulseWhen,pulseTimeZone} from './pulse.mjs';
+import {localParts,pulseAttention,pulseWhen,pulseTimeZone} from './pulse.mjs';
 import {localDate} from './visits.mjs';
 import {MISSION_LABELS} from './missions.mjs';
 const node=(tag,text,cls)=>{const e=document.createElement(tag);if(text)e.textContent=text;if(cls)e.className=cls;return e;};
@@ -33,12 +33,14 @@ export async function mountPulse(parent,{pulse,webPush,notebook,toast,signal,dra
   const toolbar=node('div',null,'feature-actions'),editor=node('div'),cards=node('div',null,'pulse-cards'),overview=node('section',null,'pulse-overview'),inbox=node('div'),settingsBox=node('details');
   const deviceBox=node('section',null,'feature-card');mountWebPush(deviceBox,{webPush,signal});
   const settingsTitle=node('summary','Сводки, доставка и тихие часы');settingsBox.append(settingsTitle);
-  let period='today';
+  let period='today',selectedNotice=null;
+  const attention=node('section',null,'pulse-attention');
   const filter=node('select');filter.setAttribute('aria-label','Показать напоминания');for(const [v,t] of [['active','Предстоящие и незавершённые'],['done','Выполненные'],['cancelled','Отменённые']]){const o=node('option',t);o.value=v;filter.append(o);}
-  toolbar.append(button('Добавить напоминание',()=>edit()),button('Обновить',()=>load()),filter);parent.append(overview,deviceBox,toolbar,editor,node('h2','Напоминания'),cards,inbox,settingsBox);let editing=false,settingsDrawn=false;
+  toolbar.append(button('Добавить напоминание',()=>edit()),button('Обновить',()=>load()),filter);parent.append(attention,overview,toolbar,editor,node('h2','Напоминания'),cards,inbox,deviceBox,settingsBox);let editing=false,settingsDrawn=false;
   function edit(value={}){editing=true;editor.replaceChildren();reminderForm(editor,{pulse,toast,signal,draft:value,onSaved:()=>{editing=false;editor.replaceChildren();load();}});editor.append(button('Закрыть форму',()=>{editing=false;editor.replaceChildren();}));}
   async function operation(fn){try{await fn();if(!signal.aborted)await load();}catch(error){if(!signal.aborted)toast(error.message);}}
   function draw(){if(signal.aborted||parent.contains(document.activeElement)&&['INPUT','TEXTAREA','SELECT'].includes(document.activeElement.tagName))return;const data=pulse.state(),items=data.items||[],notifications=data.notifications||[];
+    drawAttention(data);
     drawOverview(data);
     if(!data.worker_enabled||!data.worker_last_tick||Date.now()/1000-data.worker_last_tick>120)overview.append(node('p','Доставка сейчас не подтверждена. Напоминания сохраняются; обнови Пульс перед проверкой.','feature-notice'));
     cards.replaceChildren();const visible=items.filter(p=>filter.value==='active'?['active','waiting'].includes(p.state):p.state===filter.value);
@@ -59,9 +61,112 @@ export async function mountPulse(parent,{pulse,webPush,notebook,toast,signal,dra
       if(['active','waiting'].includes(item.state))more.append(button('Отменить',()=>operation(()=>pulse.act(item,'cancel'))));
       more.append(button('Удалить',()=>{if(confirm('Удалить напоминание и его уведомления?'))operation(()=>pulse.remove(item.item_id));}));card.append(actions);cards.append(card);
     }
-    inbox.replaceChildren(node('h2','Уведомления'));for(const notice of notifications.slice(0,30)){const card=node('article',null,'pulse-notice');card.append(node('strong',notice.title),node('small',(notice.kind==='followup'?'Повтор · ':notice.kind==='digest'?'Обзор · ':'')+({unread:'Не прочитано',read:'Прочитано',done:'Дело выполнено',snoozed:'Перенесено',superseded:'Предыдущий срок'})[notice.status]));if(notice.kind==='task'){card.append(button(notice.task_status==='completed'?'Открыть результат':'Открыть задачу',()=>operation(async()=>{await pulse.read(notice.id);await openResource(notice.resource);})));if(['failed','unknown'].includes(notice.delivery))card.append(node('small','Результат сохранён. Внешняя доставка уведомления не подтверждена.'));}else if(notice.resource?.kind==='secretary'){card.append(button('Открыть запись секретаря',()=>operation(()=>openResource(notice.resource))));}else if(notice.kind==='digest'||items.some(item=>item.item_id===notice.item_id&&weeklyDigest(item))){card.append(button('Открыть сводку',()=>operation(async()=>{showOverview(notice.kind==='digest'?'today':'week');if(notice.status==='unread')await pulse.read(notice.id);})));}if(notice.kind!=='task'&&notice.delivery!=='off')card.append(node('small','Telegram: '+({pending:'В очереди',sending:'Отправляется',sent:'Отправлено',failed:'Не отправлено',unknown:'Доставка не подтверждена'})[notice.delivery]));if(notice.status==='unread')card.append(button('Прочитано',()=>operation(()=>pulse.read(notice.id))));inbox.append(card);}
+    drawInbox(data);
     const telegramToggle=settingsBox.querySelector('[data-pulse-telegram]');if(telegramToggle)telegramToggle.disabled=!data.telegram_available;
     if(!settingsDrawn&&data.settings){settingsDrawn=true;drawSettings(data);}
+  }
+  const timeLabel=(at,timezone)=>at?new Date(at*1000).toLocaleString('ru',{timeZone:timezone,dateStyle:'short',timeStyle:'short'}):'';
+  async function readNotice(notice) {
+    if(!notice||notice.status!=='unread')return;
+    try{await pulse.read(notice.id);}
+    catch(error){if(!signal.aborted&&error.name!=='AbortError')toast(error.message);}
+  }
+  function focusNotice(id){
+    const card=[...inbox.children].find(element=>element.dataset.noticeId===id);
+    if(card){card.tabIndex=-1;card.focus({preventScroll:true});card.scrollIntoView?.({block:'center'});}
+  }
+  async function openNotice(notice){
+    if(signal.aborted)return;
+    const item=pulse.state().items.find(p=>p.item_id===notice.item_id);
+    selectedNotice=notice.id;
+    await readNotice(notice);
+    if(signal.aborted)return;
+    if(notice.kind==='digest'||item&&weeklyDigest(item))showOverview(notice.kind==='digest'?'today':'week');
+    else if(notice.resource||item?.resource)await openResource(notice.resource||item.resource);
+    else if(item)focusReminder(item);
+    else {drawInbox(pulse.state());focusNotice(notice.id);}
+  }
+  function drawInbox(data){
+    inbox.replaceChildren(node('h2','Уведомления'));
+    const notices=data.notifications||[];
+    const visible=notices.slice(0,30);
+    const selected=notices.find(n=>n.id===selectedNotice);
+    if(selected&&!visible.includes(selected))visible.unshift(selected);
+    if(!visible.length)inbox.append(node('p','Пока нет уведомлений.','feature-empty'));
+    for(const notice of visible) {
+      const item=data.items.find(row=>row.item_id===notice.item_id);
+      const card=node('article',null,'pulse-notice');
+      card.dataset.noticeId=notice.id;
+      card.dataset.unread=String(notice.status==='unread');
+      const header=button(notice.title,()=>void openNotice(notice));
+      header.className='pulse-notice-title';
+      card.append(header,node('small',({unread:'Непрочитано',read:'Прочитано',done:'Дело выполнено',snoozed:'Перенесено',
+        superseded:'Предыдущий срок'})[notice.status]));
+      if(notice.id===selectedNotice||notice.kind==='secretary'){
+        const timestamp=timeLabel(notice.at||notice.created_at,data.settings?.timezone||pulseTimeZone());
+        if(timestamp)card.append(node('small',timestamp));
+      }
+      if(notice.kind==='task'&&['failed','unknown'].includes(notice.delivery))
+        card.append(node('small','Результат сохранён. Внешняя доставка уведомления не подтверждена.'));
+      else if(notice.kind!=='task'&&notice.delivery&&notice.delivery!=='off')
+        card.append(node('small','Telegram · '+({pending:'В очереди',sending:'Отправляется',sent:'Отправлено',failed:'Не отправлено',
+          unknown:'Доставка не подтверждена'})[notice.delivery]));
+      const action=notice.kind==='secretary'&&notice.secretary_status==='draft'?'Проверить черновик':
+        notice.kind==='secretary'&&notice.secretary_status==='needs_check'?'Проверить подключение':
+        notice.kind==='task'&&notice.task_status==='completed'?'Открыть результат':
+        notice.kind==='digest'||item&&weeklyDigest(item)?'Открыть сводку':
+        notice.kind==='secretary'?'Открыть переписку':notice.resource||item?.resource?'Открыть связанное':null;
+      const actions=node('div',null,'feature-actions');
+      if(action)actions.append(button(action,()=>void openNotice(notice)));
+      if(notice.status==='unread')actions.append(button('Отметить прочитанным',()=>void readNotice(notice)));
+      if(actions.children.length)card.append(actions);
+      inbox.append(card);
+    }
+  }
+  function drawAttention(data){
+    const zone=data.settings?.timezone||pulseTimeZone();
+    const groups=pulseAttention(data,missions?.list()||[],{timezone:zone});
+    attention.replaceChildren(node('h2','Требует внимания'));
+    const names={draft:'Черновик готов к проверке',needs_check:'Проверь подключение Gmail',uncertain_draft:'Проверь черновики в Gmail'};
+    const sections=node('div',null,'pulse-attention-groups');
+    for(const [key,title] of [['decisions','Нужно решение'],['today','Срок сегодня'],['overdue','Просрочено']]){
+      const rows=groups[key];
+      if(!rows.length)continue;
+      const group=node('div',null,'pulse-attention-group');
+      group.append(node('h3',title+' · '+rows.length));
+      for(const row of rows.slice(0,8)){
+        const entry=node('article',null,'feature-card pulse-attention-card');
+        const detail=[row.project,timeLabel(row.at,zone),
+          names[row.state]||MISSION_LABELS[row.state]||(row.kind==='reply'?'Ожидание ответа':row.kind==='commitment'?'Обещание':'')].filter(Boolean);
+        entry.append(node('strong',row.title));
+        if(detail.length)entry.append(node('small',detail.join(' · ')));
+        const actions=node('div',null,'feature-actions');
+        const label=row.state==='draft'?'Проверить черновик':row.state==='needs_check'?'Проверить подключение':
+          row.resource?.kind==='mission'?'Открыть задачу':row.resource?.kind==='secretary'?'Открыть поручение':'Открыть напоминание';
+        actions.append(button(label,async()=>{
+          const notice=data.notifications.find(n=>n.id===row.notice_id)||
+            data.notifications.find(n=>row.item&&n.status==='unread'&&n.item_id===row.item.item_id);
+          if(notice)await openNotice(notice);
+          else if(row.resource)await openResource(row.resource);
+          else if(row.item)focusReminder(row.item);
+        }));
+        if(row.item&&row.resource?.kind!=='secretary'){
+          actions.append(button('Выполнено',()=>operation(()=>pulse.act(row.item,'complete'))),
+            button('Через час',()=>operation(()=>pulse.act(row.item,'snooze',{
+              ...localParts(Math.ceil((Date.now()+3600000)/60000)*60000,row.item.timezone),timezone:row.item.timezone}))));
+        }
+        entry.append(actions);group.append(entry);
+      }
+      if(rows.length>8){
+        const more=node('details');
+        more.append(node('summary','Ещё '+(rows.length-8)));
+        for(const row of rows.slice(8))more.append(button(row.title,()=>row.resource?openResource(row.resource):focusReminder(row.item)));
+        group.append(more);
+      }
+      sections.append(group);
+    }
+    if(sections.children.length)attention.append(sections);
+    else attention.append(node('p','Сейчас нет дел, требующих внимания.','feature-empty'));
   }
   function showOverview(next){
     period=next;drawOverview(pulse.state());overview.scrollIntoView?.({block:'start'});
@@ -71,7 +176,9 @@ export async function mountPulse(parent,{pulse,webPush,notebook,toast,signal,dra
     const timeZone=data.settings?.timezone||pulseTimeZone(),today=localDate(Date.now(),timeZone);
     const end=new Date(today+'T12:00:00Z');end.setUTCDate(end.getUTCDate()+(period==='week'?6:0));
     const until=end.toISOString().slice(0,10),fits=at=>at&&localDate(at*1000,timeZone)<=until;
-    const due=(data.items||[]).filter(item=>item.state==='active'&&!weeklyDigest(item)&&fits(item.action_at));
+    const secretary=data.secretary_attention||[],secretaryRefs=new Set(secretary.map(row=>row.resource.id));
+    const due=(data.items||[]).filter(item=>item.state==='active'&&!weeklyDigest(item)&&fits(item.action_at)
+      &&!(item.resource?.kind==='secretary'&&secretaryRefs.has(item.resource.id)));
     const open=missions?.list()||[];
     const tasks=open.filter(m=>!['completed','cancelled'].includes(m.status)&&(!m.due_at||fits(m.due_at)));
     const tabs=node('div',null,'feature-actions');
@@ -83,6 +190,9 @@ export async function mountPulse(parent,{pulse,webPush,notebook,toast,signal,dra
     overview.replaceChildren(node('h2','Сводка Пульса'),tabs);
     const rows=[
       ...due.map(item=>({title:item.title,at:item.action_at,id:item.item_id,state:'Напоминание',open:()=>item.resource?openResource(item.resource):focusReminder(item)})),
+      ...secretary.filter(row=>fits(row.due_at)||['draft','needs_check'].includes(row.status))
+        .map(row=>({title:row.title,at:row.due_at,id:row.id,state:[row.project_title,'Секретарь'].filter(Boolean).join(' · '),
+          open:()=>row.notice_id?openNotice(data.notifications.find(n=>n.id===row.notice_id)||{resource:row.resource}):openResource(row.resource)})),
       ...tasks.map(m=>({title:m.title,at:m.due_at,id:m.id,state:MISSION_LABELS[m.status]||m.status,open:()=>openResource({kind:'mission',id:m.id})})),
     ].sort((a,b)=>(a.at??Infinity)-(b.at??Infinity));
     if(!rows.length)overview.append(node('p','За этот период открытых поручений и напоминаний нет.'));
@@ -141,11 +251,11 @@ export async function mountPulse(parent,{pulse,webPush,notebook,toast,signal,dra
   async function load(){try{await pulse.sync();if(signal.aborted)return;draw();}catch(error){if(!signal.aborted)cards.replaceChildren(node('p',error.message,'feature-notice'));}}
   const unsubscribe=pulse.subscribe(draw);signal.addEventListener('abort',unsubscribe,{once:true});filter.onchange=draw;await load();if(signal.aborted)return;
   if(draft.notification_id){
-    const notice=pulse.state().notifications.find(n=>n.id===draft.notification_id),item=pulse.state().items.find(p=>p.item_id===notice?.item_id);
-    const mission=[notice?.resource,item?.resource].find(resource=>['mission','secretary'].includes(resource?.kind));
-    if(notice?.kind==='digest'||item&&weeklyDigest(item))showOverview(notice?.kind==='digest'?'today':'week');
-    else if(mission)await openResource(mission);
-    else if(item)focusReminder(item);
+    const state=pulse.state(),legacy=state.secretary_links?.[draft.notification_id];
+    const notice=state.notifications.find(n=>n.id===draft.notification_id)
+      ||(legacy&&state.notifications.find(n=>n.kind==='secretary'&&n.resource?.id===legacy.id));
+    if(notice)await openNotice(notice);
+    else if(legacy)await openResource(legacy);
     else inbox.scrollIntoView?.({block:'start'});
   }
   if(draft.title||draft.schedule||draft.resource)edit(draft);

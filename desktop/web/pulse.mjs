@@ -39,10 +39,49 @@ export function reminderDraft(input,{now=Date.now(),timezone=deviceTimeZone(),pe
 export function pulseDateReply(text){return /^(?:(?:сегодня|завтра|послезавтра|today|tomorrow|20\d\d-\d{2}-\d{2}|в(?:о)?\s+(?:понедельник|вторник|среду|четверг|пятницу|субботу|воскресенье))(?:\s+(?:в|at)\s*([01]?\d|2[0-3])(?::[0-5]\d)?)?|(?:(?:в|at)\s*)?([01]?\d|2[0-3])(?::[0-5]\d)?)[.!?]?$/iu.test(text.trim());}
 export function readyDraft(draft){return Boolean(draft?.title&&draft.schedule?.time&&(draft.schedule.kind!=='once'||draft.schedule.date));}
 export const pulseErrors={pulse_time_past:'Укажи будущее время напоминания.',pulse_dst_gap:'В эту дату выбранное местное время пропускается при переводе часов. Выбери другое время.',pulse_timezone_invalid:'Проверь часовой пояс.',pulse_revision_conflict:'Напоминание изменилось. Обнови Пульс перед повтором.',pulse_not_found:'Напоминание не найдено в этом аккаунте.',pulse_limit:'Можно хранить до 100 активных напоминаний.',pulse_history_limit:'История заполнена. Удали ненужные завершённые напоминания.',pulse_has_dependents:'Сначала удали связанные ожидающие шаги.',pulse_telegram_unavailable:'Telegram пока недоступен. Напоминания остаются в Велии.',pulse_dependency_cancelled:'Предыдущий шаг отменён. Выбери другое напоминание.',pulse_invalid:'Проверь текст, дату, время и повторение.',pulse_occurrence_invalid:'Этот срок уже изменился. Обнови Пульс.',pulse_not_active:'Напоминание уже завершено или отменено.',pulse_unavailable:'Пульс временно недоступен. Сохранение не подтверждено.'};
-export function setupPulse({request,profile,toast=()=>{},changed=()=>{},accountChanged=()=>{},taskInbox=()=>[],readTask=async()=>{}}){
-  let owner=null,generation=0,timer=null,loading=false,state={items:[],notifications:[]},seen=new Set();const listeners=new Set();
+const decisionStates=new Set(['awaiting_approval','waiting_input','uncertain']);
+
+export function pulseAttention(data, missions, {now=Date.now(),timezone=pulseTimeZone()}={}) {
+  const result={decisions:[],today:[],overdue:[]};
+  const today=localDate(now,timezone);
+  const active=new Map();
+  for (const item of data.items||[]) {
+    if(item.state!=='active'||!item.resource&&item.title==='Недельная сводка Пульса')continue;
+    const key=item.resource&&['secretary','mission'].includes(item.resource.kind)
+      ?item.resource.kind+':'+item.resource.id:'reminder:'+item.item_id;
+    const at=item.action_at??item.due_at;
+    const previous=active.get(key)?.at;
+    if(!active.has(key)||previous==null||at!=null&&at<previous)active.set(key,{key,title:item.title,at,item,resource:item.resource});
+  }
+  for(const mission of missions||[]) {
+    if(['completed','cancelled'].includes(mission.status))continue;
+    const key='mission:'+mission.id,previous=active.get(key);
+    active.set(key,{...previous,key,title:mission.title,at:mission.due_at??previous?.at,project:mission.project?.title,
+      resource:{kind:'mission',id:mission.id},state:mission.status,decision:decisionStates.has(mission.status)});
+  }
+  for(const entry of data.secretary_attention||[]) {
+    const key='secretary:'+entry.resource.id,previous=active.get(key);
+    const state=entry.status==='draft'&&entry.draft_state==='uncertain'?'uncertain_draft':entry.status;
+    const decision=['draft','needs_check','uncertain_draft'].includes(state);
+    active.set(key,{...previous,key,title:entry.title,at:previous?.at??entry.due_at,project:entry.project_title,
+      state,kind:entry.kind,resource:entry.resource,notice_id:entry.notice_id,decision});
+  }
+  for(const row of active.values()) {
+    if(row.decision)result.decisions.push(row);
+    else if(row.at!=null&&row.at*1000<=now)result.overdue.push(row);
+    else if(row.at!=null&&localDate(row.at*1000,timezone)===today)result.today.push(row);
+  }
+  for(const rows of Object.values(result))rows.sort((a,b)=>(a.at??Infinity)-(b.at??Infinity));
+  return result;
+}
+
+export function setupPulse({request,profile,toast=()=>{},changed=()=>{},accountChanged=()=>{},taskInbox=()=>[],
+    readTask=async()=>{},onRead=()=>{}}){
+  let owner=null,generation=0,timer=null,loading=false,state={items:[],notifications:[]};
+  const seen=new Set(), confirmedRead=new Set(), reads=new Map(), listeners=new Set();
+  const channel=typeof window!=='undefined'&&typeof BroadcastChannel==='function'?new BroadcastChannel('velia-pulse'):null;
   const emit=()=>{changed();for(const fn of listeners)fn();};
-  function reset(){generation++;owner=null;state={items:[],notifications:[]};seen.clear();clearTimeout(timer);timer=null;loading=false;emit();}
+  function reset(){generation++;owner=null;state={items:[],notifications:[]};seen.clear();confirmedRead.clear();reads.clear();clearTimeout(timer);timer=null;loading=false;emit();}
   async function call(path='',{method='GET',data}={}){
     const account=profile()?.account,epoch=generation;if(!account)throw Error('Войди в Велию, чтобы открыть Пульс.');
     const result=await request('pulse'+path,{method,data:method==='GET'?undefined:{...data,account}});
@@ -53,17 +92,52 @@ export function setupPulse({request,profile,toast=()=>{},changed=()=>{},accountC
     const value=await call();if(epoch!==generation)return;if(value.settings?._timezone_set===false){const prefs=await call('/settings',{method:'PATCH',data:{timezone:deviceTimeZone()}});value.settings=prefs.settings;}if(epoch!==generation)return;state=value;emit();return value;
   }
   async function poll(){clearTimeout(timer);const account=profile()?.account;if(!account){reset();return;}if(owner!==account){reset();owner=account;}if(loading)return;const epoch=generation;loading=true;
-    try{const value=await sync();if(!value)return;const unread=value.notifications.filter(n=>n.status==='unread'&&!seen.has(n.id));for(const n of value.notifications)seen.add(n.id);if(unread.length)toast(value.settings?.preview&&unread.length===1?unread[0].title:'Пульс: есть напоминания ('+unread.length+').');}
+    try{const value=await sync();if(!value)return;const unread=value.notifications.filter(n=>n.status==='unread'&&!seen.has(n.id)&&!confirmedRead.has(n.id));for(const n of value.notifications)seen.add(n.id);if(unread.length)toast(value.settings?.preview&&unread.length===1?unread[0].title:'Пульс: есть напоминания ('+unread.length+').');}
     catch{/* The durable inbox remains on the server. */}
     finally{if(epoch===generation){loading=false;timer=setTimeout(poll,document.hidden?60000:20000);}}
   }
   async function create(draft,id=crypto.randomUUID()){const value=await call('',{method:'POST',data:{...draft,id}});state={...state,items:[{...value.item,action_at:value.item.due_at},...state.items.filter(p=>p.item_id!==value.item.item_id)]};emit();return value.item;}
   async function act(item,action,extra={}){const value=await call('/'+item.item_id,{method:'POST',data:{action,revision:item.revision,occurrence_at:item.action_at??item.due_at,...extra}});state={...state,items:state.items.map(p=>p.item_id===item.item_id?{...value.item,action_at:value.item.due_at}:p)};emit();sync().catch(()=>{});return value.item;}
   async function settings(data){const result=await call('/settings',{method:'PATCH',data});state={...state,settings:result.settings};emit();return result.settings;}
-  async function read(id){const task=taskInbox().find(n=>n.id===id);if(task){await readTask(id);const original=state.notifications.find(n=>n.item_id===id&&n.status==='unread');if(original)await call('/notifications/'+original.id+'/read',{method:'POST'});state={...state,notifications:state.notifications.map(n=>n.item_id===id?{...n,status:'read'}:n)};emit();return;}await call('/notifications/'+id+'/read',{method:'POST'});state={...state,notifications:state.notifications.map(n=>n.id===id&&n.status==='unread'?{...n,status:'read'}:n)};emit();}
+  function rememberRead(id) {
+    confirmedRead.add(id);
+    while(confirmedRead.size>256)confirmedRead.delete(confirmedRead.values().next().value);
+    emit();
+    onRead(id);
+  }
+  if(channel)channel.onmessage=event=>{
+    const {account,id}=event.data||{};
+    if(account&&owner===account&&profile()?.account===account&&/^[a-f0-9-]{36}$/u.test(id))rememberRead(id);
+  };
+  async function read(id) {
+    const notice=combined().notifications.find(n=>n.id===id);
+    if(notice?.status!=='unread')return;
+    if(reads.has(id))return reads.get(id);
+    const account=profile()?.account,epoch=generation;
+    const pending=(async()=>{
+      if(notice.kind==='task'){
+        await readTask(id);
+        if(epoch!==generation||profile()?.account!==account)return;
+        const extra=state.notifications.filter(n=>n.item_id===id&&n.status==='unread');
+        for(const original of extra)void call('/notifications/'+original.id+'/read',{method:'POST'}).catch(()=>{});
+      }else await call('/notifications/'+id+'/read',{method:'POST'});
+      if(epoch!==generation||profile()?.account!==account)return;
+      rememberRead(id);
+      channel?.postMessage({account,id});
+    })();
+    reads.set(id,pending);
+    try {await pending;} finally {if(reads.get(id)===pending)reads.delete(id);}
+  }
   async function remove(id){await call('/'+id,{method:'DELETE'});state={...state,items:state.items.filter(p=>p.item_id!==id),notifications:state.notifications.filter(n=>n.item_id!==id)};emit();}
   document.addEventListener('visibilitychange',()=>{if(!document.hidden)poll();});
-  const combined=()=>{const tasks=taskInbox(),ids=new Set(tasks.map(n=>n.id));return {...state,items:state.items.filter(i=>!ids.has(i.item_id)),notifications:[...tasks,...state.notifications.filter(n=>!ids.has(n.item_id))].sort((a,b)=>(b.at||b.created_at||0)-(a.at||a.created_at||0))};};
+  function combined() {
+    const tasks=taskInbox(),taskIds=new Set(tasks.map(n=>n.id)),notices=new Map();
+    for(const n of [...tasks,...state.notifications.filter(n=>!taskIds.has(n.item_id))]){
+      if(!notices.has(n.id))notices.set(n.id,confirmedRead.has(n.id)&&n.status==='unread'?{...n,status:'read'}:n);
+    }
+    return {...state,items:state.items.filter(i=>!taskIds.has(i.item_id)),
+      notifications:[...notices.values()].sort((a,b)=>(b.at||b.created_at||0)-(a.at||a.created_at||0))};
+  }
   return {call,sync,poll,reset,refreshTasks:emit,create,act,settings,read,remove,state:combined,subscribe:fn=>{listeners.add(fn);return()=>listeners.delete(fn);}};
 }
 

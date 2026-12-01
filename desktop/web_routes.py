@@ -699,7 +699,7 @@ def setup_web_routes(app, *, origin, upstream, authenticate, allowed, valid_sess
     from desktop.creem_webhook_relay import setup_creem_webhook_relay
     setup_creem_webhook_relay(app, upstream=upstream, json_response=json_response)
     setup_feature_routes(app, session_for=session_for, same_origin=same_origin, upstream=upstream,
-        json_response=json_response, binary_upstream=binary_upstream, origin=origin)
+        json_response=json_response, binary_upstream=binary_upstream, origin=origin, secretary_store=mission_service['secretary_store'])
     setup_account_routes(app, session_for=session_for, same_origin=same_origin, upstream=upstream,
         upstream_stream=upstream_stream, authorize_model=authorize_model, handlers=handlers,
         json_response=json_response, web_search=web_search, missions=mission_service)

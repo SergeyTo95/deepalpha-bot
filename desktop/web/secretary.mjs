@@ -389,13 +389,13 @@ export async function mountSecretary(parent, {signal, account, requestModel, cur
               const picker = node('form',undefined,'feature-form');
               const due=input(picker,'Когда проверить ответ',{type:'datetime-local',
                 value:localInput(new Date(Date.now()+86400000)), required:true});
-              const reminder=check(picker,'Напомнить в Пульсе в указанный срок',true);
+              const reminder=check(picker,'Сообщить в Пульсе, когда потребуется действие',true);
               const key=crypto.randomUUID();
               onsubmit(picker,'Подтвердить ожидание',async()=>{
-                const {item}=await call('/add',{kind:'reply',id:key,email:query,message_id:mail.id,due_at:iso(due)});
+                const {item}=await call('/add',{kind:'reply',id:key,email:query,message_id:mail.id,due_at:iso(due),pulse_enabled:reminder.checked});
                 renderItemsWith(item);
                 results.replaceChildren(node('p','Ожидание сохранено.'));
-                if(reminder.checked) await remind(item);
+                void pulse.sync().catch(()=>{});
               });
               entry.append(picker);
             } else action(entry,'Взять это письмо',async()=>{
@@ -550,16 +550,23 @@ export async function mountSecretary(parent, {signal, account, requestModel, cur
       async function change(actionName,payload={}) {
         const {item:updated}=await call('/'+item.id+'/'+actionName,{revision:item.revision,...payload});
         if(updated) renderItemsWith(updated);
+        void pulse.sync().catch(()=>{});
       }
-      if(item.status==='needs_check'&&value.profile.sources.includes('gmail')) action(actions,'Возобновить проверку',()=>change('retry'));
+      if(item.status==='needs_check'&&value.profile.sources.includes('gmail')) {
+        action(actions,'Возобновить проверку',()=>change('retry'));
+        actions.append(button('Открыть подключение Gmail',()=>open('plugins')));
+      }
       if(item.status!=='done'&&item.draft_state!=='writing') action(actions,item.status==='open'&&item.kind==='reply'?'Остановить ожидание':'Отметить выполненным',()=>change('done'));
-      if(!item.pulse_id&&item.due_at>Date.now()/1000+60&&['open','needs_check'].includes(item.status)) {
+      const pulseEnabled=item.pulse_enabled||item.pulse_id;
+      const canRemind=item.kind==='reply'?['open','needs_check','draft'].includes(item.status):
+        item.due_at>Date.now()/1000+60&&item.status==='open';
+      if(!pulseEnabled&&canRemind) {
         action(actions,'Напомнить в Пульсе',async()=>{
           await remind(item);
           toast('Напоминание сохранено в Пульсе.');
         });
       }
-      if(item.pulse_id) actions.append(button('Открыть Пульс',()=>open('pulse')));
+      if(pulseEnabled) actions.append(button('Открыть Пульс',()=>open('pulse')));
       if(item.kind==='reply'&&item.status==='draft') {
         const form=node('form',undefined,'feature-form');
         const text=input(form,'Черновик для '+item.recipient,{type:'textarea',max:4000,value:item.draft,required:true});

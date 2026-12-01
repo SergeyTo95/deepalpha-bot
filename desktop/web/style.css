@@ -1884,3 +1884,8 @@ dialog::backdrop {
 .secretary-entry {margin-block:.75rem;scroll-margin:1rem}
 .secretary-text {white-space:pre-wrap;overflow-wrap:anywhere}
 .secretary-review blockquote,.secretary-entry blockquote {overflow-wrap:anywhere;margin:.3rem 0;padding:.5rem .8rem;border-inline-start:2px solid var(--border)}
+.pulse-attention-groups {display:grid;gap:1rem;grid-template-columns:repeat(auto-fit,minmax(min(100%,15rem),1fr))}
+.pulse-attention-group {display:grid;gap:.5rem;align-content:start;min-width:0}
+.pulse-attention-card {display:grid;gap:.45rem;overflow-wrap:anywhere}
+.pulse-notice-title {justify-self:start;font-weight:600;text-align:start;max-width:100%;overflow-wrap:anywhere}
+.pulse-notice[data-unread="true"] .pulse-notice-title::before {content:"";display:inline-block;width:.48rem;height:.48rem;margin-inline-end:.5rem;border-radius:50%;background:currentColor;vertical-align:middle}

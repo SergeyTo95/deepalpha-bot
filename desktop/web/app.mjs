@@ -205,7 +205,22 @@ const voice = setupVoice({
   interrupt:()=>{if(interruptibleVoiceRequest===abort)abort?.abort();},
   send:text=>{if(agentMode&&model==='velia-flash')setAgentMode(false);$("prompt").value=text;return generate(false, true);},
 });
-const pulse=setupPulse({taskInbox:()=>missions.notifications(),readTask:id=>missions.readNotice(id),request:featureRequest,profile:()=>profile,toast,accountChanged:()=>resetOtherTab(),changed:()=>{const b=document.querySelector('[data-section="pulse"]');if(b){const count=pulse.state().notifications.filter(n=>n.status==='unread').length;b.setAttribute('aria-label','Пульс'+(count?' · непрочитанных '+count:''));b.dataset.unread=count||'';const bell=$('pulse-open');if(bell){bell.dataset.unread=count||'';bell.setAttribute('aria-label','Пульс'+(count?' · непрочитанных '+count:' — напоминания'));}}}});
+let lastPulseBadge;
+function refreshPulseBadges(){
+  const count=pulse.state().notifications.filter(notice=>notice.status==='unread').length;
+  for(const icon of [document.querySelector('[data-section="pulse"]'),$('pulse-open')]){
+    if(!icon)continue;
+    icon.dataset.unread=count||'';
+    icon.setAttribute('aria-label',count?'Пульс · непрочитанных '+count:'Пульс');
+  }
+  if(count===lastPulseBadge)return;
+  lastPulseBadge=count;
+  const update=count?navigator.setAppBadge:navigator.clearAppBadge;
+  try{if(update)Promise.resolve(update.call(navigator,...(count?[count]:[]))).catch(()=>{});}catch{}
+}
+const pulse=setupPulse({taskInbox:()=>missions.notifications(),readTask:id=>missions.readNotice(id),request:featureRequest,
+  profile:()=>profile,toast,accountChanged:()=>resetOtherTab(),changed:refreshPulseBadges,
+  onRead:id=>void webPush.dismissNotice(id).catch(()=>{})});
 const webPush=setupWebPush({profile:()=>profile,pulse});
 async function openPulseResource(resource){
   if(busy){toast('Дождись завершения текущего ответа.');return;}

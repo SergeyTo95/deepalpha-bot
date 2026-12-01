@@ -1,4 +1,5 @@
 """Explicit mobile feature routes exposed through the encrypted Web session."""
+import asyncio
 import json
 import hashlib
 import re
@@ -53,6 +54,7 @@ SENSITIVE = {
     "workerurl", "workertoken", "workerapikey",
 }
 PULSE_SECRETARY_REF = re.compile(r'secretary:([a-f0-9-]{36}:[a-f0-9-]{36})\Z')
+PULSE_READ = re.compile(r'pulse/notifications/([a-f0-9-]{36})/read\Z')
 PULSE_MISSION_REF = re.compile(r'mission:([a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12})\Z')
 
 
@@ -83,7 +85,34 @@ def route_allowed(method, path):
         return bool((method in {'POST','DELETE'} and re.fullmatch(r'pulse/[a-f0-9-]{36}',path)) or (method=='POST' and re.fullmatch(r'pulse/notifications/[a-f0-9-]{36}/read',path)))
     return any(method == verb and pattern.fullmatch(path) for verb, pattern in PATTERNS)
 
-def setup_feature_routes(app, *, session_for, same_origin, upstream, json_response, binary_upstream=None, origin=""):
+async def secretary_pulse_snapshot(store, session, account, result, upstream):
+    snapshot = await asyncio.to_thread(store.pulse_snapshot, session.user_id)
+    legacy = snapshot["legacy"]
+    old_items = [item for item in result.get("items", []) if item.get("item_id") in legacy
+                 and item.get("resource") == legacy[item["item_id"]] and item.get("state") == "active"]
+
+    async def retire(item):
+        data = {"account": account, "action": "cancel", "revision": item["revision"],
+                "occurrence_at": item.get("action_at") or item.get("due_at")}
+        try:
+            await asyncio.wait_for(upstream("POST", "/mobile-api/v1/pulse/" + item["item_id"],
+                                           token=session.access, data=data), 4)
+        except (TimeoutError, AuthenticationUnavailable):
+            pass  # A future authenticated visit can reconcile a stale transport again.
+
+    await asyncio.gather(*(retire(item) for item in old_items[:4]))
+    result["items"] = [item for item in result.get("items", []) if item.get("item_id") not in legacy]
+    notices = result.get("notifications", [])
+    result["secretary_links"] = {notice["id"]: legacy[notice["item_id"]] for notice in notices
+                                 if notice.get("id") and notice.get("item_id") in legacy}
+    result["notifications"] = [notice for notice in notices if notice.get("item_id") not in legacy]
+    result["notifications"].extend(snapshot["notifications"])
+    result["secretary_attention"] = snapshot["attention"]
+    return result
+
+
+def setup_feature_routes(app, *, session_for, same_origin, upstream, json_response, binary_upstream=None, origin="",
+                         secretary_store=None):
     from desktop.platform_status import setup_platform_status
     setup_platform_status(app, session_for=session_for, upstream=upstream, json_response=json_response)
     async def relay(request):
@@ -152,6 +181,10 @@ def setup_feature_routes(app, *, session_for, same_origin, upstream, json_respon
             key = request.headers.get('Idempotency-Key')
             if key and not re.fullmatch(r'[A-Za-z0-9:_-]{8,128}', key):
                 return error('invalid_request', 400)
+            read_match = PULSE_READ.fullmatch(path) if request.method == "POST" else None
+            if secretary_store and read_match and await asyncio.to_thread(
+                    secretary_store.read_pulse_notice, session.user_id, read_match[1]):
+                return json_response({"ok": True, "account": account}, 200)
             status, result = await upstream(request.method, target, token=session.access, data=data,
                 **({'idempotency_key': key} if key else {}))
             if (path == 'notebook' or path == 'pulse' or path.startswith('pulse/')) and isinstance(result, dict) and result.get('ok'):
@@ -161,6 +194,8 @@ def setup_feature_routes(app, *, session_for, same_origin, upstream, json_respon
                     for key in ('items', 'notifications'):
                         for entry in result.get(key) or ():
                             pulse_mission_resource(entry)
+                    if secretary_store and request.method == "GET" and path == "pulse":
+                        result = await secretary_pulse_snapshot(secretary_store, session, result["account"], result, upstream)
             return json_response(safe_result(result), status)
         except web.HTTPRequestEntityTooLarge:
             return error("request_too_large", 413)

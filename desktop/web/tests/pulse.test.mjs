@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {reminderDraft,readyDraft,wantsPulse,setupPulse,pulseDateReply,pulseMessageContext,pulseWhen} from '../pulse.mjs';
+import {reminderDraft,readyDraft,wantsPulse,setupPulse,pulseAttention,pulseDateReply,pulseMessageContext,pulseWhen} from '../pulse.mjs';
 import {runPulseCommand} from '../pulse-agent.mjs';
 const instant=Date.parse('2026-11-08T21:30:00Z'),timezone='Europe/Istanbul';
 function draft(text,pending){return reminderDraft(text,{now:instant,timezone,pending});}
@@ -64,4 +64,61 @@ test('ordinary chat receives only already displayed reminders for follow-up plan
   const message={role:'assistant',content:'Нашла напоминание.',pulseIds:['own-selected']};
   const rows=[{item_id:'own-selected',title:'Позвонить клиенту',state:'active',due_at:1794200000,timezone:'Europe/Istanbul',schedule:{kind:'once',date:'2026-11-09',time:'10:00'}},{item_id:'unrelated',title:'UNRELATED_PRIVATE_REMINDER',state:'active'}];
   const context=pulseMessageContext(message,rows);assert.ok(context.includes('Позвонить клиенту'));assert.ok(!context.includes('UNRELATED_PRIVATE_REMINDER'));assert.equal(pulseMessageContext(message,[]),message.content);
+});
+
+test('attention groups one source once and preserves open decisions after a notification is read',()=>{
+  const secretary={kind:'secretary',id:'project:reply'},commitment={kind:'secretary',id:'project:commitment'};
+  const base=instant/1000;
+  const data={items:[
+    {item_id:'mirror',state:'active',action_at:base-1200,title:'Напоминание',resource:secretary},
+    {item_id:'due',state:'active',action_at:base+600,title:'Сегодня'},
+    {item_id:'irrelevant',state:'done',action_at:base-1200,title:'Готово'},
+  ],secretary_attention:[
+    {resource:secretary,status:'draft',title:'Договор',due_at:base-1200,notice_id:'read-id'},
+    {resource:commitment,status:'open',title:'Обещание',due_at:base-1,project_title:'Студия'},
+  ],notifications:[{id:'read-id',status:'read'}]};
+  const status=pulseAttention(data,[{id:'mission',title:'Ревью',status:'awaiting_approval'}],{now:instant,timezone});
+  assert.deepEqual(status.decisions.map(x=>x.title),['Договор','Ревью']);
+  assert.deepEqual(status.today.map(x=>x.title),['Сегодня']);
+  assert.deepEqual(status.overdue.map(x=>x.title),['Обещание']);
+});
+
+test('reading updates the badge once and a racing sync cannot restore an unread card',async()=>{
+  const previousDocument=globalThis.document;globalThis.document={addEventListener(){},hidden:false};
+  const account='a'.repeat(24),first='00000000-1111-4111-8111-111111111111',second='00000000-2222-4222-8222-222222222222';
+  const result={account,items:[],notifications:[
+    {id:first,title:'First',status:'unread'}, {id:second,title:'Second',status:'unread'},
+  ]};
+  let release,stale=false,called=0,dismissed=[];
+  try{
+    const api=setupPulse({profile:()=>({account}),onRead:id=>dismissed.push(id),request:async(path,{method})=>{
+      if(method==='POST'){called++;assert.equal(path,'pulse/notifications/'+first+'/read');return {account};}
+      if(stale)return new Promise(resolve=>release=resolve);
+      return result;
+    }});
+    await api.sync();
+    stale=true;
+    const late=api.sync();
+    await Promise.all([api.read(first),api.read(first)]);
+    assert.equal(called,1);
+    assert.deepEqual(dismissed,[first]);
+    assert.deepEqual(api.state().notifications.map(n=>n.status),['read','unread']);
+    release(result);
+    await late;
+    assert.deepEqual(api.state().notifications.map(n=>n.status),['read','unread']);
+  }finally{globalThis.document=previousDocument;}
+});
+
+test('unconfirmed reads keep the unread indicator',async()=>{
+  const previousDocument=globalThis.document;globalThis.document={addEventListener(){},hidden:false};
+  const account='c'.repeat(24),notice={id:'test',status:'unread' };
+  try{
+    const api=setupPulse({profile:()=>({account}),request:async(_,options)=>{
+      if(options.method==='POST')throw Error('not confirmed');
+      return {account,items:[],notifications:[notice]};
+    }});
+    await api.sync();
+    await assert.rejects(api.read(notice.id),/not confirmed/);
+    assert.equal(api.state().notifications[0].status,'unread');
+  }finally{globalThis.document=previousDocument;}
 });

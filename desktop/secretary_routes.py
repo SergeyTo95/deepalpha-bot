@@ -13,7 +13,7 @@ from aiohttp import web
 
 from desktop.figma_connector import FigmaError
 from desktop.mission_schema import MissionError, require, text
-from desktop.secretary_store import SecretaryStore
+from desktop.secretary_store import SecretaryStore, update_reply_event
 from desktop.secretary_mail import email_addresses
 
 LOG = logging.getLogger(__name__)
@@ -74,7 +74,7 @@ def project(doc, project_id, *, create=False):
 
 
 def public_item(item):
-    return {key: value for key, value in item.items() if key not in {"next_check", "mailbox", "baseline", "baseline_at", "retry", "writing_at", "check_lease"}}
+    return {key: value for key, value in item.items() if key not in {"next_check", "mailbox", "baseline", "baseline_at", "retry", "writing_at", "check_lease", "pulse_event"}}
 
 
 def public_project(value):
@@ -278,6 +278,7 @@ class Secretary:
                 if outcome.get("status", "open") != "open":
                     current["revision"] += 1
                 current.update(outcome, check_lease=None)
+                update_reply_event(current, "open", now)
 
         await asyncio.to_thread(self.store.change, user, save)
 
@@ -344,7 +345,12 @@ def setup_secretary_routes(app, *, workspace, google, connections, upstream, ori
         data = request[body_key] if request.method != "GET" else {}
 
         def mutate(edit, *, create=False):
-            return asyncio.to_thread(db.change, user, lambda doc: edit(project(doc, project_id, create=create)))
+            def change(doc):
+                value = project(doc, project_id, create=create)
+                if create:
+                    value["title"] = passport["title"]
+                return edit(value)
+            return asyncio.to_thread(db.change, user, change)
 
         if request.method == "GET":
             def read_current(value):
@@ -362,6 +368,7 @@ def setup_secretary_routes(app, *, workspace, google, connections, upstream, ori
                     for item in value["items"].values():
                         if item["kind"] == "reply" and item["status"] == "open":
                             item.update(status="needs_check", next_check=0, check_lease=None, revision=item["revision"] + 1)
+                            update_reply_event(item, "open", db.clock())
                 return public_project(value)
             updated = await mutate(save_profile, create=True)
             service.wakeup.set()
@@ -388,6 +395,8 @@ def setup_secretary_routes(app, *, workspace, google, connections, upstream, ori
             item = {"id": key, "kind": kind, "status": "open", "revision": 1, "created_at": int(db.clock()),
                     "receipt": {"kind": "reviewed", "at": int(db.clock())}}
             if kind == "reply":
+                require(type(data.get("pulse_enabled", False)) is bool, "secretary_invalid")
+                item["pulse_enabled"] = data.get("pulse_enabled", False)
                 due = date_time(data.get("due_at"))
                 require(due and db.clock()+60 < due.timestamp() <= db.clock()+90*86400, "secretary_invalid")
                 source = await service.verify_watch(session, await mutate(public_project), data)
@@ -474,12 +483,19 @@ def setup_secretary_routes(app, *, workspace, google, connections, upstream, ori
 
         if action == "remind":
             item = await mutate(get)
+            if item["kind"] == "reply":
+                def enable(value):
+                    current = get(value)
+                    require(current["status"] in {"open", "needs_check", "draft"}, "secretary_invalid")
+                    current["pulse_enabled"] = True
+                    return current
+                return json_response({"ok": True, "item": public_item(await mutate(enable))})
             tz = zone(data.get("time_zone"))
             require(item.get("due_at") and item["status"] in {"open", "needs_check", "draft"}, "secretary_invalid")
             due = datetime.fromtimestamp(item["due_at"], tz)
             require(due.timestamp() > db.clock()+45, "secretary_invalid")
             reminder = str(uuid5(UUID(key), "secretary-due"))
-            title = "Секретарь · проверить ответ" if item["kind"] == "reply" else "Секретарь · срок поручения"
+            title = "Секретарь · срок поручения"
             payload = {"id": reminder, "account": hashlib.sha256((origin + ":" + str(user)).encode()).hexdigest()[:24], "title": title, "timezone": tz.key,
                        "schedule": {"kind": "once", "date": due.date().isoformat(), "time": due.strftime("%H:%M"), "second": due.second},
                        "resource": {"kind": "chat", "id": "secretary:" + project_id + ":" + key},
@@ -530,6 +546,7 @@ def setup_secretary_routes(app, *, workspace, google, connections, upstream, ori
                 else:
                     current["draft_state"] = "uncertain"
                 current["revision"] += 1
+                update_reply_event(current, "draft", db.clock())
                 return current
 
             item = await mutate(receipt)
@@ -539,3 +556,5 @@ def setup_secretary_routes(app, *, workspace, google, connections, upstream, ori
     app.router.add_patch(prefix, handler)
     app.router.add_post(prefix + "/{action:read|add}", handler)
     app.router.add_post(prefix + "/{item_id}/{action:done|retry|remind|gmail-draft|delete}", handler)
+
+    return service.store if service else None

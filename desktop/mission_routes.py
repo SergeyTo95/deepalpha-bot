@@ -226,7 +226,7 @@ def setup_mission_routes(app,*,session_for,same_origin,json_response,upstream,up
         return json_response({'ok':True,'brief':brief})
 
     from desktop.secretary_routes import setup_secretary_routes
-    setup_secretary_routes(app, workspace=store, google=google, connections=connections or {}, upstream=upstream,
+    secretary_store = setup_secretary_routes(app, workspace=store, google=google, connections=connections or {}, upstream=upstream,
                            origin=origin, session_key=SESSION, body_key=BODY, require_project=owned_project,
                            json_response=json_response)
 
@@ -488,4 +488,4 @@ def setup_mission_routes(app,*,session_for,same_origin,json_response,upstream,up
     app.router.add_post(game_path + '/github', game_github)
     app.router.add_get('/web-api/v1/missions/{mission_id}/files/{step_id:s[1-8]}',file)
 
-    return {'enabled':store is not None,'store':store,'accept':accept_conversation,'messages':conversation_history,'detach':detach_conversation,'origin':origin}
+    return {'enabled':store is not None,'store':store,'secretary_store':secretary_store,'accept':accept_conversation,'messages':conversation_history,'detach':detach_conversation,'origin':origin}
