@@ -1902,3 +1902,9 @@ dialog::backdrop {
 .shared-messages {display:grid;gap:.5rem;margin-block:.75rem}
 .shared-message {padding:.7rem 0;border-bottom:1px solid var(--border);overflow-wrap:anywhere}
 .shared-message p {margin:.35rem 0 0}
+.tutor-view,.tutor-session,.tutor-roadmap {display:grid;gap:.9rem;min-width:0}
+.tutor-course h2,.tutor-course h3,.tutor-question h4 {overflow-wrap:anywhere}
+.tutor-question,.tutor-feedback {padding:.8rem;border:1px solid var(--border);border-radius:.75rem}
+.tutor-roadmap li {padding:.6rem 0;overflow-wrap:anywhere}
+.tutor-roadmap li p,.tutor-feedback p,.tutor-session h3,.tutor-session h4 {margin:.3rem 0}
+.tutor-roadmap blockquote,.tutor-feedback blockquote {margin:.4rem 0;padding:.3rem .65rem;border-inline-start:2px solid var(--border);overflow-wrap:anywhere}

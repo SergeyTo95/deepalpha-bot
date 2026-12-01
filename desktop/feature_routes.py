@@ -55,6 +55,7 @@ SENSITIVE = {
 }
 PULSE_SECRETARY_REF = re.compile(r'secretary:([a-f0-9-]{36}:[a-f0-9-]{36})\Z')
 PULSE_READ = re.compile(r'pulse/notifications/([a-f0-9-]{36})/read\Z')
+PULSE_TUTOR_REF = re.compile(r'tutor:([a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12})\Z')
 PULSE_MISSION_REF = re.compile(r'mission:([a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12})\Z')
 
 
@@ -69,6 +70,10 @@ def pulse_mission_resource(entry):
     match = PULSE_SECRETARY_REF.fullmatch(str(resource.get('id', '')))
     if match:
         entry['resource'] = {'kind': 'secretary', 'id': match[1]}
+        return
+    match = PULSE_TUTOR_REF.fullmatch(str(resource.get('id', '')))
+    if match:
+        entry['resource'] = {'kind': 'tutor', 'id': match[1]}
 
 def safe_result(value):
     if isinstance(value, dict):
@@ -170,9 +175,11 @@ def setup_feature_routes(app, *, session_for, same_origin, upstream, json_respon
                 if data.get('account') != account:return error('notebook_owner_changed', 403)
             if path == 'pulse' and request.method == 'POST':
                 resource = data.get('resource')
-                if isinstance(resource, dict) and resource.get('kind') == 'mission':
-                    ref = 'mission:' + str(resource.get('id', ''))
-                    if set(resource) != {'kind', 'id'} or not PULSE_MISSION_REF.fullmatch(ref):
+                if isinstance(resource, dict) and resource.get('kind') in ('mission', 'tutor'):
+                    kind = resource['kind']
+                    ref = kind + ':' + str(resource.get('id', ''))
+                    pattern = PULSE_MISSION_REF if kind == 'mission' else PULSE_TUTOR_REF
+                    if set(resource) != {'kind', 'id'} or not pattern.fullmatch(ref):
                         return error('pulse_resource_invalid', 400)
                     # Pulse accepts chat references with opaque IDs. Gateways
                     # resolve this namespaced variant through the owned task API.

@@ -24,6 +24,7 @@ import {
   continuationPrompt,
 } from "./core.mjs";
 import {secretaryCommand} from './secretary.mjs';
+import {tutorCommand} from './tutor.mjs';
 import {collaborationClient,pendingCollaborationInvite,clearCollaborationInvite} from './collaboration.mjs';
 import {wantsProjectCheck} from './project-checks.mjs';
 import {setupFeatures, featureRequest, chatSpecialty} from "./features.mjs";
@@ -232,6 +233,7 @@ async function openPulseResource(resource){
       await features.open('projects',{projectId,checkId});
       return;
     }
+    if(resource.kind==='tutor'){await features.open('tutor',{courseId:resource.id});return;}
     if(resource.kind==='secretary'){const [projectId,itemId]=resource.id.split(':');await features.open('secretary',{projectId,itemId});return;}
     if(resource.kind==='mission'){const m=await missions.refresh(resource.id);if(!profile)return;if(m.status==='completed')recordProductEvent('result_opened','mission');restoreTaskMessages();const chat=chats.find(c=>c.id===m.source?.chat_id);if(chat&&!m.source?.detached){await openChat(chat);Array.from(document.querySelectorAll('[data-mission-id="'+m.id+'"][data-task-event]')).at(-1)?.scrollIntoView({block:'center'});}else await features.open('autopilot',{tab:'missions',missionId:m.id});return;}
     const entry=(await notebook.load()).find(p=>p.id===resource.id);if(!entry)throw Error('Связанная запись удалена. Само напоминание сохранено.');
@@ -334,6 +336,11 @@ const features = setupFeatures({collab,openLinkedChat,collectLocalHistory,closeI
 secretaryModel:(messages,signal)=>{
   if(model===EXTERNAL_MODEL)return request('external-model/chat',{model:externalModel,messages},signal);
   return request('missions/plan',{model,messages,stream:true,web_search:false},signal);
+}, tutorReminder:(course,due)=>{
+  const timezone=pulse.state().settings?.timezone||Intl.DateTimeFormat().resolvedOptions().timeZone||'UTC';
+  return features.open('pulse',{title:('Повторить · '+course.goal).slice(0,500),timezone,
+    schedule:{kind:'once',...localParts(Math.max(Date.now()+120000,due*1000),timezone)},
+    resource:{kind:'tutor',id:course.id}});
 }, missionClient:missions,remindMission:openMissionReminder,productEvent:recordProductEvent,prepareMissionChat:(project=null,goal=null)=>{
   if(busy){toast('Дождись завершения ответа.');return;}
   if($('prompt').value.trim()){toast('Сохрани или очисти черновик сообщения перед переходом.');return;}
@@ -1651,6 +1658,15 @@ async function generate(retry = false, voiceTurn = false) {
     $('prompt').value='';resizePrompt();
     await features.open('projects',{handoff:true});
     if(voiceTurn) voice.backgroundAccepted('Открыла проекты. Выбери, куда сохранить проверку.');
+    return;
+  }
+  const learn=!retry&&!selectedFiles.length&&tutorCommand($('prompt').value);
+  if(learn){
+    if(!profile){openAuth();return;}
+    const composer=$('prompt'),original=composer.value;
+    await features.open('tutor',{goal:learn});
+    if(composer.value===original){composer.value='';resizePrompt();}
+    if(voiceTurn)voice.backgroundAccepted('Открыла учёбу. Начнём с короткой диагностики.');
     return;
   }
   const secretary=!retry&&!selectedFiles.length&&secretaryCommand($('prompt').value);
