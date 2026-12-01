@@ -157,6 +157,30 @@ def calendar_create_payload(a):
     return body
 
 
+# Task-local tracking: a later rejection cannot erase an earlier accepted write.
+_google_accepted_writes = ContextVar('google_accepted_writes', default=None)
+
+
+def gmail_draft_payload(a):
+    if not isinstance(a, dict) or set(a) != {'to','subject','body'}:
+        raise FigmaError('connection_invalid_arguments')
+    recipient=text(a,'to',320)
+    if not re.fullmatch(r'[^\s<>@,;]+@[^\s<>@,;]+\.[^\s<>@,;]+',recipient):
+        raise FigmaError('connection_invalid_arguments')
+    subject=text(a,'subject',300)
+    if '\r' in subject or '\n' in subject:
+        raise FigmaError('connection_invalid_arguments')
+    message=EmailMessage()
+    try:
+        message['To']=recipient
+        message['Subject']=subject
+        message.set_content(text(a,'body'))
+        raw=base64.urlsafe_b64encode(message.as_bytes()).decode()
+    except (ValueError, UnicodeError):
+        raise FigmaError('connection_invalid_arguments') from None
+    return {'message':{'raw':raw}}
+
+
 class WorkspaceConnector(FigmaConnector):
     def __init__(self, provider, request=None, *, persistent_store=None):
         super().__init__(pair_required=False)
@@ -170,8 +194,25 @@ class WorkspaceConnector(FigmaConnector):
         self.restore_lock=asyncio.Lock()
 
     async def call(self, owner, data):
-        if self.provider=='google' and isinstance(data,dict) and data.get('name')=='calendar_event_create':
-            calendar_create_payload(data.get('arguments'))
+        if self.provider=='google' and isinstance(data,dict):
+            name=data.get('name')
+            args=data.get('arguments')
+            if name=='calendar_event_create':
+                calendar_create_payload(args)
+            elif name=='gmail_draft':
+                gmail_draft_payload(args)
+            elif name in ('docs_create','sheets_create','sheets_write'):
+                if not isinstance(args,dict):
+                    raise FigmaError('connection_invalid_arguments')
+                if name=='docs_create':
+                    if set(args)!={'title','text'}:raise FigmaError('connection_invalid_arguments')
+                    text(args,'title',200);text(args,'text')
+                elif name=='sheets_create':
+                    if set(args)!={'title','rows'}:raise FigmaError('connection_invalid_arguments')
+                    text(args,'title',200);rows(args)
+                else:
+                    if set(args)!={'spreadsheet_id','range','rows'}:raise FigmaError('connection_invalid_arguments')
+                    identifier(args,'spreadsheet_id');text(args,'range',200);rows(args)
         return await super().call(owner,data)
 
     async def connect(self,owner,token,*,oauth_expires=None,refresh_token=None,persist=True):
@@ -262,38 +303,46 @@ class WorkspaceConnector(FigmaConnector):
             async with ClientSession(timeout=ClientTimeout(total=30),trust_env=False) as client:
                 async with client.request(method,origin+path,params=params,json=data,headers=headers,allow_redirects=False) as response:
                     if response.status not in {200,201}:
-                        calendar=self.provider=='google' and path.startswith('/calendar/v3/')
-                        reason=''
-                        if calendar and response.status in {400,401,403,429}:
-                            # Google's error reason can identify disabled APIs without exposing
-                            # sensitive messages, calendar contents, or OAuth credentials.
+                        service=next((label for prefix,label in (
+                            ('/calendar/v3/','calendar'),('/gmail/','gmail'),
+                            ('/v4/spreadsheets','sheets'),('/v1/documents','docs'),
+                            ('/drive/','drive')) if path.startswith(prefix)),None)
+                        if self.provider=='google' and service and response.status in {400,401,403,404,429}:
+                            # Only explicit upstream rejection statuses are definitive.
+                            # Never expose the upstream error message or user data.
+                            candidates=[]
                             raw=await response.content.read(8193)
                             if len(raw)<=8192:
                                 try:
                                     fault=json.loads(raw)
                                     error=fault.get('error',{}) if isinstance(fault,dict) else {}
                                     if isinstance(error,dict):
-                                        candidates=[detail.get('reason') for detail in error.get('details',[])
-                                                    if isinstance(detail,dict)]
-                                        candidates += [item.get('reason') for item in error.get('errors',[])
-                                                       if isinstance(item,dict)]
-                                        if 'SERVICE_DISABLED' in candidates or 'accessNotConfigured' in candidates:
-                                            reason='connection_calendar_api_disabled'
-                                        elif 'ACCESS_TOKEN_SCOPE_INSUFFICIENT' in candidates or 'insufficientPermissions' in candidates:
-                                            reason='connection_calendar_permissions_required'
-                                        elif any(x in candidates for x in ('rateLimitExceeded','userRateLimitExceeded','quotaExceeded')):
-                                            reason='connection_calendar_rate_limited'
+                                        for key in ('details','errors'):
+                                            items=error.get(key)
+                                            if isinstance(items,list):
+                                                candidates.extend(item.get('reason') for item in items if isinstance(item,dict))
                                 except (ValueError,TypeError,UnicodeError):
                                     pass
-                        if reason:
-                            raise FigmaError(reason,429 if reason.endswith('rate_limited') else 503 if reason.endswith('api_disabled') else 403)
+                            prefix='connection_'+service+'_'
+                            if response.status==403 and ('SERVICE_DISABLED' in candidates or 'accessNotConfigured' in candidates):
+                                code,status=prefix+'api_disabled',503
+                            elif response.status==403 and ('ACCESS_TOKEN_SCOPE_INSUFFICIENT' in candidates or 'insufficientPermissions' in candidates):
+                                code,status=prefix+'permissions_required',403
+                            elif response.status==429 or (response.status==403 and any(x in candidates for x in ('rateLimitExceeded','userRateLimitExceeded','quotaExceeded'))):
+                                code,status=prefix+'rate_limited',429
+                            elif response.status==400:
+                                code,status=prefix+'request_invalid',400
+                            elif response.status==404:
+                                code,status=prefix+'not_found',404
+                            else:
+                                code,status='connection_access_denied',403
+                            raise FigmaError(code,status,definitive_rejection=_google_accepted_writes.get()==0)
                         if response.status in {401,403}:
                             raise FigmaError('connection_access_denied',403)
-                        if calendar and response.status==400:
-                            raise FigmaError('connection_calendar_request_invalid',400)
-                        if calendar and response.status==429:
-                            raise FigmaError('connection_calendar_rate_limited',429)
                         raise FigmaError('connection_unavailable',503)
+                    accepted=_google_accepted_writes.get()
+                    if self.provider=='google' and method in {'POST','PUT','PATCH','DELETE'} and accepted is not None:
+                        _google_accepted_writes.set(accepted+1)
                     body=await response.content.read(1000001)
                     if len(body)>1000000:
                         raise FigmaError('connection_response_too_large',502)
@@ -313,7 +362,14 @@ class WorkspaceConnector(FigmaConnector):
         schema=self.tools.get(name,{}).get('inputSchema',{})
         if not schema or set(data)-set(schema['properties']) or set(schema['required'])-set(data):
             raise FigmaError('connection_invalid_arguments')
-        result=await self.execute(connection,name,data)
+        if self.provider=='google':
+            marker=_google_accepted_writes.set(0)
+            try:
+                result=await self.execute(connection,name,data)
+            finally:
+                _google_accepted_writes.reset(marker)
+        else:
+            result=await self.execute(connection,name,data)
         return {'content':[{'type':'text','text':json.dumps(result,ensure_ascii=False)}]}
 
     async def graphql(self,c,query,variables=None):
@@ -377,13 +433,11 @@ class WorkspaceConnector(FigmaConnector):
             headers={item['name']:item['value'] for item in payload.get('headers',[]) if item.get('name','').lower() in {'from','to','subject','date'}}
             return {'id':result['id'],'headers':headers,'text':body(payload)[:20000] or result.get('snippet','')}
         if name=='gmail_draft':
-            recipient=text(a,'to',320)
-            if not re.fullmatch(r'[^\s<>@,;]+@[^\s<>@,;]+\.[^\s<>@,;]+',recipient):raise FigmaError('connection_invalid_arguments')
-            subject=text(a,'subject',300)
-            if '\r' in subject or '\n' in subject:raise FigmaError('connection_invalid_arguments')
-            message=EmailMessage();message['To']=recipient;message['Subject']=subject;message.set_content(text(a,'body'))
-            result=await api(c,'POST','/gmail/v1/users/me/drafts',data={'message':{'raw':base64.urlsafe_b64encode(message.as_bytes()).decode()}})
-            return {'draft_id':result.get('id'),'sent':False}
+            result=await api(c,'POST','/gmail/v1/users/me/drafts',data=gmail_draft_payload(a))
+            draft_id=result.get('id') if isinstance(result,dict) else None
+            if not isinstance(draft_id,str) or not draft_id.strip():
+                raise FigmaError('connection_unavailable',502)
+            return {'draft_id':draft_id,'sent':False}
         if name=='calendar_events_list':
             first,last=calendar_window(a)
             amount=a.get('max_results',30)

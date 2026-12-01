@@ -16,9 +16,10 @@ CANVAS = "return {fileName:figma.root.name,fileKey:figma.fileKey||null,pageId:fi
 
 
 class FigmaError(Exception):
-    def __init__(self, code, status=400):
+    def __init__(self, code, status=400, *, definitive_rejection=False):
         super().__init__(code)
         self.code, self.status = code, status
+        self.definitive_rejection = definitive_rejection
 
 
 def redact_credentials(value):
@@ -271,11 +272,11 @@ class FigmaConnector:
             connection["receipts"][data["operation_id"]] = receipt
             try:
                 result = await self.rpc(connection, "tools/call", {"name": data["name"], "arguments": data["arguments"]})
-            except FigmaError:
-                # Read-only Workspace actions have no side effects: surface the precise
-                # sanitized failure instead of a misleading "write may have succeeded".
-                # Keep conservative uncertain-write receipts for all other connectors.
-                if data["name"] in getattr(self, "read_only_tools", ()):
+            except FigmaError as error:
+                # Explicit Google rejections before any accepted mutation are safe to
+                # report; transport failures and partially completed writes remain uncertain.
+                if (data["name"] in getattr(self, "read_only_tools", ())
+                        or (getattr(self, "provider", None) == "google" and error.definitive_rejection)):
                     connection["receipts"].pop(data["operation_id"], None)
                     raise
                 raise FigmaError("figma_execution_uncertain", 409) from None

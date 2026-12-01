@@ -32,6 +32,31 @@ export function cloudProvider(text) {
   return [...new Set(found)].length === 1 ? found[0] : null;
 }
 
+function googleUncertain(tool, content = "") {
+  const name = String(tool || "");
+  const subject = String(content || "");
+  if (name.startsWith("gmail_") || (!name && /gmail|почт|черновик|письм/iu.test(subject)))
+    return "Gmail не подтвердил создание черновика. Сначала проверь черновики Gmail, чтобы не создать дубликат.";
+  if (name.startsWith("calendar_") || (!name && /календар|встреч|событи|назнач|запланир|calendar/iu.test(subject)))
+    return "Результат не подтверждён. Сначала проверь Google Calendar: событие могло сохраниться. Если события нет, отправь новое поручение.";
+  if (name.startsWith("sheets_") || (!name && /sheets|таблиц/iu.test(subject))) return "Результат не подтверждён. Проверь таблицу в Google Sheets перед повторной попыткой.";
+  if (name.startsWith("docs_") || (!name && /docs|документ/iu.test(subject))) return "Результат не подтверждён. Проверь документы Google Docs перед повторной попыткой.";
+  return "Результат изменения Google не подтверждён. Проверь соответствующий сервис Google перед повторной попыткой, чтобы не создать дубликат.";
+}
+
+function googleFailure(code) {
+  const match = /^connection_(gmail|calendar|drive|docs|sheets)_(api_disabled|permissions_required|rate_limited|request_invalid|not_found)$/.exec(code || "");
+  if (!match) return "";
+  const label = {gmail:"Gmail",calendar:"Google Calendar",drive:"Google Drive",docs:"Google Docs",sheets:"Google Sheets"}[match[1]];
+  return {
+    api_disabled: "В проекте VELIA не включён " + label + " API. Сообщи об этом поддержке VELIA.",
+    permissions_required: "Google не предоставил нужные разрешения для " + label + ". Переподключи Google и предоставь доступ.",
+    rate_limited: label + " временно ограничил запросы. Повтори позже.",
+    request_invalid: label + " отклонил параметры поручения. Уточни его и попробуй снова.",
+    not_found: label + " не нашёл запрошенный объект. Проверь, что он существует и доступен."
+  }[match[2]];
+}
+
 export async function connectionRequest(provider, action, data, signal) {
   const response = await fetch(
     "/web-api/v1/connections/" + provider + "/" + action,
@@ -59,7 +84,7 @@ export async function connectionRequest(provider, action, data, signal) {
         "Задание уже выполнялось. Проверь результат и отправь новое поручение.",
       connection_execution_uncertain:
         provider === "google"
-          ? "Результат изменения Google не подтверждён. Проверь календарь или документы перед повторной попыткой, чтобы не создать дубликат."
+          ? googleUncertain(data?.name)
           : "Связь прервалась во время действия. Проверь проект перед новым поручением.",
       connection_operation_conflict:
         "Этот запрос уже использовался. Проверь проект и отправь новое поручение.",
@@ -91,7 +116,7 @@ export async function connectionRequest(provider, action, data, signal) {
     const error = new Error(
       response.status === 401
         ? "Войди в Велию, чтобы продолжить."
-        : messages[result.error] ||
+        : messages[result.error] || (provider === "google" && googleFailure(result.error)) ||
           "Не удалось связаться с " +
             CONNECTION_NAMES[provider] +
             ". Попробуй подключить аккаунт заново.",
@@ -167,8 +192,8 @@ export async function runCloudAgent({
   const label = CONNECTION_NAMES[provider];
   if (user.connectionAttempted)
     throw new Error(
-      provider === "google" && /созда|добав|назнач|запланир|create|schedule/iu.test(user.content || "")
-        ? "Попытка создания уже отправлялась. Сначала проверь Google Calendar: событие могло сохраниться. Если события нет, отправь новое поручение."
+      provider === "google"
+        ? googleUncertain(user.connectionTool, user.content)
         : "Это задание уже выполнялось. Проверь результат и отправь новое поручение.",
     );
   const status = await connectionRequest(provider, "verify", {}, signal);
@@ -272,6 +297,7 @@ export async function runCloudAgent({
         return "Создание события отменено. В календарь ничего не записано.";
     }
     user.connectionAttempted = true;
+    user.connectionTool = name;
     await persist();
     const resultData = await connectionRequest(
       provider,
@@ -289,6 +315,14 @@ export async function runCloudAgent({
     onToolResult(name,resultData);
     if (provider === "google" && name === "calendar_event_create")
       return calendarCreationReply(resultData);
+    if (provider === "google" && name === "gmail_draft") {
+      let receipt;
+      try { receipt = JSON.parse(resultData.text); } catch {}
+      if (resultData.isError === true || receipt?.sent !== false ||
+          typeof receipt?.draft_id !== "string" || !receipt.draft_id.trim())
+        return googleUncertain(name);
+      return "Создала черновик в Gmail подключённого аккаунта. Письмо не отправлено.";
+    }
     messages.push({
       role: "user",
       content:

@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {cloudProvider,runCloudAgent} from '../connections.mjs';
+import {cloudProvider,runCloudAgent,connectionRequest} from '../connections.mjs';
 
 test('calendar-scoped CRM handoff cannot call unrelated Google tools',async()=>{
   const original=globalThis.fetch,calls=[];
@@ -115,5 +115,44 @@ test('calendar write replay warns about possible existing event before making re
       history:[user],signal:new AbortController().signal,persist:async()=>{},progress:()=>{},request:async()=>{}}),
       /Сначала проверь Google Calendar/);
     assert.equal(calls,0);
+  }finally{globalThis.fetch=previous;}
+});
+
+
+for (const model of ['velia-flash','velia-quantum','velia-pro']) test('Gmail draft confirmation is authoritative: '+model,async()=>{
+  const previous=globalThis.fetch,calls=[];
+  try {
+    globalThis.fetch=async(url)=>{
+      calls.push(url);
+      if(url.endsWith('/verify'))return Response.json({ok:true,connected:true,connection_id:'google-current'});
+      if(url.endsWith('/tools'))return Response.json({ok:true,tools:[{name:'gmail_draft',description:'Create draft',inputSchema:{type:'object'}}]});
+      return Response.json({ok:true,isError:false,text:JSON.stringify({draft_id:'draft-1',sent:false})});
+    };
+    let plans=0;
+    const user={role:'user',content:'Создай черновик Gmail',requestId:'gmail-req-1'};
+    const answer=await runCloudAgent({provider:'google',model,user,history:[user],signal:new AbortController().signal,
+      progress:()=>{},persist:async()=>{},request:async()=>{
+        assert.equal(++plans,1);
+        const plan={tool:'gmail_draft',arguments:{to:'client@example.com',subject:'Test',body:'Test'}};
+        return new Response('data: '+JSON.stringify({choices:[{delta:{content:JSON.stringify(plan)},finish_reason:'stop'}]})+'\n\ndata: [DONE]\n\n',{headers:{'Content-Type':'text/event-stream'}});
+      }});
+    assert.match(answer,/Создала черновик в Gmail/);
+    assert.match(answer,/не отправлено/);
+    assert.equal(calls.filter(url=>url.endsWith('/call')).length,1);
+    await assert.rejects(runCloudAgent({provider:'google',user}),/черновики Gmail/);
+  }finally{globalThis.fetch=previous;}
+});
+
+
+for (const [code,expected] of [
+  ['connection_execution_uncertain',/черновики Gmail/],
+  ['connection_gmail_api_disabled',/Gmail API/],
+  ['connection_gmail_permissions_required',/разрешения для Gmail/],
+  ['connection_gmail_rate_limited',/Gmail временно ограничил/]
+]) test('Gmail error message: '+code,async()=>{
+  const previous=globalThis.fetch;
+  try {
+    globalThis.fetch=async()=>Response.json({ok:false,error:code},{status:code.endsWith('uncertain')?409:403});
+    await assert.rejects(connectionRequest('google','call',{name:'gmail_draft'}),expected);
   }finally{globalThis.fetch=previous;}
 });

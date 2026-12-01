@@ -570,3 +570,119 @@ def test_calendar_create_rejects_daylight_saving_offset_conflict():
         execute('calendar_event_create',{'title':'DST gap',
             'start':'2027-03-14T02:30:00-05:00','end':'2027-03-14T03:30:00-05:00',
             'time_zone':'America/New_York'}, {})
+
+
+@pytest.mark.parametrize('provider_status,reason,code',[
+    (403,'SERVICE_DISABLED','connection_gmail_api_disabled'),
+    (403,'ACCESS_TOKEN_SCOPE_INSUFFICIENT','connection_gmail_permissions_required'),
+    (429,'rateLimitExceeded','connection_gmail_rate_limited'),
+    (400,'invalidArgument','connection_gmail_request_invalid'),
+    (503,'backendError','figma_execution_uncertain'),
+])
+def test_gmail_draft_distinguishes_rejection_from_uncertain_write(monkeypatch,provider_status,reason,code):
+    calls=[]
+    class Response:
+        def __init__(self,status,payload):
+            self.status=status
+            self.payload=payload
+            self.content=self
+        async def read(self,limit):return json.dumps(self.payload).encode()
+        async def __aenter__(self):return self
+        async def __aexit__(self,*args):return None
+    class Session:
+        def __init__(self,**kwargs):pass
+        async def __aenter__(self):return self
+        async def __aexit__(self,*args):return None
+        def request(self,method,url,**kwargs):
+            calls.append((method,url))
+            if url.endswith('/userinfo'):return Response(200,{'email':'fixture@example.test'})
+            assert url.endswith('/drafts')
+            return Response(provider_status,{'error':{'details':[{'reason':reason}],'message':'private data'}})
+    monkeypatch.setattr(workspace_module,'ClientSession',Session)
+    async def scenario():
+        bridge=WorkspaceConnector('google')
+        owner=('7','s')
+        linked=await bridge.connect(owner,'private-access-token',oauth_expires=4000000000)
+        data={'connection_id':linked['connection_id'],'request_id':'request-1234','run_id':'run-12345',
+              'operation_id':'operation-1234','name':'gmail_draft',
+              'arguments':{'to':'client@example.com','subject':'Test','body':'Test'}}
+        with pytest.raises(FigmaError) as error:
+            await bridge.call(owner,data)
+        assert error.value.code==code
+        assert ('operation-1234' in bridge.connections[owner]['receipts'])==(provider_status==503)
+        if provider_status==503:
+            with pytest.raises(FigmaError,match='execution_uncertain'):
+                await bridge.call(owner,data)
+        assert sum(url.endswith('/drafts') for _,url in calls)==1
+    asyncio.run(scenario())
+
+
+def test_gmail_missing_draft_id_is_not_a_success():
+    async def scenario():
+        async def fake(connection,method,path,**kwargs):
+            if path=='/v1/userinfo':return {'email':'fixture@example.test'}
+            return {}
+        bridge=WorkspaceConnector('google',fake)
+        owner=('7','s')
+        linked=await bridge.connect(owner,'private-access-token',oauth_expires=4000000000)
+        data={'connection_id':linked['connection_id'],'request_id':'request-1234','run_id':'run-12345',
+              'operation_id':'operation-1234','name':'gmail_draft',
+              'arguments':{'to':'client@example.com','subject':'Test','body':'Test'}}
+        with pytest.raises(FigmaError,match='execution_uncertain'):
+            await bridge.call(owner,data)
+        assert 'operation-1234' in bridge.connections[owner]['receipts']
+    asyncio.run(scenario())
+
+
+def test_google_partial_document_write_remains_uncertain_after_explicit_rejection(monkeypatch):
+    calls=[]
+    class Response:
+        def __init__(self,status,payload):
+            self.status=status
+            self.payload=payload
+            self.content=self
+        async def read(self,limit):return json.dumps(self.payload).encode()
+        async def __aenter__(self):return self
+        async def __aexit__(self,*args):return None
+    class Session:
+        def __init__(self,**kwargs):pass
+        async def __aenter__(self):return self
+        async def __aexit__(self,*args):return None
+        def request(self,method,url,**kwargs):
+            calls.append((method,url))
+            if url.endswith('/userinfo'):return Response(200,{'email':'fixture@example.test'})
+            if url.endswith('/v1/documents'):return Response(200,{'documentId':'doc-1'})
+            assert url.endswith(':batchUpdate')
+            return Response(403,{'error':{'details':[{'reason':'ACCESS_TOKEN_SCOPE_INSUFFICIENT'}]}})
+    monkeypatch.setattr(workspace_module,'ClientSession',Session)
+    async def scenario():
+        bridge=WorkspaceConnector('google')
+        owner=('7','s')
+        linked=await bridge.connect(owner,'private-access-token',oauth_expires=4000000000)
+        data={'connection_id':linked['connection_id'],'request_id':'request-1234','run_id':'run-12345',
+              'operation_id':'operation-1234','name':'docs_create',
+              'arguments':{'title':'Test','text':'Test'}}
+        for _ in range(2):
+            with pytest.raises(FigmaError,match='execution_uncertain'):
+                await bridge.call(owner,data)
+        assert 'operation-1234' in bridge.connections[owner]['receipts']
+        assert sum(url.endswith('/v1/documents') for _,url in calls)==1
+        assert sum(url.endswith(':batchUpdate') for _,url in calls)==1
+    asyncio.run(scenario())
+
+
+def test_gmail_preflight_does_not_allocate_write_receipt_for_invalid_address():
+    async def scenario():
+        async def fake(connection,method,path,**kwargs):
+            if path=='/v1/userinfo':return {'email':'fixture@example.test'}
+            raise AssertionError('invalid draft must not reach Gmail')
+        bridge=WorkspaceConnector('google',fake)
+        owner=('7','s')
+        linked=await bridge.connect(owner,'private-access-token',oauth_expires=4000000000)
+        data={'connection_id':linked['connection_id'],'request_id':'request-1234','run_id':'run-12345',
+              'operation_id':'operation-1234','name':'gmail_draft',
+              'arguments':{'to':'not an email','subject':'Test','body':'Test'}}
+        with pytest.raises(FigmaError,match='invalid_arguments'):
+            await bridge.call(owner,data)
+        assert not bridge.connections[owner]['receipts']
+    asyncio.run(scenario())
