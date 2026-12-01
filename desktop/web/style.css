@@ -1899,3 +1899,6 @@ dialog::backdrop {
 .project-checks summary {cursor:pointer}
 .project-checks input[readonly] {width:100%;max-width:100%;margin:.6rem 0}
 .check-results {display:grid;gap:.7rem;margin-block:1rem}
+.shared-messages {display:grid;gap:.5rem;margin-block:.75rem}
+.shared-message {padding:.7rem 0;border-bottom:1px solid var(--border);overflow-wrap:anywhere}
+.shared-message p {margin:.35rem 0 0}

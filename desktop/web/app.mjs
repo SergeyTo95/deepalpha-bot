@@ -24,6 +24,7 @@ import {
   continuationPrompt,
 } from "./core.mjs";
 import {secretaryCommand} from './secretary.mjs';
+import {collaborationClient,pendingCollaborationInvite,clearCollaborationInvite} from './collaboration.mjs';
 import {wantsProjectCheck} from './project-checks.mjs';
 import {setupFeatures, featureRequest, chatSpecialty} from "./features.mjs";
 import {isAgentixBusinessBrief,businessContinuationReminder} from "./agentix-business-builder.mjs";
@@ -280,7 +281,47 @@ function openMissionReminder(m){
   const schedule=m.due_at*1000>Date.now()+60000?{kind:'once',...localParts(m.due_at*1000,timezone)}:undefined;
   return features.open('pulse',{title:m.title,timezone,schedule,resource:{kind:'mission',id:m.id}});
 }
-const features = setupFeatures({externalModelSettings: (parent, signal) => {
+let collaborationInvite=pendingCollaborationInvite(),shownInvite='';
+const collab=collaborationClient(()=>profile?.account);
+function closeInvite(){
+  collaborationInvite='';shownInvite='';clearCollaborationInvite();
+}
+async function showInvite(){
+  if(!collaborationInvite||busy)return;
+  if(!profile){
+    openAuth();
+    toast('Войди или создай аккаунт VELIA, чтобы принять приглашение.');
+    return;
+  }
+  const key=profile.account+collaborationInvite;
+  if(shownInvite===key)return;
+  shownInvite=key;
+  await features.open('shared',{invitation:collaborationInvite});
+}
+function collectLocalHistory(id){
+  const chat=chats.find(row=>row.id===id);
+  if(!chat)throw Error('Открой локальный чат на устройстве, где он был создан.');
+  return chat.messages.filter(m=>['user','assistant'].includes(m.role)&&!m.pending&&!m.failed&&m.content?.trim())
+    .slice(-80).map(m=>({role:m.role,content:m.content.slice(0,6000)}));
+}
+async function openLinkedChat(link){
+  const account=profile?.account;
+  let chat=chats.find(row=>row.id===link.id);
+  if(!chat&&link.remote){
+    await syncHistory();
+    if(profile?.account!==account)return;
+    chat=chats.find(row=>row.id===link.id);
+    if(!chat){
+      await jsonRequest('conversations/'+link.id+'/messages');
+      if(profile?.account!==account)return;
+      chat={id:link.id,title:link.title,remote:true,messages:[],updated:Date.now()};
+      chats.unshift(chat);
+    }
+  }
+  if(!chat)throw Error('Этот локальный чат доступен на устройстве, где он был создан.');
+  await openChat(chat);
+}
+const features = setupFeatures({collab,openLinkedChat,collectLocalHistory,closeInvite,externalModelSettings: (parent, signal) => {
   const owner = profile?.account;
   if (!profile?.external_models) return;
   return mountExternalModelSettings(parent, {
@@ -1286,6 +1327,7 @@ async function applyProfile(value) {
   }
   const notificationId=new URL(location.href).searchParams.get('pulse');
   if(notificationId){features.open('pulse',{notification_id:notificationId});const target=new URL(location.href);target.searchParams.delete('pulse');history.replaceState(null,'',target);}
+  await showInvite();
 }
 function renderGuestCounter() {
   $("guest-counter").textContent = guest.remaining > 0 ? "Без регистрации · осталось " + guest.remaining + " из 30 сообщений" : "30 гостевых сообщений использованы. Войди, чтобы продолжить.";
@@ -2391,6 +2433,10 @@ try {
 }
 ready = true;
 resizePrompt();
+if(!profile&&collaborationInvite)void showInvite();
+window.addEventListener('hashchange',()=>{
+  if(location.hash.startsWith('#join=')){collaborationInvite=pendingCollaborationInvite();void showInvite();}
+});
 const signinReturn = new URL(location.href);
 if (signinReturn.searchParams.has("signin")) {
   const outcome = signinReturn.searchParams.get("signin");
@@ -2445,6 +2491,28 @@ async function changeChat(action){
   }catch(e){toast(e.message);}
 }
 $("chat-rename").onclick=()=>changeChat("rename");$("chat-pin").onclick=()=>changeChat("pin");$("chat-share").onclick=()=>changeChat("share");
+$('chat-project').onclick=async()=>{
+  $('chat-tools-menu').hidden=true;
+  if(busy)return;
+  if(!profile){openAuth();return;}
+  const chat=current();
+  if(!chat){toast('Сначала открой чат.');return;}
+  await features.open('projects',{attachChat:{id:chat.id,title:chat.title||'Чат VELIA',remote:Boolean(chat.remote)}});
+};
+$('chat-collaborate').onclick=async()=>{
+  $('chat-tools-menu').hidden=true;
+  if(busy)return;
+  if(!profile){openAuth();return;}
+  const chat=current(),account=profile.account;
+  if(!chat){toast('Сначала открой чат с сообщениями.');return;}
+  if(!confirm('Создать совместный чат с недавней текстовой историей? Участники получат доступ после принятия приглашения.'))return;
+  try{
+    const data={kind:'chat',source:chat.id,title:chat.title||'Чат VELIA',remote:Boolean(chat.remote),
+      history:chat.remote?[]:collectLocalHistory(chat.id)};
+    const {id}=await collab('rooms',{method:'POST',data,signal:AbortSignal.timeout(25000)});
+    if(profile?.account===account)await features.open('shared',{roomId:id});
+  }catch(error){if(profile?.account===account)toast(error.message);}
+};
 
 $('pulse-open').onclick=()=>features.open('pulse');
 $('chat-reminder').onclick=()=>{const chat=current(),last=chat?.messages.findLast(m=>m.role==='user');$('chat-tools-menu').hidden=true;features.open('pulse',{title:last?.content.slice(0,500)||'',...(chat?{resource:{kind:'chat',id:chat.id}}:{})});};
