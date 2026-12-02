@@ -1,11 +1,15 @@
 const copy={
   ru:{
+    modes:'Режимы Студии', image:'Картинки', video:'Видео', music:'Музыка', soon:'Скоро', loadingImages:'Загружаю изображения…',
+    videoSoon:'Генерация видео скоро появится в Студии.', musicSoon:'Генерация музыки скоро появится в Студии.',
     title:'Изображения по описанию', prompt:'Опиши изображение', example:'Предметная фотография. Керамическая чашка на светлом камне, мягкий утренний свет.',
     create:'Создать изображение', loading:'Создаю изображение…', recent:'Недавние изображения', open:'Открыть оригинал', download:'Скачать изображение',
     ready:'Изображение готово · Создано ИИ', failed:'Не удалось создать изображение.', unavailable:'Генерация временно недоступна.',
     busy:'Высокая нагрузка. Попробуйте позже.', personal:'Твой дневной лимит исчерпан.', maintenance:'Генерация картинок на техобслуживании.',
   },
   en:{
+    modes:'Studio modes', image:'Images', video:'Video', music:'Music', soon:'Coming soon', loadingImages:'Loading images…',
+    videoSoon:'Video generation is coming to Studio.', musicSoon:'Music generation is coming to Studio.',
     title:'Images from a description', prompt:'Describe the image', example:'Product photography. A ceramic cup on light stone, soft morning light.',
     create:'Create image', loading:'Creating image…', recent:'Recent images', open:'Open original', download:'Download image',
     ready:'Image ready · AI-generated', failed:'Could not create the image.', unavailable:'Image generation is temporarily unavailable.',
@@ -21,6 +25,63 @@ function element(tag,text,className){
   if(text)node.textContent=text;
   if(className)node.className=className;
   return node;
+}
+
+function studioLocale(){
+  return /^ru(?:-|$)/i.test(navigator.language)?'ru':'en';
+}
+
+export function mountStudio(parent,signal){
+  const lang=studioLocale(),words=copy[lang];
+  const tablist=element('div',null,'studio-tabs');
+  tablist.lang=lang;
+  tablist.setAttribute('role','tablist');
+  tablist.setAttribute('aria-label',words.modes);
+  const tabs=['image','video','music'].map(mode=>{
+    const tab=element('button',words[mode]);
+    tab.type='button';
+    tab.id=`studio-tab-${mode}`;
+    tab.setAttribute('role','tab');
+    const panel=element('section',null,'studio-panel');
+    panel.id=`studio-panel-${mode}`;
+    panel.lang=lang;
+    panel.setAttribute('role','tabpanel');
+    panel.setAttribute('aria-labelledby',tab.id);
+    panel.tabIndex=0;
+    tab.setAttribute('aria-controls',panel.id);
+    if(mode!=='image'){
+      tab.append(element('span',words.soon,'studio-tab-status'));
+      panel.append(element('p',words[`${mode}Soon`],'feature-empty'));
+    }
+    tablist.append(tab);
+    return {tab,panel};
+  });
+  function select(index){
+    tabs.forEach(({tab,panel},i)=>{
+      const selected=i===index;
+      tab.setAttribute('aria-selected',String(selected));
+      tab.tabIndex=selected?0:-1;
+      panel.hidden=!selected;
+    });
+  }
+  tabs.forEach(({tab},index)=>{
+    tab.onclick=()=>select(index);
+    const destinations={ArrowRight:(index+1)%tabs.length,ArrowLeft:(index+tabs.length-1)%tabs.length,Home:0,End:tabs.length-1};
+    tab.onkeydown=event=>{
+      if(!Object.hasOwn(destinations,event.key))return;
+      event.preventDefault();
+      const next=destinations[event.key];
+      select(next);
+      tabs[next].tab.focus();
+    };
+  });
+  select(0);
+  const imagePanel=tabs[0].panel;
+  const loading=element('p',words.loadingImages,'feature-empty');
+  loading.setAttribute('role','status');
+  imagePanel.append(loading);
+  parent.replaceChildren(tablist,...tabs.map(({panel})=>panel));
+  return mountStudioImage(imagePanel,signal);
 }
 
 async function studioImageRequest(signal,data){
@@ -39,7 +100,7 @@ async function studioImageRequest(signal,data){
 }
 
 export async function mountStudioImage(parent,signal){
-  const lang=/^ru(?:-|$)/i.test(navigator.language)?'ru':'en',words=copy[lang];
+  const lang=studioLocale(),words=copy[lang];
   let initial;
   try{initial=await studioImageRequest(signal);}
   catch(error){if(!signal.aborted)parent.replaceChildren(element('p',words[errorMessages[error.code]||'unavailable'],'feature-notice'));return;}

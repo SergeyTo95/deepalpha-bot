@@ -1919,6 +1919,34 @@ dialog::backdrop {
 .studio-video-list{display:grid;gap:.9rem}
 .studio-video-result{display:block;width:100%;max-width:42rem;margin:.65rem 0;border-radius:.65rem;background:#000}
 
+.studio-tabs {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  width: min(100%, 23rem);
+  padding: 4px;
+  gap: 4px;
+  margin-block-end: 20px;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--surface), var(--text) 17%);
+}
+.studio-tabs button {
+  display: grid;
+  place-content: center;
+  padding: 4px;
+  min-height: 48px;
+  border: 0;
+  border-radius: inherit;
+  background: transparent;
+  color: var(--text);
+  line-height: 1.2;
+  text-align: center;
+}
+.studio-tabs button[aria-selected="true"] { background: var(--hover); }
+:root[data-theme="light"] .studio-tabs button[aria-selected="true"] { background: var(--surface); }
+.studio-tabs button:focus-visible { outline: 2px solid var(--text); outline-offset: -2px; }
+.studio-tab-status { color: var(--soft); font-size: 11px; line-height: 1.15; margin-block-start: 2px; }
+.studio-panel > .feature-empty { max-width: 720px; }
+
 .studio-image-list{display:grid;gap:.9rem}
 .studio-image-result{display:block;width:100%;max-width:42rem;height:auto;margin:.65rem 0;border-radius:.65rem}
 .studio-image-actions a{display:inline-flex;align-items:center;justify-content:center;min-height:44px;padding-inline:12px}
