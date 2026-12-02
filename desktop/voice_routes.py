@@ -166,6 +166,12 @@ def setup_voice_routes(app, *, session_for, same_origin, json_response, origin=N
     preparations = {}
     slots = asyncio.Semaphore(4)
     irina = IrinaVoice()
+
+    def turn_preview_allowed(user_id):
+        preview_owner = os.getenv("VELIA_WEB_TURN_PREVIEW_USER_ID", "").strip()
+        return (bool(preview_owner) and str(user_id) == preview_owner
+                and os.getenv("VELIA_WEB_TURN_PREVIEW_ENABLED", "").lower() in {"true", "1"})
+
     def reserve(owner):
         now = time.monotonic()
         for key in list(requests):
@@ -262,7 +268,13 @@ def setup_voice_routes(app, *, session_for, same_origin, json_response, origin=N
                 and data["outcome"] in ("complete", "cancelled", "error")
                 and all(type(data[key]) is int and 0 <= data[key] <= 500 for key in ("segments", "corrections", "interruptions", "pauses"))
                 and all(type(data[key]) is int and 0 <= data[key] <= 600000 for key in ("max_gap_ms", "max_synthesis_ms")))
-            if not (recognition or latency or latency_v2 or flow):
+            turn_preview = (isinstance(data, dict)
+                and set(data) == {"event", "quiet_ms", "complete_pct", "inference_ms"}
+                and data["event"] == "voice_turn_preview"
+                and turn_preview_allowed(session.user_id)
+                and all(type(data[k]) is int and 0 <= data[k] <= limit for k, limit in (
+                    ("quiet_ms", 8000), ("complete_pct", 100), ("inference_ms", 10000))))
+            if not (recognition or latency or latency_v2 or flow or turn_preview):
                 return json_response({"error": "invalid_voice_event"}, 400)
             now = time.monotonic()
             for key in list(event_requests):
@@ -285,6 +297,9 @@ def setup_voice_routes(app, *, session_for, same_origin, json_response, origin=N
                     data["first_text_ms"] - data["recognition_ms"],
                     data["speech_request_ms"] - data["first_text_ms"],
                     data["first_audio_ms"] - data["speech_request_ms"], data["first_audio_ms"])
+            elif turn_preview:
+                LOG.info("VELIA_WEB_VOICE_TURN_PREVIEW quiet_ms=%d complete_pct=%d inference_ms=%d",
+                         data["quiet_ms"], data["complete_pct"], data["inference_ms"])
             else:
                 LOG.info("VELIA_WEB_VOICE_FLOW model=%s outcome=%s segments=%d corrections=%d interruptions=%d pauses=%d max_gap_ms=%d max_synthesis_ms=%d",
                     data["model"], data["outcome"], data["segments"], data["corrections"], data["interruptions"], data["pauses"], data["max_gap_ms"], data["max_synthesis_ms"])
@@ -301,7 +316,7 @@ def setup_voice_routes(app, *, session_for, same_origin, json_response, origin=N
             voices = voice_catalog()
             if irina.available_to(session.user_id):
                 voices = [*voices, IRINA_VOICE]
-            return json_response({"voices": voices, **({"transcription": True} if transcription_enabled() else {}), **({'channel': True} if channel_enabled else {})})
+            return json_response({"voices": voices, **({"transcription": True} if transcription_enabled() else {}), **({'channel': True} if channel_enabled else {}), **({'turn_preview': True} if turn_preview_allowed(session.user_id) else {})})
         except AuthenticationUnavailable:
             return json_response({"error": "authentication_unavailable"}, 503)
     async def speech(request):

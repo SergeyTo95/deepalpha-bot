@@ -37,6 +37,15 @@ RUN /opt/velia-web-build/node_modules/.bin/esbuild /opt/velia-web/app.mjs \
     && node --check /opt/velia-web/dist/check-page.mjs && node --check /opt/velia-web/dist/app.mjs && node --check /opt/velia-web/dist/velia-sw.js \
     && gzip -kn9 /opt/velia-web/dist/app.mjs /opt/velia-web/dist/style.css /opt/velia-web/dist/velia-sw.js
 
+# Lazy, same-origin voice preview worker. No model is loaded in normal calls.
+COPY desktop/voice-turn-build/package*.json desktop/voice-turn-build/package-assets.py desktop/voice-turn-build/voice-turn-worker.mjs /opt/velia-voice/voice-turn-build/
+COPY desktop/web/voice-turn-dsp.mjs desktop/web/voice-turn-engine.mjs /opt/velia-voice/web/
+RUN npm ci --prefix /opt/velia-voice/voice-turn-build --ignore-scripts --no-audit --no-fund \
+    && python3 /opt/velia-voice/voice-turn-build/package-assets.py /opt/velia-web/dist \
+    && /opt/velia-web-build/node_modules/.bin/esbuild /opt/velia-voice/voice-turn-build/voice-turn-worker.mjs \
+      --bundle --minify --format=esm --legal-comments=eof --outfile=/opt/velia-web/dist/voice-turn-worker.mjs \
+    && node --check /opt/velia-web/dist/voice-turn-worker.mjs
+
 FROM python:3.12-slim-bookworm AS checked
 WORKDIR /app
 ENV PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1 PYTHONPATH=/app

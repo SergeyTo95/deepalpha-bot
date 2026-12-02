@@ -1,6 +1,7 @@
 import {canStreamAudio,attachAudioStream,trackPlaybackStatus,createPreparedAudioPlayer} from './speech-audio.mjs';
 import {createSpeechChannel,prefetchDepth} from './voice-channel.mjs';
 import {canRecord,createVoiceCapture} from './voice-capture.mjs';
+import {createTurnPreview} from './voice-turn-preview.mjs';
 import {polishVoiceReply,preferVoiceTranscript,pronounceSpeech,sentenceBoundary,speechIdentity} from './voice-text.mjs';
 // Every choice represents an actual engine voice, never a renamed pitch alias.
 const REMOTE_FIRST_AUDIO_MS = 4500;
@@ -191,7 +192,22 @@ export function setupVoice({send, busy, toast, interrupt = () => {}, modelName =
   const audioJobs=new Set();
   const preparedPlayer=createPreparedAudioPlayer();let playbackSerial=0,channelEnabled=false,answerChannel=null,readyMs=1000,playingPart=null;
   let recordingStopAt=null,latency=null,speechFlow=null,deviceFallback=null,recordingMode=!Recognition,recordingEnabled=false,captureBusy=false;
-  let recognitionHintsEnabled=true;
+  let recognitionHintsEnabled=true, turnPreviewAllowed=false, turnPreviewEnabled=false, previewRecording=false;
+  try {turnPreviewEnabled=localStorage.getItem('velia-turn-preview')==='1';} catch {}
+  const turnPreviewToggles=new Set();
+  const turnPreview=createTurnPreview({report:event=>{
+    if(!active||micMuted||!turnPreviewAllowed||!turnPreviewEnabled)return;
+    fetch('/web-api/v1/voice/events',{method:'POST',credentials:'same-origin',keepalive:true,
+      headers:{'Content-Type':'application/json','X-Velia-Request':'1'},body:JSON.stringify(event)}).catch(()=>{});
+  }});
+  function refreshTurnPreview(){
+    for(const control of turnPreviewToggles){
+      if(!control.panel.isConnected){turnPreviewToggles.delete(control);continue;}
+      control.panel.hidden=!turnPreviewAllowed;
+      control.checkbox.checked=turnPreviewEnabled;
+      control.start.disabled=!recordingEnabled||!turnPreviewEnabled;
+    }
+  }
   function reportFlow(outcome){
     if(!speechFlow||speechFlow.reported)return;
     speechFlow.reported=true;
@@ -218,7 +234,7 @@ export function setupVoice({send, busy, toast, interrupt = () => {}, modelName =
   const dialog = node('dialog', '', 'voice-dialog'); dialog.setAttribute('aria-labelledby','voice-title');
   const title = node('h2', 'Разговор с Велией'); title.id='voice-title';
   const modelLabel = node('p', '', 'voice-model');
-  const show = () => { syncLanguage(); modelLabel.textContent = modelName(); loadCatalog(); if(!dialog.open)dialog.showModal();if(!active)begin(); };
+  const show = (manual=false) => { syncLanguage(); modelLabel.textContent = modelName(); loadCatalog(); if(!dialog.open)dialog.showModal();if(!active)begin(manual===true); };
   const state = node('p', 'Подключаю микрофон…', 'voice-status'); state.setAttribute('role','status');
   const transcript=node('p','','voice-transcript');transcript.hidden=true;transcript.setAttribute('aria-label','Распознанная реплика');
   const showTranscript=({final='',interim=''})=>{transcript.textContent=[final,interim].filter(Boolean).join(' ');transcript.hidden=!transcript.textContent;transcript.dataset.interim=String(!!interim);};
@@ -230,7 +246,7 @@ export function setupVoice({send, busy, toast, interrupt = () => {}, modelName =
     if(!active)return;
     micMuted=!micMuted;mute.textContent=micMuted?'Включить микрофон':'Микрофон';mute.setAttribute('aria-pressed',String(micMuted));
     if(micMuted){
-      clearTimeout(timer);capture.cancel();captureBusy=false;showTranscript({});cancelRecognitionTurn();const old=recognition;recognition=null;old?.abort();
+      clearTimeout(timer);turnPreview.stop();capture.cancel();captureBusy=false;showTranscript({});cancelRecognitionTurn();const old=recognition;recognition=null;old?.abort();
       if(!pending&&!currentUtterance)status('Микрофон выключен. Нажми «Включить микрофон», чтобы продолжить.','paused');
     }else if(!pending&&!currentUtterance)listen();
   };
@@ -238,6 +254,7 @@ export function setupVoice({send, busy, toast, interrupt = () => {}, modelName =
   const nativeInput=node('button','Автоматическое распознавание','voice-native');nativeInput.hidden=true;
   nativeInput.onclick=()=>{if(pending||currentUtterance)return;recordingMode=false;stop();if(dialog.open)begin();};
   const capture=createVoiceCapture({
+    observe:blob=>{if(active&&!micMuted&&turnPreviewAllowed&&turnPreviewEnabled)return turnPreview.observe(blob);},
     changed:recording=>{record.textContent=recording?'Отправить реплику':'Записать реплику';record.disabled=micMuted||pending||!!currentUtterance||captureBusy&&!recording;},
     ready:text=>{captureBusy=false;const at=recordingStopAt;recordingStopAt=null;if(!active||micMuted)return;showTranscript({final:text});acceptTurn(text,epoch,at===null?null:{kind:'record_stop',at});},
     error:code=>{captureBusy=false;if(!active)return;status(({permission:'Разреши микрофон в настройках сайта.',too_long:'Запись длиннее 45 секунд. Повтори реплику короче.',too_large:'Запись слишком большая. Повтори реплику короче.',limit:'Лимит распознавания исчерпан. Попробуй позже.',empty:'Запись пуста. Повтори реплику.',timeout:'Распознавание задержалось. Повтори запись.',unavailable:'Сервис распознавания сейчас недоступен.'})[code]||'Не удалось распознать запись. Повтори реплику.','listening');}
@@ -290,7 +307,7 @@ export function setupVoice({send, busy, toast, interrupt = () => {}, modelName =
     for(const select of voiceSelectors){if(!select.isConnected&&select.dataset.mounted){voiceSelectors.delete(select);continue;}select.replaceChildren();const def=node('option','Автоматически'+(automaticVoice(list,language)?' — '+automaticVoice(list,language).name:''));def.value='';select.append(def);for(const v of list){const o=node('option',v.name+' · '+(v.languages?'Мультиязычный':v.lang)+(isRemoteVoice(v.voiceURI)?' · Онлайн':'')+(v.gender==='female'?' · Женский':''));o.value=v.voiceURI;select.append(o);}select.value=voiceURI;select.dataset.mounted='true';}
     for(const b of speechTests) b.disabled=!canSpeak();
   }
-  async function loadCatalog(){if(catalogRequest)return catalogRequest;catalogRequest=(async()=>{try{const response=await fetch('/web-api/v1/voice/voices',{credentials:'same-origin',cache:'no-store',signal:AbortSignal.timeout(5000)});if(!response.ok)return;const data=await response.json();catalogLoaded=true;channelEnabled=data.channel===true;recordingEnabled=data.transcription===true&&canRecord();syncInputControls();if(!Recognition&&recordingEnabled&&!active)status('Нажми «Записать реплику», чтобы начать.','idle');remoteVoices=Array.isArray(data.voices)?data.voices.filter(v=>isRemoteVoice(v.voiceURI)):[];refreshVoices();}catch{}finally{catalogRequest=null;}})();return catalogRequest;}
+  async function loadCatalog(){if(catalogRequest)return catalogRequest;catalogRequest=(async()=>{try{const response=await fetch('/web-api/v1/voice/voices',{credentials:'same-origin',cache:'no-store',signal:AbortSignal.timeout(5000)});if(!response.ok)return;const data=await response.json();catalogLoaded=true;turnPreviewAllowed=data.turn_preview===true;if(!turnPreviewAllowed)turnPreview.stop();channelEnabled=data.channel===true;recordingEnabled=data.transcription===true&&canRecord();refreshTurnPreview();syncInputControls();if(!Recognition&&recordingEnabled&&!active)status('Нажми «Записать реплику», чтобы начать.','idle');remoteVoices=Array.isArray(data.voices)?data.voices.filter(v=>isRemoteVoice(v.voiceURI)):[];refreshVoices();}catch{}finally{catalogRequest=null;}})();return catalogRequest;}
   function releasePlayback(){playbackSerial++;playingPart=null;releasePlaybackStatus?.();releasePlaybackStatus=null;remoteStream?.cancel();remoteStream=null;preparedPlayer.release();remoteAudio=null;if(remoteURL){URL.revokeObjectURL(remoteURL);remoteURL=null;}}
   function prepareMedia(){
     preparedPlayer.warm();
@@ -417,7 +434,7 @@ export function setupVoice({send, busy, toast, interrupt = () => {}, modelName =
   const status = (text, phase='idle') => {if(active&&micMuted&&phase==='listening'){text='Микрофон выключен. Нажми «Включить микрофон», чтобы продолжить.';phase='paused';}state.textContent=text;dialog.dataset.phase=phase;reconnect.hidden=active||phase!=='error';mute.hidden=!active;interruptButton.hidden=!active||!(pending||currentSpeech||currentUtterance||speechPaused);syncInputControls();};
   const save=()=>{try {localStorage.setItem('velia-voice-mode',voiceURI?'manual':'auto');localStorage.setItem('velia-voice-uri',voiceURI);localStorage.setItem('velia-voice-rate',String(rate));}catch{}};
   let streamText='',streamCursor=0,streamQueue=[],streamDone=false,streamBlocked=false,completedSpeech=[],currentSpeech='';
-  function stop(){reportFlow('cancelled');speechFlow=null;deviceFallback=null;capture.cancel();captureBusy=false;showTranscript({});resumeWhenVisible=false;micMuted=false;mute.textContent='Микрофон';mute.setAttribute('aria-pressed','false');speechPaused=false;resumeSpeech.hidden=true;recognitionFailures=0;recordingStopAt=null;latency=null;cancelAudio();streamText='';streamCursor=0;streamQueue=[];streamDone=false;streamBlocked=false;completedSpeech=[];currentSpeech='';clearTimeout(waitingTimer);cancelRecognitionTurn();deferredAnswer=null;active=false;pending=false;epoch++;speechEpoch++;clearTimeout(timer);clearTimeout(speechTimer);currentUtterance=null;const old=recognition;recognition=null;old?.abort();synth?.cancel();status('Разговор завершён.');}
+  function stop(){turnPreview.stop();if(previewRecording){previewRecording=false;recordingMode=!Recognition;}reportFlow('cancelled');speechFlow=null;deviceFallback=null;capture.cancel();captureBusy=false;showTranscript({});resumeWhenVisible=false;micMuted=false;mute.textContent='Микрофон';mute.setAttribute('aria-pressed','false');speechPaused=false;resumeSpeech.hidden=true;recognitionFailures=0;recordingStopAt=null;latency=null;cancelAudio();streamText='';streamCursor=0;streamQueue=[];streamDone=false;streamBlocked=false;completedSpeech=[];currentSpeech='';clearTimeout(waitingTimer);cancelRecognitionTurn();deferredAnswer=null;active=false;pending=false;epoch++;speechEpoch++;clearTimeout(timer);clearTimeout(speechTimer);currentUtterance=null;const old=recognition;recognition=null;old?.abort();synth?.cancel();status('Разговор завершён.');}
   close.onclick=()=>{stop();dialog.close();};dialog.addEventListener('cancel',stop);dialog.addEventListener('close',stop);
   function later(token, delay=400){clearTimeout(timer);timer=setTimeout(()=>{if(active&&token===epoch)listen();},delay);}
   function listen(){
@@ -460,7 +477,7 @@ export function setupVoice({send, busy, toast, interrupt = () => {}, modelName =
     try{r.start();}catch{cancelRecognitionTurn();recognition=null;active=false;status('Микрофон недоступен. Проверь разрешение и повтори.','error');}
   }
   async function acceptTurn(text,token,start){if(!active||pending||micMuted||token!==epoch)return;if(!hasRecognizedSpeech(text)){status('Жду твою реплику…','listening');later(token,800);return;}recognitionFailures=0;if(isVoiceEndCommand(text)){close.click();return;}const now=performance.now();deviceFallback=null;latency={start,recognized:now,firstText:null,reported:false,model:/quantum/i.test(modelName())?'quantum':/pro/i.test(modelName())?'pro':'flash'};speechFlow={model:latency.model,segments:0,corrections:0,interruptions:0,pauses:0,maxGap:0,maxSynthesis:0,lastEnd:null,reported:false};pending=true;streamText='';streamCursor=0;streamQueue=[];streamDone=false;streamBlocked=false;completedSpeech=[];currentSpeech='';status('Велия готовит ответ…','thinking');waitingTimer=setTimeout(()=>{if(pending&&active&&!speechPaused)status('Ответ задерживается. Запрос ещё выполняется…','thinking');},20000);try{const sending=send(text);prepareAnswerChannel();await sending;if(pending&&deferredAnswer===null&&active&&token===epoch)failure();}catch{if(token===epoch)failure();}}
-  function begin(){if(active)return;stop();if(!Recognition&&!recordingEnabled){status(canRecord()?'Проверяю доступность записи. Если она недоступна, воспользуйся диктовкой клавиатуры.':'В этом браузере голосовой ввод недоступен. Воспользуйся диктовкой клавиатуры.','error');return;}if(synth){const unlock=new SpeechSynthesisUtterance('.');unlock.volume=0;unlock.lang=language;synth.speak(unlock);synth.resume?.();}active=true;prepareMedia();if(busy())status('Дождусь завершения ответа…','thinking');listen();}
+  function begin(manual=false){if(active)return;stop();if(manual){previewRecording=true;recordingMode=true;}if(!Recognition&&!recordingEnabled){status(canRecord()?'Проверяю доступность записи. Если она недоступна, воспользуйся диктовкой клавиатуры.':'В этом браузере голосовой ввод недоступен. Воспользуйся диктовкой клавиатуры.','error');return;}if(synth){const unlock=new SpeechSynthesisUtterance('.');unlock.volume=0;unlock.lang=language;synth.speak(unlock);synth.resume?.();}active=true;prepareMedia();if(busy())status('Дождусь завершения ответа…','thinking');listen();}
   function speak(text, resume=false){
     if(!resume)stop();
     prepareMedia();
@@ -547,12 +564,32 @@ export function setupVoice({send, busy, toast, interrupt = () => {}, modelName =
     parent.append(node('p','Автоматическое распознавание работает через браузер. Ручная запись до 45 секунд отправляется в облачный сервис распознавания. Онлайн-озвучивание передаёт текст ответа сервису речи.','feature-notice'));
     parent.append(node('p','В режиме «Автоматически» язык берётся из аккаунта, а локальный голос устройства выбирается первым для меньшей задержки. Если его нет, используется доступный голос для этого языка. Голос можно выбрать вручную; тембр зависит от устройства. Чтобы получить ответ на другом языке, попроси об этом в разговоре.','feature-notice'));
     const panel=node('div','','feature-form');parent.append(panel);panel.append(voiceControl());refreshVoices();
+    const previewPanel=node('div','','feature-form');previewPanel.hidden=!turnPreviewAllowed;
+    const previewLabel=node('label','Проверка пауз (тест)');
+    const previewCheckbox=node('input');previewCheckbox.type='checkbox';previewCheckbox.checked=turnPreviewEnabled;
+    previewCheckbox.onchange=()=>{
+      turnPreviewEnabled=previewCheckbox.checked;
+      if(!turnPreviewEnabled)turnPreview.stop();
+
+      try {localStorage.setItem('velia-turn-preview',turnPreviewEnabled?'1':'0');} catch {}
+      refreshTurnPreview();
+    };
+    const previewStart=node('button','Открыть тестовую запись');previewStart.type='button';
+    previewStart.disabled=!recordingEnabled||!turnPreviewEnabled;
+    previewStart.onclick=()=>{
+      if(!turnPreviewAllowed||!turnPreviewEnabled||!recordingEnabled)return;
+      if(active)stop();
+      show(true);
+    };
+    previewLabel.append(previewCheckbox);previewPanel.append(previewLabel,node('p','В ручной записи проверка работает на устройстве. Для сравнения отправляются только числовые замеры, без текста и записи.','feature-notice'),previewStart);
+    parent.append(previewPanel);turnPreviewToggles.add({panel:previewPanel,checkbox:previewCheckbox,start:previewStart});
     const speed=node('label','Скорость речи'), select=node('select');select.setAttribute('aria-label','Скорость речи');for(const [value,name] of [[.8,'Медленнее'],[1,'Обычная'],[1.2,'Быстрее']]){const o=node('option',name);o.value=value;select.append(o);}select.value=String(rate);select.onchange=()=>{const reopen=dialog.open;stop();rate=Number(select.value);save();if(reopen)begin();};speed.append(select);panel.append(speed);
     const test=node('button','Послушать голос');speechTests.add(test);test.disabled=!canSpeak();test.onclick=()=>speak('Привет! Я Велия. Давай обсудим твою идею.');panel.append(test);
     const open=node('button','Открыть голосовой разговор','feature-primary');open.onclick=show;open.disabled=!Recognition&&!canRecord();panel.append(open);
     if(!Recognition)panel.append(node('p','Если встроенное распознавание недоступно, используй запись реплики или диктовку клавиатуры. Озвучивание ответов доступно отдельно.','feature-notice'));
   }
   document.addEventListener('visibilitychange',()=>{
+    if(document.hidden)turnPreview.stop();
     if(!document.hidden&&resumeWhenVisible&&dialog.open){resumeWhenVisible=false;begin();return;}
     if(!active)return;
     if(document.hidden){if(pending){synth?.pause?.();remoteAudio?.pause();return;}stop();resumeWhenVisible=dialog.open;status('Разговор приостановлен: страница была свёрнута.');}

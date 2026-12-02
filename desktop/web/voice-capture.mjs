@@ -8,7 +8,7 @@ export function recordingType(Recorder=globalThis.MediaRecorder) {
 export function canRecord() {
  return !!(globalThis.MediaRecorder&&globalThis.navigator?.mediaDevices?.getUserMedia);
 }
-export function createVoiceCapture({ready,error,changed=()=>{},devices=globalThis.navigator?.mediaDevices,
+export function createVoiceCapture({ready,error,changed=()=>{},observe=()=>{},devices=globalThis.navigator?.mediaDevices,
  Recorder=globalThis.MediaRecorder,send=globalThis.fetch,setTimer=setTimeout,clearTimer=clearTimeout}) {
  let serial=0,stream=null,recorder=null,upload=null,timer=null,recording=false;
  function release(){clearTimer(timer);timer=null;stream?.getTracks().forEach(track=>track.stop());stream=null;}
@@ -36,6 +36,8 @@ export function createVoiceCapture({ready,error,changed=()=>{},devices=globalThi
     timer=setTimer(()=>controller.abort(),20000);
     try{
      const blob=new Blob(chunks,{type:current.mimeType||type});chunks=[];
+     // The optional observer does not delay or change the existing upload.
+     void Promise.resolve().then(()=>{if(turn===serial)return observe(blob);}).catch(()=>{});
      const response=await send('/web-api/v1/voice/transcribe?language='+encodeURIComponent(language.split('-')[0]),
       {method:'POST',credentials:'same-origin',headers:{'X-Velia-Request':'1','Content-Type':blob.type},body:blob,signal:controller.signal});
      if(!response.ok)throw Error(response.status===429?'limit':response.status===503?'unavailable':'transcribe');
