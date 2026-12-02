@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {speechChunks,availableVoices,voiceChoice,speechReady,isRemoteVoice,recognitionLanguage,isVoiceEndCommand,conversationLanguages,fastDeviceVoice,automaticVoice,reconcileSpeech} from '../voice.mjs';
+import {speechChunks,availableVoices,voiceChoice,speechReady,isRemoteVoice,recognitionLanguage,isVoiceEndCommand,conversationLanguages,fastDeviceVoice,automaticVoice,reconcileSpeech,bindRecognitionTurn,voiceLatencyEvent} from '../voice.mjs';
 
 test('the owner preview voice is available only as a manual online voice choice',()=>{
  const irina={voiceURI:'piper:irina',name:'Ирина',lang:'ru-RU',localService:false};
@@ -150,4 +150,63 @@ test('automatic voice prefers a local language match then a real available voice
  assert.equal(automaticVoice(voices,'ja-JP').voiceURI,'local');
  assert.equal(automaticVoice(voices.filter(v=>v.voiceURI!=='local'),'ja-JP').voiceURI,'cloud');
  assert.equal(automaticVoice(voices,'ar-EG'),null);
+});
+function mockVoiceTurn() {
+ let time=0, next=0;
+ const timers=new Map(), result=[], recognizer={continuous:false,stops:0,
+   stop(){this.stops++;},abort(){}};
+ bindRecognitionTurn(recognizer,{valid:()=>true,finish:(text,start)=>result.push({text,start}),
+   incomplete:()=>result.push('incomplete'),now:()=>time,
+   setTimer:(callback,delay)=>{const id=++next;timers.set(id,{callback,at:time+delay});return id;},
+   clearTimer:id=>timers.delete(id)});
+ function tick(target){
+   for(;;){
+     const task=[...timers.entries()].sort((a,b)=>a[1].at-b[1].at)[0];
+     if(!task||task[1].at>target)break;
+     timers.delete(task[0]);time=task[1].at;task[1].callback();
+   }
+   time=target;
+ }
+ const emit=(words)=>recognizer.onresult({results:words.map(([transcript,isFinal])=>
+   Object.assign([{transcript,confidence:.95}],{isFinal}))});
+ return {recognizer,tick,emit,result};
+}
+test('late final result does not pay the speech-end silence window twice',()=>{
+ const {recognizer:r,tick,emit,result}=mockVoiceTurn();
+ r.onspeechstart();tick(100);r.onspeechend();tick(400);emit([['Первый ответ',true]]);
+ tick(549);assert.equal(r.stops,0);
+ tick(550);assert.equal(r.stops,1);
+ r.onend();r.onend();
+ assert.deepEqual(result,[{text:'Первый ответ',start:{kind:'speech_end',at:100}}]);
+});
+test('resumed speech cancels the old deadline and the new stable final settles',()=>{
+ const {recognizer:r,tick,emit,result}=mockVoiceTurn();
+ tick(100);r.onspeechend();emit([['На пятницу',true]]);
+ tick(400);r.onspeechstart();emit([['На пятницу',true],['нет',false]]);
+ tick(630);r.onspeechend();tick(1150);assert.equal(r.stops,0);
+ emit([['На пятницу',true],['нет, на субботу',true]]);
+ tick(1249);assert.equal(r.stops,0);tick(1250);assert.equal(r.stops,1);r.onend();
+ assert.deepEqual(result,[{text:'На пятницу нет, на субботу',start:{kind:'speech_end',at:630}}]);
+});
+test('no speech-end event keeps the safer timer and records final-result timing',()=>{
+ const {recognizer:r,tick,emit,result}=mockVoiceTurn();
+ tick(200);emit([['да',true],['да',true]]);tick(1199);assert.equal(r.stops,0);
+ tick(1200);assert.equal(r.stops,1);r.onend();
+ assert.deepEqual(result,[{text:'да да',start:{kind:'final_result',at:200}}]);
+});
+test('voice telemetry separates recognition, text buffering, and playback without conversation data',()=>{
+ const timing={start:{kind:'final_result',at:100},recognized:250,firstText:500,model:'quantum',text:'private speech'};
+ assert.deepEqual(voiceLatencyEvent(timing,{now:830,requested:625,clock:'media'}),{
+   event:'voice_latency_v2',model:'quantum',clock:'media',start_kind:'final_result',
+   recognition_ms:150,first_text_ms:400,speech_request_ms:525,first_audio_ms:730});
+ assert.equal(voiceLatencyEvent({...timing,start:null},{now:830,requested:625,clock:'media'}),null);
+ assert.equal(voiceLatencyEvent(timing,{now:830,requested:490,clock:'media'}),null);
+});
+
+test('a resumed turn cannot submit stale final words without a new final event',()=>{
+ const {recognizer:r,tick,emit,result}=mockVoiceTurn();
+ tick(100);r.onspeechend();emit([['На пятницу',true]]);
+ tick(300);r.onspeechstart();tick(600);r.onspeechend();
+ tick(1150);assert.equal(r.stops,0);r.onend();
+ assert.deepEqual(result,['incomplete']);
 });

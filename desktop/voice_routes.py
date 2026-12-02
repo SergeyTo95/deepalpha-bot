@@ -246,13 +246,23 @@ def setup_voice_routes(app, *, session_for, same_origin, json_response, origin=N
                 and data["clock"] in ("media", "device")
                 and all(type(data[key]) is int for key in ("recognition_ms", "first_text_ms", "first_audio_ms"))
                 and 0 <= data["recognition_ms"] <= data["first_text_ms"] <= data["first_audio_ms"] <= 180000)
+            latency_v2 = (isinstance(data, dict)
+                and set(data) == {"event", "model", "clock", "start_kind", "recognition_ms",
+                                  "first_text_ms", "speech_request_ms", "first_audio_ms"}
+                and data["event"] == "voice_latency_v2" and data["model"] in ("flash", "quantum", "pro")
+                and data["clock"] in ("media", "device")
+                and data["start_kind"] in ("speech_end", "final_result", "record_stop")
+                and all(type(data[key]) is int for key in (
+                    "recognition_ms", "first_text_ms", "speech_request_ms", "first_audio_ms"))
+                and 0 <= data["recognition_ms"] <= data["first_text_ms"]
+                    <= data["speech_request_ms"] <= data["first_audio_ms"] <= 180000)
             flow = (isinstance(data, dict)
                 and set(data) == {"event", "model", "outcome", "segments", "corrections", "interruptions", "pauses", "max_gap_ms", "max_synthesis_ms"}
                 and data["event"] == "voice_flow" and data["model"] in ("flash", "quantum", "pro")
                 and data["outcome"] in ("complete", "cancelled", "error")
                 and all(type(data[key]) is int and 0 <= data[key] <= 500 for key in ("segments", "corrections", "interruptions", "pauses"))
                 and all(type(data[key]) is int and 0 <= data[key] <= 600000 for key in ("max_gap_ms", "max_synthesis_ms")))
-            if not (recognition or latency or flow):
+            if not (recognition or latency or latency_v2 or flow):
                 return json_response({"error": "invalid_voice_event"}, 400)
             now = time.monotonic()
             for key in list(event_requests):
@@ -267,6 +277,14 @@ def setup_voice_routes(app, *, session_for, same_origin, json_response, origin=N
             elif latency:
                 LOG.info("VELIA_WEB_VOICE_LATENCY model=%s clock=%s recognition_ms=%d first_text_ms=%d first_audio_ms=%d",
                     data["model"], data["clock"], data["recognition_ms"], data["first_text_ms"], data["first_audio_ms"])
+            elif latency_v2:
+                LOG.info(
+                    "VELIA_WEB_VOICE_LATENCY_V2 model=%s clock=%s start_kind=%s recognition_ms=%d "
+                    "model_ms=%d text_buffer_ms=%d speech_ms=%d first_audio_ms=%d",
+                    data["model"], data["clock"], data["start_kind"], data["recognition_ms"],
+                    data["first_text_ms"] - data["recognition_ms"],
+                    data["speech_request_ms"] - data["first_text_ms"],
+                    data["first_audio_ms"] - data["speech_request_ms"], data["first_audio_ms"])
             else:
                 LOG.info("VELIA_WEB_VOICE_FLOW model=%s outcome=%s segments=%d corrections=%d interruptions=%d pauses=%d max_gap_ms=%d max_synthesis_ms=%d",
                     data["model"], data["outcome"], data["segments"], data["corrections"], data["interruptions"], data["pauses"], data["max_gap_ms"], data["max_synthesis_ms"])

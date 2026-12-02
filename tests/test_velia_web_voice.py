@@ -388,3 +388,26 @@ def test_partial_audio_failure_is_not_retried_or_reported_as_complete(monkeypatc
             with pytest.raises(ClientPayloadError):await response.read()
             assert calls==[1]
     asyncio.run(run())
+
+def test_voice_latency_v2_labels_partial_clocks_and_logs_separate_stages(caplog):
+    async def scenario():
+        async with TestServer(streaming_app()) as server, ClientSession() as client:
+            endpoint = server.make_url('/web-api/v1/voice/events')
+            event = {
+                'event': 'voice_latency_v2', 'model': 'quantum', 'clock': 'media',
+                'start_kind': 'final_result', 'recognition_ms': 150,
+                'first_text_ms': 400, 'speech_request_ms': 525, 'first_audio_ms': 730,
+            }
+            for kind in ('speech_end', 'final_result', 'record_stop'):
+                with caplog.at_level('INFO', logger='desktop.voice_routes'):
+                    response = await client.post(endpoint, json={**event, 'start_kind': kind}, headers=STREAM_HEADERS)
+                    assert response.status == 200
+            for update in ({'start_kind': 'unknown'}, {'speech_request_ms': 300},
+                           {'speech_request_ms': True}, {'first_audio_ms': 180001},
+                           {'text': 'private speech'}):
+                response = await client.post(endpoint, json={**event, **update}, headers=STREAM_HEADERS)
+                assert response.status == 400
+    asyncio.run(scenario())
+    assert ('VELIA_WEB_VOICE_LATENCY_V2 model=quantum clock=media start_kind=final_result recognition_ms=150 '
+            'model_ms=250 text_buffer_ms=125 speech_ms=205 first_audio_ms=730') in caplog.text
+    assert 'private speech' not in caplog.text
