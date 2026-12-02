@@ -4,9 +4,9 @@ import {setupVoice} from '../voice.mjs';
 import {readCompletion} from '../core.mjs';
 const flush=()=>new Promise(resolve=>setImmediate(resolve));
 
-function fixture(t,{responder,speech=false,remote=false,remoteProblem=()=>null,recognition='standard',recording=false,model='VELIA FLASH',contextualHints=false,interrupt=()=>{},busy=()=>false}={}) {
+function fixture(t,{responder,speech=false,remote=false,remoteProblem=()=>null,recognition='standard',recording=false,smart=false,model='VELIA FLASH',contextualHints=false,interrupt=()=>{},busy=()=>false}={}) {
  t.mock.timers.enable({apis:['setTimeout']});
- const recognizers=[],sent=[],events=[],spoken=[],preparations=[],media=[],sockets=[],httpSpeech=[],recorders=[],tracks=[],transcriptions=[];let completion;
+ const recognizers=[],sent=[],events=[],spoken=[],preparations=[],media=[],sockets=[],httpSpeech=[],recorders=[],tracks=[],transcriptions=[],turnWorkers=[],worklets=[];let completion;
  class Element {
   constructor(tag){this.tag=tag;this.children=[];this.dataset={};this.listeners={};this.isConnected=true;}
   append(...nodes){this.children.push(...nodes);}
@@ -59,12 +59,27 @@ function fixture(t,{responder,speech=false,remote=false,remoteProblem=()=>null,r
   }
   close(){this.readyState=3;this.onclose?.();}
  }
+ class TurnWorker {
+  constructor(){turnWorkers.push(this);this.sent=[];}
+  postMessage(data){this.sent.push(data);if(data.type==='warm')queueMicrotask(()=>this.onmessage({data:{type:'ready'}}));}
+  terminate(){this.closed=true;}
+ }
+ class Worklet {
+  constructor(){worklets.push(this);this.port={close(){}};}
+  connect(){} disconnect(){}
+ }
+ class Context {
+  constructor(){this.audioWorklet={addModule:async()=>{}};this.destination={};}
+  resume(){return Promise.resolve();}
+  createMediaStreamSource(){return {connect(){},disconnect(){}};}
+  close(){return Promise.resolve();}
+ }
  const globals={window:{...(recognition==='webkit'?{webkitSpeechRecognition:Recognition}:recognition==='standard'?{SpeechRecognition:Recognition}:{}),...(speech?{speechSynthesis:synth}:{})},document:doc,
-  ...(recording?{MediaRecorder:Recorder}:{}),
+  ...(recording?{MediaRecorder:Recorder}:{}),...(smart?{Worker:TurnWorker,AudioWorkletNode:Worklet,AudioContext:Context}:{}),
   ...(remote?{Audio,WebSocket:Socket,location:{href:'https://velia.example/'}}:{}),
   SpeechSynthesisUtterance:class {constructor(text){this.text=text;}},
-  navigator:{language:'ru-RU',...(recording?{mediaDevices:{getUserMedia:async()=>{const track={stopped:false,stop(){this.stopped=true;}};tracks.push(track);return {getTracks:()=>[track]};}}}:{})},localStorage:{getItem:key=>remote&&speech?({'velia-voice-mode':'manual','velia-voice-uri':'edge:ru-RU-SvetlanaNeural'}[key]||null):null},
-  fetch:async(url,options)=>{if(url.includes('/transcribe?')){transcriptions.push(options);return {ok:true,json:async()=>({text:'Не отправляй 125 рублей'})};}if(url.endsWith('/events'))events.push(JSON.parse(options.body));if(url.endsWith('/prepare'))preparations.push(JSON.parse(options.body));if(url.includes('/speech')){httpSpeech.push(url);throw Error('unexpected HTTP speech');}return {ok:true,json:async()=>remote?{voices:[{voiceURI:'edge:ru-RU-SvetlanaNeural',lang:'ru-RU',name:'Светлана'}],channel:true}:{voices:[],transcription:recording}};}};
+  navigator:{language:'ru-RU',...(recording?{mediaDevices:{getUserMedia:async()=>{const track={stopped:false,stop(){this.stopped=true;}};tracks.push(track);return {getTracks:()=>[track]};}}}:{})},localStorage:{getItem:key=>smart&&key==='velia-smart-pauses'?'1':remote&&speech?({'velia-voice-mode':'manual','velia-voice-uri':'edge:ru-RU-SvetlanaNeural'}[key]||null):null},
+  fetch:async(url,options)=>{if(url.includes('/transcribe?')){transcriptions.push(options);return {ok:true,json:async()=>({text:'Не отправляй 125 рублей'})};}if(url.endsWith('/events'))events.push(JSON.parse(options.body));if(url.endsWith('/prepare'))preparations.push(JSON.parse(options.body));if(url.includes('/speech')){httpSpeech.push(url);throw Error('unexpected HTTP speech');}return {ok:true,json:async()=>remote?{voices:[{voiceURI:'edge:ru-RU-SvetlanaNeural',lang:'ru-RU',name:'Светлана'}],channel:true}:{voices:[],transcription:recording,turn_preview:smart}};}};
  if(contextualHints)globals.window.SpeechRecognitionPhrase=class{constructor(phrase,boost){this.phrase=phrase;this.boost=boost;}};
  const previous=new Map();
  for(const [key,value] of Object.entries(globals)){previous.set(key,Object.getOwnPropertyDescriptor(globalThis,key));Object.defineProperty(globalThis,key,{configurable:true,writable:true,value});}
@@ -72,7 +87,7 @@ function fixture(t,{responder,speech=false,remote=false,remoteProblem=()=>null,r
  t.after(()=>{voice.stop();for(const [key,descriptor] of previous){if(descriptor)Object.defineProperty(globalThis,key,descriptor);else delete globalThis[key];}});
  voice.open();
  const action=className=>body.children[0].children.find(n=>n.className==='voice-call-actions').children.find(n=>n.className===className);
- return {voice,recognizers,sent,events,spoken,preparations,media,sockets,httpSpeech,recorders,tracks,transcriptions,
+ return {voice,recognizers,sent,events,spoken,preparations,media,sockets,httpSpeech,recorders,tracks,transcriptions,turnWorkers,worklets,
   transcript:()=>body.children[0].children.find(n=>n.className==='voice-transcript'),
   record:()=>action('voice-record'),
   native:()=>action('voice-native'),
@@ -467,4 +482,37 @@ test('cloud playback that already started is never replayed automatically on a d
  assert.equal(s.spoken.length,0);
  assert.match(s.status(),/Продолжить озвучку/);
  assert.deepEqual(s.sent,['Привет']);
+});
+
+test('smart pauses are wired into the regular call, with one stream and no send during playback',async t=>{
+ const s=fixture(t,{smart:true,recording:true,speech:true,responder:async voice=>{voice.update('Привет!');voice.complete('Привет!');}});
+ await flush();
+ assert.equal(s.recognizers.length,0);assert.equal(s.recorders.length,1);assert.equal(s.tracks.length,1);
+ assert.deepEqual(s.sent,[]);assert.equal(s.transcriptions.length,0);
+ const worker=s.turnWorkers[0], port=s.worklets[0].port;
+ const turn=worker.sent.find(x=>x.type==='start').turn;
+ port.onmessage({data:new Float32Array(512)});
+ port.onmessage({data:new Float32Array(512)});
+ worker.onmessage({data:{type:'endpoint',turn,seq:1,quiet_ms:480}});
+ assert.equal(s.transcriptions.length,0);
+ worker.onmessage({data:{type:'endpoint',turn,seq:2,quiet_ms:480}});
+ worker.onmessage({data:{type:'endpoint',turn,seq:2,quiet_ms:480}});
+ await flush();
+ assert.equal(s.transcriptions.length,1);
+ assert.deepEqual(s.sent,['Не отправляй 125 рублей']);
+ assert.equal(s.tracks[0].stopped,true);assert.equal(s.recorders.length,1);
+ s.spoken[0].onend();s.tick(400);await flush();
+ assert.equal(s.recorders.length,2);assert.equal(s.tracks.length,2);
+ s.mute().onclick();
+ assert.equal(s.tracks[1].stopped,true);
+ assert.equal(s.transcriptions.length,1);
+});
+
+test('smart mode failure releases the recording and returns to browser recognition',async t=>{
+ const s=fixture(t,{smart:true,recording:true});
+ await flush();assert.equal(s.recorders.length,1);
+ s.turnWorkers[0].onerror();await flush();
+ assert.equal(s.tracks[0].stopped,true);assert.equal(s.turnWorkers[0].closed,true);
+ assert.equal(s.transcriptions.length,0);assert.equal(s.recognizers.length,1);
+ assert.equal(s.recognizers[0].started,true);
 });

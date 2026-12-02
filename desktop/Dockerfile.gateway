@@ -39,7 +39,7 @@ RUN /opt/velia-web-build/node_modules/.bin/esbuild /opt/velia-web/app.mjs \
 
 # Lazy, same-origin voice preview worker. No model is loaded in normal calls.
 COPY desktop/voice-turn-build/package*.json desktop/voice-turn-build/package-assets.py desktop/voice-turn-build/voice-turn-worker.mjs /opt/velia-voice/voice-turn-build/
-COPY desktop/web/voice-turn-dsp.mjs desktop/web/voice-turn-engine.mjs /opt/velia-voice/web/
+COPY desktop/web/voice-turn-dsp.mjs desktop/web/voice-turn-engine.mjs desktop/web/voice-turn-live.mjs /opt/velia-voice/web/
 RUN npm ci --prefix /opt/velia-voice/voice-turn-build --ignore-scripts --no-audit --no-fund \
     && python3 /opt/velia-voice/voice-turn-build/package-assets.py /opt/velia-web/dist \
     && /opt/velia-web-build/node_modules/.bin/esbuild /opt/velia-voice/voice-turn-build/voice-turn-worker.mjs \

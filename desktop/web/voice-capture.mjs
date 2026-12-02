@@ -8,10 +8,10 @@ export function recordingType(Recorder=globalThis.MediaRecorder) {
 export function canRecord() {
  return !!(globalThis.MediaRecorder&&globalThis.navigator?.mediaDevices?.getUserMedia);
 }
-export function createVoiceCapture({ready,error,changed=()=>{},observe=()=>{},devices=globalThis.navigator?.mediaDevices,
+export function createVoiceCapture({ready,error,changed=()=>{},observe=()=>{},streamOpened=()=>{},streamClosed=()=>{},devices=globalThis.navigator?.mediaDevices,
  Recorder=globalThis.MediaRecorder,send=globalThis.fetch,setTimer=setTimeout,clearTimer=clearTimeout}) {
  let serial=0,stream=null,recorder=null,upload=null,timer=null,recording=false;
- function release(){clearTimer(timer);timer=null;stream?.getTracks().forEach(track=>track.stop());stream=null;}
+ function release(){clearTimer(timer);timer=null;if(stream){streamClosed();stream.getTracks().forEach(track=>track.stop());stream=null;}}
  function cancel(){serial++;upload?.abort();upload=null;const old=recorder;recorder=null;recording=false;release();if(old?.state==='recording')old.stop();changed(false);}
  async function start(language) {
   cancel();const turn=serial;let chunks=[],size=0;
@@ -45,7 +45,8 @@ export function createVoiceCapture({ready,error,changed=()=>{},observe=()=>{},de
     }catch(e){if(turn===serial)error(controller.signal.aborted?'timeout':e.message);}
     finally{if(turn===serial){clearTimer(timer);timer=null;upload=null;}}
    };
-   current.start(1000);recording=true;changed(true);
+   current.start(1000);recording=true;changed(true);streamOpened(stream);
+    if(turn!==serial)return;
    // Never silently submit a truncated utterance at the recording limit.
    timer=setTimer(()=>{if(turn===serial){cancel();error('too_long');}},45000);
   }catch(e){if(turn===serial){cancel();error(e.name==='NotAllowedError'?'permission':'capture');}}

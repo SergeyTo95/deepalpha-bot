@@ -535,6 +535,7 @@ def setup_web_routes(app, *, origin, upstream, authenticate, allowed, valid_sess
 
     voice_turn_assets = {
         "voice-turn-worker.mjs": "text/javascript",
+        "voice-turn-worklet.mjs": "text/javascript",
         "voice-turn-runtime.mjs": "text/javascript",
         "voice-turn-runtime.wasm": "application/wasm",
         "voice-turn-speech.onnx": "application/octet-stream",
