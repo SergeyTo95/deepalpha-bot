@@ -162,19 +162,24 @@ class BigModelVideo:
 
 
 class StudioVideoStore:
+    table = "velia_studio_video_jobs"
+    index = "velia_studio_video_created"
+    kind = "video"
+    lock_id = 5200173267557462101
+
     def __init__(self, db, *, clock=time.time, daily_limit=10, account_limit=2):
         self.db, self.clock = db, clock
         self.daily_limit, self.account_limit = daily_limit, account_limit
 
     def initialize(self):
         with closing(self.db.connect()) as conn, closing(conn.cursor()) as cur:
-            cur.execute("""CREATE TABLE IF NOT EXISTS velia_studio_video_jobs (
+            cur.execute(f"""CREATE TABLE IF NOT EXISTS {self.table} (
                 owner TEXT NOT NULL, id TEXT NOT NULL, created BIGINT NOT NULL,
                 status TEXT NOT NULL, next_poll BIGINT NOT NULL, data TEXT NOT NULL,
                 PRIMARY KEY (owner, id)
             )""")
-            cur.execute("""CREATE INDEX IF NOT EXISTS velia_studio_video_created
-                           ON velia_studio_video_jobs (created)""")
+            cur.execute(f"""CREATE INDEX IF NOT EXISTS {self.index}
+                           ON {self.table} (created)""")
             conn.commit()
 
     def encode(self, data):
@@ -189,24 +194,24 @@ class StudioVideoStore:
             if self.db.sqlite_path is not None:
                 cur.execute("BEGIN IMMEDIATE")
             else:
-                cur.execute("SELECT pg_advisory_xact_lock(%s)", (5200173267557462101,))
-            self.db.execute(cur, "DELETE FROM velia_studio_video_jobs WHERE created < ?", (now - 2 * DAY,))
-            self.db.execute(cur, "SELECT data FROM velia_studio_video_jobs WHERE owner=? AND id=?", (owner, id))
+                cur.execute("SELECT pg_advisory_xact_lock(%s)", (self.lock_id,))
+            self.db.execute(cur, f"DELETE FROM {self.table} WHERE created < ?", (now - 2 * DAY,))
+            self.db.execute(cur, f"SELECT data FROM {self.table} WHERE owner=? AND id=?", (owner, id))
             row = cur.fetchone()
             if row:
                 job = self.decode(row[0])
-                require(job["prompt"] == prompt, "video_request_conflict", 409)
+                require(job["prompt"] == prompt, f"{self.kind}_request_conflict", 409)
                 return False
-            self.db.execute(cur, """SELECT COUNT(*), COALESCE(SUM(CASE WHEN owner=? THEN 1 ELSE 0 END),0)
-                                    FROM velia_studio_video_jobs WHERE created >= ?""", (owner, now // DAY * DAY))
+            self.db.execute(cur, f"""SELECT COUNT(*), COALESCE(SUM(CASE WHEN owner=? THEN 1 ELSE 0 END),0)
+                                    FROM {self.table} WHERE created >= ?""", (owner, now // DAY * DAY))
             total, personal = cur.fetchone()
-            require(personal < self.account_limit, "video_account_limit", 429)
-            require(total < self.daily_limit, "video_daily_limit", 429)
-            self.db.execute(cur, """SELECT 1 FROM velia_studio_video_jobs
+            require(personal < self.account_limit, f"{self.kind}_account_limit", 429)
+            require(total < self.daily_limit, f"{self.kind}_daily_limit", 429)
+            self.db.execute(cur, f"""SELECT 1 FROM {self.table}
                   WHERE owner=? AND created>=? AND status IN ('submitting','running')""", (owner, now - MAX_AGE))
-            require(not cur.fetchone(), "video_in_progress", 409)
+            require(not cur.fetchone(), f"{self.kind}_in_progress", 409)
             job = {"id": id, "prompt": prompt, "status": "submitting", "created": now, "provider": provider}
-            self.db.execute(cur, "INSERT INTO velia_studio_video_jobs VALUES (?,?,?,?,?,?)",
+            self.db.execute(cur, f"INSERT INTO {self.table} VALUES (?,?,?,?,?,?)",
                             (owner, id, now, "submitting", 0, self.encode(job)))
             conn.commit()
             return True
@@ -214,7 +219,7 @@ class StudioVideoStore:
     def update(self, user, id, previous, changes):
         owner, now = self.db.owner(user), int(self.clock())
         with closing(self.db.connect()) as conn, closing(conn.cursor()) as cur:
-            self.db.execute(cur, "SELECT data FROM velia_studio_video_jobs WHERE owner=? AND id=? AND status=?",
+            self.db.execute(cur, f"SELECT data FROM {self.table} WHERE owner=? AND id=? AND status=?",
                             (owner, id, previous))
             row = cur.fetchone()
             if row:
@@ -224,7 +229,7 @@ class StudioVideoStore:
                     job.pop("error", None)
                     job.pop("asset_status", None)
                 next_poll = now + POLL_INTERVAL if job["status"] == "running" else FINISHED_POLL
-                self.db.execute(cur, """UPDATE velia_studio_video_jobs SET status=?, next_poll=?, data=?
+                self.db.execute(cur, f"""UPDATE {self.table} SET status=?, next_poll=?, data=?
                       WHERE owner=? AND id=? AND status=?""",
                     (job["status"], next_poll, self.encode(job), owner, id, previous))
                 conn.commit()
@@ -233,7 +238,7 @@ class StudioVideoStore:
         owner, now = self.db.owner(user), int(self.clock())
         with closing(self.db.connect()) as conn, closing(conn.cursor()) as cur:
             # Jobs rejected by the previous URL parser get one new lookup without a generation request.
-            self.db.execute(cur, """UPDATE velia_studio_video_jobs
+            self.db.execute(cur, f"""UPDATE {self.table}
                    SET next_poll=CASE WHEN status='running' THEN ? ELSE ? END
                    WHERE owner=? AND created>=? AND next_poll<=?
                    AND (status='running' OR (status='failed' AND next_poll>?)) RETURNING data""",
@@ -247,14 +252,14 @@ class StudioVideoStore:
     def recent(self, user):
         now = int(self.clock())
         with closing(self.db.connect()) as conn, closing(conn.cursor()) as cur:
-            self.db.execute(cur, """SELECT data FROM velia_studio_video_jobs WHERE owner=? AND created>=?
+            self.db.execute(cur, f"""SELECT data FROM {self.table} WHERE owner=? AND created>=?
                                     ORDER BY created DESC, id DESC LIMIT 20""", (self.db.owner(user), now - DAY))
             jobs = [self.decode(row[0]) for row in cur.fetchall()]
         for row in jobs:
             row.pop("task", None)
             row.pop("provider", None)
             if row["status"] == "submitting" and row["created"] < now - MAX_AGE:
-                row.update(status="failed", error="video_result_timeout")
+                row.update(status="failed", error=f"{self.kind}_result_timeout")
         return jobs
 
 

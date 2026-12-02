@@ -159,7 +159,8 @@ class Session:
 def setup_web_routes(app, *, origin, upstream, authenticate, allowed, valid_session,
                      json_response, handlers, account_balance, authorize_model, upstream_stream,
                      web_search=None, browser_agent_run=None, browser_takeover=None, binary_upstream=None, game_client_key=None):
-    from desktop.studio_video import MEDIA_CSP, StudioVideoStore, setup_studio_video
+    from desktop.studio_image import IMAGE_CSP, StudioImageStore, setup_studio_image
+    from desktop.studio_video import setup_studio_video
 
     client_digest=hashlib.sha256()
     for path in sorted([*STATIC.glob('*.mjs'),STATIC/'index.html',STATIC/'style.css']):
@@ -535,7 +536,7 @@ def setup_web_routes(app, *, origin, upstream, authenticate, allowed, valid_sess
     async def asset(request):
         name = {"/privacy":"privacy.html", "/terms":"terms.html", "/pricing":"pricing.html", "/content-policy":"content-policy.html", "/thanks":"thanks.html", "/check":"check.html"}.get(
             request.path, request.match_info.get("name", "index.html"))
-        if name not in {"check.html", "check-page.mjs", "project-checks.mjs", "collaboration.mjs", "tutor.mjs", "tutor-copy.mjs", "tutor-materials.mjs", "studio-video.mjs", "thanks.html", "thanks.css", "privacy.html", "terms.html", "pricing.html", "content-policy.html", "legal.css", "index.html", "velia-sw.js", "manifest.webmanifest", "icon-192.png", "icon-512.png", "badge-96.png", "web-push.mjs", "app.mjs", "external-models.mjs", "starter.mjs", "autoloop.mjs", "core.mjs", "syntax.mjs", "syntax-vendor.mjs", "local-history.mjs", "notebook.mjs", "notebook-ui.mjs", "pulse.mjs", "pulse-ui.mjs", "pulse-agent.mjs", "place-history.mjs", "place-card.mjs", "notebook-materials.mjs", "place-agent.mjs", "map.mjs", "map-agent.mjs", "map-result.mjs", "map-routing.mjs", "route-planner.mjs", "memory.mjs", "memory-schema.mjs", "memory-ui.mjs", "mini-app-core.mjs", "mini-apps.mjs", "mini-app-ui.mjs", "game-preview.mjs", "missions.mjs", "mission-ui.mjs", "secretary.mjs", "task-results.mjs", "client-updates.mjs", "visits.mjs", "visit-ui.mjs", "visit-agent.mjs", "leaflet-vendor.js", "leaflet-vendor.css", "leaflet-LICENSE.txt", "document-recognition-license.txt", "pr-review.mjs", "project-tools.mjs", "table-tools.mjs", "file-table-preview.mjs", "pdf-preview.mjs", "history-search.mjs", "document-tools.mjs", "diagram-preview.mjs", "diagram-engine.mjs", "diagram-engine.mjs.LEGAL.txt", "diagram-LICENSE.txt", "table-worker.mjs", "table-worker.mjs.LEGAL.txt", "productivity-index.mjs", "productivity-index.mjs.LEGAL.txt", "pdf-engine.mjs", "pdf-worker.mjs", "pdf-LICENSE.txt", "productivity-LICENSES.txt", "features.mjs", "token-purchase.mjs", "subscription-plans.mjs", "sandbox-billing.mjs", "balance-overview.mjs", "figma.mjs", "connections.mjs", "connection-ui.mjs", "service-icons.mjs", "document-exports.mjs", "agentix.mjs", "agentix-business-builder.mjs", "work.mjs", "income-planner.mjs", "finance.mjs", "crm.mjs", "meetings.mjs", "meeting-ui.mjs", "voice.mjs", "voice-channel.mjs", "voice-capture.mjs", "voice-text.mjs", "speech-audio.mjs", "background-tasks.mjs", "files.mjs", "style.css", "favicon.svg"}:
+        if name not in {"check.html", "check-page.mjs", "project-checks.mjs", "collaboration.mjs", "tutor.mjs", "tutor-copy.mjs", "tutor-materials.mjs", "studio-video.mjs", "studio-image.mjs", "thanks.html", "thanks.css", "privacy.html", "terms.html", "pricing.html", "content-policy.html", "legal.css", "index.html", "velia-sw.js", "manifest.webmanifest", "icon-192.png", "icon-512.png", "badge-96.png", "web-push.mjs", "app.mjs", "external-models.mjs", "starter.mjs", "autoloop.mjs", "core.mjs", "syntax.mjs", "syntax-vendor.mjs", "local-history.mjs", "notebook.mjs", "notebook-ui.mjs", "pulse.mjs", "pulse-ui.mjs", "pulse-agent.mjs", "place-history.mjs", "place-card.mjs", "notebook-materials.mjs", "place-agent.mjs", "map.mjs", "map-agent.mjs", "map-result.mjs", "map-routing.mjs", "route-planner.mjs", "memory.mjs", "memory-schema.mjs", "memory-ui.mjs", "mini-app-core.mjs", "mini-apps.mjs", "mini-app-ui.mjs", "game-preview.mjs", "missions.mjs", "mission-ui.mjs", "secretary.mjs", "task-results.mjs", "client-updates.mjs", "visits.mjs", "visit-ui.mjs", "visit-agent.mjs", "leaflet-vendor.js", "leaflet-vendor.css", "leaflet-LICENSE.txt", "document-recognition-license.txt", "pr-review.mjs", "project-tools.mjs", "table-tools.mjs", "file-table-preview.mjs", "pdf-preview.mjs", "history-search.mjs", "document-tools.mjs", "diagram-preview.mjs", "diagram-engine.mjs", "diagram-engine.mjs.LEGAL.txt", "diagram-LICENSE.txt", "table-worker.mjs", "table-worker.mjs.LEGAL.txt", "productivity-index.mjs", "productivity-index.mjs.LEGAL.txt", "pdf-engine.mjs", "pdf-worker.mjs", "pdf-LICENSE.txt", "productivity-LICENSES.txt", "features.mjs", "token-purchase.mjs", "subscription-plans.mjs", "sandbox-billing.mjs", "balance-overview.mjs", "figma.mjs", "connections.mjs", "connection-ui.mjs", "service-icons.mjs", "document-exports.mjs", "agentix.mjs", "agentix-business-builder.mjs", "work.mjs", "income-planner.mjs", "finance.mjs", "crm.mjs", "meetings.mjs", "meeting-ui.mjs", "voice.mjs", "voice-channel.mjs", "voice-capture.mjs", "voice-text.mjs", "speech-audio.mjs", "background-tasks.mjs", "files.mjs", "style.css", "favicon.svg"}:
             raise web.HTTPNotFound()
         if name=='index.html':
             html=(STATIC/name).read_text().replace('<html ', '<html data-client-version="'+client_version+'" ',1).replace('/web/app.mjs"','/web/app.mjs?v='+client_version+'"',1).replace('/web/style.css"','/web/style.css?v='+client_version+'"',1)
@@ -547,8 +548,8 @@ def setup_web_routes(app, *, origin, upstream, authenticate, allowed, valid_sess
         if name=="manifest.webmanifest":response.content_type="application/manifest+json"
         response.headers.update({"X-Content-Type-Options": "nosniff", "Referrer-Policy": "no-referrer",
             "Content-Security-Policy": "default-src 'self'; script-src 'self'; style-src 'self'; "
-                "img-src 'self' data: blob: https://tile.openstreetmap.org; media-src 'self' blob: data:"
-                f"{' '+MEDIA_CSP if studio_video else ''}; "
+                "img-src 'self' data: blob: https://tile.openstreetmap.org"
+                f"{' '+IMAGE_CSP if studio_image else ''}; media-src 'self' blob: data:; "
                 f"connect-src 'self' {origin.replace('https://', 'wss://', 1)}; font-src 'self'; object-src 'none'; "
                 "base-uri 'none'; frame-ancestors 'none'; form-action 'self'",
             "Permissions-Policy": "camera=(), microphone=(self), geolocation=(self)"})
@@ -622,7 +623,8 @@ def setup_web_routes(app, *, origin, upstream, authenticate, allowed, valid_sess
     from desktop.collaboration import Collaboration, setup_collaboration
     from desktop.tutor import TutorStore, setup_tutor
     workspace = MissionStore(external_db, session_key=os.environ["VELIA_WEB_SESSION_KEY"]) if external_db else None
-    studio_video = setup_studio_video(app, store=StudioVideoStore(workspace) if workspace else None,
+    setup_studio_video(app, store=None, key="", session_for=session_for, same_origin=same_origin, json_response=json_response)
+    studio_image = setup_studio_image(app, store=StudioImageStore(workspace) if workspace else None,
                                     session_for=session_for, same_origin=same_origin, json_response=json_response)
     project_checks = ProjectChecks(workspace, origin) if workspace else None
     setup_tutor(app, store=TutorStore(workspace, origin) if workspace else None,
