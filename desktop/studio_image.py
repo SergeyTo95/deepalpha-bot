@@ -26,7 +26,7 @@ class StudioImageStore(StudioVideoStore):
     kind = "image"
     lock_id = 5200173267557462102
 
-    def __init__(self, db, *, daily_limit=200, account_limit=20):
+    def __init__(self, db, *, daily_limit=2000, account_limit=20):
         super().__init__(db, daily_limit=daily_limit, account_limit=account_limit)
 
     def ready_url(self, user, id):
