@@ -51,7 +51,7 @@ import {memoryCommand,memorySource,memoryDraft,recallMemoryAnswer} from './memor
 import {wantsMiniApp,wantsMiniAppEdit,appClarification,prepareMiniApp} from './mini-apps.mjs';
 import {validateAppState,appSummary} from './mini-app-core.mjs';
 import {miniAppNode} from './mini-app-ui.mjs';
-import {setupMissionClient,wantsMission,wantsBackgroundTask,activeMission,missionClarification} from './missions.mjs';
+import {setupMissionClient,wantsMission,shouldRouteMission,activeMission} from './missions.mjs';
 import {wantsGame,wantsGameRevision} from './game-preview.mjs';
 import {mountMissionCard} from './mission-ui.mjs';
 import {mergeMissionMessages,missionMessageContext,missionHistoryMetadata} from './task-results.mjs';
@@ -1717,7 +1717,7 @@ async function generate(retry = false, voiceTurn = false) {
     if(!profile.models.includes(model)){toast(apiError(profile.pro_locked_reason||'pro_tokens_required'));return;}
     await runMiniAppChat(text,voiceTurn);return;
   }
-  if(!retry&&((missionTemplateDraft&&text)||missionProjectDraft||wantsMission(text)||!agentMode&&!selectedFiles.length&&wantsBackgroundTask(text)||current()?.missionPending&&missionClarification(text))){
+  if(shouldRouteMission(text,{provider:cloudProvider(text),retry,templateDraft:missionTemplateDraft,projectDraft:missionProjectDraft,agentMode,hasFiles:selectedFiles.length>0,pending:current()?.missionPending})){
     if(!profile){toast('Войди, чтобы сохранить поручение и вернуться к результату.');openAuth();return;}
     if(selectedFiles.length){toast('Для первой версии миссий опиши исходные данные текстом или сохрани их в заметках.');return;}
     if(!profile.models.includes(model)){toast(apiError(profile.pro_locked_reason||'pro_tokens_required'));return;}

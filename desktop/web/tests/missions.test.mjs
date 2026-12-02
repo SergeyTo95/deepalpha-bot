@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {setupMissionClient,wantsMission,prepareMission,missionRequest} from '../missions.mjs';
+import {setupMissionClient,wantsMission,shouldRouteMission,prepareMission,missionRequest} from '../missions.mjs';
+import {cloudProvider} from '../connections.mjs';
 import {mountMissionCard,mountMissionList} from '../mission-ui.mjs';
 const id='11111111-1111-4111-a111-111111111111';
 const mission=()=>({id,title:'Velia <script>',model:'velia-flash',revision:1,status:'awaiting_approval',steps:[{id:'s1',title:'Календарь',tool:'calendar.create',status:'awaiting_approval',approval:{token:'fixture-nonce',expires_at:Date.now()/1000+600,preview:{action:'calendar.create',title:'Встреча <img>',start:'2026-11-20T15:00:00+03:00',end:'2026-11-20T15:30:00+03:00',time_zone:'Europe/Istanbul'}}}]});
@@ -94,3 +95,32 @@ test('failed planning retains the goal and offers planning retry without 0 of 0 
   await find(parent,'Повторить планирование').onclick();
   assert.deepEqual(calls,['run']);controller.abort();
 }));
+
+
+test('direct Google tasks bypass inferred artifact missions and stale mission clarification',()=>{
+  for(const text of [
+    'Создай документ в Google Docs для gmail client@example.com с названием VELIA QA Report. Напиши в нём краткий отчёт о тестировании интеграции Google.',
+    'В Google Docs создай документ с названием VELIA QA Report и напиши в нём: «Интеграция Google с VELIA проходит тестирование».',
+    'Создай документ в Google Docs с названием QA и напиши отчёт',
+    'Создай таблицу в Google Sheets с названием VELIA QA Budget',
+    'Создай черновик в Gmail для client@example.com',
+    'Найди документ на Google Drive и прочитай его',
+    'Создай событие в Google Calendar на завтра в 15:00',
+    'Найди данные в Google Drive, подготовь отчёт и создай документ в Google Docs',
+    'Create a document in Google Docs called QA'
+  ]){
+    const provider=cloudProvider(text);
+    assert.equal(provider,'google',text);
+    assert.equal(shouldRouteMission(text,{provider}),false,text);
+    assert.equal(shouldRouteMission(text,{provider,pending:{goal:'previous mission'}}),false,text);
+  }
+});
+test('explicit missions, local document exports and intentional mission context remain available',()=>{
+  for(const text of ['Создай документ PDF','Подготовь презентацию','Собери данные, подготовь отчёт, создай презентацию']){
+    assert.equal(shouldRouteMission(text,{provider:cloudProvider(text)}),true,text);
+  }
+  assert.equal(shouldRouteMission('Выполни миссию: создай документ в Google Docs',{provider:'google'}),true);
+  assert.equal(shouldRouteMission('Создай документ в Google Docs',{provider:'google',projectDraft:{project_id:'test'}}),true);
+  assert.equal(shouldRouteMission('Создай документ в Google Docs',{provider:'google',retry:true}),false);
+  assert.equal(shouldRouteMission('Добавь данные',{pending:true}),true);
+});
