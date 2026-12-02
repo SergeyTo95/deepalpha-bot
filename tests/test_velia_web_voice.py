@@ -413,28 +413,38 @@ def test_voice_latency_v2_labels_partial_clocks_and_logs_separate_stages(caplog)
             'model_ms=250 text_buffer_ms=125 speech_ms=205 first_audio_ms=730') in caplog.text
     assert 'private speech' not in caplog.text
 
-def test_local_turn_preview_is_opt_in_owner_only_and_scalar(monkeypatch, caplog):
+def test_local_turn_preview_is_available_to_signed_in_users_with_manual_transcription(monkeypatch, caplog):
     async def scenario():
-        monkeypatch.setenv('VELIA_WEB_TURN_PREVIEW_USER_ID', '7')
         monkeypatch.delenv('VELIA_WEB_TURN_PREVIEW_ENABLED', raising=False)
+        monkeypatch.delenv('VELIA_VOICE_GROQ_FREE_ACCOUNT', raising=False)
         async with TestServer(streaming_app()) as server, ClientSession() as client:
             catalog = server.make_url('/web-api/v1/voice/voices')
             events = server.make_url('/web-api/v1/voice/events')
             event = {'event':'voice_turn_preview','quiet_ms':200,'complete_pct':87,'inference_ms':30}
-            owner = {**STREAM_HEADERS,'X-Test-Session':'7'}
-            other = {**STREAM_HEADERS,'X-Test-Session':'8'}
-            response = await client.get(catalog,headers=owner)
+            first = {**STREAM_HEADERS,'X-Test-Session':'7'}
+            second = {**STREAM_HEADERS,'X-Test-Session':'8'}
+            anon = {**STREAM_HEADERS,'X-Test-Session':''}
+            assert (await client.get(catalog,headers=anon)).status == 401
+            assert (await client.post(events,json=event,headers=anon)).status == 401
+            response = await client.get(catalog,headers=first)
             assert 'turn_preview' not in await response.json()
-            assert (await client.post(events,json=event,headers=owner)).status == 400
-            monkeypatch.setenv('VELIA_WEB_TURN_PREVIEW_ENABLED','true')
-            assert (await (await client.get(catalog,headers=owner)).json())['turn_preview'] is True
-            assert 'turn_preview' not in await (await client.get(catalog,headers=other)).json()
-            assert (await client.post(events,json=event,headers=other)).status == 400
-            with caplog.at_level('INFO',logger='desktop.voice_routes'):
-                assert (await client.post(events,json=event,headers=owner)).status == 200
+            assert (await client.post(events,json=event,headers=first)).status == 400
+            monkeypatch.setenv('GROQ_API_KEY','fixture-key')
+            monkeypatch.setenv('VELIA_VOICE_GROQ_FREE_ACCOUNT','true')
+            for headers in (first,second):
+                response = await client.get(catalog,headers=headers)
+                data = await response.json()
+                assert data['turn_preview'] is True and data['transcription'] is True
+                with caplog.at_level('INFO',logger='desktop.voice_routes'):
+                    assert (await client.post(events,json=event,headers=headers)).status == 200
             for extra in ({'text':'private speech'},{'inference_ms':True},
                           {'complete_pct':101},{'quiet_ms':8001}):
-                assert (await client.post(events,json={**event,**extra},headers=owner)).status == 400
+                assert (await client.post(events,json={**event,**extra},headers=first)).status == 400
+            monkeypatch.setenv('VELIA_WEB_TURN_PREVIEW_ENABLED','false')
+            response = await client.get(catalog,headers=first)
+            data = await response.json()
+            assert data['transcription'] is True and 'turn_preview' not in data
+            assert (await client.post(events,json=event,headers=first)).status == 400
     asyncio.run(scenario())
     assert 'VELIA_WEB_VOICE_TURN_PREVIEW quiet_ms=200 complete_pct=87 inference_ms=30' in caplog.text
     assert 'private speech' not in caplog.text

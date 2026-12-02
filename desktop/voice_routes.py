@@ -167,10 +167,9 @@ def setup_voice_routes(app, *, session_for, same_origin, json_response, origin=N
     slots = asyncio.Semaphore(4)
     irina = IrinaVoice()
 
-    def turn_preview_allowed(user_id):
-        preview_owner = os.getenv("VELIA_WEB_TURN_PREVIEW_USER_ID", "").strip()
-        return (bool(preview_owner) and str(user_id) == preview_owner
-                and os.getenv("VELIA_WEB_TURN_PREVIEW_ENABLED", "").lower() in {"true", "1"})
+    def turn_preview_enabled():
+        return (transcription_enabled()
+                and os.getenv("VELIA_WEB_TURN_PREVIEW_ENABLED", "true").strip().lower() in {"true", "1"})
 
     def reserve(owner):
         now = time.monotonic()
@@ -271,7 +270,7 @@ def setup_voice_routes(app, *, session_for, same_origin, json_response, origin=N
             turn_preview = (isinstance(data, dict)
                 and set(data) == {"event", "quiet_ms", "complete_pct", "inference_ms"}
                 and data["event"] == "voice_turn_preview"
-                and turn_preview_allowed(session.user_id)
+                and turn_preview_enabled()
                 and all(type(data[k]) is int and 0 <= data[k] <= limit for k, limit in (
                     ("quiet_ms", 8000), ("complete_pct", 100), ("inference_ms", 10000))))
             if not (recognition or latency or latency_v2 or flow or turn_preview):
@@ -316,7 +315,7 @@ def setup_voice_routes(app, *, session_for, same_origin, json_response, origin=N
             voices = voice_catalog()
             if irina.available_to(session.user_id):
                 voices = [*voices, IRINA_VOICE]
-            return json_response({"voices": voices, **({"transcription": True} if transcription_enabled() else {}), **({'channel': True} if channel_enabled else {}), **({'turn_preview': True} if turn_preview_allowed(session.user_id) else {})})
+            return json_response({"voices": voices, **({"transcription": True} if transcription_enabled() else {}), **({'channel': True} if channel_enabled else {}), **({'turn_preview': True} if turn_preview_enabled() else {})})
         except AuthenticationUnavailable:
             return json_response({"error": "authentication_unavailable"}, 503)
     async def speech(request):
