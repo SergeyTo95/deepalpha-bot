@@ -1,18 +1,22 @@
 """Authenticated text-to-image generation in Studio."""
 import asyncio
+from contextlib import closing
 import logging
 import os
 import re
 from urllib.parse import urlsplit
 
 from aiohttp import ClientError, ClientSession, ClientTimeout, DummyCookieJar, web
+from yarl import URL
 
 from desktop.mission_schema import MissionError, require
-from desktop.studio_video import AGNES_API, AGNES_MEDIA_HOSTS, ID, StudioVideoStore, VideoProviderError, video_request
+from desktop.studio_video import AGNES_API, AGNES_MEDIA_HOSTS, DAY, ID, StudioVideoStore, VideoProviderError, video_request
 from velia_desktop_routes import AuthenticationUnavailable
 
 MODEL = "agnes-image-2.5-flash"
 IMAGE_CSP = " ".join(f"https://{host}" for host in AGNES_MEDIA_HOSTS)
+MAX_DOWNLOAD_BYTES = 24 * 1024 * 1024
+DOWNLOAD_TIMEOUT = ClientTimeout(total=45, connect=6, sock_read=12)
 LOG = logging.getLogger(__name__)
 
 
@@ -24,6 +28,14 @@ class StudioImageStore(StudioVideoStore):
 
     def __init__(self, db, *, daily_limit=200, account_limit=20):
         super().__init__(db, daily_limit=daily_limit, account_limit=account_limit)
+
+    def ready_url(self, user, id):
+        with closing(self.db.connect()) as conn, closing(conn.cursor()) as cur:
+            self.db.execute(cur, f"""SELECT data FROM {self.table}
+                WHERE owner=? AND id=? AND status='ready' AND created>=?""",
+                            (self.db.owner(user), id, int(self.clock()) - DAY))
+            row = cur.fetchone()
+        return image_url(self.decode(row[0]).get("url")) if row else None
 
 
 def image_url(value):
@@ -39,6 +51,47 @@ def image_url(value):
     except ValueError:
         pass
     return None
+
+
+async def download_image(request, client, url, id):
+    async with client.get(URL(url, encoded=True), allow_redirects=False, auto_decompress=False,
+                          headers={"Accept-Encoding": "identity"}, timeout=DOWNLOAD_TIMEOUT) as source:
+        length = source.content_length
+        require(source.status == 200 and source.headers.get("Content-Encoding", "identity") == "identity"
+                and (length is None or 12 <= length <= MAX_DOWNLOAD_BYTES), "image_file_unavailable", 502)
+        beginning = await source.content.readexactly(12)
+        if beginning.startswith(b"\x89PNG\r\n\x1a\n"):
+            mime, extension = "image/png", "png"
+        elif beginning.startswith(b"\xff\xd8\xff"):
+            mime, extension = "image/jpeg", "jpg"
+        elif beginning.startswith(b"RIFF") and beginning[8:12] == b"WEBP":
+            mime, extension = "image/webp", "webp"
+        else:
+            raise MissionError("image_file_unavailable", 502)
+
+        response = web.StreamResponse(headers={
+            "Content-Type": mime,
+            "Content-Disposition": f'attachment; filename="velia-image-{id[:8]}.{extension}"',
+            "Cache-Control": "private, no-store",
+            "X-Content-Type-Options": "nosniff",
+        })
+        if length is not None:
+            response.content_length = length
+        await response.prepare(request)
+        try:
+            await response.write(beginning)
+            total = len(beginning)
+            async for chunk in source.content.iter_chunked(65536):
+                total += len(chunk)
+                if total > MAX_DOWNLOAD_BYTES:
+                    raise ValueError("Image download exceeds size limit")
+                await response.write(chunk)
+            await response.write_eof()
+        except (ClientError, TimeoutError, ValueError, OSError):
+            # Interrupt the response so a partial transfer isn't saved as a complete file.
+            if request.transport is not None:
+                request.transport.close()
+        return response
 
 
 class AgnesImage:
@@ -62,12 +115,14 @@ def setup_studio_image(app, *, store, session_for, same_origin, json_response, p
     key = (os.getenv("VELIA_AGNES_IMAGE_API_KEY") or os.getenv("VELIA_AGNES_VIDEO_API_KEY", "")).strip()
     enabled = bool(store and (key or provider))
     pending = set()
+    download_client = None
 
     async def lifecycle(_app):
-        nonlocal provider
+        nonlocal provider, download_client
         await asyncio.to_thread(store.initialize)
         async with ClientSession(timeout=ClientTimeout(total=75, connect=6), cookie_jar=DummyCookieJar()) as client:
             provider = provider or AgnesImage(client, key)
+            download_client = client
             yield
             tasks = tuple(pending)
             for task in tasks:
@@ -117,6 +172,24 @@ def setup_studio_image(app, *, store, session_for, same_origin, json_response, p
         except AuthenticationUnavailable:
             return json_response({"ok": False, "error": "image_unavailable"}, 503)
 
+    async def download(request):
+        try:
+            session = await session_for(request)
+            require(session, "unauthorized", 401)
+            require(enabled, "image_unavailable", 503)
+            id = request.match_info["id"]
+            require(re.fullmatch(ID, id), "image_file_unavailable", 404)
+            url = await asyncio.to_thread(store.ready_url, session.user_id, id)
+            require(url, "image_file_unavailable", 404)
+            return await download_image(request, download_client, url, id)
+        except MissionError as exc:
+            return json_response({"ok": False, "error": exc.code}, exc.status)
+        except AuthenticationUnavailable:
+            return json_response({"ok": False, "error": "image_unavailable"}, 503)
+        except (ClientError, TimeoutError, OSError, ValueError, asyncio.IncompleteReadError):
+            return json_response({"ok": False, "error": "image_file_unavailable"}, 502)
+
     app.router.add_get("/web-api/v1/studio-image", route)
     app.router.add_post("/web-api/v1/studio-image", route)
+    app.router.add_get("/web-api/v1/studio-image/{id}/download", download, allow_head=False)
     return enabled

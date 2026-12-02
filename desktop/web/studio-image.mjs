@@ -1,13 +1,13 @@
 const copy={
   ru:{
     title:'Изображения по описанию', prompt:'Опиши изображение', example:'Предметная фотография. Керамическая чашка на светлом камне, мягкий утренний свет.',
-    create:'Создать изображение', loading:'Создаю изображение…', recent:'Недавние изображения', open:'Открыть оригинал',
+    create:'Создать изображение', loading:'Создаю изображение…', recent:'Недавние изображения', open:'Открыть оригинал', download:'Скачать изображение',
     ready:'Изображение готово · Создано ИИ', failed:'Не удалось создать изображение.', unavailable:'Генерация временно недоступна.',
     busy:'Генерация сейчас перегружена. Попробуй позже.', personal:'Твой дневной лимит исчерпан.', daily:'Дневной лимит Студии исчерпан.',
   },
   en:{
     title:'Images from a description', prompt:'Describe the image', example:'Product photography. A ceramic cup on light stone, soft morning light.',
-    create:'Create image', loading:'Creating image…', recent:'Recent images', open:'Open original',
+    create:'Create image', loading:'Creating image…', recent:'Recent images', open:'Open original', download:'Download image',
     ready:'Image ready · AI-generated', failed:'Could not create the image.', unavailable:'Image generation is temporarily unavailable.',
     busy:'Image generation is busy. Try again later.', personal:'You have reached your daily limit.', daily:'Studio has reached its daily limit.',
   },
@@ -88,7 +88,12 @@ export async function mountStudioImage(parent,signal){
         link.href=job.url;
         link.target='_blank';
         link.rel='noopener noreferrer';
-        card.append(image,link);
+        const download=element('a',words.download,'feature-primary');
+        download.href=`/web-api/v1/studio-image/${encodeURIComponent(job.id)}/download`;
+        download.download='';
+        const actions=element('div',null,'feature-actions studio-image-actions');
+        actions.append(download,link);
+        card.append(image,actions);
       }
       results.append(card);
     }

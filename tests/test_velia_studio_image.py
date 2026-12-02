@@ -1,4 +1,5 @@
 import asyncio
+from base64 import b64decode
 from types import SimpleNamespace
 from uuid import uuid4
 
@@ -71,5 +72,70 @@ def test_image_background_job_is_idempotent_and_visible_only_to_its_owner(tmp_pa
                     break
             assert result["jobs"][0]["url"] == IMAGE_URL
             assert calls == ["Morning light"]
+
+    asyncio.run(run())
+
+
+def test_download_serves_existing_original_only_to_owner(tmp_path, monkeypatch):
+    async def run():
+        original = b64decode("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aA/8AAAAASUVORK5CYII=")
+        requests = []
+
+        async def cdn(request):
+            requests.append(request.raw_path)
+            assert "Authorization" not in request.headers and "Cookie" not in request.headers
+            if request.path == "/redirect.png":
+                raise web.HTTPFound("/original.png")
+            if request.path == "/html.png":
+                return web.Response(text="<html>Not an image</html>")
+            return web.Response(body=original, content_type="application/octet-stream")
+
+        async def session_for(request):
+            user = request.headers.get("Test-User")
+            return SimpleNamespace(user_id=int(user)) if user else None
+
+        db = MissionStore(sqlite_path=tmp_path / "downloads.db", session_key="fixture")
+        store = studio_image.StudioImageStore(db, daily_limit=3, account_limit=3)
+        app = web.Application()
+        studio_image.setup_studio_image(app, store=store, session_for=session_for, same_origin=lambda _: True,
+                                        json_response=lambda data, status=200: web.json_response(data, status=status),
+                                        provider=SimpleNamespace())
+        upstream = web.Application()
+        upstream.router.add_get("/{name}", cdn)
+        async with TestServer(upstream) as server, TestClient(TestServer(app)) as client:
+            def local_url(value):
+                assert value.startswith("https://platform-outputs.agnes-ai.space/")
+                return str(server.make_url("")).rstrip("/") + value.removeprefix("https://platform-outputs.agnes-ai.space")
+
+            monkeypatch.setattr(studio_image, "image_url", local_url)
+
+            def finish_job(path):
+                job_id = str(uuid4())
+                assert store.reserve(11, job_id, "Morning light")
+                store.update(11, job_id, "submitting", {
+                    "status": "ready", "url": f"https://platform-outputs.agnes-ai.space/{path}",
+                })
+                return job_id
+
+            job = finish_job("original.png?signature=EXAMPLE%2F%3D")
+            owner, other = {"Test-User": "11"}, {"Test-User": "12"}
+            url = f"{PATH}/{job}/download"
+            assert (await client.get(url)).status == 401
+            assert (await client.get(url, headers=other)).status == 404
+            assert (await client.get(f"{PATH}/bad-id/download", headers=owner)).status == 404
+            assert requests == []
+            result = await client.get(url, headers=owner)
+            assert result.status == 200
+            assert result.content_type == "image/png"
+            assert result.headers["Content-Disposition"] == f'attachment; filename="velia-image-{job[:8]}.png"'
+            assert result.headers["Cache-Control"] == "private, no-store"
+            assert await result.read() == original
+            assert requests == ["/original.png?signature=EXAMPLE%2F%3D"]
+            for path in ("redirect.png", "html.png"):
+                unavailable = finish_job(path)
+                result = await client.get(f"{PATH}/{unavailable}/download", headers=owner)
+                assert result.status == 502
+                assert "Content-Disposition" not in result.headers
+            assert requests[1:] == ["/redirect.png", "/html.png"]
 
     asyncio.run(run())
