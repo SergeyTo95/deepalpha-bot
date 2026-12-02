@@ -192,8 +192,8 @@ export function setupVoice({send, busy, toast, interrupt = () => {}, modelName =
   const audioJobs=new Set();
   const preparedPlayer=createPreparedAudioPlayer();let playbackSerial=0,channelEnabled=false,answerChannel=null,readyMs=1000,playingPart=null;
   let recordingStopAt=null,latency=null,speechFlow=null,deviceFallback=null,recordingMode=!Recognition,recordingEnabled=false,captureBusy=false;
-  let recognitionHintsEnabled=true, smartAllowed=false, smartPreferred=false, smart=null, smartStarting=false;
-  try {smartPreferred=localStorage.getItem('velia-smart-pauses')==='1';} catch {}
+  let recognitionHintsEnabled=true, smartAllowed=false, smartPreferred=true, smart=null, smartStarting=false;
+  try {smartPreferred=localStorage.getItem('velia-smart-pauses')!=='0';} catch {}
   const smartSettings=new Set();
   function refreshSmartSettings(){
     for(const control of smartSettings){
@@ -241,6 +241,7 @@ export function setupVoice({send, busy, toast, interrupt = () => {}, modelName =
   const modelLabel = node('p', '', 'voice-model');
   const show = () => { syncLanguage(); modelLabel.textContent = modelName(); loadCatalog(); if(!dialog.open)dialog.showModal();if(!active)begin(); };
   const state = node('p', 'Подключаю микрофон…', 'voice-status'); state.setAttribute('role','status');
+  const smartNotice=node('p','Готовая реплика отправляется в облако на распознавание.','feature-notice');smartNotice.hidden=true;
   const transcript=node('p','','voice-transcript');transcript.hidden=true;transcript.setAttribute('aria-label','Распознанная реплика');
   const showTranscript=({final='',interim=''})=>{transcript.textContent=[final,interim].filter(Boolean).join(' ');transcript.hidden=!transcript.textContent;transcript.dataset.interim=String(!!interim);};
   const orb = node('div', 'V', 'voice-orb'); orb.setAttribute('aria-hidden','true');
@@ -433,9 +434,10 @@ export function setupVoice({send, busy, toast, interrupt = () => {}, modelName =
   function voiceControl(){const label=node('label','Голос Велии','voice-profile'), select=node('select');select.setAttribute('aria-label','Голос');voiceSelectors.add(select);select.onchange=()=>{const reopen=dialog.open;stop();voiceURI=select.value;save();refreshVoices();if(reopen)begin();};label.append(select);return label;}
   const callActions=node('div','','voice-call-actions');
   callActions.append(mute,interruptButton,record,nativeInput,resumeSpeech,reconnect);
-  dialog.append(close,title,modelLabel,orb,state,transcript,callActions);
+  dialog.append(close,title,modelLabel,orb,state,transcript,smartNotice,callActions);
   document.body.append(dialog);refreshVoices();synth?.addEventListener('voiceschanged',refreshVoices);
   function syncInputControls(){
+    smartNotice.hidden=!smart;
     record.hidden=!recordingEnabled||!recordingMode;
     record.disabled=micMuted||pending||!!currentUtterance;
     nativeInput.textContent=smart?'Обычное распознавание':'Автоматическое распознавание';
@@ -513,7 +515,7 @@ export function setupVoice({send, busy, toast, interrupt = () => {}, modelName =
         smart.warm();
       }else listen();
     };
-    if(!forceNative&&smartPreferred&&liveTurnSupported()&&!catalogLoaded){
+    if(!forceNative&&smartPreferred&&canRecord()&&liveTurnSupported()&&!catalogLoaded){
       smartStarting=true;status('Подключаю голосовой разговор…','thinking');
       void loadCatalog().then(enter);
     }else enter();
@@ -614,7 +616,7 @@ export function setupVoice({send, busy, toast, interrupt = () => {}, modelName =
       refreshSmartSettings();
     };
     smartLabel.append(smartCheckbox);
-    smartPanel.append(smartLabel,node('p','В следующем звонке Велия будет сама отправлять законченную реплику. Паузы определяются на устройстве, а законченная запись отправляется в облако для распознавания.','feature-notice'));
+    smartPanel.append(smartLabel,node('p','Включены по умолчанию. Велия сама отправляет законченную реплику. Паузы определяются на устройстве, а готовая запись отправляется в облако для распознавания.','feature-notice'));
     parent.append(smartPanel);smartSettings.add({panel:smartPanel,checkbox:smartCheckbox});
     const speed=node('label','Скорость речи'), select=node('select');select.setAttribute('aria-label','Скорость речи');for(const [value,name] of [[.8,'Медленнее'],[1,'Обычная'],[1.2,'Быстрее']]){const o=node('option',name);o.value=value;select.append(o);}select.value=String(rate);select.onchange=()=>{const reopen=dialog.open;stop();rate=Number(select.value);save();if(reopen)begin();};speed.append(select);panel.append(speed);
     const test=node('button','Послушать голос');speechTests.add(test);test.disabled=!canSpeak();test.onclick=()=>speak('Привет! Я Велия. Давай обсудим твою идею.');panel.append(test);

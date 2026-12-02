@@ -4,7 +4,7 @@ import {setupVoice} from '../voice.mjs';
 import {readCompletion} from '../core.mjs';
 const flush=()=>new Promise(resolve=>setImmediate(resolve));
 
-function fixture(t,{responder,speech=false,remote=false,remoteProblem=()=>null,recognition='standard',recording=false,smart=false,model='VELIA FLASH',contextualHints=false,interrupt=()=>{},busy=()=>false}={}) {
+function fixture(t,{responder,speech=false,remote=false,remoteProblem=()=>null,recognition='standard',recording=false,smart=false,smartPreference=null,model='VELIA FLASH',contextualHints=false,interrupt=()=>{},busy=()=>false}={}) {
  t.mock.timers.enable({apis:['setTimeout']});
  const recognizers=[],sent=[],events=[],spoken=[],preparations=[],media=[],sockets=[],httpSpeech=[],recorders=[],tracks=[],transcriptions=[],turnWorkers=[],worklets=[];let completion;
  class Element {
@@ -78,7 +78,7 @@ function fixture(t,{responder,speech=false,remote=false,remoteProblem=()=>null,r
   ...(recording?{MediaRecorder:Recorder}:{}),...(smart?{Worker:TurnWorker,AudioWorkletNode:Worklet,AudioContext:Context}:{}),
   ...(remote?{Audio,WebSocket:Socket,location:{href:'https://velia.example/'}}:{}),
   SpeechSynthesisUtterance:class {constructor(text){this.text=text;}},
-  navigator:{language:'ru-RU',...(recording?{mediaDevices:{getUserMedia:async()=>{const track={stopped:false,stop(){this.stopped=true;}};tracks.push(track);return {getTracks:()=>[track]};}}}:{})},localStorage:{getItem:key=>smart&&key==='velia-smart-pauses'?'1':remote&&speech?({'velia-voice-mode':'manual','velia-voice-uri':'edge:ru-RU-SvetlanaNeural'}[key]||null):null},
+  navigator:{language:'ru-RU',...(recording?{mediaDevices:{getUserMedia:async()=>{const track={stopped:false,stop(){this.stopped=true;}};tracks.push(track);return {getTracks:()=>[track]};}}}:{})},localStorage:{getItem:key=>smart&&key==='velia-smart-pauses'?smartPreference:remote&&speech?({'velia-voice-mode':'manual','velia-voice-uri':'edge:ru-RU-SvetlanaNeural'}[key]||null):null},
   fetch:async(url,options)=>{if(url.includes('/transcribe?')){transcriptions.push(options);return {ok:true,json:async()=>({text:'Не отправляй 125 рублей'})};}if(url.endsWith('/events'))events.push(JSON.parse(options.body));if(url.endsWith('/prepare'))preparations.push(JSON.parse(options.body));if(url.includes('/speech')){httpSpeech.push(url);throw Error('unexpected HTTP speech');}return {ok:true,json:async()=>remote?{voices:[{voiceURI:'edge:ru-RU-SvetlanaNeural',lang:'ru-RU',name:'Светлана'}],channel:true}:{voices:[],transcription:recording,turn_preview:smart}};}};
  if(contextualHints)globals.window.SpeechRecognitionPhrase=class{constructor(phrase,boost){this.phrase=phrase;this.boost=boost;}};
  const previous=new Map();
@@ -484,7 +484,7 @@ test('cloud playback that already started is never replayed automatically on a d
  assert.deepEqual(s.sent,['Привет']);
 });
 
-test('smart pauses are wired into the regular call, with one stream and no send during playback',async t=>{
+test('smart pauses default on in the regular call, with one stream and no send during playback',async t=>{
  const s=fixture(t,{smart:true,recording:true,speech:true,responder:async voice=>{voice.update('Привет!');voice.complete('Привет!');}});
  await flush();
  assert.equal(s.recognizers.length,0);assert.equal(s.recorders.length,1);assert.equal(s.tracks.length,1);
@@ -515,4 +515,14 @@ test('smart mode failure releases the recording and returns to browser recogniti
  assert.equal(s.tracks[0].stopped,true);assert.equal(s.turnWorkers[0].closed,true);
  assert.equal(s.transcriptions.length,0);assert.equal(s.recognizers.length,1);
  assert.equal(s.recognizers[0].started,true);
+});
+
+test('a saved opt-out keeps regular recognition on a compatible device',async t=>{
+ const s=fixture(t,{smart:true,smartPreference:'0',recording:true});
+ await flush();
+ assert.equal(s.recognizers.length,1);
+ assert.equal(s.recognizers[0].started,true);
+ assert.equal(s.turnWorkers.length,0);
+ assert.equal(s.tracks.length,0);
+ assert.equal(s.transcriptions.length,0);
 });
