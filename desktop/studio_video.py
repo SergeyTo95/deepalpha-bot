@@ -166,6 +166,7 @@ class StudioVideoStore:
     index = "velia_studio_video_created"
     kind = "video"
     lock_id = 5200173267557462101
+    count_failed_for_account = True
 
     def __init__(self, db, *, clock=time.time, daily_limit=10, account_limit=2):
         self.db, self.clock = db, clock
@@ -188,8 +189,9 @@ class StudioVideoStore:
     def decode(self, data):
         return json.loads(self.db.cipher.decrypt(data.encode()))
 
-    def reserve(self, user, id, prompt, *, provider="agnes"):
+    def reserve(self, user, id, prompt, *, provider="agnes", account_limit=None):
         owner, now = self.db.owner(user), int(self.clock())
+        limit = self.account_limit if account_limit is None else account_limit
         with closing(self.db.connect()) as conn, closing(conn.cursor()) as cur:
             if self.db.sqlite_path is not None:
                 cur.execute("BEGIN IMMEDIATE")
@@ -202,10 +204,12 @@ class StudioVideoStore:
                 job = self.decode(row[0])
                 require(job["prompt"] == prompt, f"{self.kind}_request_conflict", 409)
                 return False
-            self.db.execute(cur, f"""SELECT COUNT(*), COALESCE(SUM(CASE WHEN owner=? THEN 1 ELSE 0 END),0)
-                                    FROM {self.table} WHERE created >= ?""", (owner, now // DAY * DAY))
+            self.db.execute(cur, f"""SELECT COUNT(*), COALESCE(SUM(CASE WHEN owner=? AND
+                                    (? OR status='ready' OR (status IN ('submitting','running') AND created>=?))
+                                    THEN 1 ELSE 0 END),0) FROM {self.table} WHERE created>=?""",
+                            (owner, self.count_failed_for_account, now - MAX_AGE, now // DAY * DAY))
             total, personal = cur.fetchone()
-            require(personal < self.account_limit, f"{self.kind}_account_limit", 429)
+            require(personal < limit, f"{self.kind}_account_limit", 429)
             require(total < self.daily_limit, f"{self.kind}_daily_limit", 429)
             self.db.execute(cur, f"""SELECT 1 FROM {self.table}
                   WHERE owner=? AND created>=? AND status IN ('submitting','running')""", (owner, now - MAX_AGE))

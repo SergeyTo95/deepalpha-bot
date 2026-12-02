@@ -624,8 +624,17 @@ def setup_web_routes(app, *, origin, upstream, authenticate, allowed, valid_sess
     from desktop.tutor import TutorStore, setup_tutor
     workspace = MissionStore(external_db, session_key=os.environ["VELIA_WEB_SESSION_KEY"]) if external_db else None
     setup_studio_video(app, store=None, key="", session_for=session_for, same_origin=same_origin, json_response=json_response)
+
+    async def studio_plan(session):
+        status, result = await upstream("GET", "/mobile-api/v1/economy/me", token=session.access)
+        account = result.get("account")
+        if status != 200 or result.get("ok") is not True or not isinstance(account, dict):
+            raise AuthenticationUnavailable()
+        return account.get("plan_code")
+
     studio_image = setup_studio_image(app, store=StudioImageStore(workspace) if workspace else None,
-                                    session_for=session_for, same_origin=same_origin, json_response=json_response)
+                                    session_for=session_for, same_origin=same_origin, json_response=json_response,
+                                    plan_for=studio_plan)
     project_checks = ProjectChecks(workspace, origin) if workspace else None
     setup_tutor(app, store=TutorStore(workspace, origin) if workspace else None,
                 session_for=session_for, same_origin=same_origin, json_response=json_response)

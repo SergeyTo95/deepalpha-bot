@@ -4,6 +4,7 @@ from contextlib import closing
 import logging
 import os
 import re
+import time
 from urllib.parse import urlsplit
 
 from aiohttp import ClientError, ClientSession, ClientTimeout, DummyCookieJar, web
@@ -14,6 +15,13 @@ from desktop.studio_video import AGNES_API, AGNES_MEDIA_HOSTS, DAY, ID, StudioVi
 from velia_desktop_routes import AuthenticationUnavailable
 
 MODEL = "agnes-image-2.5-flash"
+MODEL_TITLE = "Agnes Image 2.5 Flash"
+RESOLUTION = "2K"
+FREE_ACCOUNT_LIMIT = 3
+PAID_PLANS = frozenset({"plus", "pro", "max"})
+PRICE_URL = "https://wiki.agnes-ai.com/en/docs/agnes-image-25-flash.md"
+PRICE_RESPONSE_LIMIT = 128 * 1024
+PRICE_CHECK_SECONDS = 60
 IMAGE_CSP = " ".join(f"https://{host}" for host in AGNES_MEDIA_HOSTS)
 MAX_DOWNLOAD_BYTES = 24 * 1024 * 1024
 DOWNLOAD_TIMEOUT = ClientTimeout(total=45, connect=6, sock_read=12)
@@ -25,9 +33,15 @@ class StudioImageStore(StudioVideoStore):
     index = "velia_studio_image_created"
     kind = "image"
     lock_id = 5200173267557462102
+    count_failed_for_account = False
 
     def __init__(self, db, *, daily_limit=2000, account_limit=20):
         super().__init__(db, daily_limit=daily_limit, account_limit=account_limit)
+
+    def reserve_for_plan(self, user, id, prompt, plan):
+        paid = isinstance(plan, str) and plan in PAID_PLANS
+        limit = self.account_limit if paid else min(FREE_ACCOUNT_LIMIT, self.account_limit)
+        return self.reserve(user, id, prompt, account_limit=limit)
 
     def ready_url(self, user, id):
         with closing(self.db.connect()) as conn, closing(conn.cursor()) as cur:
@@ -94,6 +108,59 @@ async def download_image(request, client, url, id):
         return response
 
 
+def image_offer_is_free(markdown):
+    if f"# {MODEL_TITLE}" not in markdown.splitlines():
+        return False
+    parts = re.split(r"^## Pricing[ \t]*$", markdown, flags=re.MULTILINE)
+    if len(parts) != 2:
+        return False
+    section = re.split(r"^## ", parts[1], maxsplit=1, flags=re.MULTILINE)[0]
+    rows = [[cell.strip() for cell in row.strip().strip("|").split("|")]
+            for row in section.splitlines() if row.strip().startswith("|")]
+    if not rows or rows[0] != ["Billing item", "List price", "Angel User Trial Price"]:
+        return False
+    prices = [row[2].strip("*` ") for row in rows
+              if len(row) == 3 and row[0] == f"{RESOLUTION} output image"]
+    return len(prices) == 1 and prices[0] in {"$0", "$0.00"}
+
+
+class AgnesImagePromotion:
+    def __init__(self, client):
+        self.client = client
+        self.paywall = False
+        self.free = False
+        self.check_after = 0
+        self.lock = asyncio.Lock()
+
+    def disable_for_billing(self):
+        self.paywall = True
+
+    async def available(self):
+        if self.paywall:
+            return False
+        async with self.lock:
+            if not self.paywall and time.monotonic() >= self.check_after:
+                was_free = self.free
+                self.free = False
+                try:
+                    async with self.client.get(PRICE_URL, allow_redirects=False,
+                            headers={"Accept": "text/markdown", "Cache-Control": "no-cache"},
+                            timeout=ClientTimeout(total=6, connect=3)) as response:
+                        if response.status == 200:
+                            body = bytearray()
+                            async for chunk in response.content.iter_chunked(8192):
+                                body.extend(chunk)
+                                if len(body) > PRICE_RESPONSE_LIMIT:
+                                    raise ValueError("Price document exceeds size limit")
+                            self.free = image_offer_is_free(body.decode("utf-8"))
+                except (ClientError, TimeoutError, ValueError, OSError):
+                    pass
+                self.check_after = time.monotonic() + PRICE_CHECK_SECONDS
+                if was_free != self.free or not self.free:
+                    LOG.info("VELIA_STUDIO_IMAGE_TRIAL confirmed_free=%s", self.free)
+            return self.free and not self.paywall
+
+
 class AgnesImage:
     def __init__(self, client, key):
         self.client = client
@@ -101,7 +168,7 @@ class AgnesImage:
 
     async def generate(self, prompt):
         output = await video_request(self.client, "POST", AGNES_API + "/v1/images/generations", self.headers,
-                                     json={"model": MODEL, "size": "2K", "ratio": "1:1", "prompt": prompt})
+                                     json={"model": MODEL, "size": RESOLUTION, "ratio": "1:1", "prompt": prompt})
         rows = output.get("data")
         raw = rows[0].get("url") if isinstance(rows, list) and rows and isinstance(rows[0], dict) else None
         url = image_url(raw)
@@ -111,17 +178,19 @@ class AgnesImage:
         return url
 
 
-def setup_studio_image(app, *, store, session_for, same_origin, json_response, provider=None):
+def setup_studio_image(app, *, store, session_for, same_origin, json_response, plan_for=None,
+                       provider=None, promotion=None):
     key = (os.getenv("VELIA_AGNES_IMAGE_API_KEY") or os.getenv("VELIA_AGNES_VIDEO_API_KEY", "")).strip()
-    enabled = bool(store and (key or provider))
     pending = set()
     download_client = None
 
     async def lifecycle(_app):
-        nonlocal provider, download_client
+        nonlocal provider, promotion, download_client
         await asyncio.to_thread(store.initialize)
         async with ClientSession(timeout=ClientTimeout(total=75, connect=6), cookie_jar=DummyCookieJar()) as client:
-            provider = provider or AgnesImage(client, key)
+            if provider is None and key:
+                provider = AgnesImage(client, key)
+                promotion = AgnesImagePromotion(client)
             download_client = client
             yield
             tasks = tuple(pending)
@@ -129,16 +198,24 @@ def setup_studio_image(app, *, store, session_for, same_origin, json_response, p
                 task.cancel()
             await asyncio.gather(*tasks, return_exceptions=True)
 
-    if enabled:
+    if store is not None:
         app.cleanup_ctx.append(lifecycle)
+
+    async def generation_available():
+        return provider is not None and (promotion is None or await promotion.available())
 
     async def generate(user, id, prompt):
         try:
+            require(await generation_available(), "image_maintenance", 503)
             result = {"status": "ready", "url": await provider.generate(prompt)}
         except VideoProviderError as exc:
             LOG.warning("VELIA_STUDIO_IMAGE_UPSTREAM status=%d", exc.http_status)
-            result = {"status": "failed", "error": exc.code.replace("video_", "image_", 1),
-                      "provider_status": exc.http_status}
+            error = exc.code.replace("video_", "image_", 1)
+            if exc.http_status == 402:
+                if promotion is not None:
+                    promotion.disable_for_billing()
+                error = "image_maintenance"
+            result = {"status": "failed", "error": error, "provider_status": exc.http_status}
         except MissionError as exc:
             result = {"status": "failed", "error": exc.code}
         except (ClientError, TimeoutError, ValueError, TypeError):
@@ -153,18 +230,21 @@ def setup_studio_image(app, *, store, session_for, same_origin, json_response, p
             require(request.method == "GET" or same_origin(request), "invalid_origin", 403)
             session = await session_for(request)
             require(session, "unauthorized", 401)
-            require(enabled, "image_unavailable", 503)
+            require(store is not None, "image_maintenance", 503)
             if request.method == "POST":
                 payload = await request.clone(client_max_size=8000).json()
                 require(isinstance(payload, dict) and set(payload) == {"id", "prompt"}, "image_invalid")
                 id, prompt = payload["id"], payload["prompt"]
                 require(isinstance(id, str) and re.fullmatch(ID, id), "image_invalid")
                 require(isinstance(prompt, str) and 3 <= len(prompt.strip()) <= 1000 and "\0" not in prompt, "image_invalid")
-                if await asyncio.to_thread(store.reserve, session.user_id, id, prompt.strip()):
+                require(await generation_available(), "image_maintenance", 503)
+                plan = await plan_for(session) if plan_for is not None else "free"
+                if await asyncio.to_thread(store.reserve_for_plan, session.user_id, id, prompt.strip(), plan):
                     task = asyncio.create_task(generate(session.user_id, id, prompt.strip()))
                     pending.add(task)
                     task.add_done_callback(pending.discard)
-            return json_response({"ok": True, "jobs": await asyncio.to_thread(store.recent, session.user_id)})
+            return json_response({"ok": True, "maintenance": not await generation_available(),
+                                  "jobs": await asyncio.to_thread(store.recent, session.user_id)})
         except MissionError as exc:
             return json_response({"ok": False, "error": exc.code}, exc.status)
         except (ValueError, TypeError, web.HTTPRequestEntityTooLarge):
@@ -176,7 +256,7 @@ def setup_studio_image(app, *, store, session_for, same_origin, json_response, p
         try:
             session = await session_for(request)
             require(session, "unauthorized", 401)
-            require(enabled, "image_unavailable", 503)
+            require(store is not None, "image_unavailable", 503)
             id = request.match_info["id"]
             require(re.fullmatch(ID, id), "image_file_unavailable", 404)
             url = await asyncio.to_thread(store.ready_url, session.user_id, id)
@@ -192,4 +272,4 @@ def setup_studio_image(app, *, store, session_for, same_origin, json_response, p
     app.router.add_get("/web-api/v1/studio-image", route)
     app.router.add_post("/web-api/v1/studio-image", route)
     app.router.add_get("/web-api/v1/studio-image/{id}/download", download, allow_head=False)
-    return enabled
+    return store is not None

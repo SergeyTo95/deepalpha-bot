@@ -5,12 +5,26 @@ from uuid import uuid4
 
 from aiohttp import ClientSession, web
 from aiohttp.test_utils import TestClient, TestServer
+import pytest
 
 from desktop import studio_image
+from desktop.mission_schema import MissionError
 from desktop.mission_store import MissionStore
 
 PATH = "/web-api/v1/studio-image"
 IMAGE_URL = "https://platform-outputs.agnes-ai.space/images/t2i/test.png?signature=example"
+
+PRICE_PAGE = """# Agnes Image 2.5 Flash
+
+## Pricing
+
+| Billing item | List price | Angel User Trial Price |
+| - | -: | -: |
+| 1K output image | `$10 / 1,000 images` | **`$0`** |
+| 2K output image | `$18 / 1,000 images` (`$0.018 / image`) | **`$0`** |
+
+## Integration Checklist
+"""
 
 
 def test_agnes_requests_the_single_image_model_and_restricts_output(monkeypatch):
@@ -71,6 +85,105 @@ def test_image_background_job_is_idempotent_and_visible_only_to_its_owner(tmp_pa
                 if result["jobs"][0]["status"] == "ready":
                     break
             assert result["jobs"][0]["url"] == IMAGE_URL
+            assert calls == ["Morning light"]
+
+    asyncio.run(run())
+
+
+def test_daily_allowance_uses_the_same_images_after_upgrading(tmp_path):
+    db = MissionStore(sqlite_path=tmp_path / "allowance.db", session_key="fixture")
+    store = studio_image.StudioImageStore(db, daily_limit=21)
+    store.initialize()
+
+    def finish(plan, status="ready"):
+        job = str(uuid4())
+        assert store.reserve_for_plan(11, job, "Morning light", plan)
+        assert not store.reserve_for_plan(11, job, "Morning light", plan)
+        store.update(11, job, "submitting", {"status": status})
+
+    finish("free", "failed")
+    for _ in range(3):
+        finish("free")
+    with pytest.raises(MissionError, match="image_account_limit"):
+        finish("free")
+    for plan in ["plus"] * 15 + ["pro", "max"]:
+        finish(plan)
+    with pytest.raises(MissionError, match="image_account_limit"):
+        finish("max")
+    with pytest.raises(MissionError, match="image_daily_limit"):
+        store.reserve_for_plan(12, str(uuid4()), "Morning light", "free")
+
+
+def test_promotion_refreshes_and_stops_when_price_changes(monkeypatch):
+    async def run():
+        status, page = 200, PRICE_PAGE
+
+        async def pricing(_request):
+            return web.Response(status=status, text=page)
+
+        upstream = web.Application()
+        upstream.router.add_get("/pricing.md", pricing)
+        async with TestServer(upstream) as server, ClientSession() as client:
+            monkeypatch.setattr(studio_image, "PRICE_URL", str(server.make_url("/pricing.md")))
+            monkeypatch.setattr(studio_image, "PRICE_CHECK_SECONDS", 0)
+            promo = studio_image.AgnesImagePromotion(client)
+            assert await promo.available()
+            page = PRICE_PAGE.replace("(`$0.018 / image`) | **`$0`**", "(`$0.018 / image`) | **`$0.018`**")
+            assert not await promo.available()
+            status = 503
+            assert not await promo.available()
+            status, page = 200, PRICE_PAGE
+            assert await promo.available()
+            promo.disable_for_billing()
+            assert not await promo.available()
+
+    asyncio.run(run())
+
+
+def test_maintenance_keeps_history_and_stops_new_provider_calls(tmp_path):
+    async def run():
+        db = MissionStore(sqlite_path=tmp_path / "maintenance.db", session_key="fixture")
+        store = studio_image.StudioImageStore(db)
+        opened = True
+        calls = []
+
+        async def available():
+            return opened
+
+        def disable_for_billing():
+            nonlocal opened
+            opened = False
+
+        async def generate(prompt):
+            calls.append(prompt)
+            raise studio_image.VideoProviderError(402)
+
+        async def session_for(_request):
+            return SimpleNamespace(user_id=11)
+
+        app = web.Application()
+        studio_image.setup_studio_image(app, store=store, session_for=session_for, same_origin=lambda _: True,
+                                        json_response=lambda data, status=200: web.json_response(data, status=status),
+                                        provider=SimpleNamespace(generate=generate),
+                                        promotion=SimpleNamespace(available=available, disable_for_billing=disable_for_billing))
+        async with TestClient(TestServer(app)) as client:
+            prior = str(uuid4())
+            assert store.reserve_for_plan(11, prior, "Earlier result", "free")
+            store.update(11, prior, "submitting", {"status": "ready", "url": IMAGE_URL})
+            blocked = str(uuid4())
+            assert (await client.post(PATH, json={"id": blocked, "prompt": "Morning light"})).status == 200
+            for _ in range(20):
+                await asyncio.sleep(0.01)
+                data = await (await client.get(PATH)).json()
+                jobs = {job["id"]: job for job in data["jobs"]}
+                if jobs[blocked]["status"] == "failed":
+                    break
+            assert data["maintenance"] is True
+            assert jobs[blocked]["error"] == "image_maintenance"
+            assert jobs[prior]["url"] == IMAGE_URL
+            response = await client.post(PATH, json={"id": str(uuid4()), "prompt": "Never submitted"})
+            assert response.status == 503
+            assert (await response.json())["error"] == "image_maintenance"
             assert calls == ["Morning light"]
 
     asyncio.run(run())

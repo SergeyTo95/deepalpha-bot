@@ -3,18 +3,18 @@ const copy={
     title:'Изображения по описанию', prompt:'Опиши изображение', example:'Предметная фотография. Керамическая чашка на светлом камне, мягкий утренний свет.',
     create:'Создать изображение', loading:'Создаю изображение…', recent:'Недавние изображения', open:'Открыть оригинал', download:'Скачать изображение',
     ready:'Изображение готово · Создано ИИ', failed:'Не удалось создать изображение.', unavailable:'Генерация временно недоступна.',
-    busy:'Генерация сейчас перегружена. Попробуй позже.', personal:'Твой дневной лимит исчерпан.', daily:'Дневной лимит Студии исчерпан.',
+    busy:'Высокая нагрузка. Попробуйте позже.', personal:'Твой дневной лимит исчерпан.', maintenance:'Генерация картинок на техобслуживании.',
   },
   en:{
     title:'Images from a description', prompt:'Describe the image', example:'Product photography. A ceramic cup on light stone, soft morning light.',
     create:'Create image', loading:'Creating image…', recent:'Recent images', open:'Open original', download:'Download image',
     ready:'Image ready · AI-generated', failed:'Could not create the image.', unavailable:'Image generation is temporarily unavailable.',
-    busy:'Image generation is busy. Try again later.', personal:'You have reached your daily limit.', daily:'Studio has reached its daily limit.',
+    busy:'High demand. Please try again later.', personal:'You have reached your daily limit.', maintenance:'Image generation is undergoing maintenance.',
   },
 };
 
 const errorMessages={image_provider_limit:'busy',image_provider_unavailable:'unavailable',
-  image_account_limit:'personal',image_daily_limit:'daily',image_unavailable:'unavailable'};
+  image_account_limit:'personal',image_daily_limit:'busy',image_maintenance:'maintenance',image_unavailable:'unavailable'};
 
 function element(tag,text,className){
   const node=document.createElement(tag);
@@ -42,7 +42,7 @@ export async function mountStudioImage(parent,signal){
   const lang=/^ru(?:-|$)/i.test(navigator.language)?'ru':'en',words=copy[lang];
   let initial;
   try{initial=await studioImageRequest(signal);}
-  catch{if(!signal.aborted)parent.replaceChildren(element('p',words.unavailable,'feature-notice'));return;}
+  catch(error){if(!signal.aborted)parent.replaceChildren(element('p',words[errorMessages[error.code]||'unavailable'],'feature-notice'));return;}
   if(signal.aborted)return;
   const form=element('form',null,'feature-form feature-card');
   const label=element('label',words.prompt);
@@ -62,14 +62,20 @@ export async function mountStudioImage(parent,signal){
   parent.replaceChildren(form,results);
   form.lang=lang;
   results.lang=lang;
-  let active=false,submitting=false,timer,snapshot='',draftId=null,draftText='';
+  let active=false,submitting=false,maintenance=false,timer,snapshot='',draftId=null,draftText='';
   const waiting=job=>job.status==='submitting';
   const message=(code,fallback='failed')=>words[errorMessages[code]||fallback];
   const notify=text=>{notice.textContent=text;notice.hidden=!text;};
-  const updateButton=()=>{submit.disabled=active||submitting;};
-  function draw({jobs}){
-    active=jobs.some(waiting);
+  const updateButton=()=>{submit.disabled=active||submitting||maintenance;};
+  function setMaintenance(value){
+    if(maintenance!==value)notify(value?words.maintenance:'');
+    maintenance=value;
+    prompt.disabled=value;
     updateButton();
+  }
+  function draw({jobs,maintenance:paused}){
+    active=jobs.some(waiting);
+    setMaintenance(paused===true);
     const current=JSON.stringify(jobs);
     if(current===snapshot)return;
     snapshot=current;
@@ -100,18 +106,18 @@ export async function mountStudioImage(parent,signal){
   }
   function schedule(){
     clearTimeout(timer);
-    if(active&&!signal.aborted)timer=setTimeout(poll,3500);
+    if((active||maintenance)&&!signal.aborted)timer=setTimeout(poll,active?3500:60000);
   }
   async function poll(){
     try{
       if(!signal.aborted)draw(await studioImageRequest(signal));
     }catch(error){
-      if(!signal.aborted)notify(message(error.code,'unavailable'));
+      if(!signal.aborted&&!maintenance)notify(message(error.code,'unavailable'));
     }finally{schedule();}
   }
   form.onsubmit=async event=>{
     event.preventDefault();
-    if(active||submitting||signal.aborted)return;
+    if(active||submitting||maintenance||signal.aborted)return;
     const text=prompt.value.trim();
     if(text.length<3){prompt.focus();return;}
     if(draftText!==text){draftText=text;draftId=crypto.randomUUID();}
@@ -125,9 +131,12 @@ export async function mountStudioImage(parent,signal){
       if(prompt.value.trim()===draftText)prompt.value='';
       draftId=null;
       draftText='';
-      notify('');
+      if(!maintenance)notify('');
     }catch(error){
-      if(!signal.aborted)notify(message(error.code,'unavailable'));
+      if(!signal.aborted){
+        if(error.code==='image_maintenance')setMaintenance(true);
+        else notify(message(error.code,'unavailable'));
+      }
     }finally{submitting=false;updateButton();schedule();}
   };
   signal.addEventListener('abort',()=>clearTimeout(timer),{once:true});
