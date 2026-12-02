@@ -205,3 +205,51 @@ test('Google Docs missing receipt does not claim creation or retry the write',as
     assert.equal(calls.filter(url=>url.endsWith('/call')).length,1);
   }finally{globalThis.fetch=previous;}
 });
+
+
+test('Google Docs corrects model parameters before making any write in the same conversation',async()=>{
+  const previous=globalThis.fetch,calls=[];
+  const schema={type:'object',properties:{title:{type:'string'},text:{type:'string'}},required:['title','text'],additionalProperties:false};
+  try{
+    globalThis.fetch=async(url,options)=>{
+      if(url.endsWith('/verify'))return Response.json({ok:true,connection_id:'google-current'});
+      if(url.endsWith('/tools'))return Response.json({ok:true,tools:[{name:'docs_create',description:'Create document',inputSchema:schema}]});
+      assert.ok(url.endsWith('/call'));calls.push(JSON.parse(options.body));
+      return Response.json({ok:true,isError:false,text:JSON.stringify({document_id:'qa-doc'})});
+    };
+    const user={role:'user',content:'Создай документ в Google Docs для gmail client@example.com с названием VELIA QA Report 2 и напиши в нём: «Интеграция Google с VELIA проходит тестирование». Предоставь ссылку.',requestId:'qa-doc-request'};
+    const plans=[{tool:'docs_create',arguments:{title:'VELIA QA Report 2',content:'Интеграция Google с VELIA проходит тестирование',email:'client@example.com'}},{tool:'docs_create',arguments:{title:'VELIA QA Report 2',text:'Интеграция Google с VELIA проходит тестирование'}}];
+    const answer=await runCloudAgent({provider:'google',model:'velia-flash',user,history:[{role:'assistant',content:'Создала черновик Gmail.'},user],signal:new AbortController().signal,progress:()=>{},persist:async()=>{},request:async(path,payload)=>{
+      assert.ok(payload.messages[0].content.includes('"inputSchema"'));
+      if(plans.length===1){assert.equal(calls.length,0);assert.equal(user.connectionAttempted,undefined);assert.match(payload.messages.at(-1).content,/Google API не вызывался/);}
+      const plan=plans.shift();
+      return new Response('data: '+JSON.stringify({choices:[{delta:{content:JSON.stringify(plan)},finish_reason:'stop'}]})+'\n\ndata: [DONE]\n\n',{headers:{'Content-Type':'text/event-stream'}});
+    }});
+    assert.equal(calls.length,1);assert.deepEqual(calls[0].arguments,{title:'VELIA QA Report 2',text:'Интеграция Google с VELIA проходит тестирование'});
+    assert.match(answer,/Создала документ/);
+  }finally{globalThis.fetch=previous;}
+});
+
+
+test('Google definite preflight rejection allows repair but uncertain write never retries',async()=>{
+  for(const uncertain of [false,true]){
+    const previous=globalThis.fetch,calls=[];
+    try{
+      globalThis.fetch=async(url,options)=>{
+        if(url.endsWith('/verify'))return Response.json({ok:true,connection_id:'google-current'});
+        if(url.endsWith('/tools'))return Response.json({ok:true,tools:[{name:'docs_create',description:'Create document'}]});
+        calls.push(JSON.parse(options.body));
+        if(calls.length===1)return Response.json({ok:false,error:uncertain?'connection_execution_uncertain':'connection_invalid_arguments'},{status:uncertain?409:400});
+        return Response.json({ok:true,isError:false,text:JSON.stringify({document_id:'qa-doc'})});
+      };
+      const user={role:'user',content:'Создай документ в Google Docs',requestId:'qa-repair-request'};
+      let plans=0;
+      const operation=runCloudAgent({provider:'google',model:'velia-flash',user,history:[user],signal:new AbortController().signal,progress:()=>{},persist:async()=>{},request:async()=>{
+        if(++plans===2)assert.equal(user.connectionAttempted,undefined);
+        return new Response('data: '+JSON.stringify({choices:[{delta:{content:JSON.stringify({tool:'docs_create',arguments:{title:'QA',text:'Test'}})},finish_reason:'stop'}]})+'\n\ndata: [DONE]\n\n',{headers:{'Content-Type':'text/event-stream'}});
+      }});
+      if(uncertain){await assert.rejects(operation,/Результат не подтверждён/);assert.equal(calls.length,1);assert.equal(plans,1);assert.equal(user.connectionAttempted,true);}
+      else{assert.match(await operation,/Создала документ/);assert.equal(calls.length,2);assert.equal(plans,2);assert.notEqual(calls[0].operation_id,calls[1].operation_id);}
+    }finally{globalThis.fetch=previous;}
+  }
+});
