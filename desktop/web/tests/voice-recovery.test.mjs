@@ -89,14 +89,16 @@ test('Safari prefixed recognition displays revisions but sends only the final co
 });
 
 test('confirmed speech end lowers the final-text grace to 450 ms and preserves a resumed phrase',t=>{
- const s=fixture(t,{speech:true}),r=s.recognizers[0];
+ const s=fixture(t,{speech:true}),r=s.recognizers[0];let now=0;
+ t.mock.method(performance,'now',()=>now);
+ const tick=ms=>{now+=ms;s.tick(ms);};
  const result=(text,isFinal)=>r.onresult({results:[Object.assign([{transcript:text}],{isFinal})]});
- r.onspeechstart();result('Не отправляй',true);r.onspeechend();s.tick(400);
- r.onspeechstart();result('Не отправляй 125',false);s.tick(1000);
+ r.onspeechstart();result('Не отправляй',true);r.onspeechend();tick(400);
+ r.onspeechstart();result('Не отправляй 125',false);tick(1000);
  assert.deepEqual(s.sent,[]);
- r.onspeechend();result('Не отправляй 125 рублей',true);s.tick(449);
+ r.onspeechend();result('Не отправляй 125 рублей',true);tick(449);
  assert.deepEqual(s.sent,[]);
- s.tick(1);assert.deepEqual(s.sent,['Не отправляй 125 рублей']);
+ tick(1);assert.deepEqual(s.sent,['Не отправляй 125 рублей']);
 });
 
 test('recognition without an end-of-speech signal keeps the one-second grace',t=>{
@@ -397,11 +399,12 @@ test('opening voice prepares transport without speech text or blocking the micro
 test('one playback timing per turn contains only model, clock and relative durations',async t=>{
  const s=fixture(t,{speech:true,responder:async voice=>{voice.update('Привет!');voice.complete('Привет!');}});
  submit(s);await s.completion;
- const events=s.events.filter(event=>event.event==='voice_latency');assert.equal(events.length,1);
- assert.deepEqual(Object.keys(events[0]).sort(),['event','model','clock','recognition_ms','first_text_ms','first_audio_ms'].sort());
+ const events=s.events.filter(event=>event.event==='voice_latency_v2');assert.equal(events.length,1);
+ assert.deepEqual(Object.keys(events[0]).sort(),['event','model','clock','start_kind','recognition_ms','first_text_ms','speech_request_ms','first_audio_ms'].sort());
  assert.equal(events[0].model,'flash');assert.equal(events[0].clock,'device');
- assert.ok(events[0].recognition_ms<=events[0].first_text_ms&&events[0].first_text_ms<=events[0].first_audio_ms);
- s.spoken[0].onstart();assert.equal(s.events.filter(event=>event.event==='voice_latency').length,1);
+ assert.equal(events[0].start_kind,'final_result');
+ assert.ok(events[0].recognition_ms<=events[0].first_text_ms&&events[0].first_text_ms<=events[0].speech_request_ms&&events[0].speech_request_ms<=events[0].first_audio_ms);
+ s.spoken[0].onstart();assert.equal(s.events.filter(event=>event.event==='voice_latency_v2').length,1);
 });
 
 test('three remote phrases use one answer channel, preserve order and resume the microphone once',async t=>{
@@ -417,7 +420,7 @@ test('three remote phrases use one answer channel, preserve order and resume the
  assert.deepEqual(s.sockets[0].sent.filter(x=>x.type==='speak').map(x=>x.text),['Первая фраза.','Вторая фраза.','Третья фраза.']);
  assert.equal(s.sockets[0].readyState,3);assert.deepEqual(s.httpSpeech,[]);
  assert.equal(s.recognizers.length,2);assert.equal(s.status(),'Слушаю тебя…');
- assert.equal(s.events.filter(x=>x.event==='voice_latency'&&x.clock==='media').length,1);
+ assert.equal(s.events.filter(x=>x.event==='voice_latency_v2'&&x.clock==='media').length,1);
 });
 
 test('PRO falls back to local speech on a cloud error and starts the next turn with its selected voice',async t=>{
@@ -434,7 +437,7 @@ test('PRO falls back to local speech on a cloud error and starts the next turn w
  assert.equal(s.recognizers.length,2);
  assert.equal(s.sockets.length,1);
  assert.deepEqual(s.sent,['Привет']);
- assert.equal(s.events.find(event=>event.event==='voice_latency').clock,'device');
+ assert.equal(s.events.find(event=>event.event==='voice_latency_v2').clock,'device');
  unavailable=false;submit(s);await s.completion;await flush();
  assert.equal(s.sockets.length,2);assert.equal(s.media.length,1);assert.equal(s.spoken.length,2);
 });

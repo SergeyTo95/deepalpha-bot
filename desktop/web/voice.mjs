@@ -49,9 +49,10 @@ export function bindRecognitionTurn(r,{valid,finish,incomplete,speechEnded=()=>{
     // Older recognizers may return final text before signalling the end of speech.
     // Keep the original silence floor, without waiting another full grace
     // period when a final result arrives late after the browser ended speech.
-    const delay=speechEndAt===null?RECOGNITION_IDLE_MS:Math.max(
-      0,speechEndAt+RECOGNITION_FINAL_GRACE_MS-now(),
-      finalAt+RECOGNITION_FINAL_SETTLE_MS-now());
+    const current=now();
+    const delay=speechEndAt===null?RECOGNITION_IDLE_MS:Math.ceil(Math.max(
+      0,speechEndAt+RECOGNITION_FINAL_GRACE_MS-current,
+      finalAt+RECOGNITION_FINAL_SETTLE_MS-current));
     idleTimer=setTimer(()=>{
       if(!alive())return;
       stopping=true;
