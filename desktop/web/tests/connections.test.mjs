@@ -156,3 +156,52 @@ for (const [code,expected] of [
     await assert.rejects(connectionRequest('google','call',{name:'gmail_draft'}),expected);
   }finally{globalThis.fetch=previous;}
 });
+
+
+for(const model of ['velia-flash','velia-quantum','velia-pro']) for(const tool of ['docs_create','sheets_create']){
+  test('Google file creation returns authoritative receipt in existing Gmail chat: '+model+' '+tool,async()=>{
+    const previous=globalThis.fetch,calls=[];
+    const isDoc=tool==='docs_create';
+    try{
+      globalThis.fetch=async(url,options)=>{
+        calls.push({url,data:options.body&&JSON.parse(options.body)});
+        if(url.endsWith('/verify'))return Response.json({ok:true,connection_id:'google-current'});
+        if(url.endsWith('/tools'))return Response.json({ok:true,tools:[{name:tool,description:'Create Google file'}]});
+        assert.ok(url.endsWith('/call'));
+        return Response.json({ok:true,isError:false,text:JSON.stringify(isDoc?{document_id:'doc-1',url:'https://untrusted.example/'}:{spreadsheet_id:'sheet-1'})});
+      };
+      const oldUser={role:'user',content:'Создай черновик Gmail',requestId:'previous-mail-1234',connectionAttempted:true,connectionTool:'gmail_draft'};
+      const oldAnswer={role:'assistant',content:'Создала черновик в Gmail.'};
+      const user={role:'user',content:isDoc?'Создай документ в Google Docs':'Создай таблицу в Google Sheets',requestId:'new-file-1234'};
+      let plans=0;
+      const answer=await runCloudAgent({provider:'google',model,user,history:[oldUser,oldAnswer,user],signal:new AbortController().signal,
+        progress:()=>{},persist:async()=>{},request:async()=>{
+          assert.equal(++plans,1,'a verified creation must not depend on another model turn');
+          const plan={tool,arguments:isDoc?{title:'QA',text:'Test'}:{title:'QA',rows:[['Test']]}};
+          return new Response('data: '+JSON.stringify({choices:[{delta:{content:JSON.stringify(plan)},finish_reason:'stop'}]})+'\n\ndata: [DONE]\n\n',{headers:{'Content-Type':'text/event-stream'}});
+        }});
+      assert.match(answer,isDoc?/Создала документ в Google Docs/:/Создала таблицу в Google Sheets/);
+      assert.ok(answer.includes(isDoc?'https://docs.google.com/document/d/doc-1/edit':'https://docs.google.com/spreadsheets/d/sheet-1/edit'));
+      assert.ok(!answer.includes('untrusted.example'));
+      const writes=calls.filter(c=>c.url.endsWith('/call'));assert.equal(writes.length,1);
+      assert.equal(writes[0].data.request_id,'new-file-1234');
+    }finally{globalThis.fetch=previous;}
+  });
+}
+test('Google Docs missing receipt does not claim creation or retry the write',async()=>{
+  const previous=globalThis.fetch,calls=[];
+  try{
+    globalThis.fetch=async(url)=>{
+      calls.push(url);
+      if(url.endsWith('/verify'))return Response.json({ok:true,connection_id:'google-current'});
+      if(url.endsWith('/tools'))return Response.json({ok:true,tools:[{name:'docs_create',description:'Create document'}]});
+      return Response.json({ok:true,isError:false,text:'{}'});
+    };
+    const user={role:'user',content:'Создай документ в Google Docs',requestId:'missing-id-1234'};
+    const answer=await runCloudAgent({provider:'google',model:'velia-flash',user,history:[user],signal:new AbortController().signal,
+      progress:()=>{},persist:async()=>{},request:async()=>new Response('data: '+JSON.stringify({choices:[{delta:{content:JSON.stringify({tool:'docs_create',arguments:{title:'QA',text:'Test'}})},finish_reason:'stop'}]})+'\n\ndata: [DONE]\n\n',{headers:{'Content-Type':'text/event-stream'}})});
+    assert.match(answer,/Результат не подтверждён/);assert.doesNotMatch(answer,/Создала/);
+    await assert.rejects(runCloudAgent({provider:'google',user}),/Проверь документы Google Docs/);
+    assert.equal(calls.filter(url=>url.endsWith('/call')).length,1);
+  }finally{globalThis.fetch=previous;}
+});

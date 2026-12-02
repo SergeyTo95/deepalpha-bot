@@ -177,6 +177,20 @@ function calendarCreationReply(result) {
   return confirmation + "\n\n[Открыть событие в Google Calendar](" + href + ")";
 }
 
+function googleFileCreationReply(name,result) {
+  let receipt;
+  try { receipt = JSON.parse(result.text); } catch {}
+  const document = name === "docs_create";
+  const id = document ? receipt?.document_id : receipt?.spreadsheet_id;
+  if (result.isError === true || typeof id !== "string" || !/^[A-Za-z0-9_-]{1,200}$/.test(id))
+    return googleUncertain(name);
+  // The backend returns a receipt only after creation and content insertion succeed.
+  const url = "https://docs.google.com/" + (document ? "document" : "spreadsheets") + "/d/" + id + "/edit";
+  return document
+    ? "Создала документ в Google Docs и добавила содержимое.\n\n[Открыть документ](" + url + ")"
+    : "Создала таблицу в Google Sheets и добавила данные.\n\n[Открыть таблицу](" + url + ")";
+}
+
 export async function runCloudAgent({
   provider,
   model,
@@ -323,6 +337,8 @@ export async function runCloudAgent({
         return googleUncertain(name);
       return "Создала черновик в Gmail подключённого аккаунта. Письмо не отправлено.";
     }
+    if (provider === "google" && (name === "docs_create" || name === "sheets_create"))
+      return googleFileCreationReply(name,resultData);
     messages.push({
       role: "user",
       content:
