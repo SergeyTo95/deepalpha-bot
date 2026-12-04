@@ -34,7 +34,7 @@ GOOGLE_OAUTH_SCOPES = ('openid email https://www.googleapis.com/auth/drive.reado
     'https://www.googleapis.com/auth/calendar.freebusy')
 ROWS={'type':'array','maxItems':200,'items':{'type':'array','maxItems':50,'items':{'type':['string','number','boolean','null']}}}
 GOOGLE_TOOLS=[
- tool('drive_search','Find files by name on Google Drive',{'query':S},['query']),
+ tool('drive_search','Find files by name on Google Drive; exact_document selects exact Google Docs titles',{'query':S,'exact_document':{'type':'boolean'}},['query']),
  tool('drive_read','Read a text file or Google document; use sheets_read for spreadsheets',{'file_id':S},['file_id']),
  tool('sheets_create','Create a spreadsheet with rows. Safe formulas are supported.',{'title':S,'rows':ROWS},['title','rows']),
  tool('sheets_read','Read cells from a spreadsheet',{'spreadsheet_id':S,'range':S},['spreadsheet_id','range']),
@@ -402,7 +402,14 @@ class WorkspaceConnector(FigmaConnector):
         api=self.api_request
         if name=='drive_search':
             query=text(a,'query',500).replace('\\','\\\\').replace("'","\\'")
-            return await api(c,'GET','/drive/v3/files',params={'q':"trashed = false and name contains '"+query+"'",'pageSize':30,'fields':'files(id,name,mimeType,webViewLink),nextPageToken'})
+            exact=a.get('exact_document',False)
+            if not isinstance(exact,bool):raise FigmaError('connection_invalid_arguments')
+            condition=("mimeType = 'application/vnd.google-apps.document' and name = '" if exact else "name contains '")+query+"'"
+            params={'q':'trashed = false and '+condition,'pageSize':30,'fields':'files(id,name,mimeType,webViewLink),nextPageToken'}
+            if exact:
+                params['fields']='files(id,name,mimeType,webViewLink,modifiedTime),nextPageToken,incompleteSearch'
+                params['orderBy']='modifiedTime desc'
+            return await api(c,'GET','/drive/v3/files',params=params)
         if name=='drive_read':
             file=identifier(a,'file_id');path='/drive/v3/files/'+file
             meta=await api(c,'GET',path,params={'fields':'id,name,mimeType'})

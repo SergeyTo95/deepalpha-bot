@@ -234,6 +234,10 @@ function directDriveReadTitle(text) {
   const match=String(text||"").trim().match(/^найди\s+на\s+мо[её]м\s+Google Drive\s+документ\s+([^,\n]{1,200}),\s*открой\s+его\s+и\s+покажи\s+содержимое\.?\s*(?:Новый документ не создавай\.?)?$/iu);
   return match ? match[1].trim().replace(/^«([^»]+)»$/u,"$1") : null;
 }
+function directDriveReadId(text) {
+  const match=String(text||"").trim().match(/^прочитай\s+документ\s+Google Docs\s+по\s+ссылке:\s*https:\/\/docs\.google\.com\/document\/d\/([A-Za-z0-9_-]{1,200})\/edit(?:\?[^\s]*)?$/iu);
+  return match ? match[1] : null;
+}
 function googleReadReceipt(result) {
   let data;
   try { data=JSON.parse(result.text); } catch {}
@@ -241,7 +245,7 @@ function googleReadReceipt(result) {
     throw new Error("Google Drive не подтвердил результат чтения.");
   return data;
 }
-async function readDriveByTitle(title,status,signal,onToolResult) {
+async function readDriveByTitle(title,status,signal,onToolResult,selectedId=null) {
   // New read-only operation IDs are safe even when a previous read failed.
   const run=crypto.randomUUID();
   const call=async(name,args,step)=>{
@@ -252,14 +256,26 @@ async function readDriveByTitle(title,status,signal,onToolResult) {
     onToolResult(name,result);
     return googleReadReceipt(result);
   };
-  const found=await call("drive_search",{query:title},0);
-  if(!Array.isArray(found.files))throw new Error("Google Drive не подтвердил список файлов.");
-  const matches=found.files.filter(file=>file?.name===title&&file.mimeType==="application/vnd.google-apps.document"&&typeof file.id==="string"&&/^[A-Za-z0-9_-]{1,200}$/.test(file.id));
-  if(found.nextPageToken||matches.length>1)return "Поиск Google Drive не позволяет однозначно выбрать документ. Уточни файл или пришли ссылку.";
-  if(!matches.length)return "Google Drive не вернул документ с таким точным названием в результатах поиска подключённого аккаунта.";
-  const id=matches[0].id;
+  let id=selectedId;
+  if(!id){
+    const found=await call("drive_search",{query:title,exact_document:true},0);
+    if(!Array.isArray(found.files))throw new Error("Google Drive не подтвердил список файлов.");
+    const matches=[...new Map(found.files.filter(file=>file?.name===title&&file.mimeType==="application/vnd.google-apps.document"&&typeof file.id==="string"&&/^[A-Za-z0-9_-]{1,200}$/.test(file.id)).map(file=>[file.id,file])).values()];
+    const incomplete=Boolean(found.nextPageToken||found.incompleteSearch);
+    if(incomplete||matches.length>1){
+      const options=matches.map((file,i)=>{
+        const date=typeof file.modifiedTime==="string"&&/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?Z$/.test(file.modifiedTime) ? " — изменён "+file.modifiedTime.slice(0,10)+" "+file.modifiedTime.slice(11,16)+" UTC" : "";
+        return (i+1)+". [Открыть документ "+(i+1)+"](https://docs.google.com/document/d/"+file.id+"/edit)"+date;
+      });
+      return (incomplete?"Google Drive вернул неполный список совпадений.":"Нашла несколько документов с одинаковым названием.")+
+        (options.length?"\n\n"+options.join("\n")+"\n\nВыбери нужный файл и отправь: «Прочитай документ Google Docs по ссылке:» и его ссылку.":"\n\nПришли прямую ссылку на документ.")+
+        "\nНичего не создавала и не изменяла.";
+    }
+    if(!matches.length)return "Google Drive не вернул документ с таким точным названием в результатах поиска подключённого аккаунта.";
+    id=matches[0].id;
+  }
   const receipt=await call("drive_read",{file_id:id},1);
-  if(receipt.file?.id!==id||receipt.file?.name!==title||typeof receipt.text!=="string")
+  if(receipt.file?.id!==id||(!selectedId&&receipt.file?.name!==title)||receipt.file?.mimeType!=="application/vnd.google-apps.document"||typeof receipt.text!=="string")
     throw new Error("Google Drive не подтвердил содержимое выбранного документа.");
   const literal=receipt.text.replace(/[\\`]/g,"\\$&").replace(/</g,"&lt;").replace(/>/g,"&gt;");
   return "Прочитала документ в Google Drive.\n\n[Открыть документ](https://docs.google.com/document/d/"+id+"/edit)\n\nСодержимое, полученное от Google:\n\n"+(literal||"(пустой документ)");
@@ -279,6 +295,7 @@ export async function runCloudAgent({
 }) {
   const label = CONNECTION_NAMES[provider];
   const directReadTitle = provider==="google" ? directDriveReadTitle(user.content) : null;
+  const directReadId = provider==="google" ? directDriveReadId(user.content) : null;
   if (user.connectionAttempted && !(provider==="google" && GOOGLE_READ_TOOLS.has(user.connectionTool)))
     throw new Error(
       provider === "google"
@@ -300,9 +317,9 @@ export async function runCloudAgent({
   );
   const permitted = allowedTools ? tools.filter(tool=>allowedTools.includes(tool.name)) : tools;
   const catalog = new Map(permitted.map((tool) => [tool.name, tool]));
-  if(directReadTitle && catalog.has("drive_search") && catalog.has("drive_read")){
+  if((directReadId||directReadTitle) && catalog.has("drive_read") && (directReadId||catalog.has("drive_search"))){
     progress("Велия читает документ в Google Drive…");
-    return readDriveByTitle(directReadTitle,status,signal,onToolResult);
+    return readDriveByTitle(directReadTitle,status,signal,onToolResult,directReadId);
   }
   const summary = permitted.map((tool) => ({
     name: tool.name,

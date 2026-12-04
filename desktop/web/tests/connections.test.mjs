@@ -293,3 +293,24 @@ test('Drive literal read obtains fresh Google data without a model or write and 
     assert.notEqual(calls[0].request_id,calls[2].request_id);
   }finally{globalThis.fetch=previous;}
 });
+
+
+test('Drive duplicates show real links and dates; explicit link reads only that file',async()=>{
+  const previous=globalThis.fetch,calls=[];
+  try{
+    const files=['doc-A','doc-B'].map(id=>({id,name:'QA',mimeType:'application/vnd.google-apps.document',modifiedTime:'2026-12-04T12:00:00Z'}));
+    globalThis.fetch=async(url,options)=>{
+      if(url.endsWith('/verify'))return Response.json({ok:true,connection_id:'google-current'});
+      if(url.endsWith('/tools'))return Response.json({ok:true,tools:[{name:'drive_search',description:'Search'},{name:'drive_read',description:'Read'}]});
+      const body=JSON.parse(options.body);calls.push(body);
+      const result=body.name==='drive_search'?{files}:{file:files[1],text:'Verified text'};
+      return Response.json({ok:true,isError:false,text:JSON.stringify(result)});
+    };
+    const execute=content=>runCloudAgent({provider:'google',model:'velia-flash',user:{role:'user',content,requestId:'duplicate-read'},history:[],signal:new AbortController().signal,progress:()=>{},persist:async()=>{},request:async()=>{throw Error('No model call expected');}});
+    const choices=await execute('Найди на моём Google Drive документ QA, открой его и покажи содержимое. Новый документ не создавай.');
+    assert.match(choices,/doc-A\/edit/);assert.match(choices,/doc-B\/edit/);assert.match(choices,/2026-12-04/);
+    assert.equal(calls.length,1);assert.deepEqual(calls[0].arguments,{query:'QA',exact_document:true});
+    const answer=await execute('Прочитай документ Google Docs по ссылке: https://docs.google.com/document/d/doc-B/edit');
+    assert.match(answer,/Verified text/);assert.equal(calls.length,2);assert.equal(calls[1].name,'drive_read');assert.deepEqual(calls[1].arguments,{file_id:'doc-B'});
+  }finally{globalThis.fetch=previous;}
+});
