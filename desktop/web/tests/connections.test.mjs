@@ -337,7 +337,7 @@ test('natural Drive title reads and numbered choices stay bound to last result a
     const execute=(content,history=[])=>runCloudAgent({provider:'google',model:'velia-flash',user:{role:'user',content,requestId:'title-choices'},history,signal:new AbortController().signal,progress:()=>{},persist:async()=>{},onDriveChoices:data=>{choiceData=data;},request:async()=>{throw Error('No model call expected');}});
     for(const prompt of ['Открой документ QA Report 2 в Google Drive','Прочитай файл «QA Report 2» на моём Google Drive','На Google Drive найди документ QA Report 2','Покажи содержимое документа QA Report 2','Найди на моём Google Drive документ QA Report 2, открой его и покажи содержимое. Новый документ не создавай.']){
       assert.match(await execute(prompt),/Открой первый документ/);
-      assert.deepEqual(calls.at(-1).arguments,{query:'QA Report 2',exact_document:true});
+      assert.deepEqual(calls.at(-1).arguments,prompt.startsWith('Прочитай файл')?{query:'QA Report 2',exact_name:true}:{query:'QA Report 2',exact_document:true});
     }
     assert.equal(cloudProvider('Открой документ QA Report 2 в Google Drive'),'google');
     const history=[{role:'assistant',content:'Choices',googleDriveChoices:choiceData}];
@@ -350,4 +350,26 @@ test('natural Drive title reads and numbered choices stay bound to last result a
     assert.match(await execute('Открой первый документ',history),/Сначала попроси/);
     assert.equal(calls.length,count);
   }finally{globalThis.fetch=previous;}
+});
+
+
+test('Drive photo and PDF title reads use exact file search and verified receipts',async()=>{
+  const original=globalThis.fetch,calls=[];
+  let preview;
+  const photo={id:'photo-1',name:'Holiday.jpg',mimeType:'image/jpeg'},pdf={id:'pdf-1',name:'Invoice.pdf',mimeType:'application/pdf'};
+  try{
+    globalThis.fetch=async(url,options)=>{
+      if(url.endsWith('/verify'))return Response.json({ok:true,connection_id:'google-current'});
+      if(url.endsWith('/tools'))return Response.json({ok:true,tools:[{name:'drive_search',description:'Search'},{name:'drive_read',description:'Read'}]});
+      const body=JSON.parse(options.body);calls.push(body);
+      const result=body.name==='drive_search'?{files:[body.arguments.query==='Holiday'?photo:pdf]}:body.arguments.file_id===photo.id?{file:photo,image_preview:'/9j/AA==',width:100,height:100}:{file:pdf,text:'Invoice from Drive',truncated:true};
+      return Response.json({ok:true,isError:false,text:JSON.stringify(result)});
+    };
+    const execute=content=>runCloudAgent({provider:'google',model:'velia-flash',user:{role:'user',content,requestId:'drive-files'},history:[],signal:new AbortController().signal,progress:()=>{},persist:async()=>{},onDrivePreview:p=>{preview=p;},request:async()=>{throw Error('No model call expected');}});
+    assert.match(await execute('Покажи фото Holiday в Google Drive'),/100 × 100/);
+    assert.equal(preview.name,photo.name);
+    assert.deepEqual(calls[0].arguments,{query:'Holiday',exact_name:true});
+    assert.match(await execute('Прочитай файл Invoice.pdf на Google Drive'),/Invoice from Drive/);
+    assert.deepEqual(calls[2].arguments,{query:'Invoice.pdf',exact_name:true});
+  }finally{globalThis.fetch=original;}
 });

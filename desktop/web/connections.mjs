@@ -235,7 +235,7 @@ function directDriveReadTitle(text) {
   const location=String.raw`(?:(?:на|в)\s+(?:мо[её]м\s+)?(?:Google\s+Drive|Google\s+Docs|гугл[ -]диске|диске\s+Google))`;
   const suffix=String.raw`(?:,?\s+и\s+(?:открой\s+его\s+и\s+)?(?:покажи|прочитай)\s+(?:его\s+)?содержимое|,\s*открой\s+его\s+и\s+покажи\s+содержимое)?\.?(?:\s+Новый документ не создавай\.?)?$`;
   const action=String.raw`(?:найди|открой|прочитай|покажи)\s+`;
-  const object=String.raw`(?:содержимое\s+)?(?:документ(?:а)?|файл(?:а)?)\s+(?:с\s+названием\s+)?(.+?)`;
+  const object=String.raw`(?:содержимое\s+)?(?:документ(?:а)?|файл(?:а)?|фото(?:графию|графии)?|изображени[ея]|таблиц[уы]|презентаци[юи])\s+(?:с\s+названием\s+)?(.+?)`;
   const patterns=[new RegExp("^"+action+"(?:"+location+"\\s+)?"+object+"(?:\\s+"+location+")?"+suffix,"iu"),new RegExp("^"+location+"\\s+"+action+object+suffix,"iu")];
   for(const pattern of patterns){
     const match=value.match(pattern);
@@ -249,6 +249,14 @@ function directDriveReadTitle(text) {
   }
   return null;
 }
+function driveAnyFile(text,title) {
+  return /(?:файл(?:а)?|фото(?:графию|графии)?|изображени[ея]|таблиц[уы]|презентаци[юи])\s/iu.test(text)||/\.[a-z0-9]{2,5}$/iu.test(title||'');
+}
+function driveFileLink(file){
+  const base={'application/vnd.google-apps.document':'document','application/vnd.google-apps.spreadsheet':'spreadsheets','application/vnd.google-apps.presentation':'presentation'}[file.mimeType];
+  return base?'https://docs.google.com/'+base+'/d/'+file.id+'/edit':'https://drive.google.com/open?id='+file.id;
+}
+function driveLiteral(value){return String(value).replace(/[\\`*_\[\]#~|]/g,'\\$&').replace(/</g,'&lt;').replace(/>/g,'&gt;');}
 function driveChoiceNumber(text) {
   const match=String(text||"").trim().match(/^(?:открой|прочитай|покажи(?:\s+содержимое)?|выбираю|выбери)\s+(?:(?:документ|файл)\s+(?:номер\s*|№\s*)?)?(первый|второй|третий|четв[её]ртый|пятый|[1-9]\d?)(?:\s+(?:документ|файл))?\.?$/iu);
   if(!match)return null;
@@ -270,7 +278,7 @@ function googleReadReceipt(result) {
     throw new Error("Google Drive не подтвердил результат чтения.");
   return data;
 }
-async function readDriveByTitle(title,status,signal,onToolResult,selectedId=null,onDriveChoices=()=>{}) {
+async function readDriveByTitle(title,status,signal,onToolResult,selectedId=null,onDriveChoices=()=>{},anyFile=false,onDrivePreview=()=>{}) {
   // New read-only operation IDs are safe even when a previous read failed.
   const run=crypto.randomUUID();
   const call=async(name,args,step)=>{
@@ -281,16 +289,16 @@ async function readDriveByTitle(title,status,signal,onToolResult,selectedId=null
     onToolResult(name,result);
     return googleReadReceipt(result);
   };
-  let id=selectedId;
+  let id=selectedId, selectedFile=null;
   if(!id){
-    const found=await call("drive_search",{query:title,exact_document:true},0);
+    const found=await call("drive_search",anyFile?{query:title,exact_name:true}:{query:title,exact_document:true},0);
     if(!Array.isArray(found.files))throw new Error("Google Drive не подтвердил список файлов.");
-    const matches=[...new Map(found.files.filter(file=>file?.name===title&&file.mimeType==="application/vnd.google-apps.document"&&typeof file.id==="string"&&/^[A-Za-z0-9_-]{1,200}$/.test(file.id)).map(file=>[file.id,file])).values()];
+    const matches=[...new Map(found.files.filter(file=>(file?.name===title||anyFile&&typeof file?.name==="string"&&file.name.replace(/\.[a-z0-9]{2,5}$/iu,"")===title)&&(anyFile||file.mimeType==="application/vnd.google-apps.document")&&typeof file.id==="string"&&/^[A-Za-z0-9_-]{1,200}$/.test(file.id)).map(file=>[file.id,file])).values()];
     const incomplete=Boolean(found.nextPageToken||found.incompleteSearch);
     if(incomplete||matches.length>1){
       const options=matches.map((file,i)=>{
         const date=typeof file.modifiedTime==="string"&&/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?Z$/.test(file.modifiedTime) ? " — изменён "+file.modifiedTime.slice(0,10)+" "+file.modifiedTime.slice(11,16)+" UTC" : "";
-        return (i+1)+". [Открыть документ "+(i+1)+"](https://docs.google.com/document/d/"+file.id+"/edit)"+date;
+        return (i+1)+". ["+(anyFile?driveLiteral(file.name):"Открыть документ "+(i+1))+"]("+driveFileLink(file)+")"+date;
       });
       if(matches.length)onDriveChoices({connectionId:status.connection_id,title,ids:matches.map(file=>file.id)});
       return (incomplete?"Google Drive вернул неполный список совпадений.":"Нашла несколько документов с одинаковым названием.")+
@@ -298,13 +306,23 @@ async function readDriveByTitle(title,status,signal,onToolResult,selectedId=null
         "\nНичего не создавала и не изменяла.";
     }
     if(!matches.length)return "Google Drive не вернул документ с таким точным названием в результатах поиска подключённого аккаунта.";
-    id=matches[0].id;
+    selectedFile=matches[0];id=selectedFile.id;
   }
   const receipt=await call("drive_read",{file_id:id},1);
-  if(receipt.file?.id!==id||(!selectedId&&receipt.file?.name!==title)||receipt.file?.mimeType!=="application/vnd.google-apps.document"||typeof receipt.text!=="string")
-    throw new Error("Google Drive не подтвердил содержимое выбранного документа.");
-  const literal=receipt.text.replace(/[\\`]/g,"\\$&").replace(/</g,"&lt;").replace(/>/g,"&gt;");
-  return "Прочитала документ в Google Drive.\n\n[Открыть документ](https://docs.google.com/document/d/"+id+"/edit)\n\nСодержимое, полученное от Google:\n\n"+(literal||"(пустой документ)");
+  if(receipt.file?.id!==id||typeof receipt.file?.name!=="string"||typeof receipt.file?.mimeType!=="string"||
+      (selectedFile&&(receipt.file.name!==selectedFile.name||receipt.file.mimeType!==selectedFile.mimeType)))
+    throw new Error("Google Drive не подтвердил содержимое выбранного файла.");
+  const file=receipt.file,link=driveFileLink(file);
+  if(receipt.image_preview!==undefined){
+    if(!/^image\/(?:jpeg|png|webp|gif)$/.test(file.mimeType)||typeof receipt.image_preview!=="string"||receipt.image_preview.length>10000||!/^[A-Za-z0-9+/]+={0,2}$/.test(receipt.image_preview)||!Number.isInteger(receipt.width)||!Number.isInteger(receipt.height)||receipt.width<=0||receipt.height<=0)
+      throw new Error("Google Drive не подтвердил предпросмотр фотографии.");
+    onDrivePreview({jpeg:receipt.image_preview,name:file.name});
+    return "Нашла фотографию "+driveLiteral(file.name)+". Размер: "+receipt.width+" × "+receipt.height+" пикселей.\n\n[Открыть оригинал]("+link+")\n\nПоказываю уменьшенный предпросмотр; содержимое фотографии не анализировала.";
+  }
+  if(receipt.unsupported_preview===true)return "Нашла файл "+driveLiteral(file.name)+". Этот формат пока нельзя прочитать внутри Велии.\n\n[Открыть оригинал]("+link+")";
+  if(typeof receipt.text!=="string")throw new Error("Google Drive не подтвердил содержимое выбранного файла.");
+  const literal=driveLiteral(receipt.text);
+  return "Прочитала "+(file.mimeType==="application/vnd.google-apps.document"?"документ":"файл "+driveLiteral(file.name))+" в Google Drive.\n\n[Открыть документ]("+link+")\n\nСодержимое, полученное от Google:\n\n"+(literal||(receipt.no_extractable_text?"Не удалось извлечь текст: возможно, это скан или файл без текстового слоя.":"(пустой документ)"))+(receipt.truncated?"\n\nПоказана только доступная часть файла.":"");
 }
 
 export async function runCloudAgent({
@@ -318,6 +336,7 @@ export async function runCloudAgent({
   persist,
   onToolResult=()=>{},
   onDriveChoices=()=>{},
+  onDrivePreview=()=>{},
   allowedTools,
 }) {
   const label = CONNECTION_NAMES[provider];
@@ -354,7 +373,7 @@ export async function runCloudAgent({
   if(directReadId||directReadTitle){
     if(!catalog.has("drive_read")||(!directReadId&&!catalog.has("drive_search")))throw new Error("Этот инструмент недоступен в подключённом аккаунте.");
     progress("Велия читает документ в Google Drive…");
-    return readDriveByTitle(directReadTitle,status,signal,onToolResult,directReadId,onDriveChoices);
+    return readDriveByTitle(directReadTitle,status,signal,onToolResult,directReadId,onDriveChoices,driveAnyFile(user.content,directReadTitle),onDrivePreview);
   }
   const summary = permitted.map((tool) => ({
     name: tool.name,

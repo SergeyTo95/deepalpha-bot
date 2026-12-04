@@ -7,6 +7,8 @@ from email.message import EmailMessage
 from datetime import datetime, timedelta, timezone
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 import hashlib
+import io
+import zipfile
 import json
 import logging
 import math
@@ -34,8 +36,8 @@ GOOGLE_OAUTH_SCOPES = ('openid email https://www.googleapis.com/auth/drive.reado
     'https://www.googleapis.com/auth/calendar.freebusy')
 ROWS={'type':'array','maxItems':200,'items':{'type':'array','maxItems':50,'items':{'type':['string','number','boolean','null']}}}
 GOOGLE_TOOLS=[
- tool('drive_search','Find files by name on Google Drive; exact_document selects exact Google Docs titles',{'query':S,'exact_document':{'type':'boolean'}},['query']),
- tool('drive_read','Read a text file or Google document; use sheets_read for spreadsheets',{'file_id':S},['file_id']),
+ tool('drive_search','Find files by name on Google Drive; exact_document selects exact Google Docs titles',{'query':S,'exact_document':{'type':'boolean'},'exact_name':{'type':'boolean'}},['query']),
+ tool('drive_read','Read supported Drive documents, spreadsheets and bounded photo previews',{'file_id':S},['file_id']),
  tool('sheets_create','Create a spreadsheet with rows. Safe formulas are supported.',{'title':S,'rows':ROWS},['title','rows']),
  tool('sheets_read','Read cells from a spreadsheet',{'spreadsheet_id':S,'range':S},['spreadsheet_id','range']),
  tool('sheets_write','Write cells in an existing spreadsheet',{'spreadsheet_id':S,'range':S,'rows':ROWS},['spreadsheet_id','range','rows']),
@@ -183,6 +185,104 @@ def gmail_draft_payload(a):
     return {'message':{'raw':raw}}
 
 
+DRIVE_DOC='application/vnd.google-apps.document'
+DRIVE_EXPORTS={
+    'application/vnd.google-apps.spreadsheet':'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+    'application/vnd.google-apps.presentation':'application/vnd.openxmlformats-officedocument.presentationml.presentation',
+}
+DRIVE_OFFICE={
+    'application/vnd.openxmlformats-officedocument.wordprocessingml.document':'docx',
+    'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet':'xlsx',
+    'application/vnd.openxmlformats-officedocument.presentationml.presentation':'pptx',
+}
+DRIVE_IMAGES={'image/jpeg':'JPEG','image/png':'PNG','image/webp':'WEBP','image/gif':'GIF'}
+
+def drive_text_receipt(meta, content, partial=False):
+    # Keep JSON intact within the connector's 16k text evidence envelope.
+    if not isinstance(content,str):raise FigmaError('connection_unavailable',502)
+    partial=partial or len(content)>10000
+    content=content[:10000]
+    result={'file':meta,'text':content,'truncated':partial}
+    while len(json.dumps(result,ensure_ascii=False))>13000:
+        result['text']=result['text'][:len(result['text'])//2]
+        result['truncated']=True
+    return result
+
+def drive_binary_receipt(meta, raw, mime):
+    if not isinstance(raw,bytes) or not raw or len(raw)>10*1024*1024:
+        raise FigmaError('connection_file_too_large',413)
+    try:
+        if mime in DRIVE_IMAGES:
+            from PIL import Image, ImageOps
+            with Image.open(io.BytesIO(raw)) as image:
+                if image.format!=DRIVE_IMAGES[mime] or image.width*image.height>20000000:
+                    raise ValueError('unsupported image')
+                width,height=image.size
+                image=ImageOps.exif_transpose(image)
+                image.thumbnail((360,360))
+                image=image.convert('RGB')
+                for size in (360,240,160,96):
+                    image.thumbnail((size,size))
+                    output=io.BytesIO()
+                    image.save(output,format='JPEG',quality=55)
+                    preview=base64.b64encode(output.getvalue()).decode('ascii')
+                    if len(preview)<=10000:
+                        return {'file':meta,'image_preview':preview,'width':width,'height':height}
+                raise ValueError('preview too large')
+        if mime in DRIVE_OFFICE:
+            with zipfile.ZipFile(io.BytesIO(raw)) as archive:
+                infos=archive.infolist()
+                if len(infos)>2000 or sum(i.file_size for i in infos)>40*1024*1024 or any(i.flag_bits&1 for i in infos):
+                    raise ValueError('archive bounds')
+        parts=[];partial=False
+        if mime=='application/pdf':
+            from pypdf import PdfReader
+            reader=PdfReader(io.BytesIO(raw))
+            if reader.is_encrypted:raise ValueError('encrypted PDF')
+            partial=len(reader.pages)>40
+            for page in reader.pages[:40]:
+                parts.append(page.extract_text() or '')
+                if sum(map(len,parts))>10000:partial=True;break
+        elif DRIVE_OFFICE.get(mime)=='docx':
+            from docx import Document
+            doc=Document(io.BytesIO(raw))
+            parts=[paragraph.text for paragraph in doc.paragraphs]
+            for table in doc.tables:
+                parts.extend('\t'.join(cell.text for cell in row.cells) for row in table.rows)
+        elif DRIVE_OFFICE.get(mime)=='xlsx':
+            from openpyxl import load_workbook
+            workbook=load_workbook(io.BytesIO(raw),read_only=True,data_only=True,keep_links=False)
+            try:
+                partial=len(workbook.worksheets)>8
+                for sheet in workbook.worksheets[:8]:
+                    parts.append('Лист: '+sheet.title)
+                    partial=partial or bool((sheet.max_row or 0)>100 or (sheet.max_column or 0)>30)
+                    for row in sheet.iter_rows(max_row=min(sheet.max_row or 100,100),max_col=min(sheet.max_column or 30,30),values_only=True):
+                        parts.append('\t'.join('' if v is None else str(v)[:1000] for v in row))
+                        if sum(map(len,parts))>10000:partial=True;break
+                    if sum(map(len,parts))>10000:break
+            finally:workbook.close()
+        elif DRIVE_OFFICE.get(mime)=='pptx':
+            from pptx import Presentation
+            presentation=Presentation(io.BytesIO(raw))
+            partial=len(presentation.slides)>40
+            for index,slide in enumerate(presentation.slides):
+                if index>=40:break
+                parts.append('Слайд '+str(index+1))
+                for shape in slide.shapes:
+                    if shape.has_text_frame:parts.append(shape.text)
+                    if shape.has_table:
+                        parts.extend('\t'.join(cell.text for cell in row.cells) for row in shape.table.rows)
+                if sum(map(len,parts))>10000:partial=True;break
+        else:raise ValueError('unsupported type')
+        result=drive_text_receipt(meta,'\n'.join(parts).strip(),partial)
+        if not result['text']:result['no_extractable_text']=True
+        return result
+    except FigmaError:raise
+    except Exception:
+        raise FigmaError('connection_file_preview_unavailable',422) from None
+
+
 class WorkspaceConnector(FigmaConnector):
     def __init__(self, provider, request=None, *, persistent_store=None):
         super().__init__(pair_required=False)
@@ -282,7 +382,7 @@ class WorkspaceConnector(FigmaConnector):
             except Exception:
                 raise FigmaError('connection_storage_unavailable',503) from None
 
-    async def api(self, connection, method, path, *, data=None, params=None, plain=False):
+    async def api(self, connection, method, path, *, data=None, params=None, plain=False, binary=False):
         if self.provider=='google':
             if path.startswith('/gmail/'):
                 origin='https://gmail.googleapis.com'
@@ -345,6 +445,12 @@ class WorkspaceConnector(FigmaConnector):
                     accepted=_google_accepted_writes.get()
                     if self.provider=='google' and method in {'POST','PUT','PATCH','DELETE'} and accepted is not None:
                         _google_accepted_writes.set(accepted+1)
+                    if binary:
+                        body=bytearray()
+                        async for chunk in response.content.iter_chunked(65536):
+                            body.extend(chunk)
+                            if len(body)>10*1024*1024:raise FigmaError('connection_file_too_large',413)
+                        return bytes(body)
                     body=await response.content.read(1000001)
                     if len(body)>1000000:
                         raise FigmaError('connection_response_too_large',502)
@@ -403,10 +509,13 @@ class WorkspaceConnector(FigmaConnector):
         if name=='drive_search':
             query=text(a,'query',500).replace('\\','\\\\').replace("'","\\'")
             exact=a.get('exact_document',False)
-            if not isinstance(exact,bool):raise FigmaError('connection_invalid_arguments')
+            exact_name=a.get('exact_name',False)
+            if not isinstance(exact,bool) or not isinstance(exact_name,bool) or exact and exact_name:raise FigmaError('connection_invalid_arguments')
             condition=("mimeType = 'application/vnd.google-apps.document' and name = '" if exact else "name contains '")+query+"'"
             params={'q':'trashed = false and '+condition,'pageSize':30,'fields':'files(id,name,mimeType,webViewLink),nextPageToken'}
-            if exact:
+            if exact_name:
+                params['q']="trashed = false and (name = '"+query+"' or name contains '"+query+".')"
+            if exact or exact_name:
                 params['fields']='files(id,name,mimeType,webViewLink,modifiedTime),nextPageToken,incompleteSearch'
                 params['orderBy']='modifiedTime desc'
             return await api(c,'GET','/drive/v3/files',params=params)
@@ -414,12 +523,23 @@ class WorkspaceConnector(FigmaConnector):
             file=identifier(a,'file_id');path='/drive/v3/files/'+file
             meta=await api(c,'GET',path,params={'fields':'id,name,mimeType'})
             mime=meta.get('mimeType','')
-            if mime=='application/vnd.google-apps.document':
+            if meta.get('id')!=file or not isinstance(meta.get('name'),str) or len(meta['name'])>1000:
+                raise FigmaError('connection_unavailable',502)
+            meta={key:meta[key] for key in ('id','name','mimeType') if key in meta}
+            if mime==DRIVE_DOC:
                 content=await api(c,'GET',path+'/export',params={'mimeType':'text/plain'},plain=True)
-            elif mime.startswith('text/') or mime in {'application/json','application/xml'}:
+                return drive_text_receipt(meta,content)
+            if mime.startswith('text/') or mime in {'application/json','application/xml'}:
                 content=await api(c,'GET',path,params={'alt':'media'},plain=True)
-            else:raise FigmaError('connection_file_type_unsupported',400)
-            return {'file':meta,'text':content}
+                return drive_text_receipt(meta,content)
+            if mime in DRIVE_EXPORTS:
+                export=DRIVE_EXPORTS[mime]
+                raw=await api(c,'GET',path+'/export',params={'mimeType':export},binary=True)
+                return await asyncio.to_thread(drive_binary_receipt,meta,raw,export)
+            if mime in DRIVE_OFFICE or mime in DRIVE_IMAGES or mime=='application/pdf':
+                raw=await api(c,'GET',path,params={'alt':'media'},binary=True)
+                return await asyncio.to_thread(drive_binary_receipt,meta,raw,mime)
+            return {'file':meta,'unsupported_preview':True}
         if name=='sheets_create':
             values=rows(a)
             result=await api(c,'POST','/v4/spreadsheets',data={'properties':{'title':text(a,'title',200)},'sheets':[{'properties':{'title':'Лист 1'}}]})

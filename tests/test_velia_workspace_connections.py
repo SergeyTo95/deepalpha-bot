@@ -710,3 +710,30 @@ def test_calendar_readback_failure_never_repeats_creation():
         assert calls.count(('POST','/calendar/v3/calendars/primary/events'))==1
         assert calls.count(('GET','/calendar/v3/calendars/primary/events/event-verified-1'))==1
     asyncio.run(scenario())
+
+
+def test_drive_exact_file_search_and_bounded_photo_receipt():
+    import asyncio
+    import io
+    from PIL import Image
+    from desktop.workspace_connections import WorkspaceConnector
+    calls=[]
+    buffer=io.BytesIO()
+    Image.new('RGB',(640,480),'blue').save(buffer,format='PNG')
+    async def api(connection,method,path,**kwargs):
+        calls.append((method,path,kwargs))
+        if path=='/drive/v3/files':
+            return {'files':[]}
+        if kwargs.get('binary'):
+            return buffer.getvalue()
+        return {'id':'photo-1','name':'Holiday.png','mimeType':'image/png'}
+    async def scenario():
+        connector=WorkspaceConnector('google',api)
+        await connector.execute({},'drive_search',{'query':'Holiday','exact_name':True})
+        assert "name = 'Holiday'" in calls[0][2]['params']['q']
+        result=await connector.execute({},'drive_read',{'file_id':'photo-1'})
+        assert result['width']==640 and result['height']==480
+        assert len(result['image_preview'])<=10000
+        assert calls[-1][2]['params']=={'alt':'media'}
+        assert all(method=='GET' for method,_,_ in calls)
+    asyncio.run(scenario())

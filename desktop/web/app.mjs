@@ -662,6 +662,12 @@ function messageNode(message, index) {
         ? '<div class="thinking" aria-label="Велия готовит ответ"><span></span><span></span><span></span></div>'
         : "";
   article.append(content);
+  if(message.role==='assistant'&&!message.pending&&!message.failed&&profile&&message.googleDrivePreview){
+    const {jpeg,name}=message.googleDrivePreview;
+    if(typeof jpeg==='string'&&jpeg.length<=10000&&/^[A-Za-z0-9+/]+={0,2}$/.test(jpeg)){
+      const img=document.createElement('img');img.src='data:image/jpeg;base64,'+jpeg;img.alt=String(name||'Фото Google Drive').slice(0,200);img.style.maxWidth='100%';img.style.maxHeight='360px';img.style.objectFit='contain';article.append(img);
+    }
+  }
   if(message.role==="assistant"&&!message.pending)mountDiagramButtons(content,fileTools.downloadText);
   if(message.taskEvent){article.dataset.taskEvent=message.taskEvent;article.dataset.missionId=message.missionId;}
   const latestTaskEvent=message.missionId?current().messages.findLast(m=>m.missionId===message.missionId&&m.taskEvent)?.taskEvent:null;
@@ -1957,7 +1963,7 @@ async function generate(retry = false, voiceTurn = false) {
     } else if (connectionProvider) {
       answer.content=await runCloudAgent({provider:connectionProvider,model:selected,user,
         history:chat.messages.filter(message=>message!==answer),signal:abort.signal,request,persist:()=>save(),
-        onDriveChoices:data=>{answer.googleDriveChoices=data;},
+        onDriveChoices:data=>{answer.googleDriveChoices=data;},onDrivePreview:data=>{answer.googleDrivePreview=data;},
         progress:text=>{$('generation-status').textContent=text;}});
       answer.finish='stop';if(voiceTurn)voice.update(answer.content);queuePaint();scheduleSave();
     } else if (figmaTurn) {
