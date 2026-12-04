@@ -312,5 +312,11 @@ test('Drive duplicates show real links and dates; explicit link reads only that 
     assert.equal(calls.length,1);assert.deepEqual(calls[0].arguments,{query:'QA',exact_document:true});
     const answer=await execute('Прочитай документ Google Docs по ссылке: https://docs.google.com/document/d/doc-B/edit');
     assert.match(answer,/Verified text/);assert.equal(calls.length,2);assert.equal(calls[1].name,'drive_read');assert.deepEqual(calls[1].arguments,{file_id:'doc-B'});
+    for(const link of ['https://docs.google.com/document/d/doc-B?tab=t.0. Покажи его содержимое','https://docs.google.com/document/d/doc-B/edit?usp=sharing. Покажи его содержимое.','https://docs.google.com/document/d/doc-B/view#heading=h.test']){
+      const count=calls.length;
+      const actual=await execute('Прочитай документ Google Docs по ссылке:'+link);
+      assert.match(actual,/Verified text/);assert.match(actual,/Содержимое, полученное от Google/);
+      assert.equal(calls.length,count+1);assert.equal(calls[count].name,'drive_read');assert.deepEqual(calls[count].arguments,{file_id:'doc-B'});
+    }
   }finally{globalThis.fetch=previous;}
 });

@@ -235,7 +235,7 @@ function directDriveReadTitle(text) {
   return match ? match[1].trim().replace(/^«([^»]+)»$/u,"$1") : null;
 }
 function directDriveReadId(text) {
-  const match=String(text||"").trim().match(/^прочитай\s+документ\s+Google Docs\s+по\s+ссылке:\s*https:\/\/docs\.google\.com\/document\/d\/([A-Za-z0-9_-]{1,200})\/edit(?:\?[^\s]*)?$/iu);
+  const match=String(text||"").trim().match(/^прочитай\s+документ\s+Google Docs\s+по\s+ссылке:\s*https:\/\/docs\.google\.com\/document\/d\/([A-Za-z0-9_-]{1,200})(?:\/(?:edit|view))?\/?(?:\?[^\s#]*)?(?:#[^\s]*)?\.?(?:\s+покажи\s+его\s+содержимое\.?)?$/iu);
   return match ? match[1] : null;
 }
 function googleReadReceipt(result) {
