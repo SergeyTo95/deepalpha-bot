@@ -368,6 +368,7 @@ class WorkspaceConnector(FigmaConnector):
             marker=_google_accepted_writes.set(0)
             try:
                 result=await self.execute(connection,name,data)
+                _google_log.info('VELIA_GOOGLE_TOOL_OK tool=%s accepted_writes=%d',name,_google_accepted_writes.get())
             except FigmaError as exc:
                 # Only fixed tool names, error codes and counts; never log account data.
                 _google_log.warning('VELIA_GOOGLE_TOOL_FAILED tool=%s code=%s status=%d accepted_writes=%d',

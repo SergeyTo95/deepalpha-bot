@@ -228,6 +228,43 @@ function directGoogleDocument(text) {
   return validGoogleArguments("docs_create",args)?{tool:"docs_create",arguments:args}:null;
 }
 
+const GOOGLE_READ_TOOLS = new Set(["drive_search","drive_read","sheets_read","gmail_search","gmail_read","calendar_events_list","calendar_freebusy"]);
+
+function directDriveReadTitle(text) {
+  const match=String(text||"").trim().match(/^найди\s+на\s+мо[её]м\s+Google Drive\s+документ\s+([^,\n]{1,200}),\s*открой\s+его\s+и\s+покажи\s+содержимое\.?\s*(?:Новый документ не создавай\.?)?$/iu);
+  return match ? match[1].trim().replace(/^«([^»]+)»$/u,"$1") : null;
+}
+function googleReadReceipt(result) {
+  let data;
+  try { data=JSON.parse(result.text); } catch {}
+  if (result.isError===true || !data || typeof data!=="object" || Array.isArray(data))
+    throw new Error("Google Drive не подтвердил результат чтения.");
+  return data;
+}
+async function readDriveByTitle(title,status,signal,onToolResult) {
+  // New read-only operation IDs are safe even when a previous read failed.
+  const run=crypto.randomUUID();
+  const call=async(name,args,step)=>{
+    const result=await connectionRequest("google","call",{
+      connection_id:status.connection_id,request_id:run,run_id:run,
+      operation_id:run+":"+step,name,arguments:args
+    },signal);
+    onToolResult(name,result);
+    return googleReadReceipt(result);
+  };
+  const found=await call("drive_search",{query:title},0);
+  if(!Array.isArray(found.files))throw new Error("Google Drive не подтвердил список файлов.");
+  const matches=found.files.filter(file=>file?.name===title&&file.mimeType==="application/vnd.google-apps.document"&&typeof file.id==="string"&&/^[A-Za-z0-9_-]{1,200}$/.test(file.id));
+  if(found.nextPageToken||matches.length>1)return "Поиск Google Drive не позволяет однозначно выбрать документ. Уточни файл или пришли ссылку.";
+  if(!matches.length)return "Google Drive не вернул документ с таким точным названием в результатах поиска подключённого аккаунта.";
+  const id=matches[0].id;
+  const receipt=await call("drive_read",{file_id:id},1);
+  if(receipt.file?.id!==id||receipt.file?.name!==title||typeof receipt.text!=="string")
+    throw new Error("Google Drive не подтвердил содержимое выбранного документа.");
+  const literal=receipt.text.replace(/[\\`]/g,"\\$&").replace(/</g,"&lt;").replace(/>/g,"&gt;");
+  return "Прочитала документ в Google Drive.\n\n[Открыть документ](https://docs.google.com/document/d/"+id+"/edit)\n\nСодержимое, полученное от Google:\n\n"+(literal||"(пустой документ)");
+}
+
 export async function runCloudAgent({
   provider,
   model,
@@ -241,7 +278,8 @@ export async function runCloudAgent({
   allowedTools,
 }) {
   const label = CONNECTION_NAMES[provider];
-  if (user.connectionAttempted)
+  const directReadTitle = provider==="google" ? directDriveReadTitle(user.content) : null;
+  if (user.connectionAttempted && !(provider==="google" && GOOGLE_READ_TOOLS.has(user.connectionTool)))
     throw new Error(
       provider === "google"
         ? "Это задание уже выполнялось. " + googleUncertain(user.connectionTool, user.content)
@@ -262,6 +300,10 @@ export async function runCloudAgent({
   );
   const permitted = allowedTools ? tools.filter(tool=>allowedTools.includes(tool.name)) : tools;
   const catalog = new Map(permitted.map((tool) => [tool.name, tool]));
+  if(directReadTitle && catalog.has("drive_search") && catalog.has("drive_read")){
+    progress("Велия читает документ в Google Drive…");
+    return readDriveByTitle(directReadTitle,status,signal,onToolResult);
+  }
   const summary = permitted.map((tool) => ({
     name: tool.name,
     description: tool.description.slice(0, 140),
@@ -361,9 +403,13 @@ export async function runCloudAgent({
         return "Создание события отменено. В календарь ничего не записано.";
     }
     const previousAttempt = user.connectionAttempted, previousTool = user.connectionTool;
-    user.connectionAttempted = true;
-    user.connectionTool = name;
-    await persist();
+    const readOnly = provider==="google" && GOOGLE_READ_TOOLS.has(name);
+    if(!readOnly){
+      user.connectionAttempted = true;
+      user.connectionTool = name;
+      await persist();
+    }
+    const readId=readOnly ? crypto.randomUUID() : null;
     let resultData;
     try {
       resultData = await connectionRequest(
@@ -371,9 +417,9 @@ export async function runCloudAgent({
       "call",
       {
         connection_id: status.connection_id,
-        request_id: user.requestId,
+        request_id: readId || user.requestId,
         run_id: runId,
-        operation_id: user.requestId + ":" + step,
+        operation_id: (readId || user.requestId) + ":" + step,
         name,
         arguments: plan.arguments,
       },

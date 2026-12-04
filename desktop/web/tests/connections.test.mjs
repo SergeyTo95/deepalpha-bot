@@ -271,3 +271,25 @@ test('explicit Google Docs title and quoted body do not consume a model call',as
     assert.match(answer,/Создала документ/);
   }finally{globalThis.fetch=previous;}
 });
+
+
+test('Drive literal read obtains fresh Google data without a model or write and can be repeated',async()=>{
+  const previous=globalThis.fetch,calls=[];
+  try{
+    globalThis.fetch=async(url,options)=>{
+      if(url.endsWith('/verify'))return Response.json({ok:true,connection_id:'google-current'});
+      if(url.endsWith('/tools'))return Response.json({ok:true,tools:[{name:'drive_search',description:'Search'},{name:'drive_read',description:'Read'}]});
+      const body=JSON.parse(options.body);calls.push(body);
+      const file={id:'real-doc',name:'VELIA QA Report 2',mimeType:'application/vnd.google-apps.document'};
+      const result=body.name==='drive_search'?{files:[file]}:{file,text:'A new marker not in history'};
+      return Response.json({ok:true,isError:false,text:JSON.stringify(result)});
+    };
+    const user={role:'user',content:'Найди на моём Google Drive документ VELIA QA Report 2, открой его и покажи содержимое. Новый документ не создавай.',requestId:'drive-read-request',connectionAttempted:true,connectionTool:'drive_read'};
+    for(let i=0;i<2;i++){
+      const answer=await runCloudAgent({provider:'google',model:'velia-flash',user,history:[{role:'assistant',content:'Old text'},user],signal:new AbortController().signal,progress:()=>{},persist:async()=>{},request:async()=>{throw Error('No model call expected');}});
+      assert.match(answer,/A new marker not in history/);assert.match(answer,/docs.google.com\/document\/d\/real-doc\/edit/);
+    }
+    assert.deepEqual(calls.map(c=>c.name),['drive_search','drive_read','drive_search','drive_read']);
+    assert.notEqual(calls[0].request_id,calls[2].request_id);
+  }finally{globalThis.fetch=previous;}
+});
