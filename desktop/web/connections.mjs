@@ -162,7 +162,17 @@ function calendarCreationReply(result) {
       typeof receipt.event?.id !== "string" || !receipt.event.id.trim())
     return unconfirmed;
 
-  const confirmation = "Создала событие в Google Calendar.";
+  let confirmation = "Создала событие в Google Calendar.";
+  const start=receipt.event.start?.dateTime, end=receipt.event.end?.dateTime;
+  const dateTime=v=>typeof v==="string" && /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?(?:Z|[+-]\d{2}:\d{2})$/.test(v);
+  if(dateTime(start)&&dateTime(end)) {
+    const format=v=>v.slice(8,10)+"."+v.slice(5,7)+"."+v.slice(0,4)+" "+v.slice(11,16)+" (UTC"+(v.endsWith("Z")?"+00:00":v.slice(-6))+")";
+    confirmation+="\n\nНачало: "+format(start)+"\nОкончание: "+format(end);
+  }
+  const account=receipt.event.calendar_account;
+  if(typeof account==="string"&&/^[A-Za-z0-9.!#$%&'*+/=?^_`{|}~-]+@[A-Za-z0-9.-]+$/.test(account))
+    confirmation+="\nКалендарь: "+account.replace(/([*_])/g,"\\$1");
+  confirmation+="\nЕсли событие не открывается, проверь, что в Google Calendar выбран тот же аккаунт.";
   let link;
   try {
     link = new URL(receipt.event.url);

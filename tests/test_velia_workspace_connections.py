@@ -477,6 +477,8 @@ def test_calendar_valid_write_can_reuse_operation_after_preflight_rejection():
             calls.append(path)
             if path=='/calendar/v3/calendars/primary/events':
                 return {'id':'google-event-id-123','summary':kwargs['data']['summary']}
+            if path=='/calendar/v3/calendars/primary/events/google-event-id-123':
+                return {'id':'google-event-id-123','summary':'Test Velia','status':'confirmed'}
             return {'email':'fixture@example.test'}
         bridge=WorkspaceConnector('google',request=fake)
         owner=('7','session-calendar')
@@ -538,7 +540,9 @@ def test_calendar_create_is_one_event_without_guest_invitations():
     args={'title':'Investor discussion','start':'2027-01-01T12:00:00+03:00',
           'end':'2027-01-01T13:00:00+03:00','time_zone':'Europe/Istanbul','location':'Office'}
     result, calls=execute('calendar_event_create',args,{'id':'created-1','summary':args['title']})
-    assert result['created'] and result['invitations_sent'] is False
+    assert result['created'] and result['verified'] and result['invitations_sent'] is False
+    assert len(calls)==2
+    assert calls[1][0:2]==('GET','/calendar/v3/calendars/primary/events/created-1')
     assert calls[0][0:2]==('POST','/calendar/v3/calendars/primary/events')
     assert calls[0][3]=={'sendUpdates':'none'}
     assert calls[0][2]['start']['timeZone']=='Europe/Istanbul'
@@ -685,4 +689,24 @@ def test_gmail_preflight_does_not_allocate_write_receipt_for_invalid_address():
         with pytest.raises(FigmaError,match='invalid_arguments'):
             await bridge.call(owner,data)
         assert not bridge.connections[owner]['receipts']
+    asyncio.run(scenario())
+
+
+def test_calendar_readback_failure_never_repeats_creation():
+    async def scenario():
+        calls=[]
+        async def fake(connection,method,path,**kwargs):
+            calls.append((method,path))
+            if path=='/v1/userinfo':return {'email':'fixture@example.test'}
+            if method=='POST':return {'id':'event-verified-1'}
+            raise FigmaError('connection_calendar_not_found',404,definitive_rejection=False)
+        bridge=WorkspaceConnector('google',request=fake)
+        owner=('7','calendar-readback')
+        conn=await bridge.connect(owner,'fixture-access-token-012345',oauth_expires=time.time()+3600)
+        data={'connection_id':conn['connection_id'],'request_id':'calendar-create-12345','run_id':'calendar-run-12345','operation_id':'calendar-operation-12345','name':'calendar_event_create','arguments':{'title':'QA','start':'2026-12-05T15:00:00+03:00','end':'2026-12-05T15:30:00+03:00'}}
+        for _ in range(2):
+            with pytest.raises(FigmaError,match='execution_uncertain'):
+                await bridge.call(owner,data)
+        assert calls.count(('POST','/calendar/v3/calendars/primary/events'))==1
+        assert calls.count(('GET','/calendar/v3/calendars/primary/events/event-verified-1'))==1
     asyncio.run(scenario())

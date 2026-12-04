@@ -8,6 +8,7 @@ from datetime import datetime, timedelta, timezone
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 import hashlib
 import json
+import logging
 import math
 import os
 import re
@@ -159,6 +160,7 @@ def calendar_create_payload(a):
 
 # Task-local tracking: a later rejection cannot erase an earlier accepted write.
 _google_accepted_writes = ContextVar('google_accepted_writes', default=None)
+_google_log = logging.getLogger('velia.google')
 
 
 def gmail_draft_payload(a):
@@ -366,6 +368,11 @@ class WorkspaceConnector(FigmaConnector):
             marker=_google_accepted_writes.set(0)
             try:
                 result=await self.execute(connection,name,data)
+            except FigmaError as exc:
+                # Only fixed tool names, error codes and counts; never log account data.
+                _google_log.warning('VELIA_GOOGLE_TOOL_FAILED tool=%s code=%s status=%d accepted_writes=%d',
+                    name,exc.code,exc.status,_google_accepted_writes.get())
+                raise
             finally:
                 _google_accepted_writes.reset(marker)
         else:
@@ -417,9 +424,20 @@ class WorkspaceConnector(FigmaConnector):
             if name=='sheets_read':return await api(c,'GET',path)
             return await api(c,'PUT',path,params={'valueInputOption':'USER_ENTERED'},data={'values':rows(a)})
         if name=='docs_create':
-            content=text(a,'text');result=await api(c,'POST','/v1/documents',data={'title':text(a,'title',200)})
-            did=identifier({'id':result['documentId']},'id')
-            await api(c,'POST','/v1/documents/'+did+':batchUpdate',data={'requests':[{'insertText':{'location':{'index':1},'text':content}}]})
+            content=text(a,'text')
+            result=await api(c,'POST','/v1/documents',data={'title':text(a,'title',200)})
+            did=result.get('documentId') if isinstance(result,dict) else None
+            if not isinstance(did,str) or not re.fullmatch(r'[A-Za-z0-9_-]{1,200}',did):
+                _google_log.warning('VELIA_GOOGLE_DOCS_CREATE_RECEIPT_INVALID')
+                raise FigmaError('connection_unavailable',502)
+            _google_log.info('VELIA_GOOGLE_DOCS_FILE_CREATED')
+            try:
+                await api(c,'POST','/v1/documents/'+did+':batchUpdate',data={'requests':[{'insertText':{'location':{'index':1},'text':content}}]})
+            except FigmaError as exc:
+                _google_log.warning('VELIA_GOOGLE_DOCS_CONTENT_UNCONFIRMED code=%s status=%d',exc.code,exc.status)
+                # The file already exists. Preserve the uncertain write receipt; do not recreate.
+                raise
+            _google_log.info('VELIA_GOOGLE_DOCS_CONTENT_WRITTEN')
             return {'document_id':did,'url':'https://docs.google.com/document/d/'+did+'/edit'}
         if name=='gmail_search':return await api(c,'GET','/gmail/v1/users/me/messages',params={'q':text(a,'query',500),'maxResults':30})
         if name=='gmail_read':
@@ -473,10 +491,21 @@ class WorkspaceConnector(FigmaConnector):
             body=calendar_create_payload(a)
             result=await api(c,'POST','/calendar/v3/calendars/primary/events',
                 params={'sendUpdates':'none'},data=body)
-            if not isinstance(result.get('id'),str) or not result['id']:
+            event_id=result.get('id') if isinstance(result,dict) else None
+            if not isinstance(event_id,str) or not re.fullmatch(r'[A-Za-z0-9_-]{1,1024}',event_id):
                 raise FigmaError('connection_calendar_creation_unconfirmed',502)
-            return {'event':calendar_event_view(result),'created':True,
-                    'invitations_sent':False}
+            # Verify the very same event in the very same primary calendar. No second write.
+            verified=await api(c,'GET','/calendar/v3/calendars/primary/events/'+quote(event_id,safe=''))
+            if not isinstance(verified,dict) or verified.get('id')!=event_id or verified.get('status')=='cancelled':
+                raise FigmaError('connection_calendar_creation_unconfirmed',502)
+            event=calendar_event_view(verified)
+            organizer=verified.get('organizer')
+            if isinstance(organizer,dict) and organizer.get('self') is True:
+                email=organizer.get('email')
+                if isinstance(email,str) and re.fullmatch(r'[^\s<>@]+@[^\s<>@]+',email) and len(email)<=320:
+                    event['calendar_account']=email
+            _google_log.info('VELIA_GOOGLE_CALENDAR_EVENT_VERIFIED')
+            return {'event':event,'created':True,'verified':True,'invitations_sent':False}
         if name=='shopify_products':return await self.graphql(c,'{products(first:30){nodes{id title description totalInventory status}}}')
         if name=='shopify_orders':return await self.graphql(c,'{orders(first:30,sortKey:CREATED_AT,reverse:true){nodes{id name createdAt displayFinancialStatus displayFulfillmentStatus currentTotalPriceSet{shopMoney{amount currencyCode}}}}}')
         if name=='shopify_product_update':
