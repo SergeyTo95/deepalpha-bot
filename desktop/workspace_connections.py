@@ -33,8 +33,25 @@ GOOGLE_OAUTH_SCOPES = ('openid email https://www.googleapis.com/auth/drive.reado
     'https://www.googleapis.com/auth/drive.file https://www.googleapis.com/auth/spreadsheets '
     'https://www.googleapis.com/auth/documents https://www.googleapis.com/auth/gmail.readonly '
     'https://www.googleapis.com/auth/gmail.compose https://www.googleapis.com/auth/calendar.events '
-    'https://www.googleapis.com/auth/calendar.freebusy')
+    'https://www.googleapis.com/auth/calendar.freebusy '
+    'https://www.googleapis.com/auth/tasks https://www.googleapis.com/auth/contacts')
 ROWS={'type':'array','maxItems':200,'items':{'type':'array','maxItems':50,'items':{'type':['string','number','boolean','null']}}}
+TASK_TEXT={'type':'string','maxLength':1024}
+TASK_DATE={'type':'string','description':'Calendar date YYYY-MM-DD','maxLength':10}
+RESOURCE={'type':'string','maxLength':200}
+CONTACT_NAME={'type':'string','maxLength':200}
+CONTACT_FIELDS='names,emailAddresses,phoneNumbers,metadata'
+GOOGLE_PERSONAL_TOOLS=[
+ tool('tasks_lists','List Google Tasks lists; use returned list_id or @default',{}),
+ tool('tasks_list','Read tasks in one list, default @default; includes completed tasks',{'list_id':RESOURCE}),
+ tool('tasks_create','Create a Google task; due is a calendar date YYYY-MM-DD, not a time',{'title':TASK_TEXT,'notes':{'type':'string','maxLength':8192},'due':TASK_DATE,'list_id':RESOURCE},['title']),
+ tool('tasks_update','Update or complete one task using its exact task_id and list_id from tasks_list',{'task_id':RESOURCE,'list_id':RESOURCE,'title':TASK_TEXT,'notes':{'type':'string','maxLength':8192},'due':TASK_DATE,'status':{'type':'string','enum':['needsAction','completed']}},['task_id']),
+ tool('contacts_search','Search Google personal contacts by name, email or phone',{'query':CONTACT_NAME},['query']),
+ tool('contacts_create','Create one Google contact',{'name':CONTACT_NAME,'email':{'type':'string','maxLength':320},'phone':CONTACT_NAME},['name']),
+ tool('contacts_update','Update one contact using exact resource_name from contacts_search; supplied fields replace existing values',{'resource_name':RESOURCE,'name':CONTACT_NAME,'email':{'type':'string','maxLength':320},'phone':CONTACT_NAME},['resource_name'])
+]
+GOOGLE_PERSONAL_NAMES={t['name'] for t in GOOGLE_PERSONAL_TOOLS}
+GOOGLE_PERSONAL_READ={'tasks_lists','tasks_list','contacts_search'}
 GOOGLE_TOOLS=[
  tool('drive_search','Find files by name on Google Drive; exact_document selects exact Google Docs titles',{'query':S,'exact_document':{'type':'boolean'},'exact_name':{'type':'boolean'}},['query']),
  tool('drive_read','Read supported Drive documents, spreadsheets and bounded photo previews',{'file_id':S},['file_id']),
@@ -47,7 +64,7 @@ GOOGLE_TOOLS=[
  tool('gmail_draft','Create an email draft. Does not send email.',{'to':S,'subject':S,'body':S},['to','subject','body']),
  tool('calendar_events_list','List primary Google Calendar events; RFC3339 time_min/time_max include UTC offsets.',{'time_min':TIME,'time_max':TIME,'max_results':{'type':'integer','minimum':1,'maximum':50}}),
  tool('calendar_freebusy','Check primary Google Calendar busy intervals without changing the calendar.',{'time_min':TIME,'time_max':TIME,'time_zone':ZONE},['time_min','time_max']),
- tool('calendar_event_create','Create one primary Google Calendar event after explicit user confirmation; no invitations are sent.',{'title':{'type':'string','maxLength':300},'start':TIME,'end':TIME,'time_zone':ZONE,'location':{'type':'string','maxLength':500},'description':{'type':'string','maxLength':2000}},['title','start','end'])]
+ tool('calendar_event_create','Create one primary Google Calendar event after explicit user confirmation; no invitations are sent.',{'title':{'type':'string','maxLength':300},'start':TIME,'end':TIME,'time_zone':ZONE,'location':{'type':'string','maxLength':500},'description':{'type':'string','maxLength':2000}},['title','start','end'])]+GOOGLE_PERSONAL_TOOLS
 SHOPIFY_TOOLS=[
  tool('shopify_products','List up to 30 products with descriptions and inventory totals',{}),
  tool('shopify_orders','List up to 30 recent orders without customer personal data',{}),
@@ -283,6 +300,100 @@ def drive_binary_receipt(meta, raw, mime):
         raise FigmaError('connection_file_preview_unavailable',422) from None
 
 
+def personal_arguments(name,a):
+    schema=next(t['inputSchema'] for t in GOOGLE_PERSONAL_TOOLS if t['name']==name)
+    if not isinstance(a,dict) or set(a)-set(schema['properties']) or set(schema['required'])-set(a):
+        raise FigmaError('connection_invalid_arguments')
+    for key,value in a.items():
+        text(a,key,schema['properties'][key]['maxLength'] if 'maxLength' in schema['properties'][key] else 32)
+    if 'list_id' in a and a['list_id']!='@default':identifier(a,'list_id')
+    if 'task_id' in a:identifier(a,'task_id')
+    if 'resource_name' in a and not re.fullmatch(r'people/[A-Za-z0-9_-]{1,180}',a['resource_name']):
+        raise FigmaError('connection_invalid_arguments')
+    if 'due' in a:
+        try:
+            if not re.fullmatch(r'\d{4}-\d{2}-\d{2}',a['due']):raise ValueError()
+            datetime.strptime(a['due'],'%Y-%m-%d')
+        except ValueError:raise FigmaError('connection_invalid_arguments') from None
+    if 'status' in a and a['status'] not in {'needsAction','completed'}:
+        raise FigmaError('connection_invalid_arguments')
+    if 'email' in a and not re.fullmatch(r'[^\s<>@,;]+@[^\s<>@,;]+\.[^\s<>@,;]+',a['email']):
+        raise FigmaError('connection_invalid_arguments')
+    if name=='tasks_update' and not set(a)&{'title','notes','due','status'}:
+        raise FigmaError('connection_invalid_arguments')
+    if name=='contacts_update' and not set(a)&{'name','email','phone'}:
+        raise FigmaError('connection_invalid_arguments')
+
+
+def task_view(item):
+    if not isinstance(item,dict):raise FigmaError('connection_unavailable',502)
+    return {k:item[k] for k in ('id','title','notes','due','status','webViewLink') if k in item}
+
+
+def contact_view(person):
+    if not isinstance(person,dict):raise FigmaError('connection_unavailable',502)
+    return {'resource_name':person.get('resourceName'),
+            'names':[x.get('displayName') or x.get('givenName','') for x in person.get('names',[])[:10]],
+            'emails':[x.get('value') for x in person.get('emailAddresses',[])[:20]],
+            'phones':[x.get('value') for x in person.get('phoneNumbers',[])[:20]]}
+
+
+async def personal_execute(api,c,name,a):
+    personal_arguments(name,a)
+    if name=='tasks_lists':
+        result=await api(c,'GET','/tasks/v1/users/@me/lists',params={'maxResults':100})
+        return {'lists':[{'list_id':x.get('id'),'title':x.get('title')} for x in result.get('items',[])[:100]],'more':bool(result.get('nextPageToken'))}
+    if name.startswith('tasks_'):
+        lid=a.get('list_id','@default')
+        path='/tasks/v1/lists/'+quote(lid,safe='@')+'/tasks'
+        if name=='tasks_list':
+            result=await api(c,'GET',path,params={'maxResults':100,'showCompleted':'true','showHidden':'true'})
+            return {'list_id':lid,'tasks':[task_view(x) for x in result.get('items',[])[:100]],'more':bool(result.get('nextPageToken'))}
+        body={k:a[k] for k in ('title','notes','status') if k in a}
+        if 'due' in a:body['due']=a['due']+'T00:00:00.000Z'
+        if name=='tasks_create':
+            result=await api(c,'POST',path,data=body)
+            tid=identifier({'id':result.get('id')},'id')
+        else:
+            tid=a['task_id']
+            result=await api(c,'PATCH',path+'/'+quote(tid,safe=''),data=body)
+            if result.get('id')!=tid:raise FigmaError('connection_unavailable',502)
+        verified=await api(c,'GET',path+'/'+quote(tid,safe=''))
+        if verified.get('id')!=tid or any(verified.get(k)!=v for k,v in body.items() if k!='due') or ('due' in body and str(verified.get('due',''))[:10]!=a['due']):
+            raise FigmaError('connection_unavailable',502)
+        return {'task':task_view(verified),'verified':True,'created':name=='tasks_create'}
+    if name=='contacts_search':
+        # People API requires a warm-up request to refresh its search cache.
+        await api(c,'GET','/v1/people:searchContacts',params={'query':'','readMask':CONTACT_FIELDS,'pageSize':30})
+        result=await api(c,'GET','/v1/people:searchContacts',params={'query':a['query'],'readMask':CONTACT_FIELDS,'pageSize':30})
+        return {'contacts':[contact_view(x['person']) for x in result.get('results',[])[:30] if isinstance(x,dict) and isinstance(x.get('person'),dict)]}
+    body={}
+    if 'name' in a:body['names']=[{'unstructuredName':a['name']}]
+    if 'email' in a:body['emailAddresses']=[{'value':a['email']}]
+    if 'phone' in a:body['phoneNumbers']=[{'value':a['phone']}]
+    if name=='contacts_create':
+        result=await api(c,'POST','/v1/people:createContact',params={'personFields':CONTACT_FIELDS},data=body)
+        resource=result.get('resourceName')
+    else:
+        resource=a['resource_name']
+        previous=await api(c,'GET','/v1/'+resource,params={'personFields':CONTACT_FIELDS})
+        sources=[x for x in previous.get('metadata',{}).get('sources',[]) if x.get('type')=='CONTACT' and x.get('etag')]
+        if previous.get('resourceName')!=resource or not sources:
+            raise FigmaError('connection_invalid_arguments',400,definitive_rejection=True)
+        fields=','.join(body)
+        payload={**body,'resourceName':resource,'metadata':{'sources':sources}}
+        result=await api(c,'PATCH','/v1/'+resource+':updateContact',params={'updatePersonFields':fields,'personFields':CONTACT_FIELDS},data=payload)
+        if result.get('resourceName')!=resource:raise FigmaError('connection_unavailable',502)
+    if not isinstance(resource,str) or not re.fullmatch(r'people/[A-Za-z0-9_-]{1,180}',resource):
+        raise FigmaError('connection_unavailable',502)
+    verified=await api(c,'GET','/v1/'+resource,params={'personFields':CONTACT_FIELDS})
+    if verified.get('resourceName')!=resource:raise FigmaError('connection_unavailable',502)
+    view=contact_view(verified)
+    if ('name' in a and a['name'] not in view['names']) or ('email' in a and a['email'] not in view['emails']) or ('phone' in a and a['phone'] not in view['phones']):
+        raise FigmaError('connection_unavailable',502)
+    return {'contact':view,'verified':True,'created':name=='contacts_create'}
+
+
 class WorkspaceConnector(FigmaConnector):
     def __init__(self, provider, request=None, *, persistent_store=None):
         super().__init__(pair_required=False)
@@ -290,7 +401,7 @@ class WorkspaceConnector(FigmaConnector):
         self.api_request=request or self.api
         self.tools={item['name']:item for item in (GOOGLE_TOOLS if provider=='google' else SHOPIFY_TOOLS)}
         self.read_only_tools=({'drive_search','drive_read','sheets_read','gmail_search','gmail_read',
-                               'calendar_events_list','calendar_freebusy'} if provider=='google' else
+                               'calendar_events_list','calendar_freebusy'} | GOOGLE_PERSONAL_READ if provider=='google' else
                               {'shopify_products','shopify_orders'})
         self.persistent_store=persistent_store if provider=='google' else None
         self.restore_lock=asyncio.Lock()
@@ -299,7 +410,9 @@ class WorkspaceConnector(FigmaConnector):
         if self.provider=='google' and isinstance(data,dict):
             name=data.get('name')
             args=data.get('arguments')
-            if name=='calendar_event_create':
+            if name in GOOGLE_PERSONAL_NAMES:
+                personal_arguments(name,args)
+            elif name=='calendar_event_create':
                 calendar_create_payload(args)
             elif name=='gmail_draft':
                 gmail_draft_payload(args)
@@ -390,6 +503,10 @@ class WorkspaceConnector(FigmaConnector):
                 origin='https://sheets.googleapis.com'
             elif path.startswith('/v1/documents'):
                 origin='https://docs.googleapis.com'
+            elif path.startswith('/tasks/v1/'):
+                origin='https://tasks.googleapis.com'
+            elif path.startswith('/v1/people'):
+                origin='https://people.googleapis.com'
             elif path=='/v1/userinfo':
                 origin='https://openidconnect.googleapis.com'
             else:
@@ -408,7 +525,7 @@ class WorkspaceConnector(FigmaConnector):
                         service=next((label for prefix,label in (
                             ('/calendar/v3/','calendar'),('/gmail/','gmail'),
                             ('/v4/spreadsheets','sheets'),('/v1/documents','docs'),
-                            ('/drive/','drive')) if path.startswith(prefix)),None)
+                            ('/drive/','drive'),('/tasks/v1/','tasks'),('/v1/people','contacts')) if path.startswith(prefix)),None)
                         if self.provider=='google' and service and response.status in {400,401,403,404,429}:
                             # Only explicit upstream rejection statuses are definitive.
                             # Never expose the upstream error message or user data.
@@ -506,6 +623,8 @@ class WorkspaceConnector(FigmaConnector):
 
     async def execute(self,c,name,a):
         api=self.api_request
+        if name in GOOGLE_PERSONAL_NAMES:
+            return await personal_execute(api,c,name,a)
         if name=='drive_search':
             query=text(a,'query',500).replace('\\','\\\\').replace("'","\\'")
             exact=a.get('exact_document',False)

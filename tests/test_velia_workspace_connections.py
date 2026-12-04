@@ -737,3 +737,44 @@ def test_drive_exact_file_search_and_bounded_photo_receipt():
         assert calls[-1][2]['params']=={'alt':'media'}
         assert all(method=='GET' for method,_,_ in calls)
     asyncio.run(scenario())
+
+
+def test_google_personal_tasks_create_readback_and_complete():
+    async def scenario():
+        calls=[]
+        saved={'id':'task-1','title':'VELIA QA Task','notes':'Проверить интеграцию','due':'2026-12-05T00:00:00.000Z','status':'needsAction'}
+        async def api(c,method,path,**kwargs):
+            calls.append((method,path,kwargs))
+            if method=='PATCH':saved.update(kwargs['data'])
+            return dict(saved)
+        bridge=WorkspaceConnector('google',api)
+        result=await bridge.execute({},'tasks_create',{'title':saved['title'],'notes':saved['notes'],'due':'2026-12-05'})
+        assert result['verified'] and calls[0][1]=='/tasks/v1/lists/@default/tasks'
+        assert calls[0][2]['data']['due']==saved['due'] and calls[-1][0]=='GET'
+        result=await bridge.execute({},'tasks_update',{'task_id':'task-1','status':'completed'})
+        assert result['task']['status']=='completed'
+        before=len(calls)
+        with pytest.raises(FigmaError):await bridge.execute({},'tasks_create',{'title':'bad','due':'2026-02-30'})
+        assert len(calls)==before
+    asyncio.run(scenario())
+
+
+def test_google_personal_contacts_create_and_update_verification():
+    async def scenario():
+        calls=[]
+        person={'resourceName':'people/c123','names':[{'displayName':'QA User'}],
+                'emailAddresses':[{'value':'qa@example.com'}],
+                'metadata':{'sources':[{'type':'CONTACT','id':'c123','etag':'version-1'}]}}
+        async def api(c,method,path,**kwargs):
+            calls.append((method,path,kwargs))
+            if method=='PATCH':person.update({'phoneNumbers':kwargs['data']['phoneNumbers']})
+            return dict(person)
+        bridge=WorkspaceConnector('google',api)
+        result=await bridge.execute({},'contacts_create',{'name':'QA User','email':'qa@example.com'})
+        assert result['verified'] and calls[-1][0]=='GET'
+        result=await bridge.execute({},'contacts_update',{'resource_name':'people/c123','phone':'+12025550123'})
+        assert result['contact']['phones']==['+12025550123']
+        patch=next(x for x in calls if x[0]=='PATCH')
+        assert patch[2]['data']['metadata']['sources'][0]['etag']=='version-1'
+        assert patch[2]['params']['updatePersonFields']=='phoneNumbers'
+    asyncio.run(scenario())

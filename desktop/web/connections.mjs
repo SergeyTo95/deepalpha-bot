@@ -17,7 +17,7 @@ export function cloudProvider(text) {
     !/^(?:что такое|расскажи о|что значит|what is)\s/iu.test(text);
   if (
     !calendarIntent &&
-    !/прочитай|открой|сохрани|запиши|добавь|подготов|составь|обнови|проверь|покажи|найди|депло|развер|запуст|исправ|перезапуст|созда|измени|deploy|check|inspect|restart|create|update|list|show|find/iu.test(
+    !/прочитай|открой|сохрани|запиши|добавь|подготов|составь|обнови|проверь|покажи|найди|депло|развер|запуст|исправ|перезапуст|созда|измени|deploy|check|inspect|restart|заверш|отметь|выполнен|редактир|complete|finish|create|update|list|show|find/iu.test(
       text,
     )
   )
@@ -35,6 +35,8 @@ export function cloudProvider(text) {
 function googleUncertain(tool, content = "") {
   const name = String(tool || "");
   const subject = String(content || "");
+  if (name.startsWith("tasks_")) return "Google Tasks не подтвердил изменение. Проверь список задач перед повтором.";
+  if (name.startsWith("contacts_")) return "Google Contacts не подтвердил изменение. Проверь контакты перед повтором.";
   if (name.startsWith("gmail_") || (!name && /gmail|почт|черновик|письм/iu.test(subject)))
     return "Gmail не подтвердил создание черновика. Сначала проверь черновики Gmail, чтобы не создать дубликат.";
   if (name.startsWith("calendar_") || (!name && /календар|встреч|событи|назнач|запланир|calendar/iu.test(subject)))
@@ -45,9 +47,9 @@ function googleUncertain(tool, content = "") {
 }
 
 function googleFailure(code) {
-  const match = /^connection_(gmail|calendar|drive|docs|sheets)_(api_disabled|permissions_required|rate_limited|request_invalid|not_found)$/.exec(code || "");
+  const match = /^connection_(gmail|calendar|drive|docs|sheets|tasks|contacts)_(api_disabled|permissions_required|rate_limited|request_invalid|not_found)$/.exec(code || "");
   if (!match) return "";
-  const label = {gmail:"Gmail",calendar:"Google Calendar",drive:"Google Drive",docs:"Google Docs",sheets:"Google Sheets"}[match[1]];
+  const label = {gmail:"Gmail",calendar:"Google Calendar",drive:"Google Drive",docs:"Google Docs",sheets:"Google Sheets",tasks:"Google Tasks",contacts:"Google Contacts"}[match[1]];
   return {
     api_disabled: "В проекте VELIA не включён " + label + " API. Сообщи об этом поддержке VELIA.",
     permissions_required: "Google не предоставил нужные разрешения для " + label + ". Переподключи Google и предоставь доступ.",
@@ -228,7 +230,18 @@ function directGoogleDocument(text) {
   return validGoogleArguments("docs_create",args)?{tool:"docs_create",arguments:args}:null;
 }
 
-const GOOGLE_READ_TOOLS = new Set(["drive_search","drive_read","sheets_read","gmail_search","gmail_read","calendar_events_list","calendar_freebusy"]);
+export function directGoogleTask(value) {
+  const match=String(value||"").trim().match(/^создай\s+в\s+Google Tasks\s+задачу\s+["«“]([^"»”\n]{1,1024})["»”]\s+на\s+(\d{1,2})\s+(января|февраля|марта|апреля|мая|июня|июля|августа|сентября|октября|ноября|декабря)\s+(\d{4})\s+года\s+с\s+описанием\s+["«“]([^"»”\n]{1,8192})["»”]\.?$/iu);
+  if(!match)return null;
+  const months="января февраля марта апреля мая июня июля августа сентября октября ноября декабря".split(" ");
+  const month=months.indexOf(match[3].toLowerCase())+1;
+  const due=match[4]+"-"+String(month).padStart(2,"0")+"-"+match[2].padStart(2,"0");
+  const date=new Date(due+"T00:00:00Z");
+  if(!Number.isFinite(date.getTime())||date.toISOString().slice(0,10)!==due)return null;
+  return {tool:"tasks_create",arguments:{title:match[1],due,notes:match[5]}};
+}
+
+const GOOGLE_READ_TOOLS = new Set(["drive_search","drive_read","sheets_read","gmail_search","gmail_read","calendar_events_list","calendar_freebusy","tasks_lists","tasks_list","contacts_search"]);
 
 function directDriveReadTitle(text) {
   const value=String(text||"").trim();
@@ -438,7 +451,10 @@ export async function runCloudAgent({
     undefined,
     signal,
   );
-  const permitted = allowedTools ? tools.filter(tool=>allowedTools.includes(tool.name)) : tools;
+  const target = provider==="google" && /google\s*tasks|гугл\s*задач/iu.test(user.content) ? "tasks" :
+    provider==="google" && /google\s*contacts|гугл\s*контакт|контакт[а-я]*\s+(?:в\s+)?google/iu.test(user.content) ? "contacts" : null;
+  const permitted = tools.filter(tool=>(!allowedTools||allowedTools.includes(tool.name))&&(!target||tool.name.startsWith(target+"_")));
+  if(target&&!permitted.length)return "Инструменты Google "+(target==="tasks"?"Tasks":"Contacts")+" пока недоступны в подключённом аккаунте.";
   const catalog = new Map(permitted.map((tool) => [tool.name, tool]));
   const budget=provider==="google"&&!allowedTools?namedBudgetAppend(user.content):null;
   if(budget){
@@ -481,7 +497,7 @@ export async function runCloudAgent({
   for (let step = 0; step < 10; step++) {
     signal.throwIfAborted();
     progress("Велия работает с " + label + "…");
-    const direct = step===0 && provider==="google" && catalog.has("docs_create") && directGoogleDocument(user.content);
+    const direct = step===0 && provider==="google" && (catalog.has("tasks_create")&&directGoogleTask(user.content)||catalog.has("docs_create")&&directGoogleDocument(user.content));
     let result;
     if(direct)result={text:JSON.stringify(direct),finish:"stop"};
     else{
@@ -548,6 +564,13 @@ export async function runCloudAgent({
       if (typeof window === "undefined" || !window.confirm(confirmation))
         return "Создание события отменено. В календарь ничего не записано.";
     }
+    if(provider==="google" && /^(tasks_create|tasks_update|contacts_create|contacts_update)$/.test(name)){
+      if(!/(?:созда|добав|запиш|сохрани|измени|обнови|редактир|заверш|отметь|выполнен|create|add|update|edit|complete|finish)/iu.test(user.content||""))
+        return "Для изменения задач или контактов нужна явная просьба.";
+      const labels={tasks_create:"Создать задачу",tasks_update:"Изменить задачу",contacts_create:"Создать контакт",contacts_update:"Изменить контакт"};
+      const detail=Object.entries(plan.arguments).map(([key,value])=>({title:"Название",notes:"Описание",due:"Дата",name:"Имя",email:"Почта",phone:"Телефон",status:"Статус",task_id:"Задача",list_id:"Список",resource_name:"Контакт"}[key]||key)+": "+String(value)).join("\n");
+      if(typeof window==="undefined"||!window.confirm(labels[name]+" в Google?\n"+detail))return "Действие отменено. В Google ничего не изменено.";
+    }
     const previousAttempt = user.connectionAttempted, previousTool = user.connectionTool;
     const readOnly = provider==="google" && GOOGLE_READ_TOOLS.has(name);
     if(!readOnly){
@@ -585,6 +608,15 @@ export async function runCloudAgent({
       throw error;
     }
     onToolResult(name,resultData);
+    if(provider==="google"&&/^(tasks_create|tasks_update|contacts_create|contacts_update)$/.test(name)){
+      let receipt;try{receipt=JSON.parse(resultData.text);}catch{}
+      if(resultData.isError===true||receipt?.verified!==true)return googleUncertain(name);
+      if(name.startsWith("tasks_")&&receipt.task?.id){
+        return (name==="tasks_create"?"Создала задачу":"Обновила задачу")+" в Google Tasks. Изменение подтверждено Google API.\n\n"+String(receipt.task.title||"")+(receipt.task.due?" — "+String(receipt.task.due).slice(0,10):"")+(receipt.task.status==="completed"?" (выполнена)":"");
+      }
+      if(name.startsWith("contacts_")&&receipt.contact?.resource_name)return (name==="contacts_create"?"Создала контакт":"Обновила контакт")+" в Google Contacts. Изменение подтверждено Google API.\n\n"+(receipt.contact.names||[]).join(", ");
+      return googleUncertain(name);
+    }
     if (provider === "google" && name === "calendar_event_create")
       return calendarCreationReply(resultData);
     if (provider === "google" && name === "gmail_draft") {

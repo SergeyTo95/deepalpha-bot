@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {cloudProvider,runCloudAgent,connectionRequest} from '../connections.mjs';
+import {cloudProvider,runCloudAgent,connectionRequest,directGoogleTask} from '../connections.mjs';
 
 test('calendar-scoped CRM handoff cannot call unrelated Google tools',async()=>{
   const original=globalThis.fetch,calls=[];
@@ -396,4 +396,13 @@ test('named budget append reads actual rows, computes exact profit and prevents 
     assert.match(await execute(),/повторно не добавляла/);
     assert.equal(calls.filter(c=>c.name==='sheets_write').length,1);
   }finally{globalThis.fetch=previous;}
+});
+
+
+test('explicit Russian Google Tasks date bypasses model planning',()=>{
+  const prompt='Создай в Google Tasks задачу "VELIA QA Task" на 5 декабря 2026 года с описанием "Проверить интеграцию Google с VELIA"';
+  assert.equal(cloudProvider(prompt),'google');
+  assert.deepEqual(directGoogleTask(prompt),{tool:'tasks_create',arguments:{title:'VELIA QA Task',due:'2026-12-05',notes:'Проверить интеграцию Google с VELIA'}});
+  assert.equal(directGoogleTask(prompt.replace('5 декабря','31 февраля')),null);
+  assert.equal(cloudProvider('Отметь задачу в Google Tasks выполненной'),'google');
 });
