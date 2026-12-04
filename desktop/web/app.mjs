@@ -1957,6 +1957,7 @@ async function generate(retry = false, voiceTurn = false) {
     } else if (connectionProvider) {
       answer.content=await runCloudAgent({provider:connectionProvider,model:selected,user,
         history:chat.messages.filter(message=>message!==answer),signal:abort.signal,request,persist:()=>save(),
+        onDriveChoices:data=>{answer.googleDriveChoices=data;},
         progress:text=>{$('generation-status').textContent=text;}});
       answer.finish='stop';if(voiceTurn)voice.update(answer.content);queuePaint();scheduleSave();
     } else if (figmaTurn) {

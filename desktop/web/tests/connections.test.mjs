@@ -320,3 +320,34 @@ test('Drive duplicates show real links and dates; explicit link reads only that 
     }
   }finally{globalThis.fetch=previous;}
 });
+
+
+test('natural Drive title reads and numbered choices stay bound to last result and Google account',async()=>{
+  const previous=globalThis.fetch,calls=[];
+  let connection='google-current',choiceData;
+  const files=['doc-A','doc-B'].map(id=>({id,name:'QA Report 2',mimeType:'application/vnd.google-apps.document'}));
+  try{
+    globalThis.fetch=async(url,options)=>{
+      if(url.endsWith('/verify'))return Response.json({ok:true,connection_id:connection});
+      if(url.endsWith('/tools'))return Response.json({ok:true,tools:[{name:'drive_search',description:'Search'},{name:'drive_read',description:'Read'}]});
+      const body=JSON.parse(options.body);calls.push(body);
+      const result=body.name==='drive_search'?{files}:{file:files.find(file=>file.id===body.arguments.file_id),text:'New content from provider'};
+      return Response.json({ok:true,isError:false,text:JSON.stringify(result)});
+    };
+    const execute=(content,history=[])=>runCloudAgent({provider:'google',model:'velia-flash',user:{role:'user',content,requestId:'title-choices'},history,signal:new AbortController().signal,progress:()=>{},persist:async()=>{},onDriveChoices:data=>{choiceData=data;},request:async()=>{throw Error('No model call expected');}});
+    for(const prompt of ['Открой документ QA Report 2 в Google Drive','Прочитай файл «QA Report 2» на моём Google Drive','На Google Drive найди документ QA Report 2','Покажи содержимое документа QA Report 2','Найди на моём Google Drive документ QA Report 2, открой его и покажи содержимое. Новый документ не создавай.']){
+      assert.match(await execute(prompt),/Открой первый документ/);
+      assert.deepEqual(calls.at(-1).arguments,{query:'QA Report 2',exact_document:true});
+    }
+    assert.equal(cloudProvider('Открой документ QA Report 2 в Google Drive'),'google');
+    const history=[{role:'assistant',content:'Choices',googleDriveChoices:choiceData}];
+    assert.match(await execute('Открой второй документ',history),/New content from provider/);
+    assert.deepEqual(calls.at(-1).arguments,{file_id:'doc-B'});
+    const count=calls.length;
+    assert.match(await execute('Открой документ 9',history),/Такого номера нет/);
+    assert.match(await execute('Открой первый документ',[...history,{role:'assistant',content:'Unrelated answer'}]),/Сначала попроси/);
+    connection='other-account';
+    assert.match(await execute('Открой первый документ',history),/Сначала попроси/);
+    assert.equal(calls.length,count);
+  }finally{globalThis.fetch=previous;}
+});

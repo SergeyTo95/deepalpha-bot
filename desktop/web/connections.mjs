@@ -17,7 +17,7 @@ export function cloudProvider(text) {
     !/^(?:что такое|расскажи о|что значит|what is)\s/iu.test(text);
   if (
     !calendarIntent &&
-    !/прочитай|сохрани|запиши|добавь|подготов|составь|обнови|проверь|покажи|найди|депло|развер|запуст|исправ|перезапуст|созда|измени|deploy|check|inspect|restart|create|update|list|show|find/iu.test(
+    !/прочитай|открой|сохрани|запиши|добавь|подготов|составь|обнови|проверь|покажи|найди|депло|развер|запуст|исправ|перезапуст|созда|измени|deploy|check|inspect|restart|create|update|list|show|find/iu.test(
       text,
     )
   )
@@ -231,8 +231,33 @@ function directGoogleDocument(text) {
 const GOOGLE_READ_TOOLS = new Set(["drive_search","drive_read","sheets_read","gmail_search","gmail_read","calendar_events_list","calendar_freebusy"]);
 
 function directDriveReadTitle(text) {
-  const match=String(text||"").trim().match(/^найди\s+на\s+мо[её]м\s+Google Drive\s+документ\s+([^,\n]{1,200}),\s*открой\s+его\s+и\s+покажи\s+содержимое\.?\s*(?:Новый документ не создавай\.?)?$/iu);
-  return match ? match[1].trim().replace(/^«([^»]+)»$/u,"$1") : null;
+  const value=String(text||"").trim();
+  const location=String.raw`(?:(?:на|в)\s+(?:мо[её]м\s+)?(?:Google\s+Drive|Google\s+Docs|гугл[ -]диске|диске\s+Google))`;
+  const suffix=String.raw`(?:,?\s+и\s+(?:открой\s+его\s+и\s+)?(?:покажи|прочитай)\s+(?:его\s+)?содержимое|,\s*открой\s+его\s+и\s+покажи\s+содержимое)?\.?(?:\s+Новый документ не создавай\.?)?$`;
+  const action=String.raw`(?:найди|открой|прочитай|покажи)\s+`;
+  const object=String.raw`(?:содержимое\s+)?(?:документ(?:а)?|файл(?:а)?)\s+(?:с\s+названием\s+)?(.+?)`;
+  const patterns=[new RegExp("^"+action+"(?:"+location+"\\s+)?"+object+"(?:\\s+"+location+")?"+suffix,"iu"),new RegExp("^"+location+"\\s+"+action+object+suffix,"iu")];
+  for(const pattern of patterns){
+    const match=value.match(pattern);
+    if(!match)continue;
+    const raw=match[1].trim();
+    const quoted=raw.match(/^(?:«([^»]+)»|"([^"]+)")$/u);
+    const title=quoted?(quoted[1]||quoted[2]):raw;
+    if(!title||title.length>200||/[\r\n]/u.test(title)||(!quoted&&/[«»"@,:;!?]|https?:|(?:^|\s)(?:по ссылке|и (?:создай|удали|измени|отправь|поделись|переименуй|добавь|сохрани)|не создавай)(?:\s|$)/iu.test(title)))continue;
+    if(/^(?:первый|второй|третий|четв[её]ртый|последний|самый свежий|этот|его|\d+|номер\s+\d+)$/iu.test(title))continue;
+    return title;
+  }
+  return null;
+}
+function driveChoiceNumber(text) {
+  const match=String(text||"").trim().match(/^(?:открой|прочитай|покажи(?:\s+содержимое)?|выбираю|выбери)\s+(?:(?:документ|файл)\s+(?:номер\s*|№\s*)?)?(первый|второй|третий|четв[её]ртый|пятый|[1-9]\d?)(?:\s+(?:документ|файл))?\.?$/iu);
+  if(!match)return null;
+  const word=match[1].toLowerCase().replace("ё","е");
+  return ({первый:1,второй:2,третий:3,четвертый:4,пятый:5})[word]||Number(word);
+}
+function previousDriveChoices(history) {
+  const previous=history.filter(message=>message.role==="assistant"&&!message.pending).at(-1);
+  return previous&&!previous.failed&&previous.googleDriveChoices;
 }
 function directDriveReadId(text) {
   const match=String(text||"").trim().match(/^прочитай\s+документ\s+Google Docs\s+по\s+ссылке:\s*https:\/\/docs\.google\.com\/document\/d\/([A-Za-z0-9_-]{1,200})(?:\/(?:edit|view))?\/?(?:\?[^\s#]*)?(?:#[^\s]*)?\.?(?:\s+покажи\s+его\s+содержимое\.?)?$/iu);
@@ -245,7 +270,7 @@ function googleReadReceipt(result) {
     throw new Error("Google Drive не подтвердил результат чтения.");
   return data;
 }
-async function readDriveByTitle(title,status,signal,onToolResult,selectedId=null) {
+async function readDriveByTitle(title,status,signal,onToolResult,selectedId=null,onDriveChoices=()=>{}) {
   // New read-only operation IDs are safe even when a previous read failed.
   const run=crypto.randomUUID();
   const call=async(name,args,step)=>{
@@ -267,8 +292,9 @@ async function readDriveByTitle(title,status,signal,onToolResult,selectedId=null
         const date=typeof file.modifiedTime==="string"&&/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?Z$/.test(file.modifiedTime) ? " — изменён "+file.modifiedTime.slice(0,10)+" "+file.modifiedTime.slice(11,16)+" UTC" : "";
         return (i+1)+". [Открыть документ "+(i+1)+"](https://docs.google.com/document/d/"+file.id+"/edit)"+date;
       });
+      if(matches.length)onDriveChoices({connectionId:status.connection_id,title,ids:matches.map(file=>file.id)});
       return (incomplete?"Google Drive вернул неполный список совпадений.":"Нашла несколько документов с одинаковым названием.")+
-        (options.length?"\n\n"+options.join("\n")+"\n\nВыбери нужный файл и отправь: «Прочитай документ Google Docs по ссылке:» и его ссылку.":"\n\nПришли прямую ссылку на документ.")+
+        (options.length?"\n\n"+options.join("\n")+"\n\nНапиши номер нужного документа, например: «Открой первый документ».":"\n\nПришли прямую ссылку на документ.")+
         "\nНичего не создавала и не изменяла.";
     }
     if(!matches.length)return "Google Drive не вернул документ с таким точным названием в результатах поиска подключённого аккаунта.";
@@ -291,11 +317,14 @@ export async function runCloudAgent({
   progress,
   persist,
   onToolResult=()=>{},
+  onDriveChoices=()=>{},
   allowedTools,
 }) {
   const label = CONNECTION_NAMES[provider];
   const directReadTitle = provider==="google" ? directDriveReadTitle(user.content) : null;
-  const directReadId = provider==="google" ? directDriveReadId(user.content) : null;
+  let directReadId = provider==="google" ? directDriveReadId(user.content) : null;
+  const choice = provider==="google" ? driveChoiceNumber(user.content) : null;
+  const previousChoices = choice ? previousDriveChoices(history) : null;
   if (user.connectionAttempted && !(provider==="google" && GOOGLE_READ_TOOLS.has(user.connectionTool)))
     throw new Error(
       provider === "google"
@@ -309,6 +338,11 @@ export async function runCloudAgent({
     );
   user.connectionId = status.connection_id;
   await persist();
+  if(choice){
+    if(!previousChoices||previousChoices.connectionId!==status.connection_id||!Array.isArray(previousChoices.ids))return "Сначала попроси найти документ по названию в Google Drive, затем выбери номер из нового списка.";
+    directReadId=previousChoices.ids[choice-1];
+    if(typeof directReadId!=="string"||!/^[A-Za-z0-9_-]{1,200}$/.test(directReadId))return "Такого номера нет в последнем списке документов. Выбери один из показанных вариантов.";
+  }
   const { tools } = await connectionRequest(
     provider,
     "tools",
@@ -317,9 +351,10 @@ export async function runCloudAgent({
   );
   const permitted = allowedTools ? tools.filter(tool=>allowedTools.includes(tool.name)) : tools;
   const catalog = new Map(permitted.map((tool) => [tool.name, tool]));
-  if((directReadId||directReadTitle) && catalog.has("drive_read") && (directReadId||catalog.has("drive_search"))){
+  if(directReadId||directReadTitle){
+    if(!catalog.has("drive_read")||(!directReadId&&!catalog.has("drive_search")))throw new Error("Этот инструмент недоступен в подключённом аккаунте.");
     progress("Велия читает документ в Google Drive…");
-    return readDriveByTitle(directReadTitle,status,signal,onToolResult,directReadId);
+    return readDriveByTitle(directReadTitle,status,signal,onToolResult,directReadId,onDriveChoices);
   }
   const summary = permitted.map((tool) => ({
     name: tool.name,
