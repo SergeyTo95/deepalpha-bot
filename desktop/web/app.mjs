@@ -787,10 +787,11 @@ function messageNode(message, index) {
   if (message.failed || message.stopped || message.finish === "length") {
     const state = document.createElement("div");
     state.className = "message-state";
+    const failureText=typeof message.failed==="string"?message.failed:message.failed?"Не удалось завершить запрос.":"";
     state.textContent =
-      (message.failed && canContinuePartialAnswer(message)
-        ? message.failed + " Можно продолжить с места обрыва."
-        : message.failed) ||
+      (failureText && canContinuePartialAnswer(message)
+        ? failureText + " Можно продолжить с места обрыва."
+        : failureText) ||
       (message.stopped
         ? "Ответ остановлен."
         : "Достигнута длина ответа. Можно попросить продолжить.");
@@ -1702,6 +1703,11 @@ async function generate(retry = false, voiceTurn = false) {
   const productStarted=performance.now(), productScenario=starterScenario;
   let firstText=0;
   const text = $("prompt").value.trim() || (selectedFiles.length ? "Проанализируй прикреплённые файлы." : "");
+  // A named table/cell operation in an existing Google conversation belongs to Sheets,
+  // not the internal finance/CRM modules merely because it mentions income or expenses.
+  const cloudIntent=cloudProvider(text)||(!agentMode&&current()?.connectionProvider==="google"&&
+    /таблиц|ячейк|столб|колонк|строк|spreadsheet|\bcells?\b|\brows?\b|\bcolumns?\b/iu.test(text)&&
+    /добав|встав|запиш|измени|обнов|редактир|исправ|сохрани|прочитай|покажи|посчитай|найди|открой|append|insert|update|edit|write|read|show|calculate|find|open/iu.test(text)?"google":null);
   let gameParent=null;
   if(!retry&&!agentMode&&!selectedFiles.length&&wantsGameRevision(text)){
     for(const message of (current()?.messages||[]).slice().reverse()){
@@ -1723,7 +1729,7 @@ async function generate(retry = false, voiceTurn = false) {
     if(!profile.models.includes(model)){toast(apiError(profile.pro_locked_reason||'pro_tokens_required'));return;}
     await runMiniAppChat(text,voiceTurn);return;
   }
-  if(shouldRouteMission(text,{provider:cloudProvider(text),retry,templateDraft:missionTemplateDraft,projectDraft:missionProjectDraft,agentMode,hasFiles:selectedFiles.length>0,pending:current()?.missionPending})){
+  if(shouldRouteMission(text,{provider:cloudIntent,retry,templateDraft:missionTemplateDraft,projectDraft:missionProjectDraft,agentMode,hasFiles:selectedFiles.length>0,pending:current()?.missionPending})){
     if(!profile){toast('Войди, чтобы сохранить поручение и вернуться к результату.');openAuth();return;}
     if(selectedFiles.length){toast('Для первой версии миссий опиши исходные данные текстом или сохрани их в заметках.');return;}
     if(!profile.models.includes(model)){toast(apiError(profile.pro_locked_reason||'pro_tokens_required'));return;}
@@ -1740,14 +1746,14 @@ async function generate(retry = false, voiceTurn = false) {
   }
   const retriedMeeting=retry&&current()?.messages.filter(m=>m.role==='user').at(-1)?.meetingTurn?current().messages.filter(m=>m.role==='user').at(-1):null;
   if(retriedMeeting||!retry&&wantsMeeting(text,selectedFiles.map(item=>item.file))){if(!profile){openAuth();return;}if(!profile.models.includes(model)){toast(apiError(profile.pro_locked_reason||'pro_tokens_required'));return;}await runMeetingChat(retriedMeeting?.content||text,voiceTurn,retriedMeeting);return;}
-  const provider=cloudProvider(text),crmContinuation=current()?.messages.filter(m=>m.role==='assistant').at(-1)?.crm;
+  const provider=cloudIntent,crmContinuation=current()?.messages.filter(m=>m.role==='assistant').at(-1)?.crm;
   if(!retry&&!wantsFigma(text)&&!wantsMap(text,current()?.messages||[])&&(!provider||provider==='google'&&/встреч|календар|meeting|calendar|импорт|подгрузи|загрузи|import/iu.test(text))&&
       (wantsCrm(text)||crmContinuation&&crmFollowup(text)||current()?.crmPending&&!wantsFinance(text)&&!wantsPulse(text)&&!/погод|weather|новост|news/iu.test(text))){
     if(!profile){openAuth();return;}if(!profile.models.includes(model)){toast(apiError(profile.pro_locked_reason||'pro_tokens_required'));return;}
     await runCrmChat(text,voiceTurn);return;
   }
   if(current())current().crmPending=false;
-  if(!retry&&!selectedFiles.length&&!cloudProvider(text)&&!wantsFigma(text)&&!wantsPulse(text)&&!wantsMap(text,current()?.messages||[])&&
+  if(!retry&&!selectedFiles.length&&!cloudIntent&&!wantsFigma(text)&&!wantsPulse(text)&&!wantsMap(text,current()?.messages||[])&&
       (wantsFinance(text)||current()?.financePending&&financeFollowup(text)||current()?.finance&&financeRangeFollowup(text))){
     if(!profile){openAuth();return;}
     if(!profile.models.includes(model)){toast(apiError(profile.pro_locked_reason||'pro_tokens_required'));return;}
@@ -1764,7 +1770,7 @@ async function generate(retry = false, voiceTurn = false) {
   // Project specification and code planning must use the normal Velia chat,
   // never a browser-only DSH execution with an isolated Chromium session.
   const candidate = retry ? current()?.messages?.filter(m=>m.role==='user').at(-1)?.content : text;
-  const explicitProvider=cloudProvider(candidate||''),explicitFigma=wantsFigma(candidate||'');
+  const explicitProvider=retry?cloudProvider(candidate||''):cloudIntent,explicitFigma=wantsFigma(candidate||'');
   const mapTurn=!explicitFigma&&(!explicitProvider||explicitProvider==='google'&&/карт|маршрут|адрес|maps|directions/iu.test(candidate||''))&&wantsMap(candidate||'',current()?.messages||[]);
   const connectionProvider=mapTurn?null:explicitProvider || !explicitFigma && !agentMode && current()?.connectionProvider;
   const figmaTurn = !mapTurn&&!connectionProvider && (explicitFigma || !agentMode && current()?.figma);
