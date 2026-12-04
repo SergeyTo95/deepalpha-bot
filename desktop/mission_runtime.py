@@ -21,9 +21,16 @@ async def leased_text_call(store,user,id,lease,operation):
 Lease loss cancels generation. Pause/cancel requests keep their status; the
 existing dispatch barrier decides whether the next tool is allowed to run.
 """
+    stop=asyncio.Event()
     async def pulse():
-        while True:
-            await asyncio.sleep(HEARTBEAT_SECONDS)
+        while not stop.is_set():
+            try:
+                await asyncio.wait_for(stop.wait(),timeout=HEARTBEAT_SECONDS)
+                return
+            except asyncio.TimeoutError:
+                if stop.is_set():return
+            # A running to_thread transaction cannot be cancelled. Drain it
+            # before returning so no stale heartbeat can advance the revision.
             await asyncio.to_thread(store.checkpoint,user,id,lease,
                 lambda m:m.update(lease_until=store.clock()+180))
     async def run():
@@ -31,11 +38,14 @@ existing dispatch barrier decides whether the next tool is allowed to run.
         try:
             completed,_=await asyncio.wait({work,heartbeat},return_when=asyncio.FIRST_COMPLETED)
             if heartbeat in completed:await heartbeat
-            return await work
+            result=await work
         finally:
-            for task in (work,heartbeat):
-                if not task.done():task.cancel()
+            stop.set()
+            if not work.done():work.cancel()
             await asyncio.gather(work,heartbeat,return_exceptions=True)
+        # Even a lease loss during the last in-flight checkpoint is fatal.
+        await heartbeat
+        return result
     try:return await asyncio.wait_for(run(),timeout=TEXT_STEP_TIMEOUT)
     except asyncio.TimeoutError:raise MissionError('mission_model_timeout',504) from None
 

@@ -272,3 +272,39 @@ def test_text_step_deadline_cancels_call_and_keeps_typed_timeout(monkeypatch):
             await runtime.leased_text_call(Store(),7,'task','lease',pending())
         assert stopped.is_set()
     asyncio.run(scenario())
+
+
+def test_text_completion_drains_inflight_heartbeat_transaction(monkeypatch):
+    import threading
+    import desktop.mission_runtime as runtime
+    async def scenario():
+        loop=asyncio.get_running_loop()
+        started=asyncio.Event();work_finished=asyncio.Event()
+        release=threading.Event();writes=[]
+        class Store:
+            clock=lambda _:1000
+            def checkpoint(self,*args):
+                loop.call_soon_threadsafe(started.set)
+                if not release.wait(5):raise AssertionError('checkpoint not released')
+                writes.append(1)
+        async def operation():
+            await started.wait()
+            work_finished.set()
+            return BODY
+        monkeypatch.setattr(runtime,'HEARTBEAT_SECONDS',.005)
+        task=asyncio.create_task(runtime.leased_text_call(Store(),7,'task','lease',operation()))
+        try:
+            await asyncio.wait_for(work_finished.wait(),1)
+            # Give the completion path time to attempt cleanup while the
+            # synchronous transaction is intentionally blocked.
+            await asyncio.sleep(.025)
+            assert not task.done()
+            assert writes==[]
+        finally:
+            release.set()
+            await asyncio.wait_for(task,2)
+        assert task.result()==BODY
+        assert writes==[1]
+        await asyncio.sleep(.025)
+        assert writes==[1]
+    asyncio.run(scenario())
