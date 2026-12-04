@@ -495,6 +495,7 @@ class WorkspaceConnector(FigmaConnector):
             if not isinstance(event_id,str) or not re.fullmatch(r'[A-Za-z0-9_-]{1,1024}',event_id):
                 raise FigmaError('connection_calendar_creation_unconfirmed',502)
             # Verify the very same event in the very same primary calendar. No second write.
+            # Mission receipts depend on this readback; sendUpdates=none belongs only to POST.
             verified=await api(c,'GET','/calendar/v3/calendars/primary/events/'+quote(event_id,safe=''))
             if not isinstance(verified,dict) or verified.get('id')!=event_id or verified.get('status')=='cancelled':
                 raise FigmaError('connection_calendar_creation_unconfirmed',502)
