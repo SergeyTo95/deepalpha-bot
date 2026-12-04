@@ -253,3 +253,21 @@ test('Google definite preflight rejection allows repair but uncertain write neve
     }finally{globalThis.fetch=previous;}
   }
 });
+
+
+test('explicit Google Docs title and quoted body do not consume a model call',async()=>{
+  const previous=globalThis.fetch,calls=[];
+  try{
+    globalThis.fetch=async(url,options)=>{
+      if(url.endsWith('/verify'))return Response.json({ok:true,connection_id:'google-current'});
+      if(url.endsWith('/tools'))return Response.json({ok:true,tools:[{name:'docs_create',description:'Create document'}]});
+      calls.push(JSON.parse(options.body));
+      return Response.json({ok:true,isError:false,text:JSON.stringify({document_id:'direct-doc'})});
+    };
+    const user={role:'user',content:'В Google Docs создай документ с названием VELIA QA Report и напиши в нём: «Интеграция Google с VELIA проходит тестирование».',requestId:'direct-doc-request'};
+    const answer=await runCloudAgent({provider:'google',model:'velia-flash',user,history:[user],signal:new AbortController().signal,progress:()=>{},persist:async()=>{},request:async()=>{throw Error('No model call expected');}});
+    assert.equal(calls.length,1);
+    assert.deepEqual(calls[0].arguments,{title:'VELIA QA Report',text:'Интеграция Google с VELIA проходит тестирование'});
+    assert.match(answer,/Создала документ/);
+  }finally{globalThis.fetch=previous;}
+});

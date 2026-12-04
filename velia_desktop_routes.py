@@ -251,6 +251,7 @@ def setup_velia_desktop_routes(app, authenticate, *, prepare_payload=None, filte
     """Mount a disabled-by-default, bounded preview using mobile access tokens."""
     calls = {}
     active = set()
+    flash_waiters = deque()
 
     def error(code, status):
         return web.json_response({"error": {"message": code, "type": "velia_desktop_error"}},
@@ -348,7 +349,7 @@ def setup_velia_desktop_routes(app, authenticate, *, prepare_payload=None, filte
                          "invalid_tool_calls", "invalid_tool_arguments"}
                          else "invalid_json", 400)
         is_flash = data["model"] == FLASH_ID
-        from desktop.web_routes import WEB_VOICE
+        from desktop.web_routes import WEB_VOICE, WEB_CHAT
         quantum_config = (free_models.configuration(data["model"].removeprefix("velia-"), voice=bool(request.get(WEB_VOICE))) if free_models.enabled()
             else quantum.configuration() if data["model"] == QUANTUM_ID else None)
         if data["model"] == QUANTUM_ID and quantum_config is None:
@@ -359,6 +360,20 @@ def setup_velia_desktop_routes(app, authenticate, *, prepare_payload=None, filte
         key = quantum_config.api_key if quantum_config else os.getenv("VELIA_DESKTOP_FLASH_API_KEY" if is_flash else "KIMI_API_KEY", "").strip()
         if not key:
             return error(data["model"].removeprefix("velia-") + "_unavailable", 503)
+        # A bounded FIFO for free web Flash, without increasing concurrency
+        # or spending quotas. Other preview routes retain immediate admission.
+        if is_flash and free_models.enabled() and request.get(WEB_CHAT) and not request.get(WEB_VOICE) and (len(active) >= 2 or flash_waiters):
+            if user_id in active or user_id in flash_waiters or len(flash_waiters) >= 8:
+                return error("preview_capacity_exceeded", 429)
+            flash_waiters.append(user_id)
+            deadline = time.monotonic() + 8
+            try:
+                while flash_waiters[0] != user_id or len(active) >= 2:
+                    if time.monotonic() >= deadline or user_id in active:
+                        return error("preview_capacity_exceeded", 429)
+                    await asyncio.sleep(.2)
+            finally:
+                flash_waiters.remove(user_id)
         # Body reading yields: repeat admission immediately before reserving.
         if user_id in active or len(active) >= 2 or len(queue) >= 30:
             return error("preview_capacity_exceeded", 429)

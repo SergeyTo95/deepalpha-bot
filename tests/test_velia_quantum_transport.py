@@ -465,3 +465,16 @@ def test_voice_chain_rejects_tool_continuations_and_foreign_routes(setup,voice_r
         transport._voice_candidates(config,voice_routes,{'messages':[{'role':'tool','content':'already executed'}]})
     with pytest.raises(QuantumError,match='free_guard_required'):
         transport._voice_candidates(config,[replace(voice_routes[0],base_url='https://attacker.example')],{'messages':[]})
+
+
+def test_free_text_flash_reserves_only_pinned_free_zai_after_overload(setup, monkeypatch):
+    monkeypatch.setenv('VELIA_FREE_API_TIERS_ENABLED','true')
+    config=QuantumConfig('zai',ZAI_URL,'glm-4.5-flash','private-test-key',2048)
+    client=Client(Response(429),Response(429),Response(body=wire('Ready')))
+    async def run():
+        return [event async for event in stream_turn(client,config,[{'role':'user','content':'hello'}])]
+    events=asyncio.run(run())
+    assert ''.join(event.get('text','') for event in events)=='Ready'
+    assert [call[1]['json']['model'] for call in client.calls]==['glm-4.5-flash','glm-4.5-flash',ZAI_FREE_MODEL]
+    assert all(call[0]==ZAI_URL+'/chat/completions' for call in client.calls)
+    assert all(call[1]['headers']['Authorization']=='Bearer private-test-key' for call in client.calls)

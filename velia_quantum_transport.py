@@ -154,6 +154,22 @@ async def _completion_async(client, config, body, *, retry_overload=False):
 
 
 def _backup_body(config, backup, body, exc):
+    # Free Flash reserve: same official endpoint and credential, only the two
+    # explicitly pinned zero-priced Z.ai models. Never switch after streaming.
+    from velia_free_models import enabled
+    from velia_quantum_provider import ZAI_URL, ZAI_FREE_MODEL
+    if (enabled() and config.provider == "zai" and config.base_url == ZAI_URL
+            and config.model == "glm-4.5-flash" and backup is not None
+            and backup.provider == "zai" and backup.base_url == ZAI_URL
+            and backup.model == ZAI_FREE_MODEL and backup.api_key == config.api_key
+            and not backup.thinking_enabled and getattr(exc, "before_response", False)
+            and exc.code in {"quantum_overloaded", "quantum_rate_limited"}):
+        LOG.info("VELIA_FLASH_FREE_RESERVE reason=%s", exc.code)
+        converted = payload(backup, body["messages"], stream=True,
+            max_tokens=body.get("max_tokens"), tools=body.get("tools"), tool_choice=body.get("tool_choice"))
+        if converted.get("tools"):
+            converted["tool_stream"] = True
+        return converted
     if (config.provider != "zai" or backup is None or backup.provider != "groq"
             or not getattr(exc, "before_response", False)
             or exc.code not in {"quantum_overloaded", "quantum_rate_limited"}):

@@ -169,8 +169,15 @@ async def stream_turn(client, config, messages, *, search=None, max_tokens=None,
     turn = Turn(config, messages, search_enabled=search is not None, max_tokens=max_tokens)
     while True:
         body = turn.body()
+        backup = None
+        if turn.calls == 1:
+            if free_models.enabled() and not voice_turn and turn.config.provider == "zai" and turn.config.model == "glm-4.5-flash":
+                from velia_quantum_provider import ZAI_FREE_MODEL
+                backup = replace(turn.config, model=ZAI_FREE_MODEL, thinking_enabled=False)
+            elif not free_models.enabled():
+                backup = groq_backup_configuration(turn.config)
         async with completion_async(client, turn.config, body, retry_overload=turn.calls == 1,
-                backup=groq_backup_configuration(turn.config) if not free_models.enabled() and turn.calls == 1 else None,
+                backup=backup,
                 on_route=lambda selected: setattr(turn, "config", selected),
                 reserves=free_models.voice_reserves() if voice_turn and turn.calls==1 else ()) as response:
             if "text/event-stream" not in response.headers.get("Content-Type", ""):

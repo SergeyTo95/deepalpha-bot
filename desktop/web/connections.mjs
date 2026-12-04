@@ -218,6 +218,16 @@ function validGoogleArguments(name,args,schema) {
   return true;
 }
 
+// Only an explicit, self-contained title and quoted literal body can skip
+// planning. Never infer a recipient, sharing permission or another operation.
+function directGoogleDocument(text) {
+  const match=String(text||"").trim().match(/^(?:(?:создай\s+документ\s+в\s+Google Docs)|(?:в\s+Google Docs\s+создай\s+документ))\s+с\s+названием\s+([^.\n«»"]{1,200})\s+и\s+напиши\s+в\s+н[её]м\s*:\s*«([^»]{1,20000})»\s*\.?\s*(?:Предоставь ссылку на созданный документ\.?)?$/iu);
+  if(!match)return null;
+  const args={title:match[1].trim(),text:match[2]};
+  if(/@|(?:поделись|отправь|доступ|для\s+gmail)/iu.test(args.title))return null;
+  return validGoogleArguments("docs_create",args)?{tool:"docs_create",arguments:args}:null;
+}
+
 export async function runCloudAgent({
   provider,
   model,
@@ -283,12 +293,17 @@ export async function runCloudAgent({
   for (let step = 0; step < 10; step++) {
     signal.throwIfAborted();
     progress("Велия работает с " + label + "…");
-    const response = await request(
-      "connections/" + provider + "/plan",
-      { model, messages, stream: true, web_search: false },
-      signal,
-    );
-    const result = await readCompletion(response, () => {});
+    const direct = step===0 && provider==="google" && catalog.has("docs_create") && directGoogleDocument(user.content);
+    let result;
+    if(direct)result={text:JSON.stringify(direct),finish:"stop"};
+    else{
+      const response = await request(
+        "connections/" + provider + "/plan",
+        { model, messages, stream: true, web_search: false },
+        signal,
+      );
+      result = await readCompletion(response, () => {});
+    }
     if (result.finish !== "stop")
       throw new Error("План прервался. Проверь проект перед новым поручением.");
     let plan;
