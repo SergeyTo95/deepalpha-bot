@@ -1703,11 +1703,26 @@ async function generate(retry = false, voiceTurn = false) {
   const productStarted=performance.now(), productScenario=starterScenario;
   let firstText=0;
   const text = $("prompt").value.trim() || (selectedFiles.length ? "Проанализируй прикреплённые файлы." : "");
-  // A named table/cell operation in an existing Google conversation belongs to Sheets,
-  // not the internal finance/CRM modules merely because it mentions income or expenses.
-  const cloudIntent=cloudProvider(text)||(!agentMode&&current()?.connectionProvider==="google"&&
-    /таблиц|ячейк|столб|колонк|строк|spreadsheet|\bcells?\b|\brows?\b|\bcolumns?\b/iu.test(text)&&
-    /добав|встав|запиш|измени|обнов|редактир|исправ|сохрани|прочитай|покажи|посчитай|найди|открой|append|insert|update|edit|write|read|show|calculate|find|open/iu.test(text)?"google":null);
+  // Resolve the target before keyword-based finance routing, including retries.
+  // A previous misroute can have moved the user to a local finance chat, so
+  // recover an explicitly named spreadsheet from this account's chat history.
+  const routingText=retry?(current()?.messages?.filter(m=>m.role==='user').at(-1)?.content||text):text;
+  const explicitCloud=cloudProvider(routingText);
+  const tableAction=/таблиц|ячейк|столб|колонк|строк|spreadsheet|\bcells?\b|\brows?\b|\bcolumns?\b/iu.test(routingText)&&
+    /добав|встав|запиш|измени|обнов|редактир|исправ|сохрани|прочитай|покажи|посчитай|пересчитай|найди|открой|append|insert|update|edit|write|read|show|calculate|find|open/iu.test(routingText);
+  const namedTable=routingText.match(/(?:^|\s)(?:в|из)\s+таблиц[еуы]\s+(.+?)\s+(?:добав|встав|запиш|измени|обнов|редактир|исправ|сохрани|прочитай|покажи|посчитай|пересчитай|найди|открой)/iu)?.[1]?.trim().replace(/^["«“]|["»”]$/gu,'');
+  const normalizeTableName=value=>String(value||'').normalize('NFKC').toLowerCase().replace(/\s+/gu,' ').trim();
+  const normalizedTable=normalizeTableName(namedTable);
+  const knownGoogleTable=normalizedTable.length>=3&&normalizedTable.length<=200&&
+    [current(),...chats.slice(0,100)].some(chat=>{
+      const history=(chat?.messages||[]).slice(-100);
+      return history.some(message=>message.role==='user'&&
+        normalizeTableName(message.content).includes(normalizedTable)&&
+        (/(?:google\s*(?:sheets|drive)|гугл\s*(?:таблиц|диск)|docs\.google\.com\/spreadsheets\/)/iu.test(message.content)||
+          chat.connectionProvider==='google'&&/таблиц|spreadsheet/iu.test(message.content)));
+    });
+  const cloudIntent=explicitCloud||(!agentMode&&!selectedFiles.length&&tableAction&&
+    (current()?.connectionProvider==="google"||knownGoogleTable)?"google":null);
   let gameParent=null;
   if(!retry&&!agentMode&&!selectedFiles.length&&wantsGameRevision(text)){
     for(const message of (current()?.messages||[]).slice().reverse()){
@@ -1770,7 +1785,7 @@ async function generate(retry = false, voiceTurn = false) {
   // Project specification and code planning must use the normal Velia chat,
   // never a browser-only DSH execution with an isolated Chromium session.
   const candidate = retry ? current()?.messages?.filter(m=>m.role==='user').at(-1)?.content : text;
-  const explicitProvider=retry?cloudProvider(candidate||''):cloudIntent,explicitFigma=wantsFigma(candidate||'');
+  const explicitProvider=cloudIntent,explicitFigma=wantsFigma(candidate||'');
   const mapTurn=!explicitFigma&&(!explicitProvider||explicitProvider==='google'&&/карт|маршрут|адрес|maps|directions/iu.test(candidate||''))&&wantsMap(candidate||'',current()?.messages||[]);
   const connectionProvider=mapTurn?null:explicitProvider || !explicitFigma && !agentMode && current()?.connectionProvider;
   const figmaTurn = !mapTurn&&!connectionProvider && (explicitFigma || !agentMode && current()?.figma);
