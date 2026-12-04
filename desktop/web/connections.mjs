@@ -325,6 +325,76 @@ async function readDriveByTitle(title,status,signal,onToolResult,selectedId=null
   return "Прочитала "+(file.mimeType==="application/vnd.google-apps.document"?"документ":"файл "+driveLiteral(file.name))+" в Google Drive.\n\n[Открыть документ]("+link+")\n\nСодержимое, полученное от Google:\n\n"+(literal||(receipt.no_extractable_text?"Не удалось извлечь текст: возможно, это скан или файл без текстового слоя.":"(пустой документ)"))+(receipt.truncated?"\n\nПоказана только доступная часть файла.":"");
 }
 
+
+/* Bounded, model-independent workflow for a named three-column budget.
+   Never infer the target ID, next row or numerical result from chat history. */
+function namedBudgetAppend(text){
+  const m=String(text||"").trim().match(/^в\s+таблице\s+(.+?)\s+добавь\s+строку\s*:\s*([^—–\n]+?)\s*[—–]\s*доход\s+(-?\d+(?:[.,]\d{1,2})?)\s*[,;]\s*расход\s+(-?\d+(?:[.,]\d{1,2})?)\s*\.?\s*(?:сохрани\s+изменения(?:\s+и\s+пересчитай\s+общую\s+прибыль)?\s*\.?)?$/iu);
+  if(!m)return null;
+  const title=m[1].trim().replace(/^["«]|["»]$/gu,""),label=m[2].trim();
+  const cents=v=>Math.round(Number(v.replace(",","."))*100);
+  const income=cents(m[3]),expense=cents(m[4]);
+  if(!title||title.length>200||!label||label.length>200||/^[=+\-@]/u.test(label)||!Number.isSafeInteger(income)||!Number.isSafeInteger(expense)||income<0||expense<0||income>1e12||expense>1e12)return null;
+  return {title,label,income,expense};
+}
+function budgetRows(data){
+  if(!Array.isArray(data?.values)||data.values.length<1||data.values.length>200)return null;
+  const normalized=v=>String(v??"").trim().toLowerCase();
+  const [header,...rest]=data.values;
+  if(!Array.isArray(header)||!["название","проект","name","project"].includes(normalized(header[0]))||
+    !["доход","income","revenue"].includes(normalized(header[1]))||!["расход","expense","expenses","cost"].includes(normalized(header[2])))return null;
+  const cents=v=>{
+    if(typeof v!=="number"&&(typeof v!=="string"||!/^-?\d+(?:[.,]\d{1,2})?$/u.test(v.trim())))return null;
+    const n=Number(String(v).replace(",",".")),c=Math.round(n*100);
+    return Number.isSafeInteger(c)&&Math.abs(c)<=1e12&&Math.abs(n*100-c)<1e-5?c:null;
+  };
+  let income=0,expense=0;const entries=[];
+  for(const [i,row] of rest.entries()){
+    if(!Array.isArray(row))return null;
+    if(row.every(v=>v===""||v==null))continue;
+    const label=typeof row[0]==="string"?row[0].trim():"",a=cents(row[1]),b=cents(row[2]);
+    if(!label||/^(?:итого|всего|total|sum|subtotal|подытог)$/iu.test(label)||a===null||b===null)return null;
+    income+=a;expense+=b;entries.push({row:i+2,label,income:a,expense:b});
+  }
+  if(!Number.isSafeInteger(income)||!Number.isSafeInteger(expense)||!Number.isSafeInteger(income-expense))return null;
+  return {income,expense,entries,next:data.values.length+1};
+}
+async function appendNamedBudget({spec,status,user,signal,persist,progress,onToolResult}){
+  const run=crypto.randomUUID();
+  const call=async(name,args,step,write=false)=>{
+    const requestId=write?user.requestId:crypto.randomUUID();
+    const result=await connectionRequest("google","call",{connection_id:status.connection_id,request_id:requestId,run_id:run,operation_id:requestId+":"+step,name,arguments:args},signal);
+    onToolResult(name,result);
+    return googleReadReceipt(result);
+  };
+  progress("Проверяю таблицу в Google Sheets…");
+  const found=await call("drive_search",{query:spec.title,exact_name:true},0);
+  if(!Array.isArray(found.files)||found.nextPageToken||found.incompleteSearch)return "Google Drive не подтвердил полный список таблиц. Ничего не изменила.";
+  const files=[...new Map(found.files.filter(f=>f?.name===spec.title&&f.mimeType==="application/vnd.google-apps.spreadsheet"&&typeof f.id==="string"&&/^[A-Za-z0-9_-]{1,200}$/.test(f.id)).map(f=>[f.id,f])).values()];
+  if(files.length!==1)return files.length?"Нашла несколько таблиц с таким названием. Уточни нужную ссылку. Ничего не изменила.":"Не нашла таблицу с таким названием. Ничего не изменила.";
+  const id=files[0].id,link="https://docs.google.com/spreadsheets/d/"+id+"/edit";
+  const read=step=>call("sheets_read",{spreadsheet_id:id,range:"A:AX"},step);
+  const before=budgetRows(await read(1));
+  if(!before)return "Не удалось однозначно прочитать бюджет (заголовки, суммы или размер таблицы). Ничего не изменила.";
+  const matching=before.entries.filter(e=>e.label.toLowerCase()===spec.label.toLowerCase());
+  if(matching.length>1||matching.length===1&&(matching[0].income!==spec.income||matching[0].expense!==spec.expense))return "В таблице уже есть строка с таким названием. Уточни, нужно ли изменить её. Ничего не изменила.";
+  let after=before,verb="Такая строка уже есть в таблице; повторно не добавляла.";
+  if(!matching.length){
+    if(before.next>200)return "Таблица превышает допустимый размер для этой операции. Ничего не изменила.";
+    user.connectionAttempted=true;user.connectionTool="sheets_write";await persist();
+    let receipt;
+    try{receipt=await call("sheets_write",{spreadsheet_id:id,range:"A"+before.next+":C"+before.next,rows:[[spec.label,spec.income/100,spec.expense/100]]},2,true);}
+    catch(error){if(error.status===400&&error.code==="connection_invalid_arguments"){user.connectionAttempted=false;delete user.connectionTool;await persist();}throw error;}
+    if(receipt.spreadsheetId!==id||receipt.updatedCells!==3)return googleUncertain("sheets_write");
+    try{after=budgetRows(await read(3));}catch{return "Google принял запись, но повторное чтение не удалось. Не повторяй добавление до проверки.\n\n[Открыть таблицу]("+link+")";}
+    const added=after?.entries.find(e=>e.row===before.next&&e.label===spec.label&&e.income===spec.income&&e.expense===spec.expense);
+    if(!added)return "Google принял запись, но не удалось подтвердить значения добавленной строки. Не повторяй добавление до проверки.\n\n[Открыть таблицу]("+link+")";
+    verb="Добавила строку и проверила её повторным чтением Google Sheets.";
+  }
+  const fmt=v=>String(v/100).replace(".",",");
+  return verb+"\n\nОбщий доход: "+fmt(after.income)+"\n\nОбщий расход: "+fmt(after.expense)+"\n\nОбщая прибыль: "+fmt(after.income-after.expense)+"\n\n[Открыть таблицу]("+link+")";
+}
+
 export async function runCloudAgent({
   provider,
   model,
@@ -370,6 +440,11 @@ export async function runCloudAgent({
   );
   const permitted = allowedTools ? tools.filter(tool=>allowedTools.includes(tool.name)) : tools;
   const catalog = new Map(permitted.map((tool) => [tool.name, tool]));
+  const budget=provider==="google"&&!allowedTools?namedBudgetAppend(user.content):null;
+  if(budget){
+    if(!["drive_search","sheets_read","sheets_write"].every(name=>catalog.has(name)))throw new Error("Для изменения бюджета нужны инструменты Google Sheets и Drive.");
+    return appendNamedBudget({spec:budget,status,user,signal,persist,progress,onToolResult});
+  }
   if(directReadId||directReadTitle){
     if(!catalog.has("drive_read")||(!directReadId&&!catalog.has("drive_search")))throw new Error("Этот инструмент недоступен в подключённом аккаунте.");
     progress("Велия читает документ в Google Drive…");

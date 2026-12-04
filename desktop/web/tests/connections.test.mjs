@@ -373,3 +373,27 @@ test('Drive photo and PDF title reads use exact file search and verified receipt
     assert.deepEqual(calls[2].arguments,{query:'Invoice.pdf',exact_name:true});
   }finally{globalThis.fetch=original;}
 });
+
+test('named budget append reads actual rows, computes exact profit and prevents a duplicate',async()=>{
+  const previous=globalThis.fetch,calls=[],values=[['Название','Доход','Расход'],['Проект A',1500,500],['Проект B',2000,700]];
+  try{
+    globalThis.fetch=async(url,options)=>{
+      if(url.endsWith('/verify'))return Response.json({ok:true,connection_id:'google-current'});
+      if(url.endsWith('/tools'))return Response.json({ok:true,tools:['drive_search','sheets_read','sheets_write'].map(name=>({name,description:name}))});
+      const body=JSON.parse(options.body);calls.push(body);
+      let receipt;
+      if(body.name==='drive_search')receipt={files:[{id:'sheet-1',name:'VELIA QA Budget',mimeType:'application/vnd.google-apps.spreadsheet'}]};
+      else if(body.name==='sheets_read')receipt={values};
+      else{
+        assert.equal(body.arguments.range,'A4:C4');values.push(body.arguments.rows[0]);
+        receipt={spreadsheetId:'sheet-1',updatedCells:3};
+      }
+      return Response.json({ok:true,isError:false,text:JSON.stringify(receipt)});
+    };
+    const execute=()=>runCloudAgent({provider:'google',model:'velia-flash',user:{role:'user',content:'В таблице VELIA QA Budget добавь строку: Проект C — доход 3000, расход 1000. Сохрани изменения и пересчитай общую прибыль',requestId:crypto.randomUUID()},history:[],signal:new AbortController().signal,progress:()=>{},persist:async()=>{},request:async()=>{throw Error('Model must not calculate or select target');}});
+    assert.match(await execute(),/Общая прибыль: 4300/);
+    assert.deepEqual(calls.map(c=>c.name),['drive_search','sheets_read','sheets_write','sheets_read']);
+    assert.match(await execute(),/повторно не добавляла/);
+    assert.equal(calls.filter(c=>c.name==='sheets_write').length,1);
+  }finally{globalThis.fetch=previous;}
+});
