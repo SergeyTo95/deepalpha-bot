@@ -186,8 +186,13 @@ def test_actual_google_bridge_receipt_and_no_send_tool():
         t=tools(google=bridge);m={'id':str(uuid.uuid4()),'steps':plan(step('calendar.create',**CAL))['steps']};st=m['steps'][0]
         st['approved']={'hash':digest(await t.preview(SESSION,m,st)),'until':time.time()+100,'at':time.time()}
         for _ in range(2):assert (await t.execute(SESSION,m,st,noop))['data']['created']
-        assert len([c for c in calls if c[0]=='POST'])==1
-        assert calls[-1][2]['params']['sendUpdates']=='none'
+        writes=[c for c in calls if c[0]=='POST']
+        assert len(writes)==1
+        assert writes[0][1]=='/calendar/v3/calendars/primary/events'
+        assert writes[0][2]['params']['sendUpdates']=='none'
+        readbacks=[c for c in calls if c[0]=='GET' and c[1]=='/calendar/v3/calendars/primary/events/event123']
+        assert len(readbacks)==1
+        assert calls.index(writes[0])<calls.index(readbacks[0])
         assert 'gmail_send' not in bridge.tools
     asyncio.run(scenario())
 
