@@ -28,7 +28,7 @@ MAX_WAV = 4 * 1024 * 1024
 
 def allowed(user_id):
     ids = {v.strip() for v in os.getenv("VELIA_VOICE_LAB_TESTER_IDS", "").split(",") if v.strip().isdigit()}
-    return str(user_id) in ids
+    return str(user_id).isdigit() and int(user_id) > 0 and str(user_id) in ids
 
 def profile(data):
     if not isinstance(data, dict):
@@ -133,7 +133,7 @@ def setup_voice_lab_routes(app, *, session_for, same_origin):
         action = request.match_info["action"]
         try:
             if action == "status" and request.method == "GET":
-                return reply({"ok":True,"engine_configured":bool(endpoint())})
+                return reply({"ok":True,"engine_configured":bool(endpoint()),"storage_configured":bool(os.getenv("VELIA_WEB_GUEST_DATABASE_URL") and os.getenv("VELIA_WEB_SESSION_KEY"))})
             if action == "profiles" and request.method == "GET":
                 if storage.locked():
                     return reply({"ok":False,"error":"busy"},429)
@@ -187,6 +187,8 @@ def setup_voice_lab_routes(app, *, session_for, same_origin):
                     "X-Audio-Seconds":str(round(duration,3))})
         except (ValueError,TypeError,KeyError,asyncio.IncompleteReadError):
             return reply({"ok":False,"error":"invalid_request"},400)
+        except (wave.Error, EOFError):
+            return reply({"ok":False,"error":"invalid_engine_audio"},502)
         except Exception:
             return reply({"ok":False,"error":"voice_lab_unavailable"},503)
 
