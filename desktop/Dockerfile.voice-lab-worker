@@ -5,11 +5,11 @@ WORKDIR /src
 RUN git init && git remote add origin https://github.com/tc-mb/llama.cpp-omni.git && git fetch --depth 1 origin 34b4b36aecba24c6df0481c93fac57867ab5bf4c && git checkout --detach FETCH_HEAD
 RUN cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DBUILD_SHARED_LIBS=OFF -DGGML_NATIVE=OFF -DGGML_CUDA=OFF -DLLAMA_BUILD_TESTS=OFF -DLLAMA_BUILD_SERVER=ON -DLLAMA_CURL=OFF && cmake --build build --target llama-tts-server -j 2
 FROM debian:bookworm-slim
-RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates libstdc++6 libgomp1 libssl3 && rm -rf /var/lib/apt/lists/* && useradd --system --uid 10001 voice
+RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates libstdc++6 libgomp1 libssl3 && rm -rf /var/lib/apt/lists/* && useradd --system --uid 10001 --no-user-group --gid nogroup velia-voice
 COPY --from=build /src/build/bin/llama-tts-server /usr/local/bin/llama-tts-server
 ADD --checksum=sha256:0113177abd11303503bf0b705e1613ec5f0a8508cc74a7dfd0f99312b962a962 https://huggingface.co/DennisHuang648/VoxCPM2-GGUF/resolve/f0471be7aaad1399cac7978909fcc40d96e017d3/VoxCPM2-BaseLM-Q8_0.gguf /models/base.gguf
 ADD --checksum=sha256:5bde898488ad635ff55d24da53543768fa33d5e5cdc538ce190e5ef831038e85 https://huggingface.co/DennisHuang648/VoxCPM2-GGUF/resolve/f0471be7aaad1399cac7978909fcc40d96e017d3/VoxCPM2-Acoustic-F16.gguf /models/acoustic.gguf
 RUN chmod 0444 /models/*.gguf
-USER voice
+USER velia-voice
 EXPOSE 8080
 CMD ["llama-tts-server","--voxcpm2-base-lm","/models/base.gguf","--voxcpm2-acoustic","/models/acoustic.gguf","--voxcpm2-n-gpu-layers","0","--threads","4","--host","::","--port","8080","--threads-http","1"]
