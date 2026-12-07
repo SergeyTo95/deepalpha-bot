@@ -30,5 +30,42 @@ class VoiceLabTest(unittest.TestCase):
         with patch.dict(os.environ, {"VELIA_VOICE_LAB_TTS_URL":"file:///tmp/voice"}, clear=True):
             self.assertEqual(endpoint(), "")
 
+
+from types import SimpleNamespace
+from aiohttp import web
+from aiohttp.test_utils import AioHTTPTestCase
+from desktop.voice_lab_routes import setup_voice_lab_routes
+
+class VoiceLabRouteTest(AioHTTPTestCase):
+    async def get_application(self):
+        async def session_for(request):
+            user_id = request.headers.get("X-Unit-Test-User")
+            return SimpleNamespace(user_id=int(user_id)) if user_id else None
+        app = web.Application()
+        setup_voice_lab_routes(app, session_for=session_for,
+                               same_origin=lambda request: request.headers.get("X-Unit-Test-Origin") == "1")
+        return app
+
+    async def test_default_denied(self):
+        with patch.dict(os.environ, {}, clear=True):
+            r = await self.client.request("GET", "/web-api/v1/voice-lab/status", headers={"X-Unit-Test-User":"100001"})
+            self.assertEqual(r.status,404)
+
+    async def test_access_and_no_engine(self):
+        with patch.dict(os.environ, {"VELIA_VOICE_LAB_TESTER_IDS":"100001"}, clear=True):
+            for headers in ({}, {"X-Unit-Test-User":"200002"}):
+                r = await self.client.request("GET", "/voice-lab", headers=headers)
+                self.assertEqual(r.status,404)
+            headers={"X-Unit-Test-User":"100001"}
+            r=await self.client.request("GET","/web-api/v1/voice-lab/status",headers=headers)
+            self.assertEqual(r.status,200)
+            self.assertFalse((await r.json())["engine_configured"])
+            r=await self.client.request("POST","/web-api/v1/voice-lab/preview",json={},headers=headers)
+            self.assertEqual(r.status,403)
+            headers["X-Unit-Test-Origin"]="1"
+            r=await self.client.request("POST","/web-api/v1/voice-lab/preview",json={"name":"A","description":"Warm","text":"Hi"},headers=headers)
+            self.assertEqual(r.status,503)
+            self.assertEqual((await r.json())["error"],"engine_not_configured")
+
 if __name__ == "__main__":
     unittest.main()
