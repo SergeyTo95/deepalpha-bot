@@ -236,9 +236,13 @@ class Handler(BaseHTTPRequestHandler):
 class Server(ThreadingHTTPServer):
     address_family=socket.AF_INET6
     daemon_threads=True
+    def handle_error(self,request,client_address):
+        import sys
+        if isinstance(sys.exc_info()[1],(ConnectionResetError,BrokenPipeError)):return
+        super().handle_error(request,client_address)
 
-def initialize():
-    return SignatureRuntime(model_dir="/opt/moss/models",thread_count=4,max_new_frames=375,
+def initialize(threads=4):
+    return SignatureRuntime(model_dir="/opt/moss/models",thread_count=threads,max_new_frames=375,
         sample_mode="fixed",execution_provider="cpu",output_dir="/tmp/velia-moss-output")
 
 def qualify_image():
@@ -258,9 +262,38 @@ def qualify_image():
     stream_sample=bytearray()
     generate_stream("Привет! Я Велия.",REFERENCE,42,stream_sample.extend)
     if len(stream_sample)<48000 or len(stream_sample)%2:raise RuntimeError("stream_smoke_failed")
+    # Compare warm runtime configurations on identical text/seed/codes.
+    # Keep the known-good 4-thread mode when qualification is inconclusive.
+    codes=runtime.signature_codes
+    best_threads,best=4,float("inf")
+    import gc,statistics
+    for threads in (4,2,1):
+        try:
+            if threads!=4:
+                runtime=None;gc.collect()
+                runtime=initialize(threads)
+                runtime.signature_codes=codes
+            measurements=[]
+            for phrase in ("Привет! Я Велия.","Рада тебя слышать. Чем могу помочь?"):
+                first=[None];count=[0];start=time.monotonic()
+                def receive(pcm):
+                    if first[0] is None:first[0]=time.monotonic()-start
+                    count[0]+=len(pcm)
+                generate_stream(phrase,REFERENCE,42,receive)
+                elapsed=time.monotonic()-start
+                if count[0]<24000 or first[0] is None:raise ValueError("short_audio")
+                # Score both first packet and sustained generation; do not
+                # select a fast first packet with a worse real-time factor.
+                measurements.append(first[0]+elapsed/(count[0]/96000))
+            score=statistics.median(measurements)
+            print(f"MOSS_THREAD_BENCH threads={threads} score={score:.3f}",flush=True)
+            if score<best*.90:best_threads,best=threads,score
+        except Exception as exc:
+            print(f"MOSS_THREAD_BENCH_FAILED threads={threads} type={type(exc).__name__}",flush=True)
     Path("/opt/moss/signature-qualified.json").write_text(json.dumps({
-        "sha256":REFERENCE_SHA,"codes":runtime.signature_codes,"incremental":incremental
+        "sha256":REFERENCE_SHA,"codes":codes,"incremental":incremental,"threads":best_threads
     }))
+    print(f"MOSS_THREAD_SELECTED threads={best_threads}",flush=True)
     print("MOSS_SIGNATURE_SMOKE_OK MOSS_STREAM_SMOKE_OK IMAGE_QUALIFIED",flush=True)
 
 if __name__=="__main__":
@@ -272,7 +305,7 @@ if __name__=="__main__":
         qualified=json.loads(Path("/opt/moss/signature-qualified.json").read_text())
         if qualified["sha256"]!=REFERENCE_SHA or not qualified["codes"]:
             raise RuntimeError("signature_image_not_qualified")
-        runtime=initialize()
+        runtime=initialize(int(qualified.get("threads",4)))
         runtime.signature_codes=qualified["codes"]
         use_incremental=bool(qualified["incremental"])
         print(f"MOSS_SIGNATURE_READY frames={len(runtime.signature_codes)} init_ms={(time.monotonic()-started)*1000:.0f} prequalified=true",flush=True)

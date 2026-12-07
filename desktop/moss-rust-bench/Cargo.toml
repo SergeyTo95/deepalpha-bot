@@ -1,0 +1,8 @@
+[package]
+name = "velia-moss-bench"
+version = "0.1.0"
+edition = "2024"
+[dependencies]
+moss-tts-nano = { git = "https://github.com/mzdk100/moss-tts-nano", rev = "1d85e5d994f939bd7ca903c58ce178bd3b388b11" }
+tokio = { version = "1", features = ["macros","rt-multi-thread"] }
+futures-util = "0.3"
