@@ -83,3 +83,30 @@ export function attachAudioStream(response,{signal,onFailure,Source=window.Media
   })();
   return {url,cancel,completion};
 }
+
+
+// Raw little-endian mono PCM scheduled in Web Audio.
+export function pcm16ToFloat(bytes) {
+ if(bytes.byteLength%2)throw Error('invalid_pcm');
+ const view=new DataView(bytes.buffer,bytes.byteOffset,bytes.byteLength),out=new Float32Array(bytes.byteLength/2);
+ for(let i=0;i<out.length;i++)out[i]=view.getInt16(i*2,true)/32768;
+ return out;
+}
+export function createPCMPlayer(context,{onPlaying=()=>{},onBuffering=()=>{}}={}) {
+ let cursor=0,stopped=false,started=false,firstTimer=null,waiters=[],sources=new Set();
+ const resolve=()=>{if(!sources.size){for(const done of waiters)done();waiters=[];}};
+ function push(bytes){
+   if(stopped||!bytes.byteLength)return;
+   const samples=pcm16ToFloat(bytes),buffer=context.createBuffer(1,samples.length,48000);
+   buffer.copyToChannel(samples,0);
+   const source=context.createBufferSource();source.buffer=buffer;source.connect(context.destination);
+   const now=context.currentTime;
+   if(cursor<=now){cursor=now+.08;started=false;}
+   const start=cursor;cursor+=buffer.duration;sources.add(source);
+   source.onended=()=>{sources.delete(source);source.disconnect();if(!sources.size&&!stopped){onBuffering();resolve();}};
+   source.start(start);
+   if(!started){started=true;clearTimeout(firstTimer);firstTimer=setTimeout(()=>{if(!stopped&&context.state==='running')onPlaying();},Math.max(0,(start-context.currentTime)*1000)+20);}
+ }
+ function cancel(){if(stopped)return;stopped=true;clearTimeout(firstTimer);for(const source of sources){source.onended=null;try{source.stop();}catch{}source.disconnect();}sources.clear();resolve();}
+ return {push,cancel,drain:()=>sources.size?new Promise(resolve=>waiters.push(resolve)):Promise.resolve()};
+}

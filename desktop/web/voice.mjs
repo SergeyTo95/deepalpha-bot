@@ -1,4 +1,4 @@
-import {canStreamAudio,attachAudioStream,trackPlaybackStatus,createPreparedAudioPlayer} from './speech-audio.mjs';
+import {canStreamAudio,attachAudioStream,trackPlaybackStatus,createPreparedAudioPlayer,createPCMPlayer} from './speech-audio.mjs';
 import {createSpeechChannel,prefetchDepth} from './voice-channel.mjs';
 import {canRecord,createVoiceCapture} from './voice-capture.mjs';
 import {createLiveTurnCapture,liveTurnSupported} from './voice-turn-live.mjs';
@@ -241,7 +241,7 @@ export function setupVoice({send, busy, toast, interrupt = () => {}, modelName =
   const dialog = node('dialog', '', 'voice-dialog'); dialog.setAttribute('aria-labelledby','voice-title');
   const title = node('h2', 'Разговор с Велией'); title.id='voice-title';
   const modelLabel = node('p', '', 'voice-model');
-  const show = () => { syncLanguage(); modelLabel.textContent = modelName(); loadCatalog(); if(!dialog.open)dialog.showModal();if(!active)begin(); };
+  const show = () => { syncLanguage(); unlockSignature(); modelLabel.textContent = modelName(); loadCatalog(); if(!dialog.open)dialog.showModal();if(!active)begin(); };
   const state = node('p', 'Подключаю микрофон…', 'voice-status'); state.setAttribute('role','status');
   const smartNotice=node('p','Готовая реплика отправляется в облако на распознавание.','feature-notice');smartNotice.hidden=true;
   const transcript=node('p','','voice-transcript');transcript.hidden=true;transcript.setAttribute('aria-label','Распознанная реплика');
@@ -322,8 +322,16 @@ export function setupVoice({send, busy, toast, interrupt = () => {}, modelName =
   }
   async function loadCatalog(){if(catalogRequest)return catalogRequest;catalogRequest=(async()=>{try{const response=await fetch('/web-api/v1/voice/voices',{credentials:'same-origin',cache:'no-store',signal:AbortSignal.timeout(5000)});if(!response.ok)return;const data=await response.json();catalogLoaded=true;smartAllowed=data.turn_preview===true&&canRecord()&&liveTurnSupported();channelEnabled=data.channel===true;recordingEnabled=data.transcription===true&&canRecord();refreshSmartSettings();syncInputControls();if(!Recognition&&recordingEnabled&&!active)status('Нажми «Записать реплику», чтобы начать.','idle');remoteVoices=Array.isArray(data.voices)?data.voices.filter(v=>isRemoteVoice(v.voiceURI)):[];refreshVoices();}catch{}finally{catalogRequest=null;}})();return catalogRequest;}
   function releasePlayback(){playbackSerial++;playingPart=null;releasePlaybackStatus?.();releasePlaybackStatus=null;remoteStream?.cancel();remoteStream=null;preparedPlayer.release();remoteAudio=null;if(remoteURL){URL.revokeObjectURL(remoteURL);remoteURL=null;}}
+  let signatureContext=null;
+  function unlockSignature(){
+    if(effectiveURI()!==SIGNATURE_VOICE)return;
+    const AudioContextClass=globalThis.AudioContext||globalThis.webkitAudioContext;
+    if(!AudioContextClass)return;
+    try{signatureContext??=new AudioContextClass();void signatureContext.resume().catch(()=>{});}catch{}
+  }
   function prepareMedia(){
     preparedPlayer.warm();
+    unlockSignature();
     if(effectiveURI()===SIGNATURE_VOICE){
       fetch('/web-api/v1/voice-lab/warm',{method:'POST',credentials:'same-origin',cache:'no-store',
         headers:{'Content-Type':'application/json','X-Velia-Request':'1'},body:'{}',
@@ -351,11 +359,37 @@ export function setupVoice({send, busy, toast, interrupt = () => {}, modelName =
     // The voice lab route checks the account allowlist and uses the stored WAV.
     // Never automatically retry POST or substitute another voice.
     const text=fields.text.replace(/(^|[^\p{L}\p{M}])(Велия|Велии|Велию|Велией|Велие)(?![\p{L}\p{M}])/giu,(_,prefix,word)=>prefix+word.slice(0,2)+'\u0301'+word.slice(2));
-    const body={name:'VELIA Signature 01',description:'Fixed reference voice',text,seed:42,cfg_value:2,inference_timesteps:8,temperature:1,use_signature:true};
+    const body={name:'VELIA Signature 01',description:'Fixed reference voice',text,seed:42,cfg_value:2,inference_timesteps:8,temperature:1,use_signature:true,stream_pcm:signatureContext?.state==='running'};
     if(text.length>400)throw Error('signature_text_too_long');
     const job=await(await request('preview',{method:'POST',headers,body:JSON.stringify(body)})).json();
     if(!job.id)throw Error('signature_unavailable');
     const suffix='?id='+encodeURIComponent(job.id),deadline=Date.now()+SIGNATURE_TIMEOUT_MS;
+    if(job.stream_pcm===true){
+      let finished=false;
+      const cancel=()=>{if(finished)return;finished=true;fetch(base+'cancel-stream'+suffix,{method:'POST',credentials:'same-origin',headers,body:'{}',keepalive:true}).catch(()=>{});};
+      signal.addEventListener('abort',cancel,{once:true});
+      if(signal.aborted){cancel();throw new DOMException('Aborted','AbortError');}
+      return {pcm:true,cancel,async consume(player){
+        let offset=0,retries=0;
+        try{
+          while(Date.now()<deadline&&!signal.aborted){
+            let response,bytes;
+            try{response=await request('pcm'+suffix+'&offset='+offset);bytes=new Uint8Array(await response.arrayBuffer());retries=0;}
+            catch(error){if(signal.aborted||error.message==='signature_unavailable'||++retries>3)throw error;await new Promise(r=>setTimeout(r,500));continue;}
+            const next=Number(response.headers.get('X-PCM-Next'));
+            if(response.headers.get('X-PCM-Sample-Rate')!=='48000'||next!==offset+bytes.length||next>4*1024*1024||bytes.length%2)throw Error('invalid_pcm');
+            if(bytes.length)player.push(bytes);
+            offset=next;
+            if(response.headers.get('X-PCM-Final')==='1'){
+              if(!offset)throw Error('invalid_pcm');
+              finished=true;return;
+            }
+            if(!bytes.length)await new Promise(r=>setTimeout(r,250));
+          }
+          throw Error('signature_timeout');
+        }finally{signal.removeEventListener('abort',cancel);if(!finished)cancel();}
+      }};
+    }
     while(Date.now()<deadline){
       if(signal.aborted)throw new DOMException('Aborted','AbortError');
       const state=await(await request('job'+suffix)).json();
@@ -448,6 +482,15 @@ export function setupVoice({send, busy, toast, interrupt = () => {}, modelName =
       audioJobs.delete(job);
       if(!live())return;
       if(!audio)throw Error('tts_unavailable');
+      if(audio.pcm){
+        if(!signatureContext||signatureContext.state!=='running'){audio.cancel();throw Error('audio_context_unavailable');}
+        const player=createPCMPlayer(signatureContext,{onPlaying:()=>{if(live())speaking(uri);},onBuffering:()=>{if(live()&&active)status('Готовлю продолжение голоса…','thinking');}});
+        remoteStream={cancel:()=>{player.cancel();audio.cancel();}};
+        await audio.consume(player);
+        await player.drain();
+        if(!live())return;
+        settled=true;releasePlayback();done();return;
+      }
       remoteAudio=preparedPlayer.take();
       if(!remoteAudio)throw Error('tts_unavailable');
       const delivery=++playbackSerial;

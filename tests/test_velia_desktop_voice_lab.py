@@ -220,3 +220,53 @@ class VoiceWarmRouteTest(VoiceLabRouteTest):
                 response=await self.client.post(path,json={},headers=h)
                 self.assertEqual(response.status,202)
                 await asyncio.wait_for(hit.wait(),2)
+
+
+class VoicePCMStreamTest(VoiceLabRouteTest):
+    async def test_pcm_delivered_before_worker_finishes_and_owner_scoped(self):
+        import struct
+        from aiohttp.test_utils import TestServer
+        release=asyncio.Event()
+        first=b"\x00\x00"*12000
+        second=b"\x01\x00"*12000
+        header=struct.pack("<4sI4s4sIHHIIHH4sI",b"RIFF",0x7fffffff,b"WAVE",b"fmt ",16,1,1,48000,96000,2,16,b"data",0x7fffffff)
+        async def health(request):
+            return web.Response(status=200)
+        async def stream(request):
+            self.assertTrue((await request.json()).get("reference_audio"))
+            res=web.StreamResponse(headers={"Content-Type":"audio/wav"})
+            await res.prepare(request)
+            await res.write(header+first)
+            await release.wait()
+            await res.write(second)
+            return res
+        app=web.Application()
+        app.router.add_get("/health",health)
+        app.router.add_post("/v1/audio/speech/stream",stream)
+        async with TestServer(app) as worker:
+            with patch.dict(os.environ,{"VELIA_VOICE_LAB_TESTER_IDS":"100001,200002","VELIA_VOICE_LAB_TTS_URL":str(worker.make_url("/")).rstrip("/")},clear=True),patch("desktop.voice_lab_routes.reference_database",return_value=b"reference"):
+                h={"X-Unit-Test-User":"100001","X-Unit-Test-Origin":"1"}
+                resp=await self.client.post("/web-api/v1/voice-lab/preview",json={"name":"A","description":"Warm","text":"Hi","use_signature":True,"stream_pcm":True},headers=h)
+                self.assertEqual(resp.status,202)
+                job=await resp.json()
+                self.assertTrue(job["stream_pcm"])
+                url="/web-api/v1/voice-lab/pcm?id="+job["id"]
+                try:
+                    other=await self.client.get(url,headers={"X-Unit-Test-User":"200002"})
+                    self.assertEqual(other.status,404)
+                    one=await self.client.get(url+"&offset=0",headers=h)
+                    self.assertEqual(await one.read(),first)
+                    self.assertEqual(one.headers["X-PCM-Final"],"0")
+                    self.assertFalse(release.is_set())
+                    self.assertEqual(one.headers["X-PCM-Next"],str(len(first)))
+                finally:
+                    release.set()
+                remaining=bytearray()
+                offset=len(first)
+                for _ in range(10):
+                    two=await self.client.get(url+"&offset="+str(offset),headers=h)
+                    self.assertEqual(two.status,200)
+                    part=await two.read();remaining.extend(part);offset+=len(part)
+                    if two.headers["X-PCM-Final"]=="1":break
+                self.assertEqual(bytes(remaining),second)
+                self.assertEqual(two.headers["X-PCM-Final"],"1")
