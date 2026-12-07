@@ -335,6 +335,7 @@ export function setupVoice({send, busy, toast, interrupt = () => {}, modelName =
     try{signatureContext??=new AudioContextClass();void signatureContext.resume().catch(()=>{});}catch{}
   }
   function warmSignature(){
+    if(!/quantum|pro/i.test(modelName()))fetch('/web-api/v1/voice-lab/warm-flash',{method:'POST',credentials:'same-origin',cache:'no-store',headers:{'Content-Type':'application/json','X-Velia-Request':'1'},body:'{}',signal:AbortSignal.timeout(5000)}).catch(()=>{});
     fetch('/web-api/v1/voice-lab/warm',{method:'POST',credentials:'same-origin',cache:'no-store',
       headers:{'Content-Type':'application/json','X-Velia-Request':'1'},body:'{}',
       signal:AbortSignal.timeout(5000)}).catch(()=>{});
@@ -364,7 +365,7 @@ export function setupVoice({send, busy, toast, interrupt = () => {}, modelName =
     // The voice lab route checks the account allowlist and uses the stored WAV.
     // Never automatically retry POST or substitute another voice.
     const text=fields.text.replace(/(^|[^\p{L}\p{M}])(Велия|Велии|Велию|Велией|Велие)(?![\p{L}\p{M}])/giu,(_,prefix,word)=>prefix+word.slice(0,2)+'\u0301'+word.slice(2));
-    const body={name:'VELIA Signature 01',description:'Fixed reference voice',text,seed:42,cfg_value:2,inference_timesteps:8,temperature:1,use_signature:true,stream_pcm:SIGNATURE_STREAMING_ENABLED&&signatureContext?.state==='running'};
+    const body={name:'VELIA Signature 01',description:'Fixed reference voice',text,seed:42,cfg_value:2,inference_timesteps:8,temperature:1,use_signature:true,live_voice:true,stream_pcm:SIGNATURE_STREAMING_ENABLED&&signatureContext?.state==='running'};
     if(text.length>400)throw Error('signature_text_too_long');
     const job=await(await request('preview',{method:'POST',headers,body:JSON.stringify(body)})).json();
     if(!job.id)throw Error('signature_unavailable');
@@ -395,16 +396,17 @@ export function setupVoice({send, busy, toast, interrupt = () => {}, modelName =
         }finally{signal.removeEventListener('abort',cancel);if(!finished)cancel();}
       }};
     }
+    let state=job;
     while(Date.now()<deadline){
       if(signal.aborted)throw new DOMException('Aborted','AbortError');
-      const state=await(await request('job'+suffix)).json();
       if(state.state==='error')throw Error(state.error||'signature_unavailable');
       if(state.state==='done'){
         const blob=await(await request('audio'+suffix)).blob();
         if(!blob.size||blob.size>4*1024*1024)throw Error('signature_unavailable');
         return {blob};
       }
-      await new Promise(resolve=>setTimeout(resolve,2000));
+      state=await(await request('job'+suffix+'&wait=1')).json();
+      if(state.state==='running')await new Promise(resolve=>setTimeout(resolve,150));
     }
     throw Error('signature_timeout');
   }

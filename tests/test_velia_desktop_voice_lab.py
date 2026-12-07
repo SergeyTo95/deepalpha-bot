@@ -270,3 +270,40 @@ class VoicePCMStreamTest(VoiceLabRouteTest):
                     if two.headers["X-PCM-Final"]=="1":break
                 self.assertEqual(bytes(remaining),second)
                 self.assertEqual(two.headers["X-PCM-Final"],"1")
+
+
+class VoiceLiveCacheTest(VoiceLabRouteTest):
+    async def test_exact_cache_scoped_to_owner_and_reference(self):
+        import io,wave
+        from aiohttp.test_utils import TestServer
+        audio=io.BytesIO()
+        with wave.open(audio,"wb") as w:
+            w.setnchannels(1);w.setsampwidth(2);w.setframerate(16000);w.writeframes(bytes(32000))
+        calls=[]
+        async def health(request):
+            return web.Response(status=200)
+        async def speech(request):
+            calls.append(await request.json())
+            return web.Response(body=audio.getvalue(),content_type="audio/wav")
+        worker_app=web.Application()
+        worker_app.router.add_get("/health",health)
+        worker_app.router.add_post("/v1/audio/speech",speech)
+        references={100001:b"one",200002:b"one"}
+        async with TestServer(worker_app) as worker:
+            with patch.dict(os.environ,{"VELIA_VOICE_LAB_TESTER_IDS":"100001,200002","VELIA_VOICE_LAB_TTS_URL":str(worker.make_url("/")).rstrip("/")},clear=True),patch("desktop.voice_lab_routes.reference_database",side_effect=lambda user:references[user]):
+                body={"name":"A","description":"Warm","text":"Hi","use_signature":True,"live_voice":True}
+                async def send(owner):
+                    h={"X-Unit-Test-User":str(owner),"X-Unit-Test-Origin":"1"}
+                    response=await self.client.post("/web-api/v1/voice-lab/preview",json=body,headers=h)
+                    self.assertEqual(response.status,202)
+                    job=await response.json()
+                    state=await self.client.get("/web-api/v1/voice-lab/job?id="+job["id"]+"&wait=1",headers=h)
+                    self.assertEqual((await state.json())["state"],"done")
+                    return job["id"]
+                first=await send(100001)
+                self.assertEqual(await send(100001),first)
+                self.assertEqual(len(calls),1)
+                self.assertNotEqual(await send(200002),first)
+                references[100001]=b"two"
+                self.assertNotEqual(await send(100001),first)
+                self.assertEqual(len(calls),3)

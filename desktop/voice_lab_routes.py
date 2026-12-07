@@ -17,7 +17,7 @@ import base64
 import hashlib
 from cryptography.fernet import Fernet
 from desktop.guest_store import GuestStore
-from velia_desktop_routes import AuthenticationUnavailable
+from velia_desktop_routes import AuthenticationUnavailable, flash_endpoint, flash_enabled
 
 def get_connection():
     return GuestStore(os.environ["VELIA_WEB_GUEST_DATABASE_URL"]).connect()
@@ -176,6 +176,9 @@ def setup_voice_lab_routes(app, *, session_for, same_origin):
     last = {}
     warm_task = None
     last_warm = -1000.0
+    flash_warm_task = None
+    last_flash_warm = -1000.0
+    live_requests = {}
     jobs = {}
     tasks = set()
 
@@ -210,6 +213,28 @@ def setup_voice_lab_routes(app, *, session_for, same_origin):
             return ready
         except (ClientConnectionError, asyncio.TimeoutError):
             return False
+
+    async def warm_flash_engine(url):
+        # Only the already configured private Flash endpoint; no prompt or model tokens.
+        key=os.getenv("VELIA_DESKTOP_FLASH_API_KEY","").strip()
+        headers={"Authorization":"Bearer "+key} if key else {}
+        started=time.monotonic()
+        try:
+            async with ClientSession(timeout=ClientTimeout(total=5),trust_env=False) as session:
+                for _ in range(12):
+                    try:
+                        async with session.get(url+"/health",headers=headers,allow_redirects=False) as response:
+                            if response.status==200:
+                                logging.getLogger(__name__).info("VOICE_FLASH_WARM_READY_MS=%d",round((time.monotonic()-started)*1000))
+                                return
+                            if response.status in (401,403,404):
+                                break
+                    except (ClientConnectionError,asyncio.TimeoutError):
+                        pass
+                    await asyncio.sleep(2)
+        except (ClientConnectionError,asyncio.TimeoutError):
+            pass
+        logging.getLogger(__name__).info("VOICE_FLASH_WARM_UNAVAILABLE")
 
     async def synthesize(p, url, reference=None):
         start = time.monotonic()
@@ -269,6 +294,7 @@ def setup_voice_lab_routes(app, *, session_for, same_origin):
                 return
             response = await synthesize(p, url, reference)
             if response.status == 200 and response.content_type == "audio/wav":
+                logging.getLogger(__name__).info("VOICE_SIGNATURE_BUFFERED_MS=%s audio_seconds=%s",response.headers["X-Generation-Ms"],response.headers["X-Audio-Seconds"])
                 job.update(state="done", audio=response.body, headers={
                     k: response.headers[k] for k in ("X-Generation-Ms", "X-Audio-Seconds")
                 })
@@ -316,7 +342,7 @@ def setup_voice_lab_routes(app, *, session_for, same_origin):
         return web.FileResponse(Path(__file__).resolve().parent / "voice_lab_assets" / "voice_lab.js", headers={"Cache-Control":"no-store"})
 
     async def api(request):
-        nonlocal warm_task, last_warm
+        nonlocal warm_task, last_warm, flash_warm_task, last_flash_warm
         try:
             user = await auth(request)
         except AuthenticationUnavailable:
@@ -327,6 +353,17 @@ def setup_voice_lab_routes(app, *, session_for, same_origin):
             return reply({"ok":False,"error":"origin_not_allowed"},403)
         action = request.match_info["action"]
         try:
+            if action == "warm-flash" and request.method == "POST":
+                url=flash_endpoint()
+                if not url or not flash_enabled():
+                    return reply({"ok":True,"state":"not_configured"})
+                now=time.monotonic()
+                if (flash_warm_task is None or flash_warm_task.done()) and now-last_flash_warm>=30:
+                    last_flash_warm=now
+                    flash_warm_task=asyncio.create_task(warm_flash_engine(url))
+                    tasks.add(flash_warm_task)
+                    flash_warm_task.add_done_callback(tasks.discard)
+                return reply({"ok":True,"state":"warming"},202)
             if action == "warm" and request.method == "POST":
                 url = endpoint()
                 if not url:
@@ -402,6 +439,10 @@ def setup_voice_lab_routes(app, *, session_for, same_origin):
                     return web.Response(body=bytes(job["pcm"][offset:end]),content_type="application/octet-stream",
                         headers={"Cache-Control":"no-store","X-PCM-Next":str(end),"X-PCM-Final":"1" if final else "0","X-PCM-Sample-Rate":"48000"})
                 if action == "job":
+                    # Optional bounded long poll avoids a fixed two-second delay
+                    # between the worker finishing and the browser finding out.
+                    if request.query.get("wait")=="1" and job["state"]=="running":
+                        await asyncio.wait({job["task"]},timeout=8)
                     return reply({"ok":True,"state":job["state"],**({"error":job["error"]} if job["state"]=="error" else {})})
                 if job["state"] != "done":
                     return reply({"ok":False,"error":"audio_not_ready"},409)
@@ -443,23 +484,41 @@ def setup_voice_lab_routes(app, *, session_for, same_origin):
             if not url:
                 return reply({"ok":False,"error":"engine_not_configured"},503)
             streaming = data.get("stream_pcm") is True and data.get("use_signature") is True
-            fingerprint = hashlib.sha256(json.dumps([p, data.get("use_signature") is True, streaming], sort_keys=True, ensure_ascii=False).encode()).hexdigest()
-            prune_jobs()
-            # Reconnect to an existing job rather than submitting a duplicate.
-            for ident, job in jobs.items():
-                if job["state"] == "running":
-                    if job["owner"] == user and job.get("fingerprint") == fingerprint:
-                        return reply({"ok":True,"id":ident,"state":"running","stream_pcm":bool(job.get("stream"))},202)
-                    return reply({"ok":False,"error":"generation_busy"},429)
-            if generation.locked() or time.monotonic()-last.get(user,-1000)<(0 if streaming else 10):
+            live = data.get("live_voice") is True and data.get("use_signature") is True
+            if generation.locked():
                 return reply({"ok":False,"error":"generation_busy"},429)
             async with generation:
+                prune_jobs()
                 reference = None
                 if data.get("use_signature") is True:
                     reference = await asyncio.to_thread(reference_database,user)
                     if reference is None:
                         return reply({"ok":False,"error":"reference_missing"},400)
-                last[user] = time.monotonic()
+                reference_hash=hashlib.sha256(reference).hexdigest() if reference is not None else ""
+                fingerprint=hashlib.sha256(json.dumps([p,reference_hash,streaming,url],sort_keys=True,ensure_ascii=False).encode()).hexdigest()
+                # Exact, account-scoped cache only. Never reuse another user's
+                # audio or old audio after the selected reference has changed.
+                for ident, job in jobs.items():
+                    if job["owner"]==user and job.get("fingerprint")==fingerprint:
+                        if job["state"]=="running" or (live and job["state"]=="done"):
+                            if job["state"]=="done":
+                                logging.getLogger(__name__).info("VOICE_SIGNATURE_AUDIO_CACHE_HIT")
+                            return reply({"ok":True,"id":ident,"state":job["state"],"stream_pcm":bool(job.get("stream"))},202)
+                if any(job["state"]=="running" for job in jobs.values()):
+                    return reply({"ok":False,"error":"generation_busy"},429)
+                now=time.monotonic()
+                if live:
+                    for owner in list(live_requests):
+                        live_requests[owner]=[ts for ts in live_requests[owner] if now-ts<60]
+                        if not live_requests[owner]:
+                            live_requests.pop(owner,None)
+                    history=live_requests.setdefault(user,[])
+                    if len(history)>=12:
+                        return reply({"ok":False,"error":"generation_busy"},429)
+                    history.append(now)
+                elif now-last.get(user,-1000)<(0 if streaming else 10):
+                    return reply({"ok":False,"error":"generation_busy"},429)
+                last[user] = now
                 ident = uuid.uuid4().hex
                 # One running job globally; keep at most 8 completed WAVs in memory.
                 job = {"owner": user, "created": time.monotonic(), "state": "running", "fingerprint": fingerprint,"stream":streaming}
