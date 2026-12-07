@@ -7,6 +7,7 @@ import os
 import time
 import uuid
 import wave
+import struct
 import io
 from pathlib import Path
 from urllib.parse import urlsplit
@@ -234,8 +235,38 @@ def setup_voice_lab_routes(app, *, session_for, same_origin):
             "Cache-Control":"no-store","X-Generation-Ms":str(round((time.monotonic()-start)*1000)),
             "X-Audio-Seconds":str(round(duration,3))})
 
+    async def synthesize_pcm(job, p, url, reference):
+        start = time.monotonic()
+        token = os.getenv("VELIA_VOICE_LAB_TTS_TOKEN","")
+        headers = {"Authorization":"Bearer "+token} if token else {}
+        async with ClientSession(timeout=ClientTimeout(total=240),trust_env=False) as session:
+            if not await wait_for_engine(session,url,headers):
+                raise RuntimeError("engine_not_ready")
+            async with session.post(url+"/stream",json=payload(p,reference),headers=headers,allow_redirects=False) as response:
+                if response.status != 200:
+                    raise RuntimeError("engine_error")
+                header = await response.content.readexactly(44)
+                riff, _, kind, fmt, size, encoding, channels, rate, byte_rate, align, bits, data, _ = struct.unpack("<4sI4s4sIHHIIHH4sI",header)
+                if (riff,kind,fmt,size,encoding,channels,rate,byte_rate,align,bits,data) != (b"RIFF",b"WAVE",b"fmt ",16,1,1,48000,96000,2,16,b"data"):
+                    raise RuntimeError("invalid_engine_audio")
+                async for chunk in response.content.iter_chunked(32768):
+                    if len(job["pcm"])+len(chunk)>MAX_WAV-44:
+                        raise RuntimeError("audio_too_large")
+                    if chunk and not job["pcm"]:
+                        logging.getLogger(__name__).info("VOICE_SIGNATURE_FIRST_PCM_MS=%d",round((time.monotonic()-start)*1000))
+                    job["pcm"].extend(chunk)
+        if not job["pcm"] or len(job["pcm"])%2:
+            raise RuntimeError("invalid_engine_audio")
+        job["headers"]={"X-Generation-Ms":str(round((time.monotonic()-start)*1000)),
+                        "X-Audio-Seconds":str(round(len(job["pcm"])/96000,3))}
+        logging.getLogger(__name__).info("VOICE_SIGNATURE_STREAM_DONE_MS=%s",job["headers"]["X-Generation-Ms"])
+        job["state"]="done"
+
     async def complete_job(job, p, url, reference=None):
         try:
+            if job.get("stream"):
+                await synthesize_pcm(job,p,url,reference)
+                return
             response = await synthesize(p, url, reference)
             if response.status == 200 and response.content_type == "audio/wav":
                 job.update(state="done", audio=response.body, headers={
@@ -243,6 +274,12 @@ def setup_voice_lab_routes(app, *, session_for, same_origin):
                 })
             else:
                 job.update(state="error", error=json.loads(response.body).get("error", "engine_error"))
+        except asyncio.CancelledError:
+            job.update(state="error",error="cancelled")
+            raise
+        except RuntimeError as exc:
+            code=str(exc)
+            job.update(state="error",error=code if code in {"engine_not_ready","engine_error","invalid_engine_audio","audio_too_large"} else "voice_lab_unavailable")
         except asyncio.TimeoutError:
             job.update(state="error", error="engine_timeout")
         except ClientConnectionError:
@@ -329,16 +366,54 @@ def setup_voice_lab_routes(app, *, session_for, same_origin):
                 if ref is None:
                     return reply({"ok":False,"error":"reference_missing"},404)
                 return web.Response(body=ref,content_type="audio/wav",headers={"Cache-Control":"no-store"})
-            if action in ("job","audio") and request.method == "GET":
+            if action == "cancel-stream" and request.method == "POST":
+                job = jobs.get(request.query.get("id",""))
+                if not job or job["owner"] != user or not job.get("stream"):
+                    return reply({"ok":False,"error":"job_not_found"},404)
+                if job["state"] == "running":
+                    job["task"].cancel()
+                    job.update(state="error",error="cancelled",finished=time.monotonic())
+                return reply({"ok":True})
+            if action in ("job","audio","pcm") and request.method == "GET":
                 ident = request.query.get("id","")
                 job = jobs.get(ident)
                 if not job or job["owner"] != user or (job["state"] != "running" and time.monotonic()-job["finished"] > 900):
                     return reply({"ok":False,"error":"job_not_found"},404)
+                if action == "pcm":
+                    if not job.get("stream"):
+                        return reply({"ok":False,"error":"not_streaming"},409)
+                    if job["state"] == "error":
+                        return reply({"ok":False,"error":job["error"]},502)
+                    raw_offset=request.query.get("offset","0")
+                    if not raw_offset.isdigit() or len(raw_offset)>8:
+                        raise ValueError("invalid_offset")
+                    offset=int(raw_offset)
+                    available=len(job["pcm"])//2*2
+                    if offset%2 or offset>available:
+                        raise ValueError("invalid_offset")
+                    for _ in range(10):
+                        if job["state"]!="running" or len(job["pcm"])-offset>=24000:
+                            break
+                        await asyncio.sleep(.1)
+                    if job["state"]=="error":
+                        return reply({"ok":False,"error":job["error"]},502)
+                    end=min(len(job["pcm"])//2*2,offset+96000)
+                    final=job["state"]=="done" and end==len(job["pcm"])
+                    return web.Response(body=bytes(job["pcm"][offset:end]),content_type="application/octet-stream",
+                        headers={"Cache-Control":"no-store","X-PCM-Next":str(end),"X-PCM-Final":"1" if final else "0","X-PCM-Sample-Rate":"48000"})
                 if action == "job":
                     return reply({"ok":True,"state":job["state"],**({"error":job["error"]} if job["state"]=="error" else {})})
                 if job["state"] != "done":
                     return reply({"ok":False,"error":"audio_not_ready"},409)
-                return web.Response(body=job["audio"],content_type="audio/wav",headers={"Cache-Control":"no-store",**job["headers"]})
+                if job.get("stream"):
+                    out=io.BytesIO()
+                    with wave.open(out,"wb") as wav:
+                        wav.setnchannels(1);wav.setsampwidth(2);wav.setframerate(48000)
+                        wav.writeframes(job["pcm"])
+                    audio=out.getvalue()
+                else:
+                    audio=job["audio"]
+                return web.Response(body=audio,content_type="audio/wav",headers={"Cache-Control":"no-store",**job["headers"]})
             if action == "profiles" and request.method == "GET":
                 if storage.locked():
                     return reply({"ok":False,"error":"busy"},429)
@@ -367,15 +442,16 @@ def setup_voice_lab_routes(app, *, session_for, same_origin):
             url = endpoint()
             if not url:
                 return reply({"ok":False,"error":"engine_not_configured"},503)
-            fingerprint = hashlib.sha256(json.dumps([p, data.get("use_signature") is True], sort_keys=True, ensure_ascii=False).encode()).hexdigest()
+            streaming = data.get("stream_pcm") is True and data.get("use_signature") is True
+            fingerprint = hashlib.sha256(json.dumps([p, data.get("use_signature") is True, streaming], sort_keys=True, ensure_ascii=False).encode()).hexdigest()
             prune_jobs()
             # Reconnect to an existing job rather than submitting a duplicate.
             for ident, job in jobs.items():
                 if job["state"] == "running":
                     if job["owner"] == user and job.get("fingerprint") == fingerprint:
-                        return reply({"ok":True,"id":ident,"state":"running"},202)
+                        return reply({"ok":True,"id":ident,"state":"running","stream_pcm":bool(job.get("stream"))},202)
                     return reply({"ok":False,"error":"generation_busy"},429)
-            if generation.locked() or time.monotonic()-last.get(user,-1000)<10:
+            if generation.locked() or time.monotonic()-last.get(user,-1000)<(0 if streaming else 10):
                 return reply({"ok":False,"error":"generation_busy"},429)
             async with generation:
                 reference = None
@@ -386,12 +462,15 @@ def setup_voice_lab_routes(app, *, session_for, same_origin):
                 last[user] = time.monotonic()
                 ident = uuid.uuid4().hex
                 # One running job globally; keep at most 8 completed WAVs in memory.
-                job = {"owner": user, "created": time.monotonic(), "state": "running", "fingerprint": fingerprint}
+                job = {"owner": user, "created": time.monotonic(), "state": "running", "fingerprint": fingerprint,"stream":streaming}
+                if streaming:
+                    job["pcm"]=bytearray()
                 jobs[ident] = job
                 task = asyncio.create_task(complete_job(job, p, url, reference))
+                job["task"]=task
                 tasks.add(task)
                 task.add_done_callback(tasks.discard)
-                return reply({"ok":True,"id":ident,"state":"running"},202)
+                return reply({"ok":True,"id":ident,"state":"running","stream_pcm":streaming},202)
         except (ValueError,TypeError,KeyError,asyncio.IncompleteReadError):
             return reply({"ok":False,"error":"invalid_request"},400)
         except (wave.Error, EOFError):
