@@ -118,10 +118,11 @@ def generate(text, raw, seed, *, incremental=False):
         print(f"MOSS_TTS_DONE incremental={incremental} elapsed_ms={elapsed*1000:.0f} audio_seconds={seconds:.3f} rtf={elapsed/seconds:.3f}",flush=True)
         return audio
 
-def generate_stream(text,raw,seed,emit):
+def generate_stream(text,raw,seed,emit,*,first_frames=None):
     """Same sampler and reference; release decoded PCM as codec frames arrive."""
     started=time.monotonic()
     sent=0
+    first_frames=first_frames if first_frames is not None else getattr(runtime,"first_frames",8)
     with tempfile.TemporaryDirectory(prefix="velia-moss-stream-") as tmp:
         ref=Path(tmp)/"ref.wav";ref.write_bytes(raw)
         prepared=runtime.prepare_synthesis_text(text=text,voice="",enable_wetext=False,enable_normalize_tts_text=True)
@@ -147,7 +148,9 @@ def generate_stream(text,raw,seed,emit):
             pending=[]
             runtime.codec_streaming_session.reset()
             def flush(force=False):
-                if not pending or (not force and len(pending)<8):return
+                # Decode a small initial packet, then retain efficient 8-frame batches.
+                budget=first_frames if not sent else 8
+                if not pending or (not force and len(pending)<budget):return
                 frames=pending[:];pending.clear()
                 decoded=runtime.codec_streaming_session.run_frames(frames)
                 if decoded is not None:
@@ -179,7 +182,7 @@ class Handler(BaseHTTPRequestHandler):
         self.wfile.write(body)
     def do_GET(self):
         if self.path=="/health":
-            self.respond(200,b'{"ok":true,"engine":"moss-tts-nano","signature_ready":true,"pcm_stream":true}')
+            self.respond(200,b'{"ok":true,"engine":"moss-tts-nano","signature_ready":true,"pcm_stream":true,"bundled_reference_sha256":"b6133f3616fcc685892f96101880302dc07e23d0e5464cf5aa83a2f0c7d6cf5b"}')
         else:
             self.respond(404,b'{"error":"not_found"}')
     def do_POST(self):
@@ -194,10 +197,14 @@ class Handler(BaseHTTPRequestHandler):
             text=body.get("input"); seed=body.get("seed",42)
             if not isinstance(text,str) or not text.strip() or len(text)>400 or type(seed)!=int or not 0<=seed<=2147483647:
                 raise ValueError("invalid_request")
-            if not isinstance(body.get("reference_audio"),str):
+            if body.get("reference_sha256")==REFERENCE_SHA and "reference_audio" not in body:
+                raw=REFERENCE
+            elif isinstance(body.get("reference_audio"),str):
+                raw=base64.b64decode(body["reference_audio"],validate=True)
+                if hashlib.sha256(raw).hexdigest()!=REFERENCE_SHA:
+                    read_pcm(raw,48000,1)
+            else:
                 return self.respond(400,b'{"error":"reference_required"}')
-            raw=base64.b64decode(body["reference_audio"],validate=True)
-            read_pcm(raw,48000,1)
         except (ValueError,TypeError,AttributeError,EOFError,wave.Error):
             return self.respond(400,b'{"error":"invalid_request"}')
         if not lock.acquire(blocking=False):
@@ -290,8 +297,45 @@ def qualify_image():
             if score<best*.90:best_threads,best=threads,score
         except Exception as exc:
             print(f"MOSS_THREAD_BENCH_FAILED threads={threads} type={type(exc).__name__}",flush=True)
+    # Compare the same seeded utterance against the original 8-frame codec.
+    # Reject changes in length or PCM waveform, and avoid a large throughput loss.
+    runtime=None;gc.collect()
+    runtime=initialize(best_threads);runtime.signature_codes=codes
+    def packet_test(phrase,n):
+        pcm=bytearray();first=[None];start=time.monotonic()
+        def receive(chunk):
+            if first[0] is None:first[0]=time.monotonic()-start
+            pcm.extend(chunk)
+        generate_stream(phrase,REFERENCE,42,receive,first_frames=n)
+        return bytes(pcm),first[0],time.monotonic()-start
+    first_frames=8
+    try:
+        phrases=("Привет! Я Ве́лия.","Рада тебя слышать. Чем могу помочь?")
+        baseline=[packet_test(phrase,8) for phrase in phrases]
+        baseline_first=statistics.median(x[1] for x in baseline)
+        best_first=baseline_first
+        for n in (1,2,4):
+            try:
+                samples=[packet_test(phrase,n) for phrase in phrases]
+                quality=True
+                for (reference_pcm,_,old_total),(candidate_pcm,_,new_total) in zip(baseline,samples):
+                    if len(reference_pcm)!=len(candidate_pcm) or new_total>old_total*1.15:
+                        quality=False;break
+                    x=np.frombuffer(reference_pcm,dtype="<i2").astype(np.float64)
+                    y=np.frombuffer(candidate_pcm,dtype="<i2").astype(np.float64)
+                    relative_error=np.linalg.norm(x-y)/max(1.,np.linalg.norm(x))
+                    if relative_error>0.03:
+                        quality=False;break
+                first=statistics.median(x[1] for x in samples)
+                print(f"MOSS_PACKET_BENCH frames={n} first_ms={first*1000:.0f} quality_ok={quality}",flush=True)
+                if quality and first<best_first*.90:first_frames,best_first=n,first
+            except Exception as exc:
+                print(f"MOSS_PACKET_BENCH_FAILED frames={n} type={type(exc).__name__}",flush=True)
+        print(f"MOSS_PACKET_SELECTED frames={first_frames} first_ms={best_first*1000:.0f} baseline_ms={baseline_first*1000:.0f}",flush=True)
+    except Exception as exc:
+        print(f"MOSS_PACKET_BENCH_FAILED type={type(exc).__name__}",flush=True)
     Path("/opt/moss/signature-qualified.json").write_text(json.dumps({
-        "sha256":REFERENCE_SHA,"codes":codes,"incremental":incremental,"threads":best_threads
+        "sha256":REFERENCE_SHA,"codes":codes,"incremental":incremental,"threads":best_threads,"first_frames":first_frames
     }))
     print(f"MOSS_THREAD_SELECTED threads={best_threads}",flush=True)
     print("MOSS_SIGNATURE_SMOKE_OK MOSS_STREAM_SMOKE_OK IMAGE_QUALIFIED",flush=True)
@@ -307,6 +351,7 @@ if __name__=="__main__":
             raise RuntimeError("signature_image_not_qualified")
         runtime=initialize(int(qualified.get("threads",4)))
         runtime.signature_codes=qualified["codes"]
+        runtime.first_frames=int(qualified.get("first_frames",8))
         use_incremental=bool(qualified["incremental"])
         print(f"MOSS_SIGNATURE_READY frames={len(runtime.signature_codes)} init_ms={(time.monotonic()-started)*1000:.0f} prequalified=true",flush=True)
         lock=threading.Lock()

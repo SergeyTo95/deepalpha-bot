@@ -1,6 +1,14 @@
 # Private CPU-only MOSS Nano signature worker; same health and speech contract.
-FROM python:3.11-slim-bookworm
-RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates git libgomp1 && rm -rf /var/lib/apt/lists/*
+FROM rust:1-bookworm AS rust-candidate
+RUN apt-get update && apt-get install -y --no-install-recommends pkg-config libssl-dev ca-certificates git cmake clang libasound2-dev && rm -rf /var/lib/apt/lists/*
+WORKDIR /bench
+COPY desktop/moss-rust-bench/Cargo.toml Cargo.toml
+COPY desktop/moss-rust-bench/src/main.rs src/main.rs
+RUN mkdir /candidate && if timeout 600 cargo build --release >/tmp/rust-build.log 2>&1; then \
+      cp target/release/velia-moss-bench /candidate/ && find target/release -type f -name 'libonnxruntime.so*' -exec cp {} /candidate/ \; && echo VELIA_RUST_COMPILE_OK; \
+    else tail -n 35 /tmp/rust-build.log; echo VELIA_RUST_COMPILE_UNQUALIFIED; fi
+FROM python:3.11-slim-bookworm AS qualified
+RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates git libgomp1 libstdc++6 libasound2 && rm -rf /var/lib/apt/lists/*
 RUN pip install --no-cache-dir numpy==1.26.4 scipy==1.15.3 sentencepiece==0.2.1 onnxruntime==1.23.2 huggingface-hub==0.36.0
 WORKDIR /opt/moss
 RUN git init && git remote add origin https://github.com/OpenMOSS/MOSS-TTS-Nano.git && git fetch --depth 1 origin dc75ef90620157bc73cd2950614c79b4eba3ee01 && git checkout --detach FETCH_HEAD
@@ -16,6 +24,14 @@ RUN python -m py_compile velia_moss.py && python -c "from onnx_tts_runtime impor
 ENV HF_HUB_OFFLINE=1 PYTHONUNBUFFERED=1 OMP_NUM_THREADS=4 OPENBLAS_NUM_THREADS=1
 # Validate both synthesis modes once per image, not on every serverless wake.
 RUN python /opt/moss/velia_moss.py --qualify && chmod 0444 /opt/moss/signature-qualified.json
+# Copy candidate only to a throwaway validation stage. Do not ship it in live image.
+FROM qualified AS rust-measure
+COPY --from=rust-candidate /candidate /opt/rust-candidate
+RUN if test -x /opt/rust-candidate/velia-moss-bench; then \
+      if LD_LIBRARY_PATH=/opt/rust-candidate OMP_NUM_THREADS=4 timeout 180 /opt/rust-candidate/velia-moss-bench; then echo VELIA_RUST_BENCH_COMPLETE; else echo VELIA_RUST_BENCH_UNQUALIFIED; fi; \
+    else echo VELIA_RUST_BENCH_NOT_COMPILED; fi; touch /tmp/rust-measure-complete
+FROM qualified
+COPY --from=rust-measure /tmp/rust-measure-complete /opt/moss/rust-measure-complete
 USER velia-voice
 EXPOSE 8080
 CMD ["python","/opt/moss/velia_moss.py"]
