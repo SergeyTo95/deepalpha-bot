@@ -339,11 +339,12 @@ def setup_voice_lab_routes(app, *, session_for, same_origin):
             url = endpoint()
             if not url:
                 return reply({"ok":False,"error":"engine_not_configured"},503)
+            fingerprint = hashlib.sha256(json.dumps([p, data.get("use_signature") is True], sort_keys=True, ensure_ascii=False).encode()).hexdigest()
             prune_jobs()
             # Reconnect to an existing job rather than submitting a duplicate.
             for ident, job in jobs.items():
                 if job["state"] == "running":
-                    if job["owner"] == user:
+                    if job["owner"] == user and job.get("fingerprint") == fingerprint:
                         return reply({"ok":True,"id":ident,"state":"running"},202)
                     return reply({"ok":False,"error":"generation_busy"},429)
             if generation.locked() or time.monotonic()-last.get(user,-1000)<10:
@@ -357,7 +358,7 @@ def setup_voice_lab_routes(app, *, session_for, same_origin):
                 last[user] = time.monotonic()
                 ident = uuid.uuid4().hex
                 # One running job globally; keep at most 8 completed WAVs in memory.
-                job = {"owner": user, "created": time.monotonic(), "state": "running"}
+                job = {"owner": user, "created": time.monotonic(), "state": "running", "fingerprint": fingerprint}
                 jobs[ident] = job
                 task = asyncio.create_task(complete_job(job, p, url, reference))
                 tasks.add(task)

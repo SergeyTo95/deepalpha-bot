@@ -9,6 +9,9 @@ from contextlib import aclosing
 from aiohttp import ClientSession, ClientTimeout, ClientError, ClientConnectionError, ClientResponseError, web
 from velia_desktop_routes import AuthenticationUnavailable
 from desktop.voice_irina import IrinaVoice, VOICE as IRINA_VOICE
+from desktop.voice_lab_routes import allowed as signature_allowed, bundled_signature, endpoint as signature_endpoint
+
+SIGNATURE_VOICE = {"voiceURI":"voxcpm2:velia-signature-01","name":"Велия · Signature 01 (бета)","lang":"ru-RU","gender":"female","localService":False}
 
 VOICES = [{"voiceURI": "speechkit:" + key, "name": name, "lang": "ru-RU", "localService": False}
           for key, name in [("jane", "Джейн"), ("omazh", "Омаж"), ("marina", "Марина")]]
@@ -315,6 +318,8 @@ def setup_voice_routes(app, *, session_for, same_origin, json_response, origin=N
             voices = voice_catalog()
             if irina.available_to(session.user_id):
                 voices = [*voices, IRINA_VOICE]
+            if signature_allowed(session.user_id) and signature_endpoint() and bundled_signature() is not None:
+                voices = [*voices, SIGNATURE_VOICE]
             return json_response({"voices": voices, **({"transcription": True} if transcription_enabled() else {}), **({'channel': True} if channel_enabled else {}), **({'turn_preview': True} if turn_preview_enabled() else {})})
         except AuthenticationUnavailable:
             return json_response({"error": "authentication_unavailable"}, 503)

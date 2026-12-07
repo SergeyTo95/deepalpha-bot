@@ -119,6 +119,8 @@ class VoiceLabAsyncJobTest(VoiceLabRouteTest):
                 await asyncio.wait_for(started.wait(),2)
                 duplicate=await self.client.post("/web-api/v1/voice-lab/preview",json=body,headers=h)
                 self.assertEqual((await duplicate.json())["id"],ident)
+                different=await self.client.post("/web-api/v1/voice-lab/preview",json={**body,"text":"Different phrase"},headers=h)
+                self.assertEqual(different.status,429)
                 other=await self.client.get("/web-api/v1/voice-lab/job?id="+ident,headers={"X-Unit-Test-User":"200002"})
                 self.assertEqual(other.status,404)
                 release.set()
