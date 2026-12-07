@@ -1,0 +1,12 @@
+{
+  "name": "VELIA Signature 01",
+  "file": "velia-preview.wav",
+  "sha256": "b6133f3616fcc685892f96101880302dc07e23d0e5464cf5aa83a2f0c7d6cf5b",
+  "bytes": 445484,
+  "duration_seconds": 4.64,
+  "sample_rate_hz": 48000,
+  "channels": 1,
+  "bits_per_sample": 16,
+  "source": "Owner-approved synthetic VoxCPM2 sample",
+  "status": "Reference file must be uploaded separately"
+}

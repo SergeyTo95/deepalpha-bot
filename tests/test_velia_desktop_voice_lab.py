@@ -185,3 +185,16 @@ class VoiceSignatureRouteTest(VoiceLabRouteTest):
             self.assertEqual(await r.read(),sample)
             r=await self.client.get("/web-api/v1/voice-lab/signature-audio",headers={"X-Unit-Test-User":"200002"})
             self.assertEqual(r.status,404)
+
+
+class BundledSignatureTest(unittest.TestCase):
+    def test_bundled_reference_rejects_unapproved_bytes(self):
+        from desktop.voice_lab_routes import bundled_signature
+        from pathlib import Path
+        from tempfile import TemporaryDirectory
+        with TemporaryDirectory() as tmp:
+            base=Path(tmp)
+            (base/"voice_lab_assets").mkdir()
+            (base/"voice_lab_assets"/"velia-preview.wav").write_bytes(b"not approved")
+            with patch("desktop.voice_lab_routes.__file__",str(base/"voice_lab_routes.py")):
+                self.assertIsNone(bundled_signature())

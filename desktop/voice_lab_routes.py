@@ -102,8 +102,22 @@ def validate_reference(data):
     except (wave.Error, EOFError, ZeroDivisionError) as exc:
         raise ValueError("invalid_reference") from exc
 
+SIGNATURE_SHA256 = "b6133f3616fcc685892f96101880302dc07e23d0e5464cf5aa83a2f0c7d6cf5b"
+
+def bundled_signature():
+    # Only the explicitly approved synthetic brand reference, not user uploads.
+    path = Path(__file__).resolve().parent / "voice_lab_assets" / "velia-preview.wav"
+    if not path.is_file() or path.stat().st_size > MAX_WAV:
+        return None
+    raw = path.read_bytes()
+    if hashlib.sha256(raw).hexdigest() != SIGNATURE_SHA256:
+        logging.getLogger(__name__).warning("VOICE_LAB_BUNDLED_SIGNATURE_HASH_MISMATCH")
+        return None
+    validate_reference(raw)
+    return raw
+
 def reference_database(user, data=None):
-    # One encrypted reference per allowed account. Never put voice bytes in logs or Git.
+    # Private account uploads override the approved bundled brand reference.
     connection = get_connection()
     cursor = connection.cursor()
     try:
@@ -116,7 +130,7 @@ def reference_database(user, data=None):
         else:
             cursor.execute("SELECT record FROM velia_voice_lab_signature WHERE owner=%s",(user,))
             row = cursor.fetchone()
-            result = cipher().decrypt(row[0].encode("ascii")) if row else None
+            result = cipher().decrypt(row[0].encode("ascii")) if row else bundled_signature()
         connection.commit()
         return result
     except Exception:
