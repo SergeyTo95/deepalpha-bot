@@ -111,9 +111,74 @@ def setup_voice_lab_routes(app, *, session_for, same_origin):
     generation = asyncio.Semaphore(1)
     storage = asyncio.Semaphore(4)
     last = {}
+    jobs = {}
+    tasks = set()
+
+    def prune_jobs():
+        now = time.monotonic()
+        for ident, job in list(jobs.items()):
+            if job['state'] != 'running' and now-job['finished'] > 900:
+                jobs.pop(ident, None)
+        while len(jobs) >= 8:
+            finished = next((k for k,v in jobs.items() if v['state'] != 'running'), None)
+            if finished is None:
+                break
+            jobs.pop(finished, None)
+
+    async def cleanup(_app):
+        for task in list(tasks):
+            task.cancel()
+        await asyncio.gather(*list(tasks), return_exceptions=True)
+
+    app.on_cleanup.append(cleanup)
 
     def reply(value, status=200):
         return web.json_response(value, status=status, headers={"Cache-Control":"no-store"})
+
+    async def synthesize(p, url):
+        start = time.monotonic()
+        token = os.getenv("VELIA_VOICE_LAB_TTS_TOKEN","")
+        headers = {"Authorization":"Bearer "+token} if token else {}
+        async with ClientSession(timeout=ClientTimeout(total=240),trust_env=False) as session:
+            if not await wait_for_engine(session, url, headers):
+                logging.getLogger(__name__).warning("VOICE_LAB_ENGINE_NOT_READY")
+                return reply({"ok":False,"error":"engine_not_ready"},503)
+            async with session.post(url,json=payload(p),headers=headers,allow_redirects=False) as response:
+                if response.status != 200:
+                    return reply({"ok":False,"error":"engine_error"},502)
+                chunks = bytearray()
+                async for chunk in response.content.iter_chunked(65536):
+                    chunks.extend(chunk)
+                    if len(chunks)>MAX_WAV:
+                        return reply({"ok":False,"error":"audio_too_large"},502)
+        with wave.open(io.BytesIO(chunks),"rb") as wav:
+            duration = wav.getnframes()/wav.getframerate()
+        if duration <= 0:
+            raise ValueError("invalid_audio")
+        return web.Response(body=bytes(chunks),content_type="audio/wav",headers={
+            "Cache-Control":"no-store","X-Generation-Ms":str(round((time.monotonic()-start)*1000)),
+            "X-Audio-Seconds":str(round(duration,3))})
+
+    async def complete_job(job, p, url):
+        try:
+            response = await synthesize(p, url)
+            if response.status == 200 and response.content_type == "audio/wav":
+                job.update(state="done", audio=response.body, headers={
+                    k: response.headers[k] for k in ("X-Generation-Ms", "X-Audio-Seconds")
+                })
+            else:
+                job.update(state="error", error=json.loads(response.body).get("error", "engine_error"))
+        except asyncio.TimeoutError:
+            job.update(state="error", error="engine_timeout")
+        except ClientConnectionError:
+            job.update(state="error", error="engine_connection_failed")
+        except (wave.Error, EOFError):
+            job.update(state="error", error="invalid_engine_audio")
+        except Exception as exc:
+            logging.getLogger(__name__).warning("VOICE_LAB_JOB_FAILURE type=%s", type(exc).__name__)
+            job.update(state="error", error="voice_lab_unavailable")
+        finally:
+            job["finished"] = time.monotonic()
 
     async def auth(request):
         session = await session_for(request)
@@ -151,6 +216,16 @@ def setup_voice_lab_routes(app, *, session_for, same_origin):
         try:
             if action == "status" and request.method == "GET":
                 return reply({"ok":True,"engine_configured":bool(endpoint()),"storage_configured":bool(os.getenv("VELIA_WEB_GUEST_DATABASE_URL") and os.getenv("VELIA_WEB_SESSION_KEY"))})
+            if action in ("job","audio") and request.method == "GET":
+                ident = request.query.get("id","")
+                job = jobs.get(ident)
+                if not job or job["owner"] != user or (job["state"] != "running" and time.monotonic()-job["finished"] > 900):
+                    return reply({"ok":False,"error":"job_not_found"},404)
+                if action == "job":
+                    return reply({"ok":True,"state":job["state"],**({"error":job["error"]} if job["state"]=="error" else {})})
+                if job["state"] != "done":
+                    return reply({"ok":False,"error":"audio_not_ready"},409)
+                return web.Response(body=job["audio"],content_type="audio/wav",headers={"Cache-Control":"no-store",**job["headers"]})
             if action == "profiles" and request.method == "GET":
                 if storage.locked():
                     return reply({"ok":False,"error":"busy"},429)
@@ -179,32 +254,25 @@ def setup_voice_lab_routes(app, *, session_for, same_origin):
             url = endpoint()
             if not url:
                 return reply({"ok":False,"error":"engine_not_configured"},503)
+            prune_jobs()
+            # Reconnect to an existing job rather than submitting a duplicate.
+            for ident, job in jobs.items():
+                if job["state"] == "running":
+                    if job["owner"] == user:
+                        return reply({"ok":True,"id":ident,"state":"running"},202)
+                    return reply({"ok":False,"error":"generation_busy"},429)
             if generation.locked() or time.monotonic()-last.get(user,-1000)<10:
                 return reply({"ok":False,"error":"generation_busy"},429)
             async with generation:
                 last[user] = time.monotonic()
-                start = time.monotonic()
-                token = os.getenv("VELIA_VOICE_LAB_TTS_TOKEN","")
-                headers = {"Authorization":"Bearer "+token} if token else {}
-                async with ClientSession(timeout=ClientTimeout(total=120),trust_env=False) as session:
-                    if not await wait_for_engine(session, url, headers):
-                        logging.getLogger(__name__).warning("VOICE_LAB_ENGINE_NOT_READY")
-                        return reply({"ok":False,"error":"engine_not_ready"},503)
-                    async with session.post(url,json=payload(p),headers=headers,allow_redirects=False) as response:
-                        if response.status != 200:
-                            return reply({"ok":False,"error":"engine_error"},502)
-                        chunks = bytearray()
-                        async for chunk in response.content.iter_chunked(65536):
-                            chunks.extend(chunk)
-                            if len(chunks)>MAX_WAV:
-                                return reply({"ok":False,"error":"audio_too_large"},502)
-                with wave.open(io.BytesIO(chunks),"rb") as wav:
-                    duration = wav.getnframes()/wav.getframerate()
-                if duration <= 0:
-                    raise ValueError("invalid_audio")
-                return web.Response(body=bytes(chunks),content_type="audio/wav",headers={
-                    "Cache-Control":"no-store","X-Generation-Ms":str(round((time.monotonic()-start)*1000)),
-                    "X-Audio-Seconds":str(round(duration,3))})
+                ident = uuid.uuid4().hex
+                # One running job globally; keep at most 8 completed WAVs in memory.
+                job = {"owner": user, "created": time.monotonic(), "state": "running"}
+                jobs[ident] = job
+                task = asyncio.create_task(complete_job(job, p, url))
+                tasks.add(task)
+                task.add_done_callback(tasks.discard)
+                return reply({"ok":True,"id":ident,"state":"running"},202)
         except (ValueError,TypeError,KeyError,asyncio.IncompleteReadError):
             return reply({"ok":False,"error":"invalid_request"},400)
         except (wave.Error, EOFError):

@@ -87,3 +87,45 @@ class EngineWakeTest(unittest.IsolatedAsyncioTestCase):
         async with TestServer(app) as server, ClientSession() as session:
             self.assertTrue(await wait_for_engine(session, str(server.make_url("/v1/audio/speech")), {}, wait=no_wait))
         self.assertEqual(calls, ["/health"] * 3)
+
+
+class VoiceLabAsyncJobTest(VoiceLabRouteTest):
+    async def test_async_preview_and_owner_scope(self):
+        import io, wave
+        from aiohttp.test_utils import TestServer
+        audio = io.BytesIO()
+        with wave.open(audio,"wb") as w:
+            w.setnchannels(1); w.setsampwidth(2); w.setframerate(16000)
+            w.writeframes(b"\\x00\\x00"*160)
+        data = audio.getvalue()
+        started = asyncio.Event()
+        release = asyncio.Event()
+        async def health(request):
+            return web.Response(status=200)
+        async def speech(request):
+            started.set()
+            await release.wait()
+            return web.Response(body=data,content_type="audio/wav")
+        app=web.Application()
+        app.router.add_get("/health",health)
+        app.router.add_post("/v1/audio/speech",speech)
+        async with TestServer(app) as worker:
+            with patch.dict(os.environ,{"VELIA_VOICE_LAB_TESTER_IDS":"100001,200002","VELIA_VOICE_LAB_TTS_URL":str(worker.make_url("/")).rstrip("/")},clear=True):
+                h={"X-Unit-Test-User":"100001","X-Unit-Test-Origin":"1"}
+                body={"name":"A","description":"Warm","text":"Hi"}
+                resp=await self.client.post("/web-api/v1/voice-lab/preview",json=body,headers=h)
+                self.assertEqual(resp.status,202)
+                ident=(await resp.json())["id"]
+                await asyncio.wait_for(started.wait(),2)
+                duplicate=await self.client.post("/web-api/v1/voice-lab/preview",json=body,headers=h)
+                self.assertEqual((await duplicate.json())["id"],ident)
+                other=await self.client.get("/web-api/v1/voice-lab/job?id="+ident,headers={"X-Unit-Test-User":"200002"})
+                self.assertEqual(other.status,404)
+                release.set()
+                for _ in range(50):
+                    status=await self.client.get("/web-api/v1/voice-lab/job?id="+ident,headers=h)
+                    if (await status.json())["state"]=="done": break
+                    await asyncio.sleep(.02)
+                result=await self.client.get("/web-api/v1/voice-lab/audio?id="+ident,headers=h)
+                self.assertEqual(result.status,200)
+                self.assertEqual(await result.read(),data)
