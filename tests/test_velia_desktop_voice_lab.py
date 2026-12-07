@@ -307,3 +307,17 @@ class VoiceLiveCacheTest(VoiceLabRouteTest):
                 references[100001]=b"two"
                 self.assertNotEqual(await send(100001),first)
                 self.assertEqual(len(calls),3)
+
+class SignatureReferenceNegotiationTest(unittest.TestCase):
+    def test_only_verified_bundled_reference_uses_hash(self):
+        from desktop.voice_lab_routes import bundled_signature,SIGNATURE_SHA256
+        reference=bundled_signature()
+        if reference is None:self.skipTest("bundled reference not available")
+        value=profile({"name":"A","description":"Warm","text":"Hello"})
+        caps={"bundled_reference_sha256":SIGNATURE_SHA256}
+        self.assertIn("reference_audio",payload(value,reference))
+        short=payload(value,reference,capabilities=caps)
+        self.assertEqual(short["reference_sha256"],SIGNATURE_SHA256)
+        self.assertNotIn("reference_audio",short)
+        self.assertIn("reference_audio",payload(value,b"custom",capabilities=caps))
+        self.assertIn("reference_audio",payload(value,reference,capabilities={"bundled_reference_sha256":"old"}))

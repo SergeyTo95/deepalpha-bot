@@ -57,17 +57,20 @@ def endpoint():
         return ""
     return raw.rstrip("/") + "/v1/audio/speech"
 
-def payload(p, reference=None):
+def payload(p, reference=None, *, capabilities=None):
     result = {"model": "voxcpm2", "voice": "default", "response_format": "wav",
             "input": "(" + p["description"].replace("(", " ").replace(")", " ") + ")" + p["text"],
             "seed": p["seed"], "cfg_value": p["cfg_value"], "inference_timesteps": p["inference_timesteps"],
             "temperature": p["temperature"], "max_steps": 200}
     if reference is not None:
         result["input"] = p["text"]
-        result["reference_audio"] = base64.b64encode(reference).decode("ascii")
+        if (capabilities or {}).get("bundled_reference_sha256")==SIGNATURE_SHA256 and hashlib.sha256(reference).hexdigest()==SIGNATURE_SHA256:
+            result["reference_sha256"]=SIGNATURE_SHA256
+        else:
+            result["reference_audio"] = base64.b64encode(reference).decode("ascii")
     return result
 
-async def wait_for_engine(session, url, headers, *, wait=asyncio.sleep, clock=time.monotonic):
+async def wait_for_engine(session, url, headers, *, wait=asyncio.sleep, clock=time.monotonic, capabilities=None):
     # Safe, read-only readiness requests wake sleeping private workers.
     # Never retry a synthesis that might already be running.
     health = url.rsplit("/v1/audio/speech", 1)[0] + "/health"
@@ -80,6 +83,16 @@ async def wait_for_engine(session, url, headers, *, wait=asyncio.sleep, clock=ti
             async with session.get(health, headers=headers, allow_redirects=False,
                                    timeout=ClientTimeout(total=min(5, remaining))) as response:
                 if response.status == 200:
+                    if capabilities is not None:
+                        capabilities.clear()
+                        try:
+                            raw=await response.content.read(4097)
+                            if len(raw)<=4096:
+                                info=json.loads(raw)
+                                if isinstance(info,dict) and info.get("bundled_reference_sha256")==SIGNATURE_SHA256:
+                                    capabilities["bundled_reference_sha256"]=SIGNATURE_SHA256
+                        except (ValueError,TypeError,ClientConnectionError,asyncio.TimeoutError):
+                            pass
                     return True
         except (ClientConnectionError, asyncio.TimeoutError):
             pass
@@ -181,6 +194,13 @@ def setup_voice_lab_routes(app, *, session_for, same_origin, origin=None):
     live_requests = {}
     jobs = {}
     tasks = set()
+    engine_client = None
+
+    def engine_session():
+        nonlocal engine_client
+        if engine_client is None or engine_client.closed:
+            engine_client=ClientSession(timeout=ClientTimeout(total=240),trust_env=False)
+        return engine_client
 
     def prune_jobs():
         now = time.monotonic()
@@ -197,6 +217,8 @@ def setup_voice_lab_routes(app, *, session_for, same_origin, origin=None):
         for task in list(tasks):
             task.cancel()
         await asyncio.gather(*list(tasks), return_exceptions=True)
+        if engine_client is not None:
+            await engine_client.close()
 
     app.on_cleanup.append(cleanup)
 
@@ -240,18 +262,19 @@ def setup_voice_lab_routes(app, *, session_for, same_origin, origin=None):
         start = time.monotonic()
         token = os.getenv("VELIA_VOICE_LAB_TTS_TOKEN","")
         headers = {"Authorization":"Bearer "+token} if token else {}
-        async with ClientSession(timeout=ClientTimeout(total=240),trust_env=False) as session:
-            if not await wait_for_engine(session, url, headers):
-                logging.getLogger(__name__).warning("VOICE_LAB_ENGINE_NOT_READY")
-                return reply({"ok":False,"error":"engine_not_ready"},503)
-            async with session.post(url,json=payload(p, reference),headers=headers,allow_redirects=False) as response:
-                if response.status != 200:
-                    return reply({"ok":False,"error":"engine_error"},502)
-                chunks = bytearray()
-                async for chunk in response.content.iter_chunked(65536):
-                    chunks.extend(chunk)
-                    if len(chunks)>MAX_WAV:
-                        return reply({"ok":False,"error":"audio_too_large"},502)
+        session=engine_session()
+        capabilities={}
+        if not await wait_for_engine(session,url,headers,capabilities=capabilities):
+            logging.getLogger(__name__).warning("VOICE_LAB_ENGINE_NOT_READY")
+            return reply({"ok":False,"error":"engine_not_ready"},503)
+        async with session.post(url,json=payload(p,reference,capabilities=capabilities),headers=headers,allow_redirects=False) as response:
+            if response.status != 200:
+                return reply({"ok":False,"error":"engine_error"},502)
+            chunks = bytearray()
+            async for chunk in response.content.iter_chunked(65536):
+                chunks.extend(chunk)
+                if len(chunks)>MAX_WAV:
+                    return reply({"ok":False,"error":"audio_too_large"},502)
         with wave.open(io.BytesIO(chunks),"rb") as wav:
             duration = wav.getnframes()/wav.getframerate()
         if duration <= 0:
@@ -264,37 +287,38 @@ def setup_voice_lab_routes(app, *, session_for, same_origin, origin=None):
         start = time.monotonic()
         token = os.getenv("VELIA_VOICE_LAB_TTS_TOKEN","")
         headers = {"Authorization":"Bearer "+token} if token else {}
-        async with ClientSession(timeout=ClientTimeout(total=240),trust_env=False) as session:
-            if not await wait_for_engine(session,url,headers):
-                raise RuntimeError("engine_not_ready")
-            async with session.post(url+"/stream",json=payload(p,reference),headers=headers,allow_redirects=False) as response:
-                if response.status in (404,405):
-                    # Only a missing endpoint can retry as WAV; no duplicate
-                    # synthesis after a partial stream or another upstream error.
-                    fallback=await synthesize(p,url,reference)
-                    if fallback.status!=200:
-                        raise RuntimeError("engine_error")
-                    with wave.open(io.BytesIO(fallback.body),"rb") as wav:
-                        if (wav.getnchannels(),wav.getsampwidth(),wav.getframerate())!=(1,2,48000):
-                            raise RuntimeError("invalid_engine_audio")
-                        job["pcm"].extend(wav.readframes(wav.getnframes()))
-                    if not job["pcm"] or len(job["pcm"])>MAX_WAV-44:
-                        raise RuntimeError("invalid_engine_audio")
-                    job["headers"]={k:fallback.headers[k] for k in ("X-Generation-Ms","X-Audio-Seconds")}
-                    job["state"]="done"
-                    return
-                if response.status != 200:
+        session=engine_session()
+        capabilities={}
+        if not await wait_for_engine(session,url,headers,capabilities=capabilities):
+            raise RuntimeError("engine_not_ready")
+        async with session.post(url+"/stream",json=payload(p,reference,capabilities=capabilities),headers=headers,allow_redirects=False) as response:
+            if response.status in (404,405):
+                # Only a missing endpoint can retry as WAV; no duplicate
+                # synthesis after a partial stream or another upstream error.
+                fallback=await synthesize(p,url,reference)
+                if fallback.status!=200:
                     raise RuntimeError("engine_error")
-                header = await response.content.readexactly(44)
-                riff, _, kind, fmt, size, encoding, channels, rate, byte_rate, align, bits, data, _ = struct.unpack("<4sI4s4sIHHIIHH4sI",header)
-                if (riff,kind,fmt,size,encoding,channels,rate,byte_rate,align,bits,data) != (b"RIFF",b"WAVE",b"fmt ",16,1,1,48000,96000,2,16,b"data"):
+                with wave.open(io.BytesIO(fallback.body),"rb") as wav:
+                    if (wav.getnchannels(),wav.getsampwidth(),wav.getframerate())!=(1,2,48000):
+                        raise RuntimeError("invalid_engine_audio")
+                    job["pcm"].extend(wav.readframes(wav.getnframes()))
+                if not job["pcm"] or len(job["pcm"])>MAX_WAV-44:
                     raise RuntimeError("invalid_engine_audio")
-                async for chunk in response.content.iter_chunked(32768):
-                    if len(job["pcm"])+len(chunk)>MAX_WAV-44:
-                        raise RuntimeError("audio_too_large")
-                    if chunk and not job["pcm"]:
-                        logging.getLogger(__name__).info("VOICE_SIGNATURE_FIRST_PCM_MS=%d",round((time.monotonic()-start)*1000))
-                    job["pcm"].extend(chunk)
+                job["headers"]={k:fallback.headers[k] for k in ("X-Generation-Ms","X-Audio-Seconds")}
+                job["state"]="done"
+                return
+            if response.status != 200:
+                raise RuntimeError("engine_error")
+            header = await response.content.readexactly(44)
+            riff, _, kind, fmt, size, encoding, channels, rate, byte_rate, align, bits, data, _ = struct.unpack("<4sI4s4sIHHIIHH4sI",header)
+            if (riff,kind,fmt,size,encoding,channels,rate,byte_rate,align,bits,data) != (b"RIFF",b"WAVE",b"fmt ",16,1,1,48000,96000,2,16,b"data"):
+                raise RuntimeError("invalid_engine_audio")
+            async for chunk in response.content.iter_chunked(32768):
+                if len(job["pcm"])+len(chunk)>MAX_WAV-44:
+                    raise RuntimeError("audio_too_large")
+                if chunk and not job["pcm"]:
+                    logging.getLogger(__name__).info("VOICE_SIGNATURE_FIRST_PCM_MS=%d",round((time.monotonic()-start)*1000))
+                job["pcm"].extend(chunk)
         if not job["pcm"] or len(job["pcm"])%2:
             raise RuntimeError("invalid_engine_audio")
         job["headers"]={"X-Generation-Ms":str(round((time.monotonic()-start)*1000)),
