@@ -41,3 +41,15 @@ s = once(s, "void VoxCPM2Runtime::free() {\n", """void VoxCPM2Runtime::free() {
 """)
 header.write_text(h)
 source.write_text(s)
+
+
+# This private worker accepts <=400 characters, <=20 seconds of reference
+# audio and <=200 generated patches through the gateway. 8192 positions
+# preserve a large safety margin while reducing allocation/clearing of KV.
+llm = root / "voxcpm2_llm.cpp"
+llm.write_text(once(llm.read_text(),
+    "cparams_local.n_ctx       = 32768;",
+    "cparams_local.n_ctx       = 8192;"))
+source.write_text(once(source.read_text(),
+    "config.max_length     = 32768;",
+    "config.max_length     = 8192;"))

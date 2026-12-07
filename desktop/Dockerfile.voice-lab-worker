@@ -8,7 +8,8 @@ RUN git init && git remote add origin https://github.com/tc-mb/llama.cpp-omni.gi
 RUN test "$(grep -c 'template bool llama_model_loader::get_key_or_arr<std::array<uint32_t, 512>>' src/llama-model-loader.cpp)" = 1 && sed -i '/template bool llama_model_loader::get_key_or_arr<std::array<uint32_t, 512>>/d' src/llama-model-loader.cpp
 COPY desktop/voice_lab_cache_patch.py /tmp/voice_lab_cache_patch.py
 RUN python3 /tmp/voice_lab_cache_patch.py
-RUN cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DBUILD_SHARED_LIBS=OFF -DGGML_NATIVE=OFF -DGGML_CUDA=OFF -DLLAMA_BUILD_TESTS=OFF -DLLAMA_BUILD_SERVER=ON -DLLAMA_CURL=OFF && cmake --build build --target llama-tts-server -j 2
+# Fixed portable CPU profile; do not require AVX512 on unknown runtime hosts.
+RUN cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DBUILD_SHARED_LIBS=OFF -DGGML_NATIVE=OFF -DGGML_AVX2=ON -DGGML_FMA=ON -DGGML_F16C=ON -DGGML_CUDA=OFF -DLLAMA_BUILD_TESTS=OFF -DLLAMA_BUILD_SERVER=ON -DLLAMA_CURL=OFF && cmake --build build --target llama-tts-server -j 2
 FROM debian:bookworm-slim
 RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates libstdc++6 libgomp1 libssl3 && rm -rf /var/lib/apt/lists/* && useradd --system --uid 10001 --no-user-group --gid nogroup velia-voice
 COPY --from=build /src/build/bin/llama-tts-server /usr/local/bin/llama-tts-server
