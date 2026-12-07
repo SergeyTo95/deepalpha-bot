@@ -170,7 +170,7 @@ def database(user, method, data=None, ident=None):
         cursor.close()
         connection.close()
 
-def setup_voice_lab_routes(app, *, session_for, same_origin):
+def setup_voice_lab_routes(app, *, session_for, same_origin, origin=None):
     generation = asyncio.Semaphore(1)
     storage = asyncio.Semaphore(4)
     last = {}
@@ -559,6 +559,55 @@ def setup_voice_lab_routes(app, *, session_for, same_origin):
             logging.getLogger(__name__).warning("VOICE_LAB_FAILURE action=%s type=%s", action, type(exc).__name__)
             return reply({"ok":False,"error":"voice_lab_unavailable"},503)
 
+    sockets={}
+    async def pcm_channel(request):
+        if (not origin or request.headers.get("Origin")!=origin
+                or request.headers.get("Sec-Fetch-Site","same-origin")!="same-origin"
+                or "velia-signature-v1" not in request.headers.get("Sec-WebSocket-Protocol","").split(", ")):
+            return reply({"ok":False,"error":"origin_not_allowed"},403)
+        try:
+            user=await auth(request)
+        except AuthenticationUnavailable:
+            return reply({"ok":False,"error":"authentication_unavailable"},503)
+        if not allowed(user):return reply({"ok":False,"error":"not_available"},404)
+        if sockets.get(user,0)>=2 or sum(sockets.values())>=8:
+            return reply({"ok":False,"error":"busy"},429)
+        sockets[user]=sockets.get(user,0)+1
+        ws=web.WebSocketResponse(protocols=("velia-signature-v1",),heartbeat=15,max_msg_size=2048)
+        try:
+            await ws.prepare(request)
+            async with asyncio.timeout(600):
+                async for message in ws:
+                    if message.type.name!="TEXT":break
+                    try:
+                        data=message.json()
+                        if not isinstance(data,dict) or set(data)!={"id","offset"}:raise ValueError()
+                        ident=data["id"];offset=data["offset"]
+                        if not isinstance(ident,str) or len(ident)!=32 or type(offset)!=int or offset<0 or offset%2:raise ValueError()
+                        if await auth(request)!=user or not allowed(user):break
+                        job=jobs.get(ident)
+                        if not job or job["owner"]!=user or not job.get("stream") or offset>len(job["pcm"]):raise ValueError()
+                        await ws.send_json({"type":"start","id":ident})
+                        async with asyncio.timeout(240):
+                            while not ws.closed:
+                                if job["state"]=="error":raise ValueError()
+                                end=min(len(job["pcm"])//2*2,offset+96000)
+                                if end>offset:
+                                    await ws.send_bytes(bytes(job["pcm"][offset:end]));offset=end
+                                if job["state"]=="done" and offset==len(job["pcm"]):
+                                    await ws.send_json({"type":"end","id":ident,"offset":offset});break
+                                await asyncio.sleep(.025)
+                    except (ValueError,TypeError,KeyError,TimeoutError):
+                        await ws.send_json({"type":"error"})
+        except (TimeoutError,ConnectionResetError,OSError,AuthenticationUnavailable):
+            pass
+        finally:
+            sockets[user]-=1
+            if not sockets[user]:sockets.pop(user,None)
+            await ws.close()
+        return ws
+
+    app.router.add_get("/web-api/v1/voice-lab/pcm-channel",pcm_channel)
     app.router.add_get("/voice-lab",page)
     app.router.add_get("/voice-lab/script.js",script)
     app.router.add_get("/web-api/v1/voice-lab/{action}",api)

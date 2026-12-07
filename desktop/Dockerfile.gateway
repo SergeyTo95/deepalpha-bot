@@ -46,6 +46,8 @@ RUN npm ci --prefix /opt/velia-voice/voice-turn-build --ignore-scripts --no-audi
       --bundle --minify --format=esm --legal-comments=eof --outfile=/opt/velia-web/dist/voice-turn-worker.mjs \
     && /opt/velia-web-build/node_modules/.bin/esbuild /opt/velia-web/voice-turn-worklet.mjs \
       --minify --format=esm --outfile=/opt/velia-web/dist/voice-turn-worklet.mjs \
+    && cp /opt/velia-web/signature-pcm-worklet.mjs /opt/velia-web/dist/signature-pcm-worklet.mjs \
+    && node --check /opt/velia-web/dist/signature-pcm-worklet.mjs \
     && node --check /opt/velia-web/dist/voice-turn-worker.mjs \
     && node --check /opt/velia-web/dist/voice-turn-worklet.mjs
 

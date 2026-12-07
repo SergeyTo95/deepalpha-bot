@@ -1,3 +1,4 @@
+import {signaturePCMChannel} from './signature-pcm-channel.mjs';
 import {canStreamAudio,attachAudioStream,trackPlaybackStatus,createPreparedAudioPlayer,createAdaptivePCMPlayer} from './speech-audio.mjs';
 import {createSpeechChannel,prefetchDepth} from './voice-channel.mjs';
 import {canRecord,createVoiceCapture} from './voice-capture.mjs';
@@ -332,11 +333,13 @@ export function setupVoice({send, busy, toast, interrupt = () => {}, modelName =
   async function loadCatalog(){if(catalogRequest)return catalogRequest;catalogRequest=(async()=>{try{const response=await fetch('/web-api/v1/voice/voices',{credentials:'same-origin',cache:'no-store',signal:AbortSignal.timeout(5000)});if(!response.ok)return;const data=await response.json();catalogLoaded=true;smartAllowed=data.turn_preview===true&&canRecord()&&liveTurnSupported();channelEnabled=data.channel===true;recordingEnabled=data.transcription===true&&canRecord();refreshSmartSettings();syncInputControls();if(!Recognition&&recordingEnabled&&!active)status('Нажми «Записать реплику», чтобы начать.','idle');remoteVoices=Array.isArray(data.voices)?data.voices.filter(v=>isRemoteVoice(v.voiceURI)):[];refreshVoices();}catch{}finally{catalogRequest=null;}})();return catalogRequest;}
   function releasePlayback(){playbackSerial++;playingPart=null;releasePlaybackStatus?.();releasePlaybackStatus=null;remoteStream?.cancel();remoteStream=null;preparedPlayer.release();remoteAudio=null;if(remoteURL){URL.revokeObjectURL(remoteURL);remoteURL=null;}}
   let signatureContext=null;
+  const signatureChannel=signaturePCMChannel();
+  let signatureWorkletReady=false;
   function unlockSignature(){
     if(!SIGNATURE_STREAMING_ENABLED||effectiveURI()!==SIGNATURE_VOICE)return;
     const AudioContextClass=globalThis.AudioContext||globalThis.webkitAudioContext;
     if(!AudioContextClass)return;
-    try{signatureContext??=new AudioContextClass();void signatureContext.resume().catch(()=>{});}catch{}
+    try{if(!signatureContext){signatureContext=new AudioContextClass({sampleRate:48000});if(signatureContext.sampleRate===48000&&signatureContext.audioWorklet&&globalThis.AudioWorkletNode){signatureContext.audioWorklet.addModule('/web/signature-pcm-worklet.mjs').then(()=>{signatureWorkletReady=true;}).catch(()=>{});}}void signatureContext.resume().catch(()=>{});}catch{}
   }
   let warmInterval=null,lastWarmRequest=-Infinity,lastVoiceActivity=0;
   function warmSignature(){
@@ -361,7 +364,7 @@ export function setupVoice({send, busy, toast, interrupt = () => {}, modelName =
   function prepareMedia(){
     preparedPlayer.warm();
     unlockSignature();
-    if(effectiveURI()===SIGNATURE_VOICE){warmSignature();return;}
+    if(effectiveURI()===SIGNATURE_VOICE){signatureChannel.prepare();warmSignature();return;}
     if(effectiveURI()===IRINA_VOICE)return;
     // Starts only after a user opens voice mode; no speech text or synthesis.
     fetch('/web-api/v1/voice/prepare',{method:'POST',credentials:'same-origin',
@@ -396,6 +399,7 @@ export function setupVoice({send, busy, toast, interrupt = () => {}, modelName =
       return {pcm:true,cancel,async consume(player){
         let offset=0,retries=0;
         try{
+          try{await signatureChannel.consume(job.id,offset,bytes=>{player.push(bytes);offset+=bytes.length;},signal);if(!offset)throw Error('empty_pcm');finished=true;return;}catch{if(signal.aborted)throw new DOMException('Aborted','AbortError');}
           while(Date.now()<deadline&&!signal.aborted){
             let response,bytes;
             try{response=await request('pcm'+suffix+'&offset='+offset);bytes=new Uint8Array(await response.arrayBuffer());retries=0;}
@@ -509,7 +513,7 @@ export function setupVoice({send, busy, toast, interrupt = () => {}, modelName =
       if(!audio)throw Error('tts_unavailable');
       if(audio.pcm){
         if(!signatureContext||signatureContext.state!=='running'){audio.cancel();throw Error('audio_context_unavailable');}
-        const player=createAdaptivePCMPlayer(signatureContext,{onPlaying:()=>{if(live())speaking(uri);},onBuffering:()=>{if(live()&&active)status('Готовлю продолжение голоса…','thinking');}});
+        const player=createAdaptivePCMPlayer(signatureContext,{worklet:signatureWorkletReady,onPlaying:()=>{if(live())speaking(uri);},onBuffering:()=>{if(live()&&active)status('Готовлю продолжение голоса…','thinking');}});
         remoteStream={cancel:()=>{player.cancel();audio.cancel();},pause:()=>{void signatureContext.suspend().catch(()=>{});},resume:()=>{void signatureContext.resume().catch(()=>{});}};
         await audio.consume(player);
         player.finish();
@@ -554,7 +558,7 @@ export function setupVoice({send, busy, toast, interrupt = () => {}, modelName =
   const status = (text, phase='idle') => {if(active&&micMuted&&phase==='listening'){text='Микрофон выключен. Нажми «Включить микрофон», чтобы продолжить.';phase='paused';}state.textContent=text;dialog.dataset.phase=phase;reconnect.hidden=active||phase!=='error';mute.hidden=!active;interruptButton.hidden=!active||!(pending||currentSpeech||currentUtterance||speechPaused);syncInputControls();};
   const save=()=>{try {localStorage.setItem('velia-voice-mode',voiceURI?'manual':'auto');localStorage.setItem('velia-voice-uri',voiceURI);localStorage.setItem('velia-voice-rate',String(rate));}catch{}};
   let streamText='',streamCursor=0,streamQueue=[],streamDone=false,streamBlocked=false,completedSpeech=[],currentSpeech='';
-  function stop(){stopSignatureKeepWarm();smartStarting=false;closeSmart();reportFlow('cancelled');speechFlow=null;deviceFallback=null;capture.cancel();captureBusy=false;showTranscript({});resumeWhenVisible=false;micMuted=false;mute.textContent='Микрофон';mute.setAttribute('aria-pressed','false');speechPaused=false;resumeSpeech.hidden=true;recognitionFailures=0;recordingStopAt=null;latency=null;cancelAudio();streamText='';streamCursor=0;streamQueue=[];streamDone=false;streamBlocked=false;completedSpeech=[];currentSpeech='';clearTimeout(waitingTimer);cancelRecognitionTurn();deferredAnswer=null;active=false;pending=false;epoch++;speechEpoch++;clearTimeout(timer);clearTimeout(speechTimer);currentUtterance=null;const old=recognition;recognition=null;old?.abort();synth?.cancel();status('Разговор завершён.');}
+  function stop(){signatureChannel.close();stopSignatureKeepWarm();smartStarting=false;closeSmart();reportFlow('cancelled');speechFlow=null;deviceFallback=null;capture.cancel();captureBusy=false;showTranscript({});resumeWhenVisible=false;micMuted=false;mute.textContent='Микрофон';mute.setAttribute('aria-pressed','false');speechPaused=false;resumeSpeech.hidden=true;recognitionFailures=0;recordingStopAt=null;latency=null;cancelAudio();streamText='';streamCursor=0;streamQueue=[];streamDone=false;streamBlocked=false;completedSpeech=[];currentSpeech='';clearTimeout(waitingTimer);cancelRecognitionTurn();deferredAnswer=null;active=false;pending=false;epoch++;speechEpoch++;clearTimeout(timer);clearTimeout(speechTimer);currentUtterance=null;const old=recognition;recognition=null;old?.abort();synth?.cancel();status('Разговор завершён.');}
   close.onclick=()=>{stop();dialog.close();};dialog.addEventListener('cancel',stop);dialog.addEventListener('close',stop);
   function later(token, delay=400){clearTimeout(timer);timer=setTimeout(()=>{if(active&&token===epoch)listen();},delay);}
   function listen(){
@@ -663,7 +667,11 @@ export function setupVoice({send, busy, toast, interrupt = () => {}, modelName =
     text=polishVoiceReply(text);
     if(text.trim()&&latency&&latency.firstText===null)latency.firstText=performance.now();
     // Signature synthesis is expensive; do not launch it for provisional text that may be corrected.
-    if(effectiveURI()===SIGNATURE_VOICE&&!final)return;
+    if(effectiveURI()===SIGNATURE_VOICE&&!final){
+      // Prepare transport while Qwen streams; do not speak or synthesize a
+      // provisional answer that might be corrected by the final event.
+      signatureChannel.prepare();return;
+    }
     if(streamCursor&&text.slice(0,streamCursor)!==streamText.slice(0,streamCursor)){
       // A replacement may only change unsaid text. Keep the matching phrase
       // playing while the canonical result arrives; discard stale prefetch only.

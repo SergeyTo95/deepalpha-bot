@@ -116,8 +116,18 @@ export function createPCMPlayer(context,{onPlaying=()=>{},onBuffering=()=>{}}={}
 export function signatureBufferReady(seconds,elapsed,final=false){
  return final ? seconds>0 : seconds>=2.4&&elapsed>=0.35&&seconds>=1.20*elapsed+0.5;
 }
-export function createAdaptivePCMPlayer(context,{onPlaying=()=>{},onBuffering=()=>{},now=()=>performance.now()}={}){
- const player=createPCMPlayer(context,{onPlaying,onBuffering});
+export function createSignatureWorkletPlayer(context,{onPlaying,onBuffering}){
+ const node=new AudioWorkletNode(context,'velia-signature-pcm',{numberOfInputs:0,numberOfOutputs:1,outputChannelCount:[1]});
+ let settled=false,resolve;const drained=new Promise(r=>resolve=r);
+ const end=()=>{if(settled)return;settled=true;node.disconnect();node.port.close();resolve();};
+ node.port.onmessage=e=>{if(settled)return;if(e.data==='playing')onPlaying();else if(e.data==='buffering')onBuffering();else if(e.data==='ended')end();};
+ node.connect(context.destination);
+ return {push(bytes){if(settled)return;const samples=pcm16ToFloat(bytes);node.port.postMessage({type:'push',samples},[samples.buffer]);},finish(){if(!settled)node.port.postMessage({type:'finish'});},cancel(){end();},drain(){return drained;}};
+}
+export function createAdaptivePCMPlayer(context,{onPlaying=()=>{},onBuffering=()=>{},now=()=>performance.now(),worklet=false}={}){
+ let player;
+ if(worklet&&context.sampleRate===48000)try{player=createSignatureWorkletPlayer(context,{onPlaying,onBuffering});}catch{}
+ player??=createPCMPlayer(context,{onPlaying,onBuffering});
  let waiting=[],bytes=0,first=null,started=false,stopped=false;
  function flush(final=false){
    if(stopped||started||first===null||!signatureBufferReady(bytes/96000,(now()-first)/1000,final))return;
@@ -128,5 +138,5 @@ export function createAdaptivePCMPlayer(context,{onPlaying=()=>{},onBuffering=()
    first??=now();bytes+=part.byteLength;
    if(bytes>4*1024*1024)throw Error('invalid_pcm');
    waiting.push(part);flush();
- },finish(){flush(true);},cancel(){stopped=true;waiting=[];bytes=0;player.cancel();},drain(){return player.drain();}};
+ },finish(){flush(true);player.finish?.();},cancel(){stopped=true;waiting=[];bytes=0;player.cancel();},drain(){return player.drain();}};
 }

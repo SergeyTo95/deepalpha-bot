@@ -538,6 +538,7 @@ def setup_web_routes(app, *, origin, upstream, authenticate, allowed, valid_sess
     voice_turn_assets = {
         "voice-turn-worker.mjs": "text/javascript",
         "voice-turn-worklet.mjs": "text/javascript",
+        "signature-pcm-worklet.mjs": "text/javascript",
         "voice-turn-runtime.mjs": "text/javascript",
         "voice-turn-runtime.wasm": "application/wasm",
         "voice-turn-speech.onnx": "application/octet-stream",
@@ -703,7 +704,7 @@ def setup_web_routes(app, *, origin, upstream, authenticate, allowed, valid_sess
     setup_meeting_routes(app, session_for=session_for, same_origin=same_origin, json_response=json_response)
     from desktop.voice_routes import setup_voice_routes
     setup_voice_routes(app, session_for=session_for, same_origin=same_origin, json_response=json_response, origin=origin)
-    setup_voice_lab_routes(app, session_for=session_for, same_origin=same_origin)
+    setup_voice_lab_routes(app, session_for=session_for, same_origin=same_origin, origin=origin)
     from desktop.figma_routes import setup_figma_routes
     figma_bridge = setup_figma_routes(app, session_for=session_for, same_origin=same_origin, json_response=json_response, origin=origin)
     from desktop.cloud_connections import create_cloud_connections
