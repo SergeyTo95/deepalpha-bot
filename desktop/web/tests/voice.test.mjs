@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {speechChunks,signatureSpeechChunks,availableVoices,voiceChoice,speechReady,isRemoteVoice,recognitionLanguage,isVoiceEndCommand,conversationLanguages,fastDeviceVoice,automaticVoice,reconcileSpeech,bindRecognitionTurn,voiceLatencyEvent} from '../voice.mjs';
+import {speechChunks,signatureSpeechChunks,signatureWarmAllowed,availableVoices,voiceChoice,speechReady,isRemoteVoice,recognitionLanguage,isVoiceEndCommand,conversationLanguages,fastDeviceVoice,automaticVoice,reconcileSpeech,bindRecognitionTurn,voiceLatencyEvent} from '../voice.mjs';
 
 test('the owner preview voice is available only as a manual online voice choice',()=>{
  const irina={voiceURI:'piper:irina',name:'Ирина',lang:'ru-RU',localService:false};
@@ -220,4 +220,12 @@ test('Signature keeps a short multi-sentence reply in one continuous WAV job',()
  assert.ok(chunks.length>1);
  assert.ok(chunks.every(s=>s.length<=240));
  assert.equal(chunks.join(' '),long);
+});
+
+test('Signature keeps engines warm only in an active visible recent call',()=>{
+ const call={active:true,visible:true,open:true,selected:'voxcpm2:velia-signature-01',lastActivity:1000,now:46000};
+ assert.equal(signatureWarmAllowed(call),true);
+ for(const change of [{active:false},{visible:false},{open:false},{selected:'edge:ru-RU-SvetlanaNeural'},{now:181000}])
+   assert.equal(signatureWarmAllowed({...call,...change}),false);
+ assert.equal(signatureWarmAllowed({...call,now:181000,lastActivity:180000}),true);
 });

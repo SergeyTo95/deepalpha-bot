@@ -14,6 +14,11 @@ const SIGNATURE_TIMEOUT_MS = 420000;
 // CPU streaming currently produces audible underruns. Keep the complete-WAV
 // path as the live default until real-time factor has been qualified.
 const SIGNATURE_STREAMING_ENABLED = false;
+const SIGNATURE_WARM_INTERVAL_MS = 45000;
+const SIGNATURE_WARM_IDLE_MS = 180000;
+export function signatureWarmAllowed({active,visible,open,selected,lastActivity,now}) {
+  return active&&visible&&open&&selected===SIGNATURE_VOICE&&now-lastActivity<SIGNATURE_WARM_IDLE_MS;
+}
 const REMOTE_VOICES = new Set([IRINA_VOICE,SIGNATURE_VOICE,'speechkit:jane','speechkit:omazh','speechkit:marina',
  'edge:ru-RU-SvetlanaNeural','edge:en-US-EmmaMultilingualNeural','edge:en-US-AvaMultilingualNeural']);
 export const isRemoteVoice = uri => REMOTE_VOICES.has(uri);
@@ -334,11 +339,25 @@ export function setupVoice({send, busy, toast, interrupt = () => {}, modelName =
     if(!AudioContextClass)return;
     try{signatureContext??=new AudioContextClass();void signatureContext.resume().catch(()=>{});}catch{}
   }
+  let warmInterval=null,lastWarmRequest=-Infinity,lastVoiceActivity=0;
   function warmSignature(){
+    if(document.hidden)return;
+    const now=performance.now();if(now-lastWarmRequest<30000)return;lastWarmRequest=now;
     if(!/quantum|pro/i.test(modelName()))fetch('/web-api/v1/voice-lab/warm-flash',{method:'POST',credentials:'same-origin',cache:'no-store',headers:{'Content-Type':'application/json','X-Velia-Request':'1'},body:'{}',signal:AbortSignal.timeout(5000)}).catch(()=>{});
     fetch('/web-api/v1/voice-lab/warm',{method:'POST',credentials:'same-origin',cache:'no-store',
       headers:{'Content-Type':'application/json','X-Velia-Request':'1'},body:'{}',
       signal:AbortSignal.timeout(5000)}).catch(()=>{});
+  }
+  function stopSignatureKeepWarm(){clearInterval(warmInterval);warmInterval=null;}
+  function refreshSignatureActivity(){lastVoiceActivity=performance.now();}
+  function signatureKeepWarmTick(){
+    if(signatureWarmAllowed({active,visible:!document.hidden,open:dialog.open,selected:effectiveURI(),lastActivity:lastVoiceActivity,now:performance.now()}))warmSignature();
+  }
+  function startSignatureKeepWarm(){
+    stopSignatureKeepWarm();
+    if(effectiveURI()!==SIGNATURE_VOICE)return;
+    refreshSignatureActivity();signatureKeepWarmTick();
+    warmInterval=setInterval(signatureKeepWarmTick,SIGNATURE_WARM_INTERVAL_MS);
   }
   function prepareMedia(){
     preparedPlayer.warm();
@@ -535,7 +554,7 @@ export function setupVoice({send, busy, toast, interrupt = () => {}, modelName =
   const status = (text, phase='idle') => {if(active&&micMuted&&phase==='listening'){text='Микрофон выключен. Нажми «Включить микрофон», чтобы продолжить.';phase='paused';}state.textContent=text;dialog.dataset.phase=phase;reconnect.hidden=active||phase!=='error';mute.hidden=!active;interruptButton.hidden=!active||!(pending||currentSpeech||currentUtterance||speechPaused);syncInputControls();};
   const save=()=>{try {localStorage.setItem('velia-voice-mode',voiceURI?'manual':'auto');localStorage.setItem('velia-voice-uri',voiceURI);localStorage.setItem('velia-voice-rate',String(rate));}catch{}};
   let streamText='',streamCursor=0,streamQueue=[],streamDone=false,streamBlocked=false,completedSpeech=[],currentSpeech='';
-  function stop(){smartStarting=false;closeSmart();reportFlow('cancelled');speechFlow=null;deviceFallback=null;capture.cancel();captureBusy=false;showTranscript({});resumeWhenVisible=false;micMuted=false;mute.textContent='Микрофон';mute.setAttribute('aria-pressed','false');speechPaused=false;resumeSpeech.hidden=true;recognitionFailures=0;recordingStopAt=null;latency=null;cancelAudio();streamText='';streamCursor=0;streamQueue=[];streamDone=false;streamBlocked=false;completedSpeech=[];currentSpeech='';clearTimeout(waitingTimer);cancelRecognitionTurn();deferredAnswer=null;active=false;pending=false;epoch++;speechEpoch++;clearTimeout(timer);clearTimeout(speechTimer);currentUtterance=null;const old=recognition;recognition=null;old?.abort();synth?.cancel();status('Разговор завершён.');}
+  function stop(){stopSignatureKeepWarm();smartStarting=false;closeSmart();reportFlow('cancelled');speechFlow=null;deviceFallback=null;capture.cancel();captureBusy=false;showTranscript({});resumeWhenVisible=false;micMuted=false;mute.textContent='Микрофон';mute.setAttribute('aria-pressed','false');speechPaused=false;resumeSpeech.hidden=true;recognitionFailures=0;recordingStopAt=null;latency=null;cancelAudio();streamText='';streamCursor=0;streamQueue=[];streamDone=false;streamBlocked=false;completedSpeech=[];currentSpeech='';clearTimeout(waitingTimer);cancelRecognitionTurn();deferredAnswer=null;active=false;pending=false;epoch++;speechEpoch++;clearTimeout(timer);clearTimeout(speechTimer);currentUtterance=null;const old=recognition;recognition=null;old?.abort();synth?.cancel();status('Разговор завершён.');}
   close.onclick=()=>{stop();dialog.close();};dialog.addEventListener('cancel',stop);dialog.addEventListener('close',stop);
   function later(token, delay=400){clearTimeout(timer);timer=setTimeout(()=>{if(active&&token===epoch)listen();},delay);}
   function listen(){
@@ -581,7 +600,7 @@ export function setupVoice({send, busy, toast, interrupt = () => {}, modelName =
     function finishTurn(text,start){if(!valid())return;recognition=null;acceptTurn(text,token,start);}
     try{r.start();}catch{cancelRecognitionTurn();recognition=null;active=false;status('Микрофон недоступен. Проверь разрешение и повтори.','error');}
   }
-  async function acceptTurn(text,token,start){if(!active||pending||micMuted||token!==epoch)return;if(!hasRecognizedSpeech(text)){status('Жду твою реплику…','listening');later(token,800);return;}recognitionFailures=0;if(isVoiceEndCommand(text)){close.click();return;}const now=performance.now();deviceFallback=null;latency={start,recognized:now,firstText:null,reported:false,model:/quantum/i.test(modelName())?'quantum':/pro/i.test(modelName())?'pro':'flash'};speechFlow={model:latency.model,segments:0,corrections:0,interruptions:0,pauses:0,maxGap:0,maxSynthesis:0,lastEnd:null,reported:false};pending=true;streamText='';streamCursor=0;streamQueue=[];streamDone=false;streamBlocked=false;completedSpeech=[];currentSpeech='';status('Велия готовит ответ…','thinking');waitingTimer=setTimeout(()=>{if(pending&&active&&!speechPaused)status('Ответ задерживается. Запрос ещё выполняется…','thinking');},20000);try{const sending=send(text);prepareAnswerChannel();await sending;if(pending&&deferredAnswer===null&&active&&token===epoch)failure();}catch{if(token===epoch)failure();}}
+  async function acceptTurn(text,token,start){if(!active||pending||micMuted||token!==epoch)return;if(!hasRecognizedSpeech(text)){status('Жду твою реплику…','listening');later(token,800);return;}recognitionFailures=0;if(isVoiceEndCommand(text)){close.click();return;}refreshSignatureActivity();signatureKeepWarmTick();const now=performance.now();deviceFallback=null;latency={start,recognized:now,firstText:null,reported:false,model:/quantum/i.test(modelName())?'quantum':/pro/i.test(modelName())?'pro':'flash'};speechFlow={model:latency.model,segments:0,corrections:0,interruptions:0,pauses:0,maxGap:0,maxSynthesis:0,lastEnd:null,reported:false};pending=true;streamText='';streamCursor=0;streamQueue=[];streamDone=false;streamBlocked=false;completedSpeech=[];currentSpeech='';status('Велия готовит ответ…','thinking');waitingTimer=setTimeout(()=>{if(pending&&active&&!speechPaused)status('Ответ задерживается. Запрос ещё выполняется…','thinking');},20000);try{const sending=send(text);prepareAnswerChannel();await sending;if(pending&&deferredAnswer===null&&active&&token===epoch)failure();}catch{if(token===epoch)failure();}}
   function begin(forceNative=false){
     if(active||smartStarting)return;
     stop();
@@ -595,7 +614,7 @@ export function setupVoice({send, busy, toast, interrupt = () => {}, modelName =
         status(canRecord()?'Запись недоступна. Воспользуйся диктовкой клавиатуры.':'В этом браузере голосовой ввод недоступен.','error');
         return;
       }
-      active=true;prepareMedia();
+      active=true;prepareMedia();startSignatureKeepWarm();
       if(!forceNative&&smartPreferred&&smartAllowed&&recordingEnabled){
         recordingMode=true;
         smart=createLiveTurnCapture({onReady:listen,onEnd:finishCapturedTurn,onFailure:fallBackSmart});
@@ -626,7 +645,7 @@ export function setupVoice({send, busy, toast, interrupt = () => {}, modelName =
     if(!streamQueue.length){if(streamDone){reportFlow('complete');closeChannel();status('Жду твою реплику…','listening');later(epoch);}else status('Велия готовит продолжение…','thinking');return;}
     const part=streamQueue.shift(),token=speechEpoch;currentSpeech=part;
     status('Готовлю голос…','thinking');
-    const done=()=>{if(token!==speechEpoch)return;if(speechFlow)speechFlow.lastEnd=performance.now();clearTimeout(speechTimer);completedSpeech.push(part);currentSpeech='';currentUtterance=null;pumpStream();};
+    const done=()=>{if(token!==speechEpoch)return;refreshSignatureActivity();if(speechFlow)speechFlow.lastEnd=performance.now();clearTimeout(speechTimer);completedSpeech.push(part);currentSpeech='';currentUtterance=null;pumpStream();};
     const fail=()=>{
       if(token!==speechEpoch)return;
       if(speechFlow)speechFlow.pauses++;
@@ -722,7 +741,7 @@ export function setupVoice({send, busy, toast, interrupt = () => {}, modelName =
     if(!document.hidden&&resumeWhenVisible&&dialog.open){resumeWhenVisible=false;begin();return;}
     if(!active)return;
     if(document.hidden){if(pending){synth?.pause?.();remoteAudio?.pause();return;}stop();resumeWhenVisible=dialog.open;status('Разговор приостановлен: страница была свёрнута.');}
-    else {synth?.resume?.();remoteAudio?.play().catch(()=>failure(true));if(deferredAnswer!==null){const answer=deferredAnswer;deferredAnswer=null;complete(answer);}else if(pending)update(streamText);pumpStream();}
+    else {signatureKeepWarmTick();synth?.resume?.();remoteAudio?.play().catch(()=>failure(true));if(deferredAnswer!==null){const answer=deferredAnswer;deferredAnswer=null;complete(answer);}else if(pending)update(streamText);pumpStream();}
   });
   return {settings,update,complete,failure,speak,open:show,stop,syncLanguage,backgroundAccepted};
 }
