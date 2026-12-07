@@ -16,6 +16,17 @@ from services.velia_flash_context_engine import compact_history_level
 
 MODEL = "velia-flash"
 PROVIDER = "bonsai"
+QWEN_GROQ_MODEL = "qwen/qwen3.8-27b"
+QWEN_GROQ_URL = "https://api.groq.com/openai"
+
+
+def qwen_voice_key():
+    # The free-account attestation must be set independently of the feature flag.
+    if not (_voice_fast_enabled() and env_bool("VELIA_FLASH_QWEN_VOICE_ENABLED") and env_bool("VELIA_VOICE_GROQ_FREE_ACCOUNT")):
+        return ""
+    key = os.getenv("GROQ_API_KEY", "").strip()
+    return key if key and "${{" not in key and not any(c in key for c in "\r\n") else ""
+
 logger = logging.getLogger(__name__)
 _VOICE_CONTEXT = threading.local()
 
@@ -313,7 +324,9 @@ def build_prompt(chat_module, user_id, conversation_id):
     return _with_live_context(messages, int(user_id))
 
 
-def _generate_once(messages, *, request_id="", on_delta=None):
+def _generate_once(messages, *, request_id="", on_delta=None, qwen_key=""):
+    provider = "groq_qwen" if qwen_key else PROVIDER
+    route = QWEN_GROQ_URL if qwen_key else endpoint()
     if not available():
         return error("flash_unavailable", request_id)
     if messages and messages[-1].get("role") == "user":
@@ -321,7 +334,7 @@ def _generate_once(messages, *, request_id="", on_delta=None):
             model=MODEL, request_id=request_id, on_delta=on_delta)
         if prepared is not None:
             return prepared
-    timeout = bounded_int("VELIA_FLASH_TIMEOUT_SECONDS", 180, 15, 300)
+    timeout = 8 if qwen_key else bounded_int("VELIA_FLASH_TIMEOUT_SECONDS", 180, 15, 300)
     voice_fast = _voice_fast_enabled()
     output_limit = (
         bounded_int("VELIA_VOICE_MAX_OUTPUT_TOKENS", 128, 64, 1024)
@@ -386,13 +399,13 @@ def _generate_once(messages, *, request_id="", on_delta=None):
     started = time.monotonic()
     session = requests.Session()
     session.trust_env = False
-    session.headers.update({"Authorization": "Bearer " + os.environ["VELIA_FLASH_API_KEY"],
+    session.headers.update({"Authorization": "Bearer " + (qwen_key or os.environ["VELIA_FLASH_API_KEY"]),
                             "Content-Type": "application/json"})
     def post(path, payload):
         remaining = timeout - (time.monotonic() - started)
         if remaining <= 0:
             raise requests.Timeout()
-        response = session.post(endpoint() + path, json=payload,
+        response = session.post(route + path, json=payload,
                                 timeout=(5, remaining), allow_redirects=False)
         if response.status_code != 200:
             response.close()
@@ -454,7 +467,12 @@ def _generate_once(messages, *, request_id="", on_delta=None):
                    "reasoning_format": "deepseek",
                    "thinking_budget_tokens": 0,
                    "stream": bool(callable(on_delta))}
-        if callable(on_delta):
+        if qwen_key:
+            payload = {"model": QWEN_GROQ_MODEL, "messages": [system] + history,
+                       "max_completion_tokens": output_limit, "temperature": 0.7,
+                       "top_p": 0.8, "reasoning_effort": "none", "reasoning_format": "hidden",
+                       "stream": bool(callable(on_delta))}
+        if callable(on_delta) and not qwen_key:
             payload["stream_options"] = {"include_usage": True}
         if not callable(on_delta):
             data = post("/v1/chat/completions", payload)
@@ -463,7 +481,7 @@ def _generate_once(messages, *, request_id="", on_delta=None):
             if not isinstance(text, str) or not text.strip() or "<think>" in text:
                 return error("flash_invalid_response", request_id)
             usage = data.get("usage") if isinstance(data.get("usage"), dict) else {}
-            return {"ok": True, "text": text.strip(), "provider": PROVIDER,
+            return {"ok": True, "text": text.strip(), "provider": provider,
                     "model": MODEL, "request_id": request_id, "usage": usage,
                     "estimated_cost_usd": 0.0, "fallback_used": False,
                     "finish_reason": str(choice.get("finish_reason") or "stop")}
@@ -471,7 +489,7 @@ def _generate_once(messages, *, request_id="", on_delta=None):
         remaining = timeout - (time.monotonic() - started)
         if remaining <= 0:
             raise requests.Timeout()
-        response = session.post(endpoint() + "/v1/chat/completions", json=payload,
+        response = session.post(route + "/v1/chat/completions", json=payload,
                                 timeout=(5, remaining), allow_redirects=False,
                                 stream=True)
         try:
@@ -532,7 +550,7 @@ def _generate_once(messages, *, request_id="", on_delta=None):
                 return error("flash_invalid_response", request_id)
             if pending:
                 on_delta(pending)
-            return {"ok": True, "text": text, "provider": PROVIDER,
+            return {"ok": True, "text": text, "provider": provider,
                     "model": MODEL, "request_id": request_id, "usage": usage,
                     "estimated_cost_usd": 0.0, "fallback_used": False,
                     "finish_reason": finish_reason}
@@ -555,6 +573,21 @@ _RETRIABLE_STREAM_ERRORS = {
 
 def generate(messages, *, request_id="", on_delta=None, on_reset=None):
     """Generate once, with one same-provider recovery after a broken mobile stream."""
+    key = qwen_voice_key()
+    if key:
+        emitted = False
+        def tracked(piece):
+            nonlocal emitted
+            emitted = True
+            on_delta(piece)
+        started = time.monotonic()
+        result = _generate_once(messages, request_id=request_id,
+                                on_delta=tracked if callable(on_delta) else None, qwen_key=key)
+        logger.info("VELIA_FLASH_QWEN_VOICE outcome=%s elapsed_ms=%d emitted=%s",
+                    "ok" if result.get("ok") else "error", int((time.monotonic()-started)*1000), emitted)
+        if result.get("ok") or emitted:
+            return result
+        # Fallback only before any answer is visible; no duplicate speech.
     result = _generate_once(messages, request_id=request_id, on_delta=on_delta)
     if result.get("ok") or not (callable(on_delta) and callable(on_reset)):
         return result

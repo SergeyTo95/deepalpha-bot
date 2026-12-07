@@ -726,3 +726,46 @@ def test_native_flash_context_engine_keeps_more_turns_but_sends_less_text(enable
     assert sum(len(item["content"]) for item in sent_history) < sum(
         len(item["content"]) for item in messages
     )
+
+def test_qwen_voice_only_with_free_attestation(enabled, monkeypatch):
+    monkeypatch.setenv("VELIA_FLASH_QWEN_VOICE_ENABLED","true")
+    monkeypatch.setenv("GROQ_API_KEY","test-groq-key")
+    monkeypatch.setattr(flash._VOICE_CONTEXT,"enabled",True,raising=False)
+    monkeypatch.delenv("VELIA_VOICE_GROQ_FREE_ACCOUNT",raising=False)
+    assert flash.qwen_voice_key()==""
+    monkeypatch.setenv("VELIA_VOICE_GROQ_FREE_ACCOUNT","true")
+    assert flash.qwen_voice_key()=="test-groq-key"
+    session=Session()
+    monkeypatch.setattr(flash.requests,"Session",lambda:session)
+    result=flash.generate([{"role":"user","content":"Привет"}])
+    assert result["ok"] and result["provider"]=="groq_qwen"
+    assert len(session.calls)==1
+    url, kwargs=session.calls[0]
+    assert url=="https://api.groq.com/openai/v1/chat/completions"
+    assert kwargs["json"]["model"]=="qwen/qwen3.8-27b"
+    assert kwargs["json"]["reasoning_effort"]=="none"
+    assert "chat_template_kwargs" not in kwargs["json"]
+    monkeypatch.setattr(flash._VOICE_CONTEXT,"enabled",False)
+    assert flash.qwen_voice_key()==""
+
+def test_qwen_voice_failure_falls_back_before_output(enabled,monkeypatch):
+    monkeypatch.setattr(flash,"qwen_voice_key",lambda:"test-groq-key")
+    calls=[]
+    def once(messages,**kwargs):
+        calls.append(kwargs)
+        return {"ok": not bool(kwargs.get("qwen_key"))}
+    monkeypatch.setattr(flash,"_generate_once",once)
+    assert flash.generate([{"role":"user","content":"Hello"}])["ok"]
+    assert len(calls)==2 and calls[0]["qwen_key"]=="test-groq-key" and not calls[1].get("qwen_key")
+
+def test_qwen_partial_stream_never_restarts_voice(monkeypatch):
+    monkeypatch.setattr(flash,"qwen_voice_key",lambda:"test-groq-key")
+    calls=[]
+    def once(messages,**kwargs):
+        calls.append(kwargs)
+        kwargs["on_delta"]("Hello")
+        return {"ok":False,"error":"flash_timeout"}
+    monkeypatch.setattr(flash,"_generate_once",once)
+    emitted=[]
+    assert not flash.generate([],on_delta=emitted.append)["ok"]
+    assert len(calls)==1 and emitted==["Hello"]
