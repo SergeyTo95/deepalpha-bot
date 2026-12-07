@@ -12,4 +12,4 @@ ADD --checksum=sha256:5bde898488ad635ff55d24da53543768fa33d5e5cdc538ce190e5ef831
 RUN chmod 0444 /models/*.gguf
 USER voice
 EXPOSE 8080
-CMD ["llama-tts-server","--voxcpm2-base-lm","/models/base.gguf","--voxcpm2-acoustic","/models/acoustic.gguf","--n-gpu-layers","0","--threads","4","--host","::","--port","8080"]
+CMD ["llama-tts-server","--voxcpm2-base-lm","/models/base.gguf","--voxcpm2-acoustic","/models/acoustic.gguf","--voxcpm2-n-gpu-layers","0","--threads","4","--host","::","--port","8080","--threads-http","1"]
