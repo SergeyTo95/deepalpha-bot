@@ -7,6 +7,7 @@ import math
 import os
 from pathlib import Path
 import socket
+import struct
 import tempfile
 import threading
 import time
@@ -117,7 +118,56 @@ def generate(text, raw, seed, *, incremental=False):
         print(f"MOSS_TTS_DONE incremental={incremental} elapsed_ms={elapsed*1000:.0f} audio_seconds={seconds:.3f} rtf={elapsed/seconds:.3f}",flush=True)
         return audio
 
+def generate_stream(text,raw,seed,emit):
+    """Same sampler and reference; release decoded PCM as codec frames arrive."""
+    started=time.monotonic()
+    sent=0
+    with tempfile.TemporaryDirectory(prefix="velia-moss-stream-") as tmp:
+        ref=Path(tmp)/"ref.wav";ref.write_bytes(raw)
+        prepared=runtime.prepare_synthesis_text(text=text,voice="",enable_wetext=False,enable_normalize_tts_text=True)
+        chunks=runtime.split_voice_clone_text(str(prepared["text"]),max_tokens=75)
+        codes=runtime.resolve_prompt_audio_codes(voice=None,prompt_audio_path=ref)
+        rate=int(runtime.codec_meta["codec_config"]["sample_rate"])
+        runtime.rng=np.random.default_rng(seed)
+        defaults=runtime.manifest["generation_defaults"]
+        defaults.update(sample_mode="fixed",do_sample=True,max_new_frames=375)
+        def send(audio):
+            nonlocal sent
+            audio=np.asarray(audio,dtype=np.float32)
+            if not audio.size:return
+            if not np.isfinite(audio).all():raise ValueError("invalid_audio")
+            if rate!=48000:
+                g=math.gcd(rate,48000)
+                audio=resample_poly(audio,48000//g,rate//g)
+            pcm=np.round(np.clip(audio,-1,1)*32767).astype("<i2").tobytes()
+            if sent+len(pcm)>MAX_WAV-44:raise ValueError("audio_too_large")
+            if not sent:print(f"MOSS_FIRST_PCM_MS={(time.monotonic()-started)*1000:.0f}",flush=True)
+            emit(pcm);sent+=len(pcm)
+        for index,chunk in enumerate(chunks):
+            pending=[]
+            runtime.codec_streaming_session.reset()
+            def flush(force=False):
+                if not pending or (not force and len(pending)<8):return
+                frames=pending[:];pending.clear()
+                decoded=runtime.codec_streaming_session.run_frames(frames)
+                if decoded is not None:
+                    audio,length=decoded
+                    if length>0:send(audio[0,:,:length].mean(axis=0))
+            def on_frame(_frames,_step,frame):
+                pending.append(list(frame));flush()
+            try:
+                runtime.generate_audio_frames(runtime.build_voice_clone_request_rows(codes,runtime.encode_text(chunk)),on_frame=on_frame)
+                flush(True)
+            finally:
+                runtime.codec_streaming_session.reset()
+            if index<len(chunks)-1:
+                send(np.zeros(round(rate*runtime.estimate_voice_clone_inter_chunk_pause_seconds(chunk)),dtype=np.float32))
+    if not sent:raise ValueError("empty_audio")
+    elapsed=time.monotonic()-started
+    print(f"MOSS_STREAM_DONE elapsed_ms={elapsed*1000:.0f} audio_seconds={sent/96000:.3f} rtf={elapsed/(sent/96000):.3f}",flush=True)
+
 class Handler(BaseHTTPRequestHandler):
+    protocol_version="HTTP/1.1"
     def log_message(self,*args):
         pass
     def respond(self,status,body,kind="application/json"):
@@ -129,11 +179,12 @@ class Handler(BaseHTTPRequestHandler):
         self.wfile.write(body)
     def do_GET(self):
         if self.path=="/health":
-            self.respond(200,b'{"ok":true,"engine":"moss-tts-nano","signature_ready":true}')
+            self.respond(200,b'{"ok":true,"engine":"moss-tts-nano","signature_ready":true,"pcm_stream":true}')
         else:
             self.respond(404,b'{"error":"not_found"}')
     def do_POST(self):
-        if self.path!="/v1/audio/speech":
+        streaming=self.path=="/v1/audio/speech/stream"
+        if self.path!="/v1/audio/speech" and not streaming:
             return self.respond(404,b'{"error":"not_found"}')
         try:
             length=int(self.headers.get("Content-Length","0"))
@@ -151,14 +202,34 @@ class Handler(BaseHTTPRequestHandler):
             return self.respond(400,b'{"error":"invalid_request"}')
         if not lock.acquire(blocking=False):
             return self.respond(429,b'{"error":"generation_busy"}')
+        headers_sent=False
         try:
-            audio=generate(text,raw,seed,incremental=use_incremental)
-            self.respond(200,audio,"audio/wav")
+            if streaming:
+                self.send_response(200)
+                self.send_header("Content-Type","audio/wav")
+                self.send_header("Cache-Control","no-store")
+                self.send_header("Transfer-Encoding","chunked")
+                self.send_header("Connection","close")
+                self.end_headers();headers_sent=True
+                def emit(pcm):
+                    self.wfile.write(f"{len(pcm):x}\r\n".encode()+pcm+b"\r\n");self.wfile.flush()
+                emit(struct.pack("<4sI4s4sIHHIIHH4sI",b"RIFF",0x7fffffff,b"WAVE",b"fmt ",16,1,1,48000,96000,2,16,b"data",0x7fffffdb))
+                generate_stream(text,raw,seed,emit)
+                self.wfile.write(b"0\r\n\r\n");self.wfile.flush()
+                self.close_connection=True
+            else:
+                audio=generate(text,raw,seed,incremental=use_incremental)
+                self.respond(200,audio,"audio/wav")
         except (BrokenPipeError,ConnectionResetError):
             pass
         except Exception as exc:
             print("MOSS_TTS_ERROR",type(exc).__name__,flush=True)
-            self.respond(502,b'{"error":"engine_error"}')
+            if headers_sent:
+                # Abrupt close; gateway must not treat partial audio as success.
+                self.close_connection=True
+                try:self.connection.shutdown(socket.SHUT_RDWR)
+                except OSError:pass
+            else:self.respond(502,b'{"error":"engine_error"}')
         finally:
             lock.release()
 
@@ -186,6 +257,10 @@ if __name__=="__main__":
         if len(sample)<48044:
             raise RuntimeError("signature_smoke_too_short")
         use_incremental=True
+    stream_sample=bytearray()
+    generate_stream("Привет! Я Велия.",REFERENCE,42,stream_sample.extend)
+    if len(stream_sample)<48000 or len(stream_sample)%2:raise RuntimeError("stream_smoke_failed")
     print("MOSS_SIGNATURE_SMOKE_OK",flush=True)
+    print("MOSS_STREAM_SMOKE_OK",flush=True)
     lock=threading.Lock()
     Server(("::",int(os.environ.get("PORT","8080"))),Handler).serve_forever()
