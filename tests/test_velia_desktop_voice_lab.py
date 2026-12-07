@@ -129,3 +129,21 @@ class VoiceLabAsyncJobTest(VoiceLabRouteTest):
                 result=await self.client.get("/web-api/v1/voice-lab/audio?id="+ident,headers=h)
                 self.assertEqual(result.status,200)
                 self.assertEqual(await result.read(),data)
+
+
+class EngineSlowWakeTest(unittest.IsolatedAsyncioTestCase):
+    async def test_waits_beyond_old_ten_attempt_limit(self):
+        from aiohttp import ClientSession
+        from aiohttp.test_utils import TestServer
+        calls = []
+        now = [0.0]
+        async def health(request):
+            calls.append(request.path)
+            return web.Response(status=200 if len(calls) == 20 else 503)
+        async def wait(delay):
+            now[0] += delay
+        app = web.Application()
+        app.router.add_get("/health", health)
+        async with TestServer(app) as server, ClientSession() as session:
+            self.assertTrue(await wait_for_engine(session, str(server.make_url("/v1/audio/speech")), {}, wait=wait, clock=lambda:now[0]))
+        self.assertEqual(len(calls),20)

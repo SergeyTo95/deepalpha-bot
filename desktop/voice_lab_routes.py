@@ -62,20 +62,26 @@ def payload(p):
             "seed": p["seed"], "cfg_value": p["cfg_value"], "inference_timesteps": p["inference_timesteps"],
             "temperature": p["temperature"], "max_steps": 200}
 
-async def wait_for_engine(session, url, headers, *, wait=asyncio.sleep):
+async def wait_for_engine(session, url, headers, *, wait=asyncio.sleep, clock=time.monotonic):
     # Safe, read-only readiness requests wake sleeping private workers.
     # Never retry a synthesis that might already be running.
     health = url.rsplit("/v1/audio/speech", 1)[0] + "/health"
-    for attempt in range(10):
+    deadline = clock() + 120
+    for attempt in range(60):
+        remaining = deadline - clock()
+        if remaining <= 0:
+            break
         try:
             async with session.get(health, headers=headers, allow_redirects=False,
-                                   timeout=ClientTimeout(total=3)) as response:
+                                   timeout=ClientTimeout(total=min(5, remaining))) as response:
                 if response.status == 200:
                     return True
         except (ClientConnectionError, asyncio.TimeoutError):
             pass
-        if attempt < 9:
-            await wait(2)
+        remaining = deadline - clock()
+        if remaining <= 0:
+            break
+        await wait(min(2, remaining))
     return False
 
 def database(user, method, data=None, ident=None):
