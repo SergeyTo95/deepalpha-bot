@@ -195,3 +195,35 @@ def test_session_cookie_params_keep_only_session_cookies():
         "sameSite": "Lax",
     }]
     assert "expires" not in rows[0]
+
+
+@pytest.mark.asyncio
+async def test_exited_browser_reaped_before_idle_expiry(monkeypatch, tmp_path):
+    import time
+    browser.sessions.clear()
+    root=tmp_path/"profile"
+    root.mkdir()
+    marker=root/"keep"
+    marker.write_text("persistent")
+    session=browser.BrowserSession(user_key="dead",root=root,endpoint="http://127.0.0.1:9222",
+        browser=SimpleNamespace(returncode=1))
+    session.last_used=time.monotonic()
+    browser.sessions["dead"]=session
+    try:
+        await browser._cleanup_expired_sessions()
+        assert "dead" not in browser.sessions
+        assert marker.read_text()=="persistent"
+    finally:
+        browser.sessions.clear()
+
+@pytest.mark.asyncio
+async def test_process_exit_race_is_harmless():
+    class Process:
+        returncode=None
+        def terminate(self):
+            raise ProcessLookupError()
+        async def wait(self):
+            self.returncode=0
+    process=Process()
+    await browser._stop_process(process)
+    assert process.returncode==0

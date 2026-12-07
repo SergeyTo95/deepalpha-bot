@@ -272,11 +272,17 @@ async def _warm_flash():
 async def _stop_process(process):
     if process.returncode is not None:
         return
-    process.terminate()
+    try:
+        process.terminate()
+    except ProcessLookupError:
+        pass
     try:
         await asyncio.wait_for(process.wait(), timeout=5)
     except asyncio.TimeoutError:
-        process.kill()
+        try:
+            process.kill()
+        except ProcessLookupError:
+            pass
         await process.wait()
 
 
@@ -316,7 +322,7 @@ async def _cleanup_expired_sessions():
             for key, session in list(sessions.items()):
                 if session.lock.locked():
                     continue
-                if now - session.last_used >= SESSION_IDLE_SECONDS:
+                if session.browser.returncode is not None or now - session.last_used >= SESSION_IDLE_SECONDS:
                     expired.append(sessions.pop(key))
         for session in expired:
             await _dispose_session(session)
