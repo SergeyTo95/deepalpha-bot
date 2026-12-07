@@ -1,0 +1,71 @@
+import os
+import unittest
+from unittest.mock import patch
+from desktop.voice_lab_routes import allowed, profile, payload, endpoint
+
+class VoiceLabTest(unittest.TestCase):
+    def test_access(self):
+        with patch.dict(os.environ, {"VELIA_VOICE_LAB_TESTER_IDS": "100001,123,invalid"}, clear=True):
+            self.assertTrue(allowed(100001))
+            self.assertTrue(allowed(123))
+            self.assertFalse(allowed(456))
+            self.assertFalse(allowed(None))
+
+    def test_profile_and_payload(self):
+        p = profile({"name":"Velia","description":"Warm (natural) voice","text":"Привет","seed":42})
+        q = payload(p)
+        self.assertEqual(q["model"], "voxcpm2")
+        self.assertEqual(q["seed"], 42)
+        self.assertEqual(q["input"], "(Warm  natural  voice)Привет")
+        self.assertEqual(q["inference_timesteps"], 10)
+
+    def test_invalid_profile(self):
+        for value in (True, -1, 3.5, 2147483648):
+            with self.assertRaises(ValueError):
+                profile({"name":"Velia","description":"Warm","text":"Hi","seed":value})
+
+    def test_engine_configuration(self):
+        with patch.dict(os.environ, {"VELIA_VOICE_LAB_TTS_URL":"http://voice.railway.internal:8080"}, clear=True):
+            self.assertEqual(endpoint(), "http://voice.railway.internal:8080/v1/audio/speech")
+        with patch.dict(os.environ, {"VELIA_VOICE_LAB_TTS_URL":"file:///tmp/voice"}, clear=True):
+            self.assertEqual(endpoint(), "")
+
+
+from types import SimpleNamespace
+from aiohttp import web
+from aiohttp.test_utils import AioHTTPTestCase
+from desktop.voice_lab_routes import setup_voice_lab_routes
+
+class VoiceLabRouteTest(AioHTTPTestCase):
+    async def get_application(self):
+        async def session_for(request):
+            user_id = request.headers.get("X-Unit-Test-User")
+            return SimpleNamespace(user_id=int(user_id)) if user_id else None
+        app = web.Application()
+        setup_voice_lab_routes(app, session_for=session_for,
+                               same_origin=lambda request: request.headers.get("X-Unit-Test-Origin") == "1")
+        return app
+
+    async def test_default_denied(self):
+        with patch.dict(os.environ, {}, clear=True):
+            r = await self.client.request("GET", "/web-api/v1/voice-lab/status", headers={"X-Unit-Test-User":"100001"})
+            self.assertEqual(r.status,404)
+
+    async def test_access_and_no_engine(self):
+        with patch.dict(os.environ, {"VELIA_VOICE_LAB_TESTER_IDS":"100001"}, clear=True):
+            for headers in ({}, {"X-Unit-Test-User":"200002"}):
+                r = await self.client.request("GET", "/voice-lab", headers=headers)
+                self.assertEqual(r.status,404)
+            headers={"X-Unit-Test-User":"100001"}
+            r=await self.client.request("GET","/web-api/v1/voice-lab/status",headers=headers)
+            self.assertEqual(r.status,200)
+            self.assertFalse((await r.json())["engine_configured"])
+            r=await self.client.request("POST","/web-api/v1/voice-lab/preview",json={},headers=headers)
+            self.assertEqual(r.status,403)
+            headers["X-Unit-Test-Origin"]="1"
+            r=await self.client.request("POST","/web-api/v1/voice-lab/preview",json={"name":"A","description":"Warm","text":"Hi"},headers=headers)
+            self.assertEqual(r.status,503)
+            self.assertEqual((await r.json())["error"],"engine_not_configured")
+
+if __name__ == "__main__":
+    unittest.main()

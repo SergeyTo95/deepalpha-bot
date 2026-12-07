@@ -407,6 +407,7 @@ const clientUpdates=setupClientUpdates({version:document.documentElement.dataset
   refresh:async()=>{await save();location.reload();}});
 const authChannel = typeof BroadcastChannel === 'function' ? new BroadcastChannel('velia-auth-v1') : null;
 function lockHistory() {
+  if ($('voice-lab-link')) $('voice-lab-link').hidden = true;
   missionTemplateDraft=false;
   externalModel = null;
   if (model === EXTERNAL_MODEL) model = lastVeliaModel;
@@ -1271,6 +1272,7 @@ async function applyProfile(value) {
   try { restoreAgent = localStorage.getItem("velia-web-agent") === "1"; } catch {}
   setAgentMode(restoreAgent && !!value.browser_agent);
   $("research-link").hidden = false;
+  if ($("voice-lab-link")) $("voice-lab-link").hidden = value.voice_lab !== true;
   storageKey = "velia-web-chats-v1:" + value.account;
   if (changed) {
     const owner = value.account;
@@ -1350,6 +1352,7 @@ function applyGuest(value) {
   if (profile) return;
   webPush.disable().catch(()=>{});
   $("research-link").hidden = true;
+  if ($("voice-lab-link")) $("voice-lab-link").hidden = true;
   const changed = guest?.account !== value.account || storageKey !== "velia-web-guest-v1:" + value.account;
   if(changed){features.close();features.clearMedicalData();medicalDraftMode=false;voice.stop();clearFiles();fileTools.clear();}
   guest = value;
@@ -2400,6 +2403,7 @@ $('logout-confirm').onclick = async () => {
     notifyAuthChange();
     profile = null;
     $("research-link").hidden = true;
+  if ($("voice-lab-link")) $("voice-lab-link").hidden = true;
     storageKey = null;
     chats = [];
     currentId = null;
@@ -2416,6 +2420,7 @@ $('logout-confirm').onclick = async () => {
     profile = null;
     $("account-label").textContent = "Войти в VELIA";
     $("research-link").hidden = true;
+  if ($("voice-lab-link")) $("voice-lab-link").hidden = true;
     toast("Локальная история заблокирована. Не удалось подтвердить выход на сервере; повтори вход и выход при восстановлении связи.");
     render();
   }
