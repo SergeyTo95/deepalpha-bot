@@ -1951,3 +1951,9 @@ dialog::backdrop {
 .studio-image-result{display:block;width:100%;max-width:42rem;height:auto;margin:.65rem 0;border-radius:.65rem}
 .studio-image-actions a{display:inline-flex;align-items:center;justify-content:center;min-height:44px;padding-inline:12px}
 .studio-image-actions a[download]{border-radius:10px;text-decoration:none;font-weight:500;text-align:center}
+
+/* Owner-only Voice Lab shortcut, pinned above workspace navigation. */
+.voice-lab-shortcut:not([hidden]) { flex-shrink:0; margin:8px 0 12px; padding:10px 12px; min-height:48px; border:1px solid var(--border); background:var(--surface); }
+.voice-lab-shortcut > span:nth-child(2) { font-size:13px; font-weight:600; }
+.voice-lab-shortcut small { font-weight:400; }
+.voice-lab-shortcut[hidden] { display:none !important; }
