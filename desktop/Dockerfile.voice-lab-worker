@@ -10,8 +10,8 @@ RUN python -c "from pathlib import Path; p=Path('onnx_tts_runtime.py'); s=p.read
 COPY desktop/moss_voice_worker.py /opt/moss/velia_moss.py
 COPY desktop/voice_lab_assets/velia-preview.wav /opt/moss/velia-preview.wav
 RUN echo 'b6133f3616fcc685892f96101880302dc07e23d0e5464cf5aa83a2f0c7d6cf5b  /opt/moss/velia-preview.wav' | sha256sum -c -
-# Resolve repository revisions once at build; retain resolved SHAs for audit.
-RUN python -c "from pathlib import Path; import json; from huggingface_hub import HfApi,snapshot_download; api=HfApi(); repos=['MOSS-TTS-Nano-100M-ONNX','MOSS-Audio-Tokenizer-Nano-ONNX']; revisions={}; [(revisions.update({name:api.model_info('OpenMOSS-Team/'+name).sha}),snapshot_download(repo_id='OpenMOSS-Team/'+name,revision=revisions[name],local_dir='models/'+name,allow_patterns=['*.onnx','*.data','*.json','tokenizer.model','LICENSE','README.md'])) for name in repos]; Path('models/revisions.json').write_text(json.dumps(revisions)); print('MOSS_WEIGHT_REVISIONS',revisions)"
+# Reuse the exact weights qualified by the previous successful deployment.
+RUN python -c "from pathlib import Path; import json; from huggingface_hub import HfApi,snapshot_download; api=HfApi(); repos=['MOSS-TTS-Nano-100M-ONNX','MOSS-Audio-Tokenizer-Nano-ONNX']; revisions={'MOSS-TTS-Nano-100M-ONNX':'1a901c370ea95b087bb36ed0b6e227c51c9801ef','MOSS-Audio-Tokenizer-Nano-ONNX':'ceff0d0749bfb3fa2d61149794ec6feef0d1e1ae'}; [snapshot_download(repo_id='OpenMOSS-Team/'+name,revision=revisions[name],local_dir='models/'+name,allow_patterns=['*.onnx','*.data','*.json','tokenizer.model','LICENSE','README.md']) for name in repos]; Path('models/revisions.json').write_text(json.dumps(revisions)); print('MOSS_WEIGHT_REVISIONS',revisions)"
 RUN python -m py_compile velia_moss.py && python -c "from onnx_tts_runtime import ensure_browser_onnx_model_dir; print(ensure_browser_onnx_model_dir())" && useradd --system --uid 10001 --no-user-group --gid nogroup velia-voice
 ENV HF_HUB_OFFLINE=1 PYTHONUNBUFFERED=1 OMP_NUM_THREADS=4 OPENBLAS_NUM_THREADS=1
 USER velia-voice

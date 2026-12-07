@@ -14,6 +14,7 @@ import wave
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 import numpy as np
+import onnxruntime as ort
 from scipy.signal import resample_poly
 from onnx_tts_runtime import OnnxTtsRuntime
 
@@ -45,6 +46,26 @@ def read_pcm(raw, rate, channels):
     return np.ascontiguousarray(x[None,:,:],dtype=np.float32)
 
 class SignatureRuntime(OnnxTtsRuntime):
+    def _session(self,path_value):
+        # Independent ONNX graphs run sequentially on one worker; idle thread
+        # pools must not busy-spin and compete with the active graph.
+        options=ort.SessionOptions()
+        options.graph_optimization_level=ort.GraphOptimizationLevel.ORT_ENABLE_ALL
+        options.intra_op_num_threads=self.thread_count
+        options.inter_op_num_threads=1
+        options.add_session_config_entry("session.intra_op.allow_spinning","0")
+        options.add_session_config_entry("session.inter_op.allow_spinning","0")
+        return ort.InferenceSession(str(path_value),sess_options=options,providers=self.ort_providers)
+    def generate_audio_frames(self,*args,**kwargs):
+        start=time.monotonic()
+        frames=super().generate_audio_frames(*args,**kwargs)
+        print(f"MOSS_FRAME_GENERATION_MS={(time.monotonic()-start)*1000:.0f} frames={len(frames)}",flush=True)
+        return frames
+    def decode_full_audio_safe(self,frames):
+        start=time.monotonic()
+        audio=super().decode_full_audio_safe(frames)
+        print(f"MOSS_FULL_DECODE_MS={(time.monotonic()-start)*1000:.0f}",flush=True)
+        return audio
     def _load_reference_audio(self,path):
         meta=self.codec_meta["codec_config"]
         return read_pcm(Path(path).read_bytes(),int(meta["sample_rate"]),int(meta["channels"]))
@@ -81,19 +102,19 @@ def mono_wav(result):
         w.writeframes(np.round(np.clip(audio,-1,1)*32767).astype("<i2").tobytes())
     return buf.getvalue()
 
-def generate(text, raw, seed):
+def generate(text, raw, seed, *, incremental=False):
     with tempfile.TemporaryDirectory(prefix="velia-moss-") as tmp:
         ref=Path(tmp)/"ref.wav"
         ref.write_bytes(raw)
         start=time.monotonic()
         result=runtime.synthesize(text=text,prompt_audio_path=ref,
-            output_audio_path=Path(tmp)/"output.wav",streaming=True,
+            output_audio_path=Path(tmp)/"output.wav",streaming=incremental,
             sample_mode="fixed",do_sample=True,max_new_frames=375,
             enable_wetext=False,enable_normalize_tts_text=True,seed=seed)
         audio=mono_wav(result)
         elapsed=time.monotonic()-start
         seconds=(len(audio)-44)/96000
-        print(f"MOSS_TTS_DONE elapsed_ms={elapsed*1000:.0f} audio_seconds={seconds:.3f} rtf={elapsed/seconds:.3f}",flush=True)
+        print(f"MOSS_TTS_DONE incremental={incremental} elapsed_ms={elapsed*1000:.0f} audio_seconds={seconds:.3f} rtf={elapsed/seconds:.3f}",flush=True)
         return audio
 
 class Handler(BaseHTTPRequestHandler):
@@ -131,7 +152,7 @@ class Handler(BaseHTTPRequestHandler):
         if not lock.acquire(blocking=False):
             return self.respond(429,b'{"error":"generation_busy"}')
         try:
-            audio=generate(text,raw,seed)
+            audio=generate(text,raw,seed,incremental=use_incremental)
             self.respond(200,audio,"audio/wav")
         except (BrokenPipeError,ConnectionResetError):
             pass
@@ -147,6 +168,7 @@ class Server(ThreadingHTTPServer):
 
 if __name__=="__main__":
     started=time.monotonic()
+    use_incremental=False
     runtime=SignatureRuntime(model_dir="/opt/moss/models",thread_count=4,max_new_frames=375,
         sample_mode="fixed",execution_provider="cpu",output_dir="/tmp/velia-moss-output")
     runtime.signature_codes=runtime.encode_reference_audio("/opt/moss/velia-preview.wav")
@@ -154,9 +176,16 @@ if __name__=="__main__":
         raise RuntimeError("signature_encoding_failed")
     print(f"MOSS_SIGNATURE_READY frames={len(runtime.signature_codes)} init_ms={(time.monotonic()-started)*1000:.0f}",flush=True)
     # Do not pass health until the actual approved signature produces valid speech.
-    sample=generate("Привет! Я Велия.",REFERENCE,42)
-    if len(sample)<48044:
-        raise RuntimeError("signature_smoke_too_short")
+    try:
+        sample=generate("Привет! Я Велия.",REFERENCE,42)
+        if len(sample)<48044:
+            raise RuntimeError("signature_smoke_too_short")
+    except Exception:
+        # The original incremental codec remains available if batch decode fails.
+        sample=generate("Привет! Я Велия.",REFERENCE,42,incremental=True)
+        if len(sample)<48044:
+            raise RuntimeError("signature_smoke_too_short")
+        use_incremental=True
     print("MOSS_SIGNATURE_SMOKE_OK",flush=True)
     lock=threading.Lock()
     Server(("::",int(os.environ.get("PORT","8080"))),Handler).serve_forever()
