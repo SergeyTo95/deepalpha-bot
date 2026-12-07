@@ -237,30 +237,44 @@ class Server(ThreadingHTTPServer):
     address_family=socket.AF_INET6
     daemon_threads=True
 
-if __name__=="__main__":
-    started=time.monotonic()
-    use_incremental=False
-    runtime=SignatureRuntime(model_dir="/opt/moss/models",thread_count=4,max_new_frames=375,
+def initialize():
+    return SignatureRuntime(model_dir="/opt/moss/models",thread_count=4,max_new_frames=375,
         sample_mode="fixed",execution_provider="cpu",output_dir="/tmp/velia-moss-output")
+
+def qualify_image():
+    global runtime
+    runtime=initialize()
     runtime.signature_codes=runtime.encode_reference_audio("/opt/moss/velia-preview.wav")
     if not runtime.signature_codes:
         raise RuntimeError("signature_encoding_failed")
-    print(f"MOSS_SIGNATURE_READY frames={len(runtime.signature_codes)} init_ms={(time.monotonic()-started)*1000:.0f}",flush=True)
-    # Do not pass health until the actual approved signature produces valid speech.
+    incremental=False
     try:
         sample=generate("Привет! Я Велия.",REFERENCE,42)
-        if len(sample)<48044:
-            raise RuntimeError("signature_smoke_too_short")
+        if len(sample)<48044:raise RuntimeError("signature_smoke_too_short")
     except Exception:
-        # The original incremental codec remains available if batch decode fails.
         sample=generate("Привет! Я Велия.",REFERENCE,42,incremental=True)
-        if len(sample)<48044:
-            raise RuntimeError("signature_smoke_too_short")
-        use_incremental=True
+        if len(sample)<48044:raise RuntimeError("signature_smoke_too_short")
+        incremental=True
     stream_sample=bytearray()
     generate_stream("Привет! Я Велия.",REFERENCE,42,stream_sample.extend)
     if len(stream_sample)<48000 or len(stream_sample)%2:raise RuntimeError("stream_smoke_failed")
-    print("MOSS_SIGNATURE_SMOKE_OK",flush=True)
-    print("MOSS_STREAM_SMOKE_OK",flush=True)
-    lock=threading.Lock()
-    Server(("::",int(os.environ.get("PORT","8080"))),Handler).serve_forever()
+    Path("/opt/moss/signature-qualified.json").write_text(json.dumps({
+        "sha256":REFERENCE_SHA,"codes":runtime.signature_codes,"incremental":incremental
+    }))
+    print("MOSS_SIGNATURE_SMOKE_OK MOSS_STREAM_SMOKE_OK IMAGE_QUALIFIED",flush=True)
+
+if __name__=="__main__":
+    import sys
+    if sys.argv[1:]==["--qualify"]:
+        qualify_image()
+    else:
+        started=time.monotonic()
+        qualified=json.loads(Path("/opt/moss/signature-qualified.json").read_text())
+        if qualified["sha256"]!=REFERENCE_SHA or not qualified["codes"]:
+            raise RuntimeError("signature_image_not_qualified")
+        runtime=initialize()
+        runtime.signature_codes=qualified["codes"]
+        use_incremental=bool(qualified["incremental"])
+        print(f"MOSS_SIGNATURE_READY frames={len(runtime.signature_codes)} init_ms={(time.monotonic()-started)*1000:.0f} prequalified=true",flush=True)
+        lock=threading.Lock()
+        Server(("::",int(os.environ.get("PORT","8080"))),Handler).serve_forever()

@@ -14,6 +14,8 @@ RUN echo 'b6133f3616fcc685892f96101880302dc07e23d0e5464cf5aa83a2f0c7d6cf5b  /opt
 RUN python -c "from pathlib import Path; import json; from huggingface_hub import HfApi,snapshot_download; api=HfApi(); repos=['MOSS-TTS-Nano-100M-ONNX','MOSS-Audio-Tokenizer-Nano-ONNX']; revisions={'MOSS-TTS-Nano-100M-ONNX':'1a901c370ea95b087bb36ed0b6e227c51c9801ef','MOSS-Audio-Tokenizer-Nano-ONNX':'ceff0d0749bfb3fa2d61149794ec6feef0d1e1ae'}; [snapshot_download(repo_id='OpenMOSS-Team/'+name,revision=revisions[name],local_dir='models/'+name,allow_patterns=['*.onnx','*.data','*.json','tokenizer.model','LICENSE','README.md']) for name in repos]; Path('models/revisions.json').write_text(json.dumps(revisions)); print('MOSS_WEIGHT_REVISIONS',revisions)"
 RUN python -m py_compile velia_moss.py && python -c "from onnx_tts_runtime import ensure_browser_onnx_model_dir; print(ensure_browser_onnx_model_dir())" && useradd --system --uid 10001 --no-user-group --gid nogroup velia-voice
 ENV HF_HUB_OFFLINE=1 PYTHONUNBUFFERED=1 OMP_NUM_THREADS=4 OPENBLAS_NUM_THREADS=1
+# Validate both synthesis modes once per image, not on every serverless wake.
+RUN python /opt/moss/velia_moss.py --qualify && chmod 0444 /opt/moss/signature-qualified.json
 USER velia-voice
 EXPOSE 8080
 CMD ["python","/opt/moss/velia_moss.py"]
