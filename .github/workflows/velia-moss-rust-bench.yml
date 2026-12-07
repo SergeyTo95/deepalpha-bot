@@ -1,0 +1,23 @@
+name: VELIA MOSS Rust benchmark
+on:
+  push:
+    branches: [ci/velia-moss-rust-bench]
+    paths:
+      - '.github/workflows/velia-moss-rust-bench.yml'
+      - 'desktop/moss-rust-bench/**'
+      - 'desktop/Dockerfile.moss-rust-bench'
+permissions:
+  contents: read
+concurrency:
+  group: velia-moss-rust-bench
+  cancel-in-progress: true
+jobs:
+  bench:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+      - name: Compile pinned candidate
+        run: docker build -f desktop/Dockerfile.moss-rust-bench -t velia-rust-bench .
+      - name: Measure cloned voice on bounded CPU
+        run: docker run --rm --cpus=4 --memory=8g --network=none velia-rust-bench
