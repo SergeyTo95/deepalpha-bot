@@ -6,3 +6,6 @@ edition = "2024"
 moss-tts-nano = { git = "https://github.com/mzdk100/moss-tts-nano", rev = "1d85e5d994f939bd7ca903c58ce178bd3b388b11" }
 tokio = { version = "1", features = ["macros","rt-multi-thread"] }
 futures-util = "0.3"
+# The upstream crate targets the RC12 API; newer pre-releases break it.
+ort = "=2.0.0-rc.12"
+ort-sys = "=2.0.0-rc.12"

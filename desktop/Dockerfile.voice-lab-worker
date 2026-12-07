@@ -5,7 +5,7 @@ WORKDIR /bench
 COPY desktop/moss-rust-bench/Cargo.toml Cargo.toml
 COPY desktop/moss-rust-bench/src/main.rs src/main.rs
 RUN mkdir /candidate && if timeout 600 cargo build --release >/tmp/rust-build.log 2>&1; then \
-      cp target/release/velia-moss-bench /candidate/ && find target/release -type f -name 'libonnxruntime.so*' -exec cp {} /candidate/ \; && echo VELIA_RUST_COMPILE_OK; \
+      cp target/release/velia-moss-bench /candidate/ && find target/release -type f -name 'libonnxruntime.so*' -exec cp -t /candidate/ {} + && echo VELIA_RUST_COMPILE_OK; \
     else tail -n 35 /tmp/rust-build.log; echo VELIA_RUST_COMPILE_UNQUALIFIED; fi
 FROM python:3.11-slim-bookworm AS qualified
 RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates git libgomp1 libstdc++6 libasound2 && rm -rf /var/lib/apt/lists/*
