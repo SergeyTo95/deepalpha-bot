@@ -64,7 +64,6 @@ COPY desktop/guardian_routes.py desktop/model_health.py desktop/external_models.
 COPY desktop/voice_lab_routes.py /app/desktop/voice_lab_routes.py
 COPY desktop/voice_lab_assets /app/desktop/voice_lab_assets
 COPY tests/test_velia_desktop_voice_lab.py /app/tests/test_velia_desktop_voice_lab.py
-RUN python -m pytest -q -p no:cacheprovider tests/test_velia_desktop_voice_lab.py
 COPY desktop/auth_admission.py desktop/studio_video.py desktop/studio_image.py /app/desktop/
 # Full MIT STE80 skill is available to future agent runtimes; normal chat loads only short instructions.
 COPY desktop/skills/ste80-humanizer /app/desktop/skills/ste80-humanizer
@@ -112,6 +111,7 @@ RUN python -m pytest -q -p no:cacheprovider tests/test_velia_web_autoloop.py
 COPY tests/test_velia_quantum_provider.py tests/test_velia_quantum_transport.py tests/test_velia_quantum_gateway.py tests/test_velia_quantum_independence.py tests/test_velia_desktop_gateway.py tests/test_velia_desktop_relay.py tests/test_velia_desktop_flash.py tests/test_velia_web_chat.py tests/test_velia_web_guest.py tests/test_velia_web_search.py tests/test_velia_request_understanding.py tests/test_velia_request_intent.py tests/test_velia_intent_speed.py tests/test_velia_decision_router.py tests/test_velia_answer_review.py tests/test_velia_flash_worker_start.py tests/test_velia_desktop_flash_readiness.py tests/test_velia_admin_proxy.py tests/test_velia_web_features.py tests/test_velia_web_voice.py tests/test_velia_work.py tests/test_velia_upwork.py tests/test_velia_platform_status.py tests/test_velia_structured_output.py /app/tests/
 # Mandatory isolated Guardian identity/origin checks, without broad test shortcuts.
 COPY tests/test_velia_guardian_gateway.py /app/tests/test_velia_guardian_gateway.py
+RUN python -m pytest -q -p no:cacheprovider tests/test_velia_desktop_voice_lab.py
 RUN python -m pytest -v --tb=short -p no:cacheprovider tests/test_velia_guardian_gateway.py
 COPY tests/test_velia_external_models.py /app/tests/test_velia_external_models.py
 RUN python -m unittest discover -s tests -p test_velia_external_models.py
