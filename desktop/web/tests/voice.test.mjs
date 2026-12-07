@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {speechChunks,availableVoices,voiceChoice,speechReady,isRemoteVoice,recognitionLanguage,isVoiceEndCommand,conversationLanguages,fastDeviceVoice,automaticVoice,reconcileSpeech,bindRecognitionTurn,voiceLatencyEvent} from '../voice.mjs';
+import {speechChunks,signatureSpeechChunks,availableVoices,voiceChoice,speechReady,isRemoteVoice,recognitionLanguage,isVoiceEndCommand,conversationLanguages,fastDeviceVoice,automaticVoice,reconcileSpeech,bindRecognitionTurn,voiceLatencyEvent} from '../voice.mjs';
 
 test('the owner preview voice is available only as a manual online voice choice',()=>{
  const irina={voiceURI:'piper:irina',name:'Ирина',lang:'ru-RU',localService:false};
@@ -209,4 +209,15 @@ test('a resumed turn cannot submit stale final words without a new final event',
  tick(300);r.onspeechstart();tick(600);r.onspeechend();
  tick(1150);assert.equal(r.stops,0);r.onend();
  assert.deepEqual(result,['incomplete']);
+});
+
+
+test('Signature keeps a short multi-sentence reply in one continuous WAV job',()=>{
+ const text='Привет, Сергей! Система работает. Всё готово.';
+ assert.deepEqual(signatureSpeechChunks(text),[text]);
+ const long=Array(20).fill('Это полноценное предложение.').join(' ');
+ const chunks=signatureSpeechChunks(long);
+ assert.ok(chunks.length>1);
+ assert.ok(chunks.every(s=>s.length<=240));
+ assert.equal(chunks.join(' '),long);
 });
