@@ -18,6 +18,8 @@ def scenario(responses):
             data = await request.json()
             calls.append(data)
             item = responses.pop(0)
+            if isinstance(item, tuple):
+                return web.json_response({'error': item[1]}, status=item[0])
             if item != 200:
                 return web.json_response({'error': 'private details'}, status=item)
             return web.json_response({'ok': True, 'model': 'velia-flash',
@@ -113,3 +115,18 @@ def test_connection_failure_and_cancellation_have_separate_retry_behavior():
     with pytest.raises(asyncio.CancelledError):
         asyncio.run(probe_turns(client, 'unused', {}, PROMPTS, wait=wait))
     assert client.calls == 1
+
+
+def test_browser_capacity_429_retries_but_requires_two_verified_turns():
+    run, calls, waits = scenario([(429, 'browser_agent_busy'), 200, 200])
+    asyncio.run(run())
+    assert waits == [30]
+    assert len(calls) == 3
+
+
+def test_persistent_browser_capacity_429_still_blocks_release():
+    run, calls, waits = scenario([(429, 'browser_agent_busy')] * 3)
+    with pytest.raises(RuntimeError, match='unavailable_after_3_attempts'):
+        asyncio.run(run())
+    assert waits == [30, 60]
+    assert len(calls) == 3

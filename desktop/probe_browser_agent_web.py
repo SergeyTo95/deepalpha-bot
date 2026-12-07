@@ -56,6 +56,13 @@ async def probe_turns(client, url, headers, prompts, *, wait=asyncio.sleep):
                         code = failure.get("error") if isinstance(failure, dict) else None
                         reason = code if isinstance(code, str) and code in UPSTREAM_ERRORS else "upstream_unavailable"
                         raise TransientProbeFailure(f"turn={index} status={response.status} reason={reason}")
+                    if response.status == 429:
+                        try:
+                            failure = await response.json()
+                        except (ValueError, ClientError):
+                            failure = None
+                        if isinstance(failure, dict) and failure.get("error") == "browser_agent_busy":
+                            raise TransientProbeFailure(f"turn={index} status=429 reason=browser_agent_busy")
                     if response.status != 200:
                         raise RuntimeError(f"browser_agent_web_turn_{index}_status_{response.status}")
                     body = await response.json()
