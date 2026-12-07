@@ -287,6 +287,41 @@ class Server(ThreadingHTTPServer):
         if isinstance(sys.exc_info()[1],(ConnectionResetError,BrokenPipeError)):return
         super().handle_error(request,client_address)
 
+def runtime_warmup():
+    """Prime actual serving sessions using only synthetic, public brand text."""
+    for index, phrase in enumerate(("Привет! Я Ве́лия.", "Hello, how can I help you?")):
+        first=[None]
+        started=time.monotonic()
+        size=[0]
+        def receive(pcm):
+            if first[0] is None:
+                first[0]=time.monotonic()-started
+            size[0]+=len(pcm)
+        try:
+            generate_stream(phrase,REFERENCE,42,receive)
+            if first[0] is None or size[0]<24000:
+                raise ValueError("short_warmup")
+            print(f"MOSS_RUNTIME_WARM case={index} first_ms={first[0]*1000:.0f} total_ms={(time.monotonic()-started)*1000:.0f} bytes={size[0]}",flush=True)
+        except Exception as exc:
+            print(f"MOSS_RUNTIME_WARM_FAILED case={index} type={type(exc).__name__}",flush=True)
+
+def runtime_rust_probe():
+    """Measure the isolated candidate on deployed CPU, never serve its audio."""
+    import subprocess
+    binary=Path("/opt/rust-candidate/velia-moss-bench")
+    if not binary.is_file():
+        print("MOSS_RUNTIME_RUST_NOT_AVAILABLE",flush=True)
+        return
+    env=dict(os.environ,LD_LIBRARY_PATH="/opt/rust-candidate",OMP_NUM_THREADS="4")
+    try:
+        result=subprocess.run([str(binary)],env=env,timeout=45,check=False)
+        print(f"MOSS_RUNTIME_RUST_EXIT code={result.returncode}",flush=True)
+    except (OSError,subprocess.TimeoutExpired) as exc:
+        print(f"MOSS_RUNTIME_RUST_FAILED type={type(exc).__name__}",flush=True)
+    finally:
+        for index in range(4):
+            Path(f"/tmp/velia-rust-{index}.wav").unlink(missing_ok=True)
+
 def initialize(threads=4):
     return SignatureRuntime(model_dir="/opt/moss/models",thread_count=threads,max_new_frames=375,
         sample_mode="fixed",execution_provider="cpu",output_dir="/tmp/velia-moss-output")
@@ -388,12 +423,14 @@ if __name__=="__main__":
         qualified=json.loads(Path("/opt/moss/signature-qualified.json").read_text())
         if qualified["sha256"]!=REFERENCE_SHA or not qualified["codes"]:
             raise RuntimeError("signature_image_not_qualified")
+        runtime_rust_probe()
         runtime=initialize(int(qualified.get("threads",4)))
         runtime.signature_codes=qualified["codes"]
         runtime.first_frames=int(qualified.get("first_frames",8))
         log_cpu_limits()
         print(f"MOSS_RUNTIME_CONFIG threads={runtime.thread_count} first_frames={runtime.first_frames}",flush=True)
         use_incremental=bool(qualified["incremental"])
+        runtime_warmup()
         print(f"MOSS_SIGNATURE_READY frames={len(runtime.signature_codes)} init_ms={(time.monotonic()-started)*1000:.0f} prequalified=true",flush=True)
         lock=threading.Lock()
         Server(("::",int(os.environ.get("PORT","8080"))),Handler).serve_forever()
