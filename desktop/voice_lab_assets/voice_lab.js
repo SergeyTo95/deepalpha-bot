@@ -1,7 +1,7 @@
 "use strict";
 const $=id=>document.getElementById(id);
 const keys=["name","description","text","seed","cfg_value","inference_timesteps","temperature"];
-const numeric=new Set(keys.slice(3));let objectUrl=null;
+const numeric=new Set(keys.slice(3));let objectUrl=null,lastAudio=null,signatureUrl=null,signatureSaved=false;
 const get=()=>Object.fromEntries(keys.map(k=>[k,numeric.has(k)?Number($(k).value):$(k).value]));
 function fill(p){for(const k of keys)if(Object.hasOwn(p,k))$(k).value=p[k]}
 function msg(s){$("result").textContent=s}
@@ -12,13 +12,18 @@ async function share(p){const profile=Object.fromEntries(keys.map(k=>[k,p[k]]));
 $("export").onclick=()=>run(()=>share(get()));
 $("save").onclick=()=>run(async()=>{await api("profiles",get());await refresh();msg("Профиль сохранён.")});
 $("importButton").onclick=()=>run(async()=>{const p=JSON.parse($("import").value);if(!p||typeof p!=="object"||!keys.every(k=>Object.hasOwn(p,k)))throw Error("Неверный профиль");fill(p);msg("Параметры загружены. Нажми «Сохранить профиль».")});
+async function refreshSignature(){const s=await(await api("signature")).json();signatureSaved=s.saved===true;$("referenceStatus").textContent=signatureSaved?"Эталон сохранён · "+s.duration+" с":"Эталон ещё не сохранён";$("referenceListen").hidden=!signatureSaved;$("useSignature").disabled=!signatureSaved;if(!signatureSaved)$("useSignature").checked=false}
+async function saveReference(blob){if(!blob)throw Error("Выбери WAV-файл");if(blob.size>4*1024*1024)throw Error("WAV больше 4 МБ");if(signatureSaved&&!confirm("Заменить сохранённый голос Велии?"))return;const r=await fetch("/web-api/v1/voice-lab/signature",{method:"POST",credentials:"same-origin",cache:"no-store",headers:{"Content-Type":"audio/wav","X-Velia-Request":"1"},body:blob});if(!r.ok){const e=await r.json().catch(()=>({}));throw Error(e.error||"HTTP "+r.status)}await refreshSignature();$("useSignature").checked=true;msg("Голос Велии сохранён. Введи новый текст и создай аудиопробу.")}
+$("referenceUpload").onclick=()=>run(()=>saveReference($("referenceFile").files[0]));
+$("referenceLast").onclick=()=>run(()=>saveReference(lastAudio));
+$("referenceListen").onclick=()=>run(async()=>{const blob=await(await api("signature-audio")).blob();if(signatureUrl)URL.revokeObjectURL(signatureUrl);signatureUrl=URL.createObjectURL(blob);$("referenceAudio").src=signatureUrl;$("referenceAudio").hidden=false;});
 const jobKey="velia-voice-lab-pending";
 const pause=ms=>new Promise(resolve=>setTimeout(resolve,ms));
 function storedJob(){try{return sessionStorage.getItem(jobKey)}catch{return null}}
 function rememberJob(id){try{if(id)sessionStorage.setItem(jobKey,id);else sessionStorage.removeItem(jobKey)}catch{}}
-async function playResult(r){const blob=await r.blob();if(objectUrl)URL.revokeObjectURL(objectUrl);objectUrl=URL.createObjectURL(blob);$("audio").src=objectUrl;$("audio").hidden=false;$("download").href=objectUrl;$("download").hidden=false;const ms=Number(r.headers.get("X-Generation-Ms")),sec=Number(r.headers.get("X-Audio-Seconds"));msg("Генерация: "+(ms/1000).toFixed(2)+" с · аудио "+sec.toFixed(2)+" с · RTF "+(ms/1000/sec).toFixed(2))}
+async function playResult(r){const blob=await r.blob();lastAudio=blob;$("referenceLast").disabled=false;if(objectUrl)URL.revokeObjectURL(objectUrl);objectUrl=URL.createObjectURL(blob);$("audio").src=objectUrl;$("audio").hidden=false;$("download").href=objectUrl;$("download").hidden=false;const ms=Number(r.headers.get("X-Generation-Ms")),sec=Number(r.headers.get("X-Audio-Seconds"));msg("Генерация: "+(ms/1000).toFixed(2)+" с · аудио "+sec.toFixed(2)+" с · RTF "+(ms/1000/sec).toFixed(2))}
 async function collectJob(id){rememberJob(id);const started=Date.now();while(Date.now()-started<420000){let state;try{state=await(await api("job?id="+encodeURIComponent(id))).json()}catch(e){if(e.message==="job_not_found"){rememberJob(null);throw e}msg("Соединение прервалось. Восстанавливаем получение результата…");await pause(3000);continue}if(state.state==="error"){rememberJob(null);throw Error(state.error)}if(state.state==="done"){try{await playResult(await api("audio?id="+encodeURIComponent(id)));rememberJob(null);return}catch(e){if(e.message==="job_not_found"){rememberJob(null);throw e}await pause(3000);continue}}msg("Подготовка движка / генерация · "+Math.round((Date.now()-started)/1000)+" сек.");await pause(2000)}throw Error("Результат ещё не получен. Нажми кнопку для восстановления, не создавая новую задачу.")}
-async function preview(resumeOnly=false){const b=$("preview");b.disabled=true;try{let id=storedJob();if(!id){if(resumeOnly)return;msg("Запускаем движок…");const job=await(await api("preview",get())).json();id=job.id}await collectJob(id)}finally{b.disabled=false}}
+async function preview(resumeOnly=false){const b=$("preview");b.disabled=true;try{let id=storedJob();if(!id){if(resumeOnly)return;msg("Запускаем движок…");const job=await(await api("preview",{...get(),use_signature:$("useSignature").checked})).json();id=job.id}await collectJob(id)}finally{b.disabled=false}}
 $("preview").onclick=()=>run(()=>preview());
 
-run(async()=>{const s=await(await api("status")).json();$("status").textContent=s.engine_configured?"Адрес движка настроен; проверь аудиопробой.":"Движок ещё не подключён. Сохранять и обменивать профили можно.";$("preview").disabled=!s.engine_configured;await refresh();if(s.engine_configured&&storedJob())await preview(true)});
+run(async()=>{const s=await(await api("status")).json();$("status").textContent=s.engine_configured?"Адрес движка настроен; проверь аудиопробой.":"Движок ещё не подключён. Сохранять и обменивать профили можно.";$("preview").disabled=!s.engine_configured;await refresh();await refreshSignature();if(s.engine_configured&&storedJob())await preview(true)});

@@ -147,3 +147,41 @@ class EngineSlowWakeTest(unittest.IsolatedAsyncioTestCase):
         async with TestServer(app) as server, ClientSession() as session:
             self.assertTrue(await wait_for_engine(session, str(server.make_url("/v1/audio/speech")), {}, wait=wait, clock=lambda:now[0]))
         self.assertEqual(len(calls),20)
+
+
+class VoiceSignatureTest(unittest.TestCase):
+    def test_reference_validation_and_clone_payload(self):
+        import io, wave, base64
+        from desktop.voice_lab_routes import validate_reference
+        out=io.BytesIO()
+        with wave.open(out,"wb") as w:
+            w.setnchannels(1); w.setsampwidth(2); w.setframerate(16000)
+            w.writeframes(bytes(32000))
+        sample=out.getvalue()
+        self.assertEqual(validate_reference(sample),1)
+        with self.assertRaises(ValueError):
+            validate_reference(b"not a wav")
+        p=profile({"name":"A","description":"Warm","text":"Ве́лия"})
+        q=payload(p,sample)
+        self.assertEqual(q["input"],"Ве́лия")
+        self.assertEqual(base64.b64decode(q["reference_audio"]),sample)
+
+class VoiceSignatureRouteTest(VoiceLabRouteTest):
+    async def test_signature_upload_owner_scope(self):
+        import io,wave
+        buf=io.BytesIO()
+        with wave.open(buf,"wb") as w:
+            w.setnchannels(1);w.setsampwidth(2);w.setframerate(16000);w.writeframes(bytes(32000))
+        sample=buf.getvalue()
+        records={}
+        def store(user,data=None):
+            if data is not None: records[user]=data
+            return records.get(user)
+        with patch.dict(os.environ,{"VELIA_VOICE_LAB_TESTER_IDS":"100001,200002"},clear=True),patch("desktop.voice_lab_routes.reference_database",side_effect=store):
+            h={"X-Unit-Test-User":"100001","X-Unit-Test-Origin":"1"}
+            r=await self.client.post("/web-api/v1/voice-lab/signature",data=sample,headers=h)
+            self.assertEqual(r.status,200)
+            r=await self.client.get("/web-api/v1/voice-lab/signature-audio",headers=h)
+            self.assertEqual(await r.read(),sample)
+            r=await self.client.get("/web-api/v1/voice-lab/signature-audio",headers={"X-Unit-Test-User":"200002"})
+            self.assertEqual(r.status,404)

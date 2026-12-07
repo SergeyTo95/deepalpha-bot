@@ -56,11 +56,15 @@ def endpoint():
         return ""
     return raw.rstrip("/") + "/v1/audio/speech"
 
-def payload(p):
-    return {"model": "voxcpm2", "voice": "default", "response_format": "wav",
+def payload(p, reference=None):
+    result = {"model": "voxcpm2", "voice": "default", "response_format": "wav",
             "input": "(" + p["description"].replace("(", " ").replace(")", " ") + ")" + p["text"],
             "seed": p["seed"], "cfg_value": p["cfg_value"], "inference_timesteps": p["inference_timesteps"],
             "temperature": p["temperature"], "max_steps": 200}
+    if reference is not None:
+        result["input"] = p["text"]
+        result["reference_audio"] = base64.b64encode(reference).decode("ascii")
+    return result
 
 async def wait_for_engine(session, url, headers, *, wait=asyncio.sleep, clock=time.monotonic):
     # Safe, read-only readiness requests wake sleeping private workers.
@@ -83,6 +87,44 @@ async def wait_for_engine(session, url, headers, *, wait=asyncio.sleep, clock=ti
             break
         await wait(min(2, remaining))
     return False
+
+def validate_reference(data):
+    if not data or len(data) > MAX_WAV:
+        raise ValueError("invalid_reference")
+    try:
+        with wave.open(io.BytesIO(data), "rb") as wav:
+            rate, frames = wav.getframerate(), wav.getnframes()
+            if (wav.getnchannels() not in (1, 2) or wav.getsampwidth() != 2
+                    or not 8000 <= rate <= 48000 or not 1 <= frames/rate <= 20
+                    or len(wav.readframes(frames)) != frames*wav.getnchannels()*2):
+                raise ValueError("invalid_reference")
+            return round(frames/rate, 3)
+    except (wave.Error, EOFError, ZeroDivisionError) as exc:
+        raise ValueError("invalid_reference") from exc
+
+def reference_database(user, data=None):
+    # One encrypted reference per allowed account. Never put voice bytes in logs or Git.
+    connection = get_connection()
+    cursor = connection.cursor()
+    try:
+        cursor.execute("CREATE TABLE IF NOT EXISTS velia_voice_lab_signature (owner BIGINT PRIMARY KEY, record TEXT NOT NULL)")
+        if data is not None:
+            validate_reference(data)
+            cursor.execute("INSERT INTO velia_voice_lab_signature(owner,record) VALUES(%s,%s) ON CONFLICT(owner) DO UPDATE SET record=EXCLUDED.record",
+                           (user,cipher().encrypt(data).decode("ascii")))
+            result = data
+        else:
+            cursor.execute("SELECT record FROM velia_voice_lab_signature WHERE owner=%s",(user,))
+            row = cursor.fetchone()
+            result = cipher().decrypt(row[0].encode("ascii")) if row else None
+        connection.commit()
+        return result
+    except Exception:
+        connection.rollback()
+        raise
+    finally:
+        cursor.close()
+        connection.close()
 
 def database(user, method, data=None, ident=None):
     connection = get_connection()
@@ -141,7 +183,7 @@ def setup_voice_lab_routes(app, *, session_for, same_origin):
     def reply(value, status=200):
         return web.json_response(value, status=status, headers={"Cache-Control":"no-store"})
 
-    async def synthesize(p, url):
+    async def synthesize(p, url, reference=None):
         start = time.monotonic()
         token = os.getenv("VELIA_VOICE_LAB_TTS_TOKEN","")
         headers = {"Authorization":"Bearer "+token} if token else {}
@@ -149,7 +191,7 @@ def setup_voice_lab_routes(app, *, session_for, same_origin):
             if not await wait_for_engine(session, url, headers):
                 logging.getLogger(__name__).warning("VOICE_LAB_ENGINE_NOT_READY")
                 return reply({"ok":False,"error":"engine_not_ready"},503)
-            async with session.post(url,json=payload(p),headers=headers,allow_redirects=False) as response:
+            async with session.post(url,json=payload(p, reference),headers=headers,allow_redirects=False) as response:
                 if response.status != 200:
                     return reply({"ok":False,"error":"engine_error"},502)
                 chunks = bytearray()
@@ -165,9 +207,9 @@ def setup_voice_lab_routes(app, *, session_for, same_origin):
             "Cache-Control":"no-store","X-Generation-Ms":str(round((time.monotonic()-start)*1000)),
             "X-Audio-Seconds":str(round(duration,3))})
 
-    async def complete_job(job, p, url):
+    async def complete_job(job, p, url, reference=None):
         try:
-            response = await synthesize(p, url)
+            response = await synthesize(p, url, reference)
             if response.status == 200 and response.content_type == "audio/wav":
                 job.update(state="done", audio=response.body, headers={
                     k: response.headers[k] for k in ("X-Generation-Ms", "X-Audio-Seconds")
@@ -222,6 +264,29 @@ def setup_voice_lab_routes(app, *, session_for, same_origin):
         try:
             if action == "status" and request.method == "GET":
                 return reply({"ok":True,"engine_configured":bool(endpoint()),"storage_configured":bool(os.getenv("VELIA_WEB_GUEST_DATABASE_URL") and os.getenv("VELIA_WEB_SESSION_KEY"))})
+            if action == "signature" and request.method in ("GET","POST"):
+                if storage.locked():
+                    return reply({"ok":False,"error":"busy"},429)
+                async with storage:
+                    if request.method == "POST":
+                        if request.content_length is None or not 0 < request.content_length <= MAX_WAV:
+                            return reply({"ok":False,"error":"invalid_reference"},413)
+                        raw = await request.content.readexactly(request.content_length)
+                        duration = validate_reference(raw)
+                        await asyncio.to_thread(reference_database,user,raw)
+                        return reply({"ok":True,"saved":True,"duration":duration})
+                    ref = await asyncio.to_thread(reference_database,user)
+                    if ref is None:
+                        return reply({"ok":True,"saved":False})
+                    return reply({"ok":True,"saved":True,"duration":validate_reference(ref)})
+            if action == "signature-audio" and request.method == "GET":
+                if storage.locked():
+                    return reply({"ok":False,"error":"busy"},429)
+                async with storage:
+                    ref = await asyncio.to_thread(reference_database,user)
+                if ref is None:
+                    return reply({"ok":False,"error":"reference_missing"},404)
+                return web.Response(body=ref,content_type="audio/wav",headers={"Cache-Control":"no-store"})
             if action in ("job","audio") and request.method == "GET":
                 ident = request.query.get("id","")
                 job = jobs.get(ident)
@@ -270,12 +335,17 @@ def setup_voice_lab_routes(app, *, session_for, same_origin):
             if generation.locked() or time.monotonic()-last.get(user,-1000)<10:
                 return reply({"ok":False,"error":"generation_busy"},429)
             async with generation:
+                reference = None
+                if data.get("use_signature") is True:
+                    reference = await asyncio.to_thread(reference_database,user)
+                    if reference is None:
+                        return reply({"ok":False,"error":"reference_missing"},400)
                 last[user] = time.monotonic()
                 ident = uuid.uuid4().hex
                 # One running job globally; keep at most 8 completed WAVs in memory.
                 job = {"owner": user, "created": time.monotonic(), "state": "running"}
                 jobs[ident] = job
-                task = asyncio.create_task(complete_job(job, p, url))
+                task = asyncio.create_task(complete_job(job, p, url, reference))
                 tasks.add(task)
                 task.add_done_callback(tasks.discard)
                 return reply({"ok":True,"id":ident,"state":"running"},202)
