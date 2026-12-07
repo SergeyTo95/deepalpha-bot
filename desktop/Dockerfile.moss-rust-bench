@@ -1,12 +1,12 @@
 # Explicit benchmark target, never a production replacement.
-FROM rust:1-bookworm AS rust-build
-RUN apt-get update && apt-get install -y --no-install-recommends pkg-config libssl-dev ca-certificates git cmake clang && rm -rf /var/lib/apt/lists/*
+FROM rust:1-trixie AS rust-build
+RUN apt-get update && apt-get install -y --no-install-recommends pkg-config libssl-dev ca-certificates git cmake clang libasound2-dev && rm -rf /var/lib/apt/lists/*
 WORKDIR /bench
 COPY desktop/moss-rust-bench/Cargo.toml Cargo.toml
 COPY desktop/moss-rust-bench/src/main.rs src/main.rs
 RUN cargo build --release
-FROM python:3.11-slim-bookworm
-RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates libgomp1 libstdc++6 && rm -rf /var/lib/apt/lists/*
+FROM python:3.11-slim-trixie
+RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates libgomp1 libstdc++6 libasound2t64 && rm -rf /var/lib/apt/lists/*
 RUN pip install --no-cache-dir huggingface-hub==0.36.0
 WORKDIR /opt/moss
 COPY --from=rust-build /bench/target/release/velia-moss-bench /usr/local/bin/velia-moss-bench

@@ -46,6 +46,43 @@ def read_pcm(raw, rate, channels):
         raise ValueError("invalid_channels")
     return np.ascontiguousarray(x[None,:,:],dtype=np.float32)
 
+def cpu_snapshot():
+    """Read only local process and cgroup CPU counters; never log speech."""
+    stats={}
+    try:
+        for line in Path("/sys/fs/cgroup/cpu.stat").read_text().splitlines():
+            key,value=line.split()
+            if key in ("usage_usec","user_usec","system_usec","nr_periods","nr_throttled","throttled_usec"):
+                stats[key]=int(value)
+    except (OSError,ValueError):
+        pass
+    return time.monotonic(),time.process_time(),stats
+
+def log_cpu_delta(start,streaming):
+    try:
+        end=cpu_snapshot()
+        elapsed=max(0.001,end[0]-start[0])
+        delta={k:max(0,v-start[2][k]) for k,v in end[2].items() if k in start[2]}
+        print("MOSS_CPU_REQUEST "+json.dumps({
+            "streaming":streaming,"wall_ms":round(elapsed*1000),
+            "process_cpu_ms":round((end[1]-start[1])*1000),
+            "process_cores":round((end[1]-start[1])/elapsed,3),
+            **delta
+        },separators=(",",":")),flush=True)
+    except Exception:
+        pass
+
+def log_cpu_limits():
+    try:
+        info={"affinity_count":len(os.sched_getaffinity(0)),
+              "logical_cpu_count":os.cpu_count()}
+        for name in ("cpu.max","cpu.weight","cpuset.cpus.effective"):
+            path=Path("/sys/fs/cgroup")/name
+            if path.is_file():info[name]=path.read_text().strip()[:256]
+        print("MOSS_CPU_LIMITS "+json.dumps(info,separators=(",",":")),flush=True)
+    except (OSError,AttributeError,ValueError):
+        pass
+
 class SignatureRuntime(OnnxTtsRuntime):
     def _session(self,path_value):
         # Independent ONNX graphs run sequentially on one worker; idle thread
@@ -210,6 +247,7 @@ class Handler(BaseHTTPRequestHandler):
         if not lock.acquire(blocking=False):
             return self.respond(429,b'{"error":"generation_busy"}')
         headers_sent=False
+        cpu_started=cpu_snapshot()
         try:
             if streaming:
                 self.send_response(200)
@@ -238,6 +276,7 @@ class Handler(BaseHTTPRequestHandler):
                 except OSError:pass
             else:self.respond(502,b'{"error":"engine_error"}')
         finally:
+            log_cpu_delta(cpu_started,streaming)
             lock.release()
 
 class Server(ThreadingHTTPServer):
@@ -352,6 +391,8 @@ if __name__=="__main__":
         runtime=initialize(int(qualified.get("threads",4)))
         runtime.signature_codes=qualified["codes"]
         runtime.first_frames=int(qualified.get("first_frames",8))
+        log_cpu_limits()
+        print(f"MOSS_RUNTIME_CONFIG threads={runtime.thread_count} first_frames={runtime.first_frames}",flush=True)
         use_incremental=bool(qualified["incremental"])
         print(f"MOSS_SIGNATURE_READY frames={len(runtime.signature_codes)} init_ms={(time.monotonic()-started)*1000:.0f} prequalified=true",flush=True)
         lock=threading.Lock()

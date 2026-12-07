@@ -1,5 +1,5 @@
 # Private CPU-only MOSS Nano signature worker; same health and speech contract.
-FROM rust:1-bookworm AS rust-candidate
+FROM rust:1-trixie AS rust-candidate
 RUN apt-get update && apt-get install -y --no-install-recommends pkg-config libssl-dev ca-certificates git cmake clang libasound2-dev && rm -rf /var/lib/apt/lists/*
 WORKDIR /bench
 COPY desktop/moss-rust-bench/Cargo.toml Cargo.toml
@@ -25,8 +25,11 @@ ENV HF_HUB_OFFLINE=1 PYTHONUNBUFFERED=1 OMP_NUM_THREADS=4 OPENBLAS_NUM_THREADS=1
 # Validate both synthesis modes once per image, not on every serverless wake.
 RUN python /opt/moss/velia_moss.py --qualify && chmod 0444 /opt/moss/signature-qualified.json
 # Copy candidate only to a throwaway validation stage. Do not ship it in live image.
-FROM qualified AS rust-measure
-COPY --from=rust-candidate /candidate /opt/rust-candidate
+FROM rust-candidate AS rust-measure
+WORKDIR /opt/moss
+COPY --from=qualified /opt/moss/models /opt/moss/models
+COPY --from=qualified /opt/moss/velia-preview.wav /opt/moss/velia-preview.wav
+RUN mv /candidate /opt/rust-candidate
 RUN if test -x /opt/rust-candidate/velia-moss-bench; then \
       if LD_LIBRARY_PATH=/opt/rust-candidate OMP_NUM_THREADS=4 timeout 180 /opt/rust-candidate/velia-moss-bench; then echo VELIA_RUST_BENCH_COMPLETE; else echo VELIA_RUST_BENCH_UNQUALIFIED; fi; \
     else echo VELIA_RUST_BENCH_NOT_COMPILED; fi; touch /tmp/rust-measure-complete
