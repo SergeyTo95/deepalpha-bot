@@ -3,6 +3,9 @@ FROM debian:bookworm-slim AS build
 RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates git cmake build-essential pkg-config libssl-dev && rm -rf /var/lib/apt/lists/*
 WORKDIR /src
 RUN git init && git remote add origin https://github.com/tc-mb/llama.cpp-omni.git && git fetch --depth 1 origin 34b4b36aecba24c6df0481c93fac57867ab5bf4c && git checkout --detach FETCH_HEAD
+# The pinned upstream revision instantiates the same uint32 array twice (LLAMA_MAX_LAYERS=512).
+# Keep the symbolic instantiation and remove only the redundant literal one.
+RUN test "$(grep -c 'template bool llama_model_loader::get_key_or_arr<std::array<uint32_t, 512>>' src/llama-model-loader.cpp)" = 1 && sed -i '/template bool llama_model_loader::get_key_or_arr<std::array<uint32_t, 512>>/d' src/llama-model-loader.cpp
 RUN cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DBUILD_SHARED_LIBS=OFF -DGGML_NATIVE=OFF -DGGML_CUDA=OFF -DLLAMA_BUILD_TESTS=OFF -DLLAMA_BUILD_SERVER=ON -DLLAMA_CURL=OFF && cmake --build build --target llama-tts-server -j 2
 FROM debian:bookworm-slim
 RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates libstdc++6 libgomp1 libssl3 && rm -rf /var/lib/apt/lists/* && useradd --system --uid 10001 --no-user-group --gid nogroup velia-voice
