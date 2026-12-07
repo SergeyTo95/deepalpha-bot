@@ -733,3 +733,44 @@ def test_async_voice_generator_without_reserve_uses_short_entry_timeout(routes, 
     with pytest.raises(QuantumError, match='quantum_timeout'):
         asyncio.run(run())
     assert len(client.calls) == 1
+
+def test_flash_qwen_first_and_free_guard(routes,monkeypatch):
+    import velia_free_models as free
+    monkeypatch.setenv("VELIA_FLASH_QWEN_VOICE_ENABLED","true")
+    monkeypatch.setenv("VELIA_VOICE_GROQ_FREE_ACCOUNT","true")
+    monkeypatch.setenv("GROQ_API_KEY","test-only")
+    monkeypatch.setenv("VELIA_ZAI_API_KEY","test-primary")
+    primary=free.configuration("flash",voice=True)
+    reserves=free.voice_reserves("flash")
+    assert reserves[0].provider=="voice_groq_qwen"
+    assert not any(c.provider=="voice_groq_qwen" for c in free.voice_reserves("quantum"))
+    assert not any(c.provider=="voice_groq_qwen" for c in free.voice_reserves("pro"))
+    client=Client(Response(body=wire("Ready")))
+    selected=[]
+    with transport.completion(client,primary,provider.payload(primary,[{"role":"user","content":"Hello"}],stream=True),timeout=(5,60),reserves=reserves,on_route=selected.append) as response:
+        assert response.status_code==200
+    assert len(client.calls)==1 and selected==[reserves[0]]
+    body=client.calls[0][1]["json"]
+    assert body["model"]=="qwen/qwen3.8-27b" and body["reasoning_effort"]=="none"
+    assert "thinking" not in body and "max_tokens" not in body
+    monkeypatch.delenv("VELIA_VOICE_GROQ_FREE_ACCOUNT")
+    assert not any(c.provider=="voice_groq_qwen" for c in free.voice_reserves("flash"))
+
+def test_flash_qwen_rate_limit_falls_back_to_primary(routes,monkeypatch):
+    import velia_free_models as free
+    monkeypatch.setenv("VELIA_FLASH_QWEN_VOICE_ENABLED","true")
+    monkeypatch.setenv("VELIA_VOICE_GROQ_FREE_ACCOUNT","true")
+    monkeypatch.setenv("GROQ_API_KEY","test-only")
+    monkeypatch.setenv("VELIA_ZAI_API_KEY","test-primary")
+    primary=free.configuration("flash",voice=True)
+    reserves=free.voice_reserves("flash")
+    transport._VOICE_CIRCUITS.clear()
+    client=Client(Response(429,"rate_limit_exceeded"),Response(body=wire()))
+    try:
+        with transport.completion(client,primary,provider.payload(primary,[{"role":"user","content":"Hello"}],stream=True),timeout=(5,60),reserves=reserves) as response:
+            assert response.status_code==200
+        assert len(client.calls)==2
+        assert client.calls[0][1]["json"]["model"]=="qwen/qwen3.8-27b"
+        assert client.calls[1][1]["json"]["model"]==primary.model
+    finally:
+        transport._VOICE_CIRCUITS.clear()

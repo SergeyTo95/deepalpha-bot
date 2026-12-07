@@ -268,10 +268,12 @@ def _voice_failed(config, delay=30):
 
 def _voice_candidates(config, reserves, body):
     from velia_free_models import require_voice_reserve
-    if config.provider!='zai' or len(reserves)>3 or any(m.get('role')=='tool' or m.get('tool_calls') for m in body['messages']):
+    preferred=[candidate for candidate in reserves if candidate.provider=='voice_groq_qwen']
+    others=[candidate for candidate in reserves if candidate.provider!='voice_groq_qwen']
+    if config.provider!='zai' or len(others)>3 or len(preferred)>1 or any(m.get('role')=='tool' or m.get('tool_calls') for m in body['messages']):
         raise QuantumError('quantum_free_guard_required',503)
     for candidate in reserves:require_voice_reserve(candidate)
-    return [config,*reserves]
+    return [*preferred,config,*others]
 
 
 def _voice_body(config, primary, body):
@@ -297,7 +299,7 @@ def _voice_completion(client, config, body, *, timeout, reserves, on_route):
                 last=exc;_voice_failed(candidate,getattr(exc,'voice_retry_after',30))
                 continue
             if candidate!=config:
-                LOG.info("VELIA_VOICE_RESERVE provider=%s",candidate.provider)
+                LOG.info("VELIA_VOICE_ROUTE_SELECTED provider=%s upstream=%s",candidate.provider,candidate.model)
                 if on_route:on_route(candidate)
             # Yield outside the except block: a failed stream is never replayed.
             yield response
@@ -323,7 +325,7 @@ async def _voice_completion_async(client, config, body, *, reserves, on_route):
                 last=exc;_voice_failed(candidate,getattr(exc,'voice_retry_after',30))
                 continue
             if candidate!=config:
-                LOG.info("VELIA_VOICE_RESERVE provider=%s",candidate.provider)
+                LOG.info("VELIA_VOICE_ROUTE_SELECTED provider=%s upstream=%s",candidate.provider,candidate.model)
                 if on_route:on_route(candidate)
             yield response
             return
