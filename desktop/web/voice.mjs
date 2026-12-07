@@ -324,7 +324,13 @@ export function setupVoice({send, busy, toast, interrupt = () => {}, modelName =
   function releasePlayback(){playbackSerial++;playingPart=null;releasePlaybackStatus?.();releasePlaybackStatus=null;remoteStream?.cancel();remoteStream=null;preparedPlayer.release();remoteAudio=null;if(remoteURL){URL.revokeObjectURL(remoteURL);remoteURL=null;}}
   function prepareMedia(){
     preparedPlayer.warm();
-    if([IRINA_VOICE,SIGNATURE_VOICE].includes(effectiveURI()))return;
+    if(effectiveURI()===SIGNATURE_VOICE){
+      fetch('/web-api/v1/voice-lab/warm',{method:'POST',credentials:'same-origin',cache:'no-store',
+        headers:{'Content-Type':'application/json','X-Velia-Request':'1'},body:'{}',
+        signal:AbortSignal.timeout(5000)}).catch(()=>{});
+      return;
+    }
+    if(effectiveURI()===IRINA_VOICE)return;
     // Starts only after a user opens voice mode; no speech text or synthesis.
     fetch('/web-api/v1/voice/prepare',{method:'POST',credentials:'same-origin',
       headers:{'Content-Type':'application/json','X-Velia-Request':'1'},body:'{}',
@@ -345,7 +351,7 @@ export function setupVoice({send, busy, toast, interrupt = () => {}, modelName =
     // The voice lab route checks the account allowlist and uses the stored WAV.
     // Never automatically retry POST or substitute another voice.
     const text=fields.text.replace(/(^|[^\p{L}\p{M}])(Велия|Велии|Велию|Велией|Велие)(?![\p{L}\p{M}])/giu,(_,prefix,word)=>prefix+word.slice(0,2)+'\u0301'+word.slice(2));
-    const body={name:'VELIA Signature 01',description:'Fixed reference voice',text,seed:42,cfg_value:2,inference_timesteps:10,temperature:1,use_signature:true};
+    const body={name:'VELIA Signature 01',description:'Fixed reference voice',text,seed:42,cfg_value:2,inference_timesteps:8,temperature:1,use_signature:true};
     if(text.length>400)throw Error('signature_text_too_long');
     const job=await(await request('preview',{method:'POST',headers,body:JSON.stringify(body)})).json();
     if(!job.id)throw Error('signature_unavailable');
@@ -587,6 +593,8 @@ export function setupVoice({send, busy, toast, interrupt = () => {}, modelName =
     if(!active||(!pending&&!final)||streamBlocked)return;
     text=polishVoiceReply(text);
     if(text.trim()&&latency&&latency.firstText===null)latency.firstText=performance.now();
+    // Signature synthesis is expensive; do not launch it for provisional text that may be corrected.
+    if(effectiveURI()===SIGNATURE_VOICE&&!final)return;
     if(streamCursor&&text.slice(0,streamCursor)!==streamText.slice(0,streamCursor)){
       // A replacement may only change unsaid text. Keep the matching phrase
       // playing while the canonical result arrives; discard stale prefetch only.

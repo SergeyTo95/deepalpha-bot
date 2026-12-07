@@ -173,6 +173,8 @@ def setup_voice_lab_routes(app, *, session_for, same_origin):
     generation = asyncio.Semaphore(1)
     storage = asyncio.Semaphore(4)
     last = {}
+    warm_task = None
+    last_warm = -1000.0
     jobs = {}
     tasks = set()
 
@@ -196,6 +198,17 @@ def setup_voice_lab_routes(app, *, session_for, same_origin):
 
     def reply(value, status=200):
         return web.json_response(value, status=status, headers={"Cache-Control":"no-store"})
+
+    async def warm_engine(url):
+        token = os.getenv("VELIA_VOICE_LAB_TTS_TOKEN","")
+        headers = {"Authorization":"Bearer "+token} if token else {}
+        try:
+            async with ClientSession(timeout=ClientTimeout(total=125),trust_env=False) as session:
+                ready = await wait_for_engine(session,url,headers)
+            logging.getLogger(__name__).info("VOICE_LAB_WARM_READY=%s", ready)
+            return ready
+        except (ClientConnectionError, asyncio.TimeoutError):
+            return False
 
     async def synthesize(p, url, reference=None):
         start = time.monotonic()
@@ -266,6 +279,7 @@ def setup_voice_lab_routes(app, *, session_for, same_origin):
         return web.FileResponse(Path(__file__).resolve().parent / "voice_lab_assets" / "voice_lab.js", headers={"Cache-Control":"no-store"})
 
     async def api(request):
+        nonlocal warm_task, last_warm
         try:
             user = await auth(request)
         except AuthenticationUnavailable:
@@ -276,6 +290,20 @@ def setup_voice_lab_routes(app, *, session_for, same_origin):
             return reply({"ok":False,"error":"origin_not_allowed"},403)
         action = request.match_info["action"]
         try:
+            if action == "warm" and request.method == "POST":
+                url = endpoint()
+                if not url:
+                    return reply({"ok":False,"error":"engine_not_configured"},503)
+                # Wake only on explicit voice-mode entry, no idle heartbeat.
+                now = time.monotonic()
+                if any(job["state"] == "running" for job in jobs.values()):
+                    return reply({"ok":True,"state":"busy"},202)
+                if (warm_task is None or warm_task.done()) and now-last_warm >= 30:
+                    last_warm = now
+                    warm_task = asyncio.create_task(warm_engine(url))
+                    tasks.add(warm_task)
+                    warm_task.add_done_callback(tasks.discard)
+                return reply({"ok":True,"state":"warming"},202)
             if action == "status" and request.method == "GET":
                 return reply({"ok":True,"engine_configured":bool(endpoint()),"storage_configured":bool(os.getenv("VELIA_WEB_GUEST_DATABASE_URL") and os.getenv("VELIA_WEB_SESSION_KEY"))})
             if action == "signature" and request.method in ("GET","POST"):

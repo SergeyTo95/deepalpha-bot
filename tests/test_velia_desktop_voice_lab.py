@@ -200,3 +200,23 @@ class BundledSignatureTest(unittest.TestCase):
             (base/"voice_lab_assets"/"velia-preview.wav").write_bytes(b"not approved")
             with patch("desktop.voice_lab_routes.__file__",str(base/"voice_lab_routes.py")):
                 self.assertIsNone(bundled_signature())
+
+
+class VoiceWarmRouteTest(VoiceLabRouteTest):
+    async def test_warm_is_owner_only_and_does_not_synthesize(self):
+        from aiohttp.test_utils import TestServer
+        hit=asyncio.Event()
+        async def health(request):
+            hit.set()
+            return web.Response(status=200)
+        app=web.Application()
+        app.router.add_get("/health",health)
+        async with TestServer(app) as worker:
+            with patch.dict(os.environ,{"VELIA_VOICE_LAB_TESTER_IDS":"100001","VELIA_VOICE_LAB_TTS_URL":str(worker.make_url("/")).rstrip("/")},clear=True):
+                path="/web-api/v1/voice-lab/warm"
+                h={"X-Unit-Test-User":"100001","X-Unit-Test-Origin":"1"}
+                other=await self.client.post(path,json={},headers={"X-Unit-Test-User":"200002","X-Unit-Test-Origin":"1"})
+                self.assertEqual(other.status,404)
+                response=await self.client.post(path,json={},headers=h)
+                self.assertEqual(response.status,202)
+                await asyncio.wait_for(hit.wait(),2)
