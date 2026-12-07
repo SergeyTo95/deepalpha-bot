@@ -2,6 +2,7 @@
 import asyncio
 import json
 import math
+import logging
 import os
 import time
 import uuid
@@ -10,7 +11,7 @@ import io
 from pathlib import Path
 from urllib.parse import urlsplit
 
-from aiohttp import ClientSession, ClientTimeout, web
+from aiohttp import ClientSession, ClientTimeout, ClientConnectionError, web
 import base64
 import hashlib
 from cryptography.fernet import Fernet
@@ -60,6 +61,22 @@ def payload(p):
             "input": "(" + p["description"].replace("(", " ").replace(")", " ") + ")" + p["text"],
             "seed": p["seed"], "cfg_value": p["cfg_value"], "inference_timesteps": p["inference_timesteps"],
             "temperature": p["temperature"], "max_steps": 200}
+
+async def wait_for_engine(session, url, headers, *, wait=asyncio.sleep):
+    # Safe, read-only readiness requests wake sleeping private workers.
+    # Never retry a synthesis that might already be running.
+    health = url.rsplit("/v1/audio/speech", 1)[0] + "/health"
+    for attempt in range(10):
+        try:
+            async with session.get(health, headers=headers, allow_redirects=False,
+                                   timeout=ClientTimeout(total=3)) as response:
+                if response.status == 200:
+                    return True
+        except (ClientConnectionError, asyncio.TimeoutError):
+            pass
+        if attempt < 9:
+            await wait(2)
+    return False
 
 def database(user, method, data=None, ident=None):
     connection = get_connection()
@@ -170,6 +187,9 @@ def setup_voice_lab_routes(app, *, session_for, same_origin):
                 token = os.getenv("VELIA_VOICE_LAB_TTS_TOKEN","")
                 headers = {"Authorization":"Bearer "+token} if token else {}
                 async with ClientSession(timeout=ClientTimeout(total=120),trust_env=False) as session:
+                    if not await wait_for_engine(session, url, headers):
+                        logging.getLogger(__name__).warning("VOICE_LAB_ENGINE_NOT_READY")
+                        return reply({"ok":False,"error":"engine_not_ready"},503)
                     async with session.post(url,json=payload(p),headers=headers,allow_redirects=False) as response:
                         if response.status != 200:
                             return reply({"ok":False,"error":"engine_error"},502)
@@ -189,7 +209,14 @@ def setup_voice_lab_routes(app, *, session_for, same_origin):
             return reply({"ok":False,"error":"invalid_request"},400)
         except (wave.Error, EOFError):
             return reply({"ok":False,"error":"invalid_engine_audio"},502)
-        except Exception:
+        except asyncio.TimeoutError:
+            logging.getLogger(__name__).warning("VOICE_LAB_ENGINE_TIMEOUT action=%s", action)
+            return reply({"ok":False,"error":"engine_timeout"},504)
+        except ClientConnectionError:
+            logging.getLogger(__name__).warning("VOICE_LAB_ENGINE_CONNECTION action=%s", action)
+            return reply({"ok":False,"error":"engine_connection_failed"},503)
+        except Exception as exc:
+            logging.getLogger(__name__).warning("VOICE_LAB_FAILURE action=%s type=%s", action, type(exc).__name__)
             return reply({"ok":False,"error":"voice_lab_unavailable"},503)
 
     app.router.add_get("/voice-lab",page)

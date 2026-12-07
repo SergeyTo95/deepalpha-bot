@@ -1,4 +1,5 @@
 import os
+import asyncio
 import unittest
 from unittest.mock import patch
 from desktop.voice_lab_routes import allowed, profile, payload, endpoint
@@ -34,7 +35,7 @@ class VoiceLabTest(unittest.TestCase):
 from types import SimpleNamespace
 from aiohttp import web
 from aiohttp.test_utils import AioHTTPTestCase
-from desktop.voice_lab_routes import setup_voice_lab_routes
+from desktop.voice_lab_routes import setup_voice_lab_routes, wait_for_engine
 
 class VoiceLabRouteTest(AioHTTPTestCase):
     async def get_application(self):
@@ -69,3 +70,20 @@ class VoiceLabRouteTest(AioHTTPTestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class EngineWakeTest(unittest.IsolatedAsyncioTestCase):
+    async def test_wake_before_synthesis(self):
+        from aiohttp import ClientSession
+        from aiohttp.test_utils import TestServer
+        calls = []
+        async def health(request):
+            calls.append(request.path)
+            return web.Response(status=200 if len(calls) == 3 else 503)
+        async def no_wait(delay):
+            pass
+        app = web.Application()
+        app.router.add_get("/health", health)
+        async with TestServer(app) as server, ClientSession() as session:
+            self.assertTrue(await wait_for_engine(session, str(server.make_url("/v1/audio/speech")), {}, wait=no_wait))
+        self.assertEqual(calls, ["/health"] * 3)
