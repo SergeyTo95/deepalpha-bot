@@ -268,6 +268,21 @@ def setup_voice_lab_routes(app, *, session_for, same_origin):
             if not await wait_for_engine(session,url,headers):
                 raise RuntimeError("engine_not_ready")
             async with session.post(url+"/stream",json=payload(p,reference),headers=headers,allow_redirects=False) as response:
+                if response.status in (404,405):
+                    # Only a missing endpoint can retry as WAV; no duplicate
+                    # synthesis after a partial stream or another upstream error.
+                    fallback=await synthesize(p,url,reference)
+                    if fallback.status!=200:
+                        raise RuntimeError("engine_error")
+                    with wave.open(io.BytesIO(fallback.body),"rb") as wav:
+                        if (wav.getnchannels(),wav.getsampwidth(),wav.getframerate())!=(1,2,48000):
+                            raise RuntimeError("invalid_engine_audio")
+                        job["pcm"].extend(wav.readframes(wav.getnframes()))
+                    if not job["pcm"] or len(job["pcm"])>MAX_WAV-44:
+                        raise RuntimeError("invalid_engine_audio")
+                    job["headers"]={k:fallback.headers[k] for k in ("X-Generation-Ms","X-Audio-Seconds")}
+                    job["state"]="done"
+                    return
                 if response.status != 200:
                     raise RuntimeError("engine_error")
                 header = await response.content.readexactly(44)

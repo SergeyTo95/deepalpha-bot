@@ -110,3 +110,23 @@ export function createPCMPlayer(context,{onPlaying=()=>{},onBuffering=()=>{}}={}
  function cancel(){if(stopped)return;stopped=true;clearTimeout(firstTimer);for(const source of sources){source.onended=null;try{source.stop();}catch{}source.disconnect();}sources.clear();resolve();}
  return {push,cancel,drain:()=>sources.size?new Promise(resolve=>waiters.push(resolve)):Promise.resolve()};
 }
+
+// Do not start from a single PCM fragment. A slow/short stream plays only once
+// complete; faster streams start with a conservative measured headroom.
+export function signatureBufferReady(seconds,elapsed,final=false){
+ return final ? seconds>0 : seconds>=2.4&&elapsed>=0.35&&seconds>=1.20*elapsed+0.5;
+}
+export function createAdaptivePCMPlayer(context,{onPlaying=()=>{},onBuffering=()=>{},now=()=>performance.now()}={}){
+ const player=createPCMPlayer(context,{onPlaying,onBuffering});
+ let waiting=[],bytes=0,first=null,started=false,stopped=false;
+ function flush(final=false){
+   if(stopped||started||first===null||!signatureBufferReady(bytes/96000,(now()-first)/1000,final))return;
+   started=true;for(const part of waiting)player.push(part);waiting=[];bytes=0;
+ }
+ return {push(part){if(stopped||!part.byteLength)return;
+   if(started){player.push(part);return;}
+   first??=now();bytes+=part.byteLength;
+   if(bytes>4*1024*1024)throw Error('invalid_pcm');
+   waiting.push(part);flush();
+ },finish(){flush(true);},cancel(){stopped=true;waiting=[];bytes=0;player.cancel();},drain(){return player.drain();}};
+}

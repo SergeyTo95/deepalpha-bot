@@ -119,3 +119,12 @@ test('empty or oversized audio does not complete successfully',async()=>{
   assert.deepEqual(s.errors,['failed']);assert.equal(s.source.ended,undefined);
  }
 });
+
+test('adaptive Signature waits for measured headroom, then permits early playback',async()=>{
+ const {signatureBufferReady}=await import('../speech-audio.mjs');
+ assert.equal(signatureBufferReady(1,.5),false);
+ assert.equal(signatureBufferReady(2.5,3),false);
+ assert.equal(signatureBufferReady(2.5,1.5),true);
+ assert.equal(signatureBufferReady(1,5,true),true);
+ assert.equal(signatureBufferReady(0,5,true),false);
+});

@@ -1,4 +1,4 @@
-import {canStreamAudio,attachAudioStream,trackPlaybackStatus,createPreparedAudioPlayer,createPCMPlayer} from './speech-audio.mjs';
+import {canStreamAudio,attachAudioStream,trackPlaybackStatus,createPreparedAudioPlayer,createAdaptivePCMPlayer} from './speech-audio.mjs';
 import {createSpeechChannel,prefetchDepth} from './voice-channel.mjs';
 import {canRecord,createVoiceCapture} from './voice-capture.mjs';
 import {createLiveTurnCapture,liveTurnSupported} from './voice-turn-live.mjs';
@@ -11,9 +11,8 @@ const RECOGNITION_IDLE_MS = 1000;
 const IRINA_VOICE = 'piper:irina';
 const SIGNATURE_VOICE = 'voxcpm2:velia-signature-01';
 const SIGNATURE_TIMEOUT_MS = 420000;
-// CPU streaming currently produces audible underruns. Keep the complete-WAV
-// path as the live default until real-time factor has been qualified.
-const SIGNATURE_STREAMING_ENABLED = false;
+// MOSS PCM playback uses adaptive prebuffering; the gateway supports old WAV workers.
+const SIGNATURE_STREAMING_ENABLED = true;
 const SIGNATURE_WARM_INTERVAL_MS = 45000;
 const SIGNATURE_WARM_IDLE_MS = 180000;
 export function signatureWarmAllowed({active,visible,open,selected,lastActivity,now}) {
@@ -510,9 +509,10 @@ export function setupVoice({send, busy, toast, interrupt = () => {}, modelName =
       if(!audio)throw Error('tts_unavailable');
       if(audio.pcm){
         if(!signatureContext||signatureContext.state!=='running'){audio.cancel();throw Error('audio_context_unavailable');}
-        const player=createPCMPlayer(signatureContext,{onPlaying:()=>{if(live())speaking(uri);},onBuffering:()=>{if(live()&&active)status('Готовлю продолжение голоса…','thinking');}});
-        remoteStream={cancel:()=>{player.cancel();audio.cancel();}};
+        const player=createAdaptivePCMPlayer(signatureContext,{onPlaying:()=>{if(live())speaking(uri);},onBuffering:()=>{if(live()&&active)status('Готовлю продолжение голоса…','thinking');}});
+        remoteStream={cancel:()=>{player.cancel();audio.cancel();},pause:()=>{void signatureContext.suspend().catch(()=>{});},resume:()=>{void signatureContext.resume().catch(()=>{});}};
         await audio.consume(player);
+        player.finish();
         await player.drain();
         if(!live())return;
         settled=true;releasePlayback();done();return;
@@ -740,8 +740,8 @@ export function setupVoice({send, busy, toast, interrupt = () => {}, modelName =
   document.addEventListener('visibilitychange',()=>{
     if(!document.hidden&&resumeWhenVisible&&dialog.open){resumeWhenVisible=false;begin();return;}
     if(!active)return;
-    if(document.hidden){if(pending){synth?.pause?.();remoteAudio?.pause();return;}stop();resumeWhenVisible=dialog.open;status('Разговор приостановлен: страница была свёрнута.');}
-    else {signatureKeepWarmTick();synth?.resume?.();remoteAudio?.play().catch(()=>failure(true));if(deferredAnswer!==null){const answer=deferredAnswer;deferredAnswer=null;complete(answer);}else if(pending)update(streamText);pumpStream();}
+    if(document.hidden){if(pending){synth?.pause?.();remoteAudio?.pause();remoteStream?.pause?.();return;}stop();resumeWhenVisible=dialog.open;status('Разговор приостановлен: страница была свёрнута.');}
+    else {signatureKeepWarmTick();remoteStream?.resume?.();synth?.resume?.();remoteAudio?.play().catch(()=>failure(true));if(deferredAnswer!==null){const answer=deferredAnswer;deferredAnswer=null;complete(answer);}else if(pending)update(streamText);pumpStream();}
   });
   return {settings,update,complete,failure,speak,open:show,stop,syncLanguage,backgroundAccepted};
 }
