@@ -159,6 +159,7 @@ class Session:
 def setup_web_routes(app, *, origin, upstream, authenticate, allowed, valid_session,
                      json_response, handlers, account_balance, authorize_model, upstream_stream,
                      web_search=None, browser_agent_run=None, browser_takeover=None, binary_upstream=None, game_client_key=None):
+    from desktop.voice_lab_routes import allowed as voice_lab_allowed, setup_voice_lab_routes
     from desktop.studio_image import IMAGE_CSP, StudioImageStore, setup_studio_image
     from desktop.studio_video import setup_studio_video
 
@@ -292,6 +293,7 @@ def setup_web_routes(app, *, origin, upstream, authenticate, allowed, valid_sess
                 ("velia-local-history-v1:" + origin + ":" + str(session.user_id)).encode(),
                 hashlib.sha256).hexdigest(), "name": session.name, "language": session.language, "credits": credits,
             "web_search": bool(web_search and web_search.available),
+            **({"voice_lab": True} if voice_lab_allowed(session.user_id) else {}),
             **({"external_models": True} if external_store is not None else {}),
             "selected_model_inputs": session.selected_model_inputs,
             **({"free_api_tiers": True} if session.free_api else {}),
@@ -701,6 +703,7 @@ def setup_web_routes(app, *, origin, upstream, authenticate, allowed, valid_sess
     setup_meeting_routes(app, session_for=session_for, same_origin=same_origin, json_response=json_response)
     from desktop.voice_routes import setup_voice_routes
     setup_voice_routes(app, session_for=session_for, same_origin=same_origin, json_response=json_response, origin=origin)
+    setup_voice_lab_routes(app, session_for=session_for, same_origin=same_origin)
     from desktop.figma_routes import setup_figma_routes
     figma_bridge = setup_figma_routes(app, session_for=session_for, same_origin=same_origin, json_response=json_response, origin=origin)
     from desktop.cloud_connections import create_cloud_connections

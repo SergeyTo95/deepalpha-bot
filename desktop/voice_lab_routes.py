@@ -1,0 +1,196 @@
+"""Private experimental voice design; does not change the live chat TTS."""
+import asyncio
+import json
+import math
+import os
+import time
+import uuid
+import wave
+import io
+from pathlib import Path
+from urllib.parse import urlsplit
+
+from aiohttp import ClientSession, ClientTimeout, web
+import base64
+import hashlib
+from cryptography.fernet import Fernet
+from desktop.guest_store import GuestStore
+from velia_desktop_routes import AuthenticationUnavailable
+
+def get_connection():
+    return GuestStore(os.environ["VELIA_WEB_GUEST_DATABASE_URL"]).connect()
+
+def cipher():
+    key = os.environ["VELIA_WEB_SESSION_KEY"].encode()
+    return Fernet(base64.urlsafe_b64encode(hashlib.sha256(b"velia-voice-lab-v1:" + key).digest()))
+
+MAX_WAV = 4 * 1024 * 1024
+
+def allowed(user_id):
+    ids = {v.strip() for v in os.getenv("VELIA_VOICE_LAB_TESTER_IDS", "").split(",") if v.strip().isdigit()}
+    return str(user_id) in ids
+
+def profile(data):
+    if not isinstance(data, dict):
+        raise ValueError("invalid_profile")
+    result = {}
+    for key, limit in (("name", 80), ("description", 600), ("text", 400)):
+        value = data.get(key)
+        if not isinstance(value, str) or not value.strip() or len(value.strip()) > limit:
+            raise ValueError("invalid_" + key)
+        result[key] = value.strip()
+    for key, default, low, high, kind in (
+        ("seed", 42, 0, 2147483647, int), ("cfg_value", 2.0, 0.5, 4.0, float),
+        ("inference_timesteps", 10, 4, 20, int), ("temperature", 1.0, 0.1, 1.5, float)):
+        value = data.get(key, default)
+        if isinstance(value, bool) or not isinstance(value, (int, float)) or not math.isfinite(value) or not low <= value <= high or (kind is int and not isinstance(value, int)):
+            raise ValueError("invalid_" + key)
+        result[key] = kind(value)
+    return result
+
+def endpoint():
+    raw = os.getenv("VELIA_VOICE_LAB_TTS_URL", "").strip()
+    url = urlsplit(raw)
+    if url.scheme not in ("http", "https") or not url.hostname or url.username or url.password or url.query or url.fragment:
+        return ""
+    return raw.rstrip("/") + "/v1/audio/speech"
+
+def payload(p):
+    return {"model": "voxcpm2", "voice": "default", "response_format": "wav",
+            "input": "(" + p["description"].replace("(", " ").replace(")", " ") + ")" + p["text"],
+            "seed": p["seed"], "cfg_value": p["cfg_value"], "inference_timesteps": p["inference_timesteps"],
+            "temperature": p["temperature"], "max_steps": 200}
+
+def database(user, method, data=None, ident=None):
+    connection = get_connection()
+    cursor = connection.cursor()
+    try:
+        cursor.execute("SELECT pg_advisory_xact_lock(913174210)")
+        cursor.execute("CREATE TABLE IF NOT EXISTS velia_voice_lab_profiles (owner BIGINT NOT NULL, id TEXT NOT NULL, record TEXT NOT NULL, PRIMARY KEY(owner,id))")
+        if method == "GET":
+            cursor.execute("SELECT id,record FROM velia_voice_lab_profiles WHERE owner=%s ORDER BY id", (user,))
+            result = [{"id": row[0], **json.loads(cipher().decrypt(row[1].encode()))} for row in cursor.fetchall()]
+        elif method == "POST":
+            cursor.execute("SELECT pg_advisory_xact_lock(%s)", (user,))
+            cursor.execute("SELECT count(*) FROM velia_voice_lab_profiles WHERE owner=%s", (user,))
+            if cursor.fetchone()[0] >= 30:
+                raise ValueError("profile_limit")
+            ident = uuid.uuid4().hex
+            cursor.execute("INSERT INTO velia_voice_lab_profiles(owner,id,record) VALUES(%s,%s,%s)", (user, ident, cipher().encrypt(json.dumps(data, ensure_ascii=False).encode()).decode()))
+            result = {"id": ident, **data}
+        else:
+            cursor.execute("DELETE FROM velia_voice_lab_profiles WHERE owner=%s AND id=%s", (user, ident))
+            result = {"deleted": bool(cursor.rowcount)}
+        connection.commit()
+        return result
+    except Exception:
+        connection.rollback()
+        raise
+    finally:
+        cursor.close()
+        connection.close()
+
+def setup_voice_lab_routes(app, *, session_for, same_origin):
+    generation = asyncio.Semaphore(1)
+    storage = asyncio.Semaphore(4)
+    last = {}
+
+    def reply(value, status=200):
+        return web.json_response(value, status=status, headers={"Cache-Control":"no-store"})
+
+    async def auth(request):
+        session = await session_for(request)
+        return int(session.user_id) if session else 0
+
+    async def page(request):
+        try:
+            user = await auth(request)
+        except AuthenticationUnavailable:
+            raise web.HTTPServiceUnavailable()
+        if not allowed(user):
+            raise web.HTTPNotFound()
+        path = Path(__file__).resolve().parent / "voice_lab_assets" / "voice_lab.html"
+        return web.FileResponse(path, headers={"Cache-Control":"no-store", "Content-Security-Policy":"default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; connect-src 'self'; media-src blob:; base-uri 'none'; frame-ancestors 'none'"})
+
+    async def script(request):
+        try:
+            user = await auth(request)
+        except AuthenticationUnavailable:
+            raise web.HTTPServiceUnavailable()
+        if not allowed(user):
+            raise web.HTTPNotFound()
+        return web.FileResponse(Path(__file__).resolve().parent / "voice_lab_assets" / "voice_lab.js", headers={"Cache-Control":"no-store"})
+
+    async def api(request):
+        try:
+            user = await auth(request)
+        except AuthenticationUnavailable:
+            return reply({"ok":False,"error":"authentication_unavailable"},503)
+        if not allowed(user):
+            return reply({"ok":False,"error":"not_available"}, 404)
+        if request.method != "GET" and not same_origin(request):
+            return reply({"ok":False,"error":"origin_not_allowed"},403)
+        action = request.match_info["action"]
+        try:
+            if action == "status" and request.method == "GET":
+                return reply({"ok":True,"engine_configured":bool(endpoint())})
+            if action == "profiles" and request.method == "GET":
+                if storage.locked():
+                    return reply({"ok":False,"error":"busy"},429)
+                async with storage:
+                    return reply({"ok":True,"profiles":await asyncio.to_thread(database,user,"GET")})
+            if request.method != "POST" or action not in ("profiles","delete","preview"):
+                return reply({"ok":False,"error":"not_found"},404)
+            raw = await request.content.readexactly(request.content_length) if request.content_length is not None and 0 < request.content_length <= 8192 else None
+            if raw is None:
+                return reply({"ok":False,"error":"invalid_length"},413)
+            data = json.loads(raw)
+            if action == "delete":
+                ident = data.get("id","") if isinstance(data,dict) else ""
+                if not isinstance(ident,str) or len(ident)!=32 or any(c not in "0123456789abcdef" for c in ident):
+                    raise ValueError("invalid_id")
+                if storage.locked():
+                    return reply({"ok":False,"error":"busy"},429)
+                async with storage:
+                    return reply({"ok":True,**await asyncio.to_thread(database,user,"DELETE",None,ident)})
+            p = profile(data)
+            if action == "profiles":
+                if storage.locked():
+                    return reply({"ok":False,"error":"busy"},429)
+                async with storage:
+                    return reply({"ok":True,"profile":await asyncio.to_thread(database,user,"POST",p)})
+            url = endpoint()
+            if not url:
+                return reply({"ok":False,"error":"engine_not_configured"},503)
+            if generation.locked() or time.monotonic()-last.get(user,-1000)<10:
+                return reply({"ok":False,"error":"generation_busy"},429)
+            async with generation:
+                last[user] = time.monotonic()
+                start = time.monotonic()
+                token = os.getenv("VELIA_VOICE_LAB_TTS_TOKEN","")
+                headers = {"Authorization":"Bearer "+token} if token else {}
+                async with ClientSession(timeout=ClientTimeout(total=120),trust_env=False) as session:
+                    async with session.post(url,json=payload(p),headers=headers,allow_redirects=False) as response:
+                        if response.status != 200:
+                            return reply({"ok":False,"error":"engine_error"},502)
+                        chunks = bytearray()
+                        async for chunk in response.content.iter_chunked(65536):
+                            chunks.extend(chunk)
+                            if len(chunks)>MAX_WAV:
+                                return reply({"ok":False,"error":"audio_too_large"},502)
+                with wave.open(io.BytesIO(chunks),"rb") as wav:
+                    duration = wav.getnframes()/wav.getframerate()
+                if duration <= 0:
+                    raise ValueError("invalid_audio")
+                return web.Response(body=bytes(chunks),content_type="audio/wav",headers={
+                    "Cache-Control":"no-store","X-Generation-Ms":str(round((time.monotonic()-start)*1000)),
+                    "X-Audio-Seconds":str(round(duration,3))})
+        except (ValueError,TypeError,KeyError,asyncio.IncompleteReadError):
+            return reply({"ok":False,"error":"invalid_request"},400)
+        except Exception:
+            return reply({"ok":False,"error":"voice_lab_unavailable"},503)
+
+    app.router.add_get("/voice-lab",page)
+    app.router.add_get("/voice-lab/script.js",script)
+    app.router.add_get("/web-api/v1/voice-lab/{action}",api)
+    app.router.add_post("/web-api/v1/voice-lab/{action}",api)
