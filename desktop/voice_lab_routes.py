@@ -500,6 +500,11 @@ def setup_voice_lab_routes(app, *, session_for, same_origin, origin=None):
                 return reply({"ok":False,"error":"engine_not_configured"},503)
             streaming = data.get("stream_pcm") is True and data.get("use_signature") is True
             live = data.get("live_voice") is True and data.get("use_signature") is True
+            if live:
+                context_state=data.get("context_state")
+                if not isinstance(context_state,str) or context_state not in {"running","suspended","interrupted","closed","unavailable"}:
+                    context_state="unknown"
+                logging.getLogger(__name__).info("VOICE_SIGNATURE_MODE pcm=%s context=%s worklet=%s",streaming,context_state,data.get("worklet_ready") is True)
             if generation.locked():
                 return reply({"ok":False,"error":"generation_busy"},429)
             async with generation:

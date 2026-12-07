@@ -1,5 +1,5 @@
 import {signaturePCMChannel} from './signature-pcm-channel.mjs';
-import {canStreamAudio,attachAudioStream,trackPlaybackStatus,createPreparedAudioPlayer,createAdaptivePCMPlayer} from './speech-audio.mjs';
+import {canStreamAudio,attachAudioStream,trackPlaybackStatus,createPreparedAudioPlayer,createAdaptivePCMPlayer,createSignatureContext,signatureContextRunning} from './speech-audio.mjs';
 import {createSpeechChannel,prefetchDepth} from './voice-channel.mjs';
 import {canRecord,createVoiceCapture} from './voice-capture.mjs';
 import {createLiveTurnCapture,liveTurnSupported} from './voice-turn-live.mjs';
@@ -291,7 +291,7 @@ export function setupVoice({send, busy, toast, interrupt = () => {}, modelName =
     showTranscript({});recordingStopAt=null;captureBusy=true;status('Говори. Нажми «Отправить реплику», когда закончишь.','listening');capture.start(language);
   };
   const resumeSpeech=node('button','Продолжить озвучку','voice-resume');resumeSpeech.hidden=true;
-  resumeSpeech.onclick=()=>{if(!active||!speechPaused)return;speechPaused=false;resumeSpeech.hidden=true;speechEpoch++;pumpStream();};
+  resumeSpeech.onclick=()=>{if(!active||!speechPaused)return;speechPaused=false;resumeSpeech.hidden=true;unlockSignature();speechEpoch++;pumpStream();};
   const interruptButton=node('button','Перебить','voice-interrupt');interruptButton.hidden=true;
   interruptButton.onclick=()=>{
     if(!active||interruptButton.hidden)return;
@@ -336,10 +336,21 @@ export function setupVoice({send, busy, toast, interrupt = () => {}, modelName =
   const signatureChannel=signaturePCMChannel();
   let signatureWorkletReady=false;
   function unlockSignature(){
-    if(!SIGNATURE_STREAMING_ENABLED||effectiveURI()!==SIGNATURE_VOICE)return;
+    if(!SIGNATURE_STREAMING_ENABLED)return;
     const AudioContextClass=globalThis.AudioContext||globalThis.webkitAudioContext;
     if(!AudioContextClass)return;
-    try{if(!signatureContext){signatureContext=new AudioContextClass({sampleRate:48000});if(signatureContext.sampleRate===48000&&signatureContext.audioWorklet&&globalThis.AudioWorkletNode){signatureContext.audioWorklet.addModule('/web/signature-pcm-worklet.mjs').then(()=>{signatureWorkletReady=true;}).catch(()=>{});}}void signatureContext.resume().catch(()=>{});}catch{}
+    try{
+      if(!signatureContext||signatureContext.state==='closed'){
+        signatureWorkletReady=false;signatureContext=createSignatureContext(AudioContextClass);
+        if(!signatureContext)return;
+        const context=signatureContext;
+        if(context.sampleRate===48000&&context.audioWorklet&&globalThis.AudioWorkletNode){
+          context.audioWorklet.addModule('/web/signature-pcm-worklet.mjs').then(()=>{if(signatureContext===context)signatureWorkletReady=true;}).catch(()=>{});
+        }
+      }
+      // Calling resume now, not after the catalog promise, preserves activation.
+      void signatureContext.resume().catch(()=>{});
+    }catch{}
   }
   let warmInterval=null,lastWarmRequest=-Infinity,lastVoiceActivity=0;
   function warmSignature(){
@@ -386,7 +397,10 @@ export function setupVoice({send, busy, toast, interrupt = () => {}, modelName =
     // The voice lab route checks the account allowlist and uses the stored WAV.
     // Never automatically retry POST or substitute another voice.
     const text=fields.text.replace(/(^|[^\p{L}\p{M}])(Велия|Велии|Велию|Велией|Велие)(?![\p{L}\p{M}])/giu,(_,prefix,word)=>prefix+word.slice(0,2)+'\u0301'+word.slice(2));
-    const body={name:'VELIA Signature 01',description:'Fixed reference voice',text,seed:42,cfg_value:2,inference_timesteps:8,temperature:1,use_signature:true,live_voice:true,stream_pcm:SIGNATURE_STREAMING_ENABLED&&signatureContext?.state==='running'};
+    const pcm=SIGNATURE_STREAMING_ENABLED&&await signatureContextRunning(signatureContext);
+    if(signal.aborted)throw new DOMException('Aborted','AbortError');
+    const contextState=['running','suspended','interrupted','closed'].includes(signatureContext?.state)?signatureContext.state:'unavailable';
+    const body={name:'VELIA Signature 01',description:'Fixed reference voice',text,seed:42,cfg_value:2,inference_timesteps:8,temperature:1,use_signature:true,live_voice:true,stream_pcm:pcm,context_state:contextState,worklet_ready:signatureWorkletReady};
     if(text.length>400)throw Error('signature_text_too_long');
     const job=await(await request('preview',{method:'POST',headers,body:JSON.stringify(body)})).json();
     if(!job.id)throw Error('signature_unavailable');
@@ -512,7 +526,7 @@ export function setupVoice({send, busy, toast, interrupt = () => {}, modelName =
       if(!live())return;
       if(!audio)throw Error('tts_unavailable');
       if(audio.pcm){
-        if(!signatureContext||signatureContext.state!=='running'){audio.cancel();throw Error('audio_context_unavailable');}
+        if(!await signatureContextRunning(signatureContext)){audio.cancel();throw Error('audio_context_unavailable');}
         const player=createAdaptivePCMPlayer(signatureContext,{worklet:signatureWorkletReady,onPlaying:()=>{if(live())speaking(uri);},onBuffering:()=>{if(live()&&active)status('Готовлю продолжение голоса…','thinking');}});
         remoteStream={cancel:()=>{player.cancel();audio.cancel();},pause:()=>{void signatureContext.suspend().catch(()=>{});},resume:()=>{void signatureContext.resume().catch(()=>{});}};
         await audio.consume(player);
@@ -542,7 +556,7 @@ export function setupVoice({send, busy, toast, interrupt = () => {}, modelName =
       await player.play();
     }catch(error){if(error.name!=='AbortError')remoteFailed();}
   }
-  function voiceControl(){const label=node('label','Голос Велии','voice-profile'), select=node('select');select.setAttribute('aria-label','Голос');voiceSelectors.add(select);select.onchange=()=>{const reopen=dialog.open;stop();voiceURI=select.value;save();refreshVoices();if(voiceURI===SIGNATURE_VOICE){preparedPlayer.warm();warmSignature();}if(reopen)begin();};label.append(select);return label;}
+  function voiceControl(){const label=node('label','Голос Велии','voice-profile'), select=node('select');select.setAttribute('aria-label','Голос');voiceSelectors.add(select);select.onchange=()=>{const reopen=dialog.open;stop();voiceURI=select.value;save();refreshVoices();if(voiceURI===SIGNATURE_VOICE){unlockSignature();preparedPlayer.warm();warmSignature();}if(reopen)begin();};label.append(select);return label;}
   const callActions=node('div','','voice-call-actions');
   callActions.append(mute,interruptButton,record,nativeInput,resumeSpeech,reconnect);
   dialog.append(close,title,modelLabel,orb,state,transcript,smartNotice,callActions);
@@ -608,6 +622,7 @@ export function setupVoice({send, busy, toast, interrupt = () => {}, modelName =
   function begin(forceNative=false){
     if(active||smartStarting)return;
     stop();
+    unlockSignature();
     if(synth){const unlock=new SpeechSynthesisUtterance('.');unlock.volume=0;unlock.lang=language;synth.speak(unlock);synth.resume?.();}
     const token=epoch;
     const enter=()=>{

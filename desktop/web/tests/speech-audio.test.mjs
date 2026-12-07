@@ -128,3 +128,21 @@ test('adaptive Signature waits for measured headroom, then permits early playbac
  assert.equal(signatureBufferReady(1,5,true),true);
  assert.equal(signatureBufferReady(0,5,true),false);
 });
+
+test('signature audio context falls back to browser native sample rate',async()=>{
+ const {createSignatureContext,signatureContextRunning}=await import('../speech-audio.mjs');
+ const attempts=[];
+ class Context{
+  constructor(options){attempts.push(options);if(options)throw Error('unsupported rate');this.state='suspended';}
+  async resume(){this.state='running';}
+ }
+ const context=createSignatureContext(Context);
+ assert.equal(attempts.length,2);
+ assert.equal(await signatureContextRunning(context),true);
+ assert.equal(await signatureContextRunning(null),false);
+});
+test('signature audio context does not block WAV fallback if resume is denied',async()=>{
+ const {signatureContextRunning}=await import('../speech-audio.mjs');
+ assert.equal(await signatureContextRunning({state:'suspended',resume:async()=>{throw Error('denied');}}),false);
+ assert.equal(await signatureContextRunning({state:'suspended',resume:()=>new Promise(()=>{})},5),false);
+});

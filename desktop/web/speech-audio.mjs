@@ -140,3 +140,18 @@ export function createAdaptivePCMPlayer(context,{onPlaying=()=>{},onBuffering=()
    waiting.push(part);flush();
  },finish(){flush(true);player.finish?.();},cancel(){stopped=true;waiting=[];bytes=0;player.cancel();},drain(){return player.drain();}};
 }
+
+// Construct synchronously inside the user's gesture. Some Android audio
+// implementations reject explicit rates; native Web Audio can resample PCM.
+export function createSignatureContext(Context){
+ if(!Context)return null;
+ try{return new Context({sampleRate:48000});}catch{try{return new Context();}catch{return null;}}
+}
+export async function signatureContextRunning(context,waitMs=180){
+ if(!context||context.state==='closed')return false;
+ if(context.state==='running')return true;
+ let timer;
+ try{await Promise.race([Promise.resolve(context.resume()),new Promise(resolve=>{timer=setTimeout(resolve,waitMs);})]);}
+ catch{}finally{clearTimeout(timer);}
+ return context.state==='running';
+}
