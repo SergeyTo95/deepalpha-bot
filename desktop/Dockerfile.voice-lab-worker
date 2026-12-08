@@ -1,4 +1,4 @@
-# Private CPU-only MOSS Nano signature worker; same health and speech contract.
+# Private CPU-only MOSS Nano signature worker; native preset audition and unchanged signature contract.
 FROM rust:1-trixie AS rust-candidate
 RUN apt-get update && apt-get install -y --no-install-recommends pkg-config libssl-dev ca-certificates git cmake clang libasound2-dev && rm -rf /var/lib/apt/lists/*
 WORKDIR /bench
