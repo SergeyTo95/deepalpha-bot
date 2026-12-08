@@ -5,6 +5,7 @@ import io
 import json
 import math
 import os
+import re
 from pathlib import Path
 import socket
 import struct
@@ -154,7 +155,14 @@ def mono_wav(result):
         w.writeframes(np.round(np.clip(audio,-1,1)*32767).astype("<i2").tobytes())
     return buf.getvalue()
 
+def normalize_velia_pronunciation(text):
+    # Only remove the combining acute accent from the Russian brand name.
+    # SentencePiece may tokenize this extra character separately. Keep all
+    # other words, languages, casing and visible chat text unchanged.
+    return re.sub(r"(?<!\w)(ве)\u0301(?=лия(?!\w))",r"\1",text,flags=re.IGNORECASE)
+
 def generate(text, raw, seed, *, incremental=False, preset=None):
+    text=normalize_velia_pronunciation(text)
     with tempfile.TemporaryDirectory(prefix="velia-moss-") as tmp:
         ref=Path(tmp)/"ref.wav"
         if raw is not None:ref.write_bytes(raw)
@@ -182,6 +190,7 @@ def validate_quality(value):
 def generate_quality(text,raw,seed,quality):
     # Full sampler uses actual host-side logits; fixed exported graph stays unchanged.
     quality=validate_quality(quality)
+    text=normalize_velia_pronunciation(text)
     defaults=runtime.manifest["generation_defaults"]
     previous=dict(defaults)
     rng=runtime.rng
@@ -206,6 +215,7 @@ def generate_quality(text,raw,seed,quality):
 
 def generate_stream(text,raw,seed,emit,*,first_frames=None):
     """Same sampler and reference; release decoded PCM as codec frames arrive."""
+    text=normalize_velia_pronunciation(text)
     started=time.monotonic()
     sent=0
     first_frames=first_frames if first_frames is not None else getattr(runtime,"first_frames",8)
@@ -395,6 +405,14 @@ def initialize(threads=4):
 def qualify_image():
     global runtime
     runtime=initialize()
+    assert normalize_velia_pronunciation("Привет! Я Ве\u0301лия.")=="Привет! Я Велия."
+    assert normalize_velia_pronunciation("ВЕ\u0301ЛИЯ, Ве\u0301лия, Велия.")=="ВЕЛИЯ, Велия, Велия."
+    assert normalize_velia_pronunciation("И\u0301мя, Velia, Ве\u0301лиями")=="И\u0301мя, Velia, Ве\u0301лиями"
+    plain="Привет! Я Велия."
+    accented="Привет! Я Ве\u0301лия."
+    print("MOSS_BRAND_TOKEN_CHECK "+json.dumps({"plain_tokens":len(runtime.encode_text(plain)),
+        "accented_tokens":len(runtime.encode_text(accented)),
+        "same_after_normalization":runtime.encode_text(normalize_velia_pronunciation(accented))==runtime.encode_text(plain)}),flush=True)
     runtime.signature_codes=runtime.encode_reference_audio("/opt/moss/velia-preview.wav")
     if not runtime.signature_codes:
         raise RuntimeError("signature_encoding_failed")
