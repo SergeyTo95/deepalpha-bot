@@ -351,3 +351,13 @@ class MossVoiceDesignPayloadTest(unittest.TestCase):
         p=profile({"name":"Velia","description":"A gentle feminine voice","text":"Hello, I am Velia.","seed":42,"temperature":1.5})
         p["voice_design"]=True
         self.assertEqual(payload(p),{"model":"moss-voicegenerator","input":"Hello, I am Velia.","instruction":"A gentle feminine voice","seed":42,"audio_temperature":1.5,"response_format":"wav"})
+
+
+class NanoQualityPayloadTest(unittest.TestCase):
+    def test_quality_only_attached_to_reference_preview(self):
+        p=profile({"name":"Velia","description":"Warm","text":"Привет","seed":42})
+        quality={"temperature":0.65,"top_p":0.9,"top_k":25,"repetition_penalty":1.2}
+        self.assertNotIn("nano_quality",payload(p,b"reference"))
+        p["nano_quality"]=quality
+        self.assertEqual(payload(p,b"reference")["nano_quality"],quality)
+        self.assertNotIn("nano_quality",payload(p))
