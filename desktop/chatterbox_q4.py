@@ -3,6 +3,7 @@ import io
 import time
 import hashlib
 import wave
+import re
 from pathlib import Path
 import numpy as np
 import onnxruntime as ort
@@ -53,27 +54,54 @@ class Q4Engine:
             cond,prompt,speaker,features=self.encoder.run(None,{"audio_values":ref[None,:]})
             if public:self.public=(cond,prompt,speaker,features)
         print(f"CHATTERBOX_Q4_CONDITION_MS={(time.monotonic()-started)*1000:.0f}",flush=True)
+        # Short clauses reduce autoregressive runaway. The ONNX export has
+        # no native alignment analyzer and no validated Russian WER result.
         text=" ".join(text.split())
-        if not text.endswith((".", "!", "?", "…", "。", "！", "？")):text+="."
-        t3=time.monotonic()
-        marked=self.normalize(text) if language=="ru" else text
-        try:
-            generated=self.decode_tokens(marked,language,cond)
-        except ValueError as exc:
-            if str(exc) not in ("speech_eos_missing","empty_speech") or marked==text:
-                raise
-            print("CHATTERBOX_Q4_RETRY_PLAIN_TEXT",flush=True)
-            generated=self.decode_tokens(text,language,cond)
-        print(f"CHATTERBOX_Q4_T3_MS={(time.monotonic()-t3)*1000:.0f} tokens={len(generated)}",flush=True)
-        decode=time.monotonic()
-        tokens=np.concatenate((prompt,np.array([generated],np.int64)),axis=1)
-        pcm=np.asarray(self.decoder.run(None,{"speech_tokens":tokens,"speaker_embeddings":speaker,"speaker_features":features})[0],dtype=np.float32).reshape(-1)
-        if pcm.size>960:pcm=pcm[:-960]
+        clauses=re.split(r"(?<=[.!?…;])\s+|(?<=[,:])\s+",text)
+        segments=[]
+        for clause in clauses:
+            words=clause.split()
+            part=""
+            for word in words:
+                if part and len(part)+len(word)>100:
+                    segments.append(part)
+                    part=""
+                part=(part+" "+word).strip()
+            if part:segments.append(part)
+        if not segments:raise ValueError("empty_speech")
+        rng=np.random.default_rng(seed)
+        pieces=[]
+        deadline=time.monotonic()+55
+        for index,segment in enumerate(segments):
+            if not segment.endswith((".", "!", "?", "…", ",", ";", ":")):segment+="."
+            plain=segment.replace("\u0301","")
+            marked=self.normalize(segment) if language=="ru" else segment
+            # Retry a different token sequence even when text was already accented.
+            attempts=[(marked,0.0),(plain,0.65)]
+            t3=time.monotonic()
+            for attempt,(candidate,temperature) in enumerate(attempts):
+                try:
+                    generated=self.decode_tokens(candidate,language,cond,rng,temperature,deadline)
+                    break
+                except ValueError as exc:
+                    if str(exc) not in ("speech_eos_missing","empty_speech","invalid_speech_token") or attempt==len(attempts)-1:
+                        raise
+                    print("CHATTERBOX_Q4_RETRY_SAMPLED",flush=True)
+            print(f"CHATTERBOX_Q4_T3_MS={(time.monotonic()-t3)*1000:.0f} tokens={len(generated)} segment={index+1}/{len(segments)}",flush=True)
+            decode=time.monotonic()
+            tokens=np.concatenate((prompt,np.array([generated],np.int64)),axis=1)
+            pcm=np.asarray(self.decoder.run(None,{"speech_tokens":tokens,"speaker_embeddings":speaker,"speaker_features":features})[0],dtype=np.float32).reshape(-1)
+            pcm=pcm[:max(0,(len(generated)-1)*960)]
+            if pcm.size==0 or not np.isfinite(pcm).all():raise ValueError("invalid_audio")
+            pieces.append(pcm)
+            print(f"CHATTERBOX_Q4_DECODER_MS={(time.monotonic()-decode)*1000:.0f}",flush=True)
+        pause=np.zeros(int(self.sr*0.12),np.float32)
+        pcm=np.concatenate([v for i,piece in enumerate(pieces) for v in ((pause,piece) if i else (piece,))])
         pcm=self.watermarker.apply_watermark(pcm,sample_rate=self.sr)
         print(f"CHATTERBOX_Q4_DECODER_MS={(time.monotonic()-decode)*1000:.0f}",flush=True)
         return np.asarray(pcm,dtype=np.float32)
 
-    def decode_tokens(self,text,language,cond):
+    def decode_tokens(self,text,language,cond,rng,temperature,deadline):
         ids=np.array([self.tokenizer.encode(f"[{language}]{text}").ids],dtype=np.int64)
         if not ids.size or ids.shape[1]<3 or ids[0,-2:].tolist()!=[6561,6561]:
             raise ValueError("unexpected_tokenizer_contract")
@@ -85,17 +113,26 @@ class Q4Engine:
         mask=np.ones((1,emb.shape[1]),dtype=np.int64)
         generated=[]
         seen={6561}
-        budget=min(1000,max(180,len(text)*9+100))
+        budget=min(450,max(110,len(text)*4+70))
         for step in range(budget):
+            if time.monotonic()>deadline:raise ValueError("q4_time_budget")
             outputs=self.lm.run(self.output_names,{"inputs_embeds":emb,"attention_mask":mask,**cache})
             logits=outputs[0][0,-1,:].copy()
             if not np.isfinite(logits).all():raise ValueError("nonfinite_logits")
             unique=np.fromiter(seen,dtype=np.int64)
             logits[unique]=np.where(logits[unique]<0,logits[unique]*1.2,logits[unique]/1.2)
-            # Match the documented V3 export's full-vocabulary greedy decode.
-            token=int(np.argmax(logits))
+            # Only valid audio codes or STOP; prevent special-token loops.
+            logits[6561]=-np.inf
+            logits[6563:]=-np.inf
+            if temperature>0:
+                top=np.argpartition(logits,-40)[-40:]
+                scores=logits[top].astype(np.float64)/temperature
+                probs=np.exp(scores-scores.max())
+                token=int(rng.choice(top,p=probs/probs.sum()))
+            else:
+                token=int(np.argmax(logits))
             if token==6562:
-                if not generated:raise ValueError("empty_speech")
+                if len(generated)<5:raise ValueError("empty_speech")
                 # Only audio codes are valid decoder inputs, never special ids.
                 result=[v for v in generated if 0<=v<6561]
                 if not result:raise ValueError("empty_speech")
