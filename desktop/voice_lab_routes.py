@@ -67,6 +67,7 @@ def payload(p, reference=None, *, capabilities=None):
         return {"model":"moss-voicegenerator","input":p["text"],"instruction":p["description"],"seed":p["seed"],"audio_temperature":p["temperature"],"response_format":"wav"}
     if reference is not None:
         result["input"] = p["text"]
+        if p.get("nano_quality") is not None:result["nano_quality"]=p["nano_quality"]
         if (capabilities or {}).get("bundled_reference_sha256")==SIGNATURE_SHA256 and hashlib.sha256(reference).hexdigest()==SIGNATURE_SHA256:
             result["reference_sha256"]=SIGNATURE_SHA256
         else:
@@ -95,6 +96,8 @@ async def wait_for_engine(session, url, headers, *, wait=asyncio.sleep, clock=ti
                                 if isinstance(info,dict):
                                     if info.get("bundled_reference_sha256")==SIGNATURE_SHA256:
                                         capabilities["bundled_reference_sha256"]=SIGNATURE_SHA256
+                                    if info.get("nano_quality") is True:
+                                        capabilities["nano_quality"]=True
                                     if info.get("engine")=="moss-voicegenerator":
                                         capabilities["voice_design_ready"]=True
                         except (ValueError,TypeError,ClientConnectionError,asyncio.TimeoutError):
@@ -273,12 +276,16 @@ def setup_voice_lab_routes(app, *, session_for, same_origin, origin=None):
         if not await wait_for_engine(session,url,headers,capabilities=capabilities):
             logging.getLogger(__name__).warning("VOICE_LAB_ENGINE_NOT_READY")
             return reply({"ok":False,"error":"engine_not_ready"},503)
+        if p.get("nano_quality") is not None and not capabilities.get("nano_quality"):
+            return reply({"ok":False,"error":"nano_quality_unavailable"},503)
         if p.get("voice_design") and not capabilities.get("voice_design_ready"):
             logging.getLogger(__name__).warning("VOICE_DESIGN_ENGINE_VERSION_NOT_READY")
             return reply({"ok":False,"error":"voice_design_deploying"},503)
         timeout=ClientTimeout(total=600) if p.get("voice_design") else ClientTimeout(total=240)
         async with session.post(url,json=payload(p,reference,capabilities=capabilities),headers=headers,allow_redirects=False,timeout=timeout) as response:
             if response.status != 200:
+                if p.get("nano_quality") is not None:
+                    return reply({"ok":False,"error":"generation_busy" if response.status==429 else "nano_quality_failed"},502)
                 if p.get("voice_design"):
                     logging.getLogger(__name__).warning("VOICE_DESIGN_UPSTREAM_STATUS=%d",response.status)
                     if response.status==429:return reply({"ok":False,"error":"generation_busy"},429)
@@ -504,7 +511,7 @@ def setup_voice_lab_routes(app, *, session_for, same_origin, origin=None):
                     # between the worker finishing and the browser finding out.
                     if request.query.get("wait")=="1" and job["state"]=="running":
                         await asyncio.wait({job["task"]},timeout=8)
-                    return reply({"ok":True,"state":job["state"],"kind":job.get("kind","moss"),**({"error":job["error"]} if job["state"]=="error" else {})})
+                    return reply({"ok":True,"state":job["state"],"kind":job.get("kind","moss"),"nano_mode":job.get("nano_mode","fast"),**({"error":job["error"]} if job["state"]=="error" else {})})
                 if job["state"] != "done":
                     return reply({"ok":False,"error":"audio_not_ready"},409)
                 if job.get("stream"):
@@ -551,6 +558,14 @@ def setup_voice_lab_routes(app, *, session_for, same_origin, origin=None):
                 if len(p["text"])>140 or any("\u0400"<=c<="\u052f" for c in p["text"]):
                     return reply({"ok":False,"error":"design_english_chinese"},400)
                 p["voice_design"]=True
+            quality=data.get("nano_quality")
+            if quality is not None:
+                if design or data.get("live_voice") is True or data.get("stream_pcm") is True or len(p["text"])>100 or not isinstance(quality,dict) or set(quality)!={"temperature","top_p","top_k","repetition_penalty"}:
+                    raise ValueError("invalid_quality")
+                for k,lo,hi in (("temperature",0.4,1.3),("top_p",0.5,1.0),("top_k",5,100),("repetition_penalty",1.0,1.5)):
+                    v=quality[k]
+                    if type(v) not in (int,float) or not math.isfinite(v) or not lo<=v<=hi or (k=="top_k" and type(v)!=int):raise ValueError("invalid_quality")
+                p["nano_quality"]=quality
             kind = "design" if design else "moss"
             url = endpoint(design=design)
             if not url:
@@ -604,7 +619,7 @@ def setup_voice_lab_routes(app, *, session_for, same_origin, origin=None):
                 last[(user,kind)] = now
                 ident = uuid.uuid4().hex
                 # One running job globally; keep at most 8 completed WAVs in memory.
-                job = {"owner": user, "created": time.monotonic(), "state": "running", "fingerprint": fingerprint,"stream":streaming,"kind":kind}
+                job = {"owner": user, "created": time.monotonic(), "state": "running", "fingerprint": fingerprint,"stream":streaming,"kind":kind,"nano_mode":"quality" if quality is not None else "fast"}
                 if streaming:
                     job["pcm"]=bytearray()
                 jobs[ident] = job
