@@ -380,6 +380,11 @@ def setup_voice_lab_routes(app, *, session_for, same_origin, origin=None):
 
     async def complete_job(job, p, url, reference=None):
         try:
+            if job.get("kind")=="chatterbox" and q4_warm_task is not None and not q4_warm_task.done():
+                job["phase"]="warming"
+                # Join the existing bounded warmup; do not reject or create another synthesis.
+                await asyncio.wait_for(asyncio.shield(q4_warm_task),timeout=365)
+            job["phase"]="generating"
             if job.get("stream"):
                 if job.get("kind")=="chatterbox":await synthesize_q4_pcm(job,p,url,reference)
                 else:await synthesize_pcm(job,p,url,reference)
@@ -460,6 +465,9 @@ def setup_voice_lab_routes(app, *, session_for, same_origin, origin=None):
                     q4_warm_task=asyncio.create_task(warm_q4_engine(url))
                     tasks.add(q4_warm_task)
                     q4_warm_task.add_done_callback(tasks.discard)
+                if q4_warm_task is not None and q4_warm_task.done():
+                    ready=not q4_warm_task.cancelled() and q4_warm_task.exception() is None and q4_warm_task.result()
+                    return reply({"ok":True,"state":"ready" if ready else "failed"})
                 return reply({"ok":True,"state":"warming"},202)
             if action == "warm-flash" and request.method == "POST":
                 url=flash_endpoint()
@@ -560,7 +568,7 @@ def setup_voice_lab_routes(app, *, session_for, same_origin, origin=None):
                     # between the worker finishing and the browser finding out.
                     if request.query.get("wait")=="1" and job["state"]=="running":
                         await asyncio.wait({job["task"]},timeout=8)
-                    return reply({"ok":True,"state":job["state"],"kind":job.get("kind","moss"),"backend":job.get("backend","native"),"first_pcm_ms":job.get("first_pcm_ms"),"stream_pcm":bool(job.get("stream")),**({"error":job["error"]} if job["state"]=="error" else {})})
+                    return reply({"ok":True,"state":job["state"],"kind":job.get("kind","moss"),"backend":job.get("backend","native"),"first_pcm_ms":job.get("first_pcm_ms"),"phase":job.get("phase","generating"),"stream_pcm":bool(job.get("stream")),**({"error":job["error"]} if job["state"]=="error" else {})})
                 if job["state"] != "done":
                     return reply({"ok":False,"error":"audio_not_ready"},409)
                 if job.get("stream"):
@@ -624,7 +632,6 @@ def setup_voice_lab_routes(app, *, session_for, same_origin, origin=None):
             if not url:
                 return reply({"ok":False,"error":"chatterbox_not_configured" if chatterbox else "design_not_configured" if design and endpoint() else "engine_not_configured"},503)
             streaming = (chatterbox and p.get("backend")=="q4" and data.get("q4_stream") is True) or (data.get("stream_pcm") is True and data.get("use_signature") is True)
-            if chatterbox and q4_warm_task is not None and not q4_warm_task.done():return reply({"ok":False,"error":"q4_warming"},429)
             live = data.get("live_voice") is True and data.get("use_signature") is True
             if live:
                 context_state=data.get("context_state")
@@ -673,7 +680,7 @@ def setup_voice_lab_routes(app, *, session_for, same_origin, origin=None):
                 last[(user,kind)] = now
                 ident = uuid.uuid4().hex
                 # One running job globally; keep at most 8 completed WAVs in memory.
-                job = {"owner": user, "created": time.monotonic(), "state": "running", "fingerprint": fingerprint,"stream":streaming,"kind":kind,"backend":p.get("backend","native")}
+                job = {"owner": user, "created": time.monotonic(), "state": "running", "fingerprint": fingerprint,"stream":streaming,"kind":kind,"backend":p.get("backend","native"),"phase":"warming" if chatterbox and q4_warm_task is not None and not q4_warm_task.done() else "generating"}
                 if streaming:
                     job["pcm"]=bytearray()
                 jobs[ident] = job
