@@ -50,8 +50,8 @@ def profile(data):
         result[key] = kind(value)
     return result
 
-def endpoint(*, design=False, chatterbox=False):
-    name = "VELIA_CHATTERBOX_TTS_URL" if chatterbox else "VELIA_VOICE_DESIGN_TTS_URL" if design else "VELIA_VOICE_LAB_TTS_URL"
+def endpoint(*, design=False):
+    name = "VELIA_VOICE_DESIGN_TTS_URL" if design else "VELIA_VOICE_LAB_TTS_URL"
     raw = os.getenv(name, "").strip()
     url = urlsplit(raw)
     if url.scheme not in ("http", "https") or not url.hostname or url.username or url.password or url.query or url.fragment:
@@ -259,23 +259,17 @@ def setup_voice_lab_routes(app, *, session_for, same_origin, origin=None):
             pass
         logging.getLogger(__name__).info("VOICE_FLASH_WARM_UNAVAILABLE")
 
-    async def synthesize(p, url, reference=None, *, kind=None):
+    async def synthesize(p, url, reference=None):
         start = time.monotonic()
-        token = os.getenv("VELIA_CHATTERBOX_TTS_TOKEN" if kind=="chatterbox" else "VELIA_VOICE_DESIGN_TTS_TOKEN" if reference is None else "VELIA_VOICE_LAB_TTS_TOKEN","")
+        token = os.getenv("VELIA_VOICE_DESIGN_TTS_TOKEN" if reference is None else "VELIA_VOICE_LAB_TTS_TOKEN","")
         headers = {"Authorization":"Bearer "+token} if token else {}
         session=engine_session()
         capabilities={}
         if not await wait_for_engine(session,url,headers,capabilities=capabilities):
             logging.getLogger(__name__).warning("VOICE_LAB_ENGINE_NOT_READY")
             return reply({"ok":False,"error":"engine_not_ready"},503)
-        request_body=payload(p,reference,capabilities=capabilities)
-        if kind=="chatterbox":
-            request_body={"input":p["text"],"seed":p["seed"],"language_id":p["language_id"],"reference_audio":base64.b64encode(reference).decode("ascii")}
-            if p.get("backend")=="q4":request_body["backend"]="q4"
-        async with session.post(url,json=request_body,headers=headers,allow_redirects=False) as response:
+        async with session.post(url,json=payload(p,reference,capabilities=capabilities),headers=headers,allow_redirects=False) as response:
             if response.status != 200:
-                if kind=="chatterbox" and p.get("backend")=="q4":
-                    return reply({"ok":False,"error":"q4_unqualified"},502)
                 return reply({"ok":False,"error":"engine_error"},502)
             chunks = bytearray()
             async for chunk in response.content.iter_chunked(65536):
@@ -338,7 +332,7 @@ def setup_voice_lab_routes(app, *, session_for, same_origin, origin=None):
             if job.get("stream"):
                 await synthesize_pcm(job,p,url,reference)
                 return
-            response = await synthesize(p, url, reference, kind=job.get("kind"))
+            response = await synthesize(p, url, reference)
             if response.status == 200 and response.content_type == "audio/wav":
                 logging.getLogger(__name__).info("VOICE_SIGNATURE_BUFFERED_MS=%s audio_seconds=%s",response.headers["X-Generation-Ms"],response.headers["X-Audio-Seconds"])
                 job.update(state="done", audio=response.body, headers={
@@ -425,7 +419,7 @@ def setup_voice_lab_routes(app, *, session_for, same_origin, origin=None):
                     warm_task.add_done_callback(tasks.discard)
                 return reply({"ok":True,"state":"warming"},202)
             if action == "status" and request.method == "GET":
-                return reply({"ok":True,"engine_configured":bool(endpoint()),"design_configured":bool(endpoint(design=True)),"chatterbox_configured":bool(endpoint(chatterbox=True)),"original_available":bundled_signature() is not None,"storage_configured":bool(os.getenv("VELIA_WEB_GUEST_DATABASE_URL") and os.getenv("VELIA_WEB_SESSION_KEY"))})
+                return reply({"ok":True,"engine_configured":bool(endpoint()),"design_configured":bool(endpoint(design=True)),"original_available":bundled_signature() is not None,"storage_configured":bool(os.getenv("VELIA_WEB_GUEST_DATABASE_URL") and os.getenv("VELIA_WEB_SESSION_KEY"))})
             if action == "signature" and request.method in ("GET","POST"):
                 if storage.locked():
                     return reply({"ok":False,"error":"busy"},429)
@@ -498,7 +492,7 @@ def setup_voice_lab_routes(app, *, session_for, same_origin, origin=None):
                     # between the worker finishing and the browser finding out.
                     if request.query.get("wait")=="1" and job["state"]=="running":
                         await asyncio.wait({job["task"]},timeout=8)
-                    return reply({"ok":True,"state":job["state"],"kind":job.get("kind","moss"),"backend":job.get("backend","native"),**({"error":job["error"]} if job["state"]=="error" else {})})
+                    return reply({"ok":True,"state":job["state"],"kind":job.get("kind","moss"),**({"error":job["error"]} if job["state"]=="error" else {})})
                 if job["state"] != "done":
                     return reply({"ok":False,"error":"audio_not_ready"},409)
                 if job.get("stream"):
@@ -538,26 +532,11 @@ def setup_voice_lab_routes(app, *, session_for, same_origin, origin=None):
             candidate_id = data.get("candidate_id")
             if candidate_id is not None and (not isinstance(candidate_id,str) or len(candidate_id)!=32 or data.get("use_signature") is True or data.get("live_voice") is True):
                 raise ValueError("invalid_candidate")
-            requested_engine=data.get("preview_engine","moss")
-            if requested_engine not in ("moss","chatterbox"):
-                raise ValueError("invalid_engine")
             design = data.get("use_signature") is not True and candidate_id is None
-            chatterbox = requested_engine=="chatterbox"
-            if chatterbox:
-                if design or data.get("live_voice") is True or data.get("stream_pcm") is True:
-                    raise ValueError("preview_only")
-                language=data.get("language_id","ru")
-                if language not in ("ar","da","de","el","en","es","fi","fr","he","hi","it","ja","ko","ms","nl","no","pl","pt","ru","sv","sw","tr","zh"):
-                    raise ValueError("unsupported_language")
-                p["language_id"]=language
-                backend=data.get("chatterbox_backend","native")
-                if backend not in ("native","q4"):raise ValueError("invalid_backend")
-                if backend=="q4" and language in ("zh","ja","ko","he"):raise ValueError("q4_language_unqualified")
-                if backend=="q4":p["backend"]="q4"
-            kind = "chatterbox" if chatterbox else "design" if design else "moss"
-            url = endpoint(design=design,chatterbox=chatterbox)
+            kind = "design" if design else "moss"
+            url = endpoint(design=design)
             if not url:
-                return reply({"ok":False,"error":"chatterbox_not_configured" if chatterbox else "design_not_configured" if design and endpoint() else "engine_not_configured"},503)
+                return reply({"ok":False,"error":"design_not_configured" if design and endpoint() else "engine_not_configured"},503)
             streaming = data.get("stream_pcm") is True and data.get("use_signature") is True
             live = data.get("live_voice") is True and data.get("use_signature") is True
             if live:
@@ -607,7 +586,7 @@ def setup_voice_lab_routes(app, *, session_for, same_origin, origin=None):
                 last[(user,kind)] = now
                 ident = uuid.uuid4().hex
                 # One running job globally; keep at most 8 completed WAVs in memory.
-                job = {"owner": user, "created": time.monotonic(), "state": "running", "fingerprint": fingerprint,"stream":streaming,"kind":kind,"backend":p.get("backend","native")}
+                job = {"owner": user, "created": time.monotonic(), "state": "running", "fingerprint": fingerprint,"stream":streaming,"kind":kind}
                 if streaming:
                     job["pcm"]=bytearray()
                 jobs[ident] = job
