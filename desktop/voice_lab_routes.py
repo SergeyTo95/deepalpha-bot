@@ -492,7 +492,7 @@ def setup_voice_lab_routes(app, *, session_for, same_origin, origin=None):
                     # between the worker finishing and the browser finding out.
                     if request.query.get("wait")=="1" and job["state"]=="running":
                         await asyncio.wait({job["task"]},timeout=8)
-                    return reply({"ok":True,"state":job["state"],**({"error":job["error"]} if job["state"]=="error" else {})})
+                    return reply({"ok":True,"state":job["state"],"kind":job.get("kind","moss"),**({"error":job["error"]} if job["state"]=="error" else {})})
                 if job["state"] != "done":
                     return reply({"ok":False,"error":"audio_not_ready"},409)
                 if job.get("stream"):
