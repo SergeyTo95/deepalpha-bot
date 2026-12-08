@@ -50,8 +50,10 @@ def profile(data):
         result[key] = kind(value)
     return result
 
-def endpoint(*, design=False):
-    name = "VELIA_VOICE_DESIGN_TTS_URL" if design else "VELIA_VOICE_LAB_TTS_URL"
+LOCAL_V15_LANGUAGES=set("zh yue en ar cs da nl fi fr de el he hi hu it ja ko mk ms fa pl pt ro ru es sw sv tl th tr vi".split())
+
+def endpoint(*, design=False, local_v15=False):
+    name = "VELIA_LOCAL_V15_TTS_URL" if local_v15 else ("VELIA_VOICE_DESIGN_TTS_URL" if design else "VELIA_VOICE_LAB_TTS_URL")
     raw = os.getenv(name, "").strip()
     url = urlsplit(raw)
     if url.scheme not in ("http", "https") or not url.hostname or url.username or url.password or url.query or url.fragment:
@@ -63,6 +65,9 @@ def payload(p, reference=None, *, capabilities=None):
             "input": "(" + p["description"].replace("(", " ").replace(")", " ") + ")" + p["text"],
             "seed": p["seed"], "cfg_value": p["cfg_value"], "inference_timesteps": p["inference_timesteps"],
             "temperature": p["temperature"], "max_steps": 200}
+    if p.get("local_v15") is True:
+        if reference is None:raise ValueError("reference_required")
+        return {"model":"moss-local-v1.5","input":p["text"],"language":p["language"],"seed":p["seed"],"reference_audio":base64.b64encode(reference).decode("ascii"),"audio_temperature":1.7,"audio_top_p":0.8,"audio_top_k":25,"audio_repetition_penalty":1.0,"response_format":"wav"}
     if p.get("voice_design") is True:
         return {"model":"moss-voicegenerator","input":p["text"],"instruction":p["description"],"seed":p["seed"],"audio_temperature":p["temperature"],"response_format":"wav"}
     if reference is not None:
@@ -98,6 +103,8 @@ async def wait_for_engine(session, url, headers, *, wait=asyncio.sleep, clock=ti
                                         capabilities["bundled_reference_sha256"]=SIGNATURE_SHA256
                                     if info.get("nano_quality") is True:
                                         capabilities["nano_quality"]=True
+                                    if info.get("engine")=="moss-local-v1.5" and info.get("language_tags") is True:
+                                        capabilities["local_v15_ready"]=True
                                     if info.get("engine")=="moss-voicegenerator":
                                         capabilities["voice_design_ready"]=True
                         except (ValueError,TypeError,ClientConnectionError,asyncio.TimeoutError):
@@ -269,21 +276,25 @@ def setup_voice_lab_routes(app, *, session_for, same_origin, origin=None):
 
     async def synthesize(p, url, reference=None):
         start = time.monotonic()
-        token = os.getenv("VELIA_VOICE_DESIGN_TTS_TOKEN" if reference is None else "VELIA_VOICE_LAB_TTS_TOKEN","")
+        token = os.getenv("VELIA_LOCAL_V15_INTERNAL_TOKEN" if p.get("local_v15") else ("VELIA_VOICE_DESIGN_TTS_TOKEN" if reference is None else "VELIA_VOICE_LAB_TTS_TOKEN"),"")
         headers = {"Authorization":"Bearer "+token} if token else {}
         session=engine_session()
         capabilities={}
         if not await wait_for_engine(session,url,headers,capabilities=capabilities):
             logging.getLogger(__name__).warning("VOICE_LAB_ENGINE_NOT_READY")
             return reply({"ok":False,"error":"engine_not_ready"},503)
+        if p.get("local_v15") and not capabilities.get("local_v15_ready"):
+            return reply({"ok":False,"error":"local_v15_unavailable"},503)
         if p.get("nano_quality") is not None and not capabilities.get("nano_quality"):
             return reply({"ok":False,"error":"nano_quality_unavailable"},503)
         if p.get("voice_design") and not capabilities.get("voice_design_ready"):
             logging.getLogger(__name__).warning("VOICE_DESIGN_ENGINE_VERSION_NOT_READY")
             return reply({"ok":False,"error":"voice_design_deploying"},503)
-        timeout=ClientTimeout(total=600) if p.get("voice_design") else ClientTimeout(total=240)
+        timeout=ClientTimeout(total=600) if p.get("voice_design") or p.get("local_v15") else ClientTimeout(total=240)
         async with session.post(url,json=payload(p,reference,capabilities=capabilities),headers=headers,allow_redirects=False,timeout=timeout) as response:
             if response.status != 200:
+                if p.get("local_v15"):
+                    return reply({"ok":False,"error":"generation_busy" if response.status==429 else "local_v15_generation_failed"},502)
                 if p.get("nano_quality") is not None:
                     return reply({"ok":False,"error":"generation_busy" if response.status==429 else "nano_quality_failed"},502)
                 if p.get("voice_design"):
@@ -438,7 +449,7 @@ def setup_voice_lab_routes(app, *, session_for, same_origin, origin=None):
                     warm_task.add_done_callback(tasks.discard)
                 return reply({"ok":True,"state":"warming"},202)
             if action == "status" and request.method == "GET":
-                return reply({"ok":True,"engine_configured":bool(endpoint()),"design_configured":bool(endpoint(design=True)),"original_available":bundled_signature() is not None,"storage_configured":bool(os.getenv("VELIA_WEB_GUEST_DATABASE_URL") and os.getenv("VELIA_WEB_SESSION_KEY"))})
+                return reply({"ok":True,"engine_configured":bool(endpoint()),"design_configured":bool(endpoint(design=True)),"local_v15_configured":bool(endpoint(local_v15=True) and os.getenv("VELIA_LOCAL_V15_INTERNAL_TOKEN")),"original_available":bundled_signature() is not None,"storage_configured":bool(os.getenv("VELIA_WEB_GUEST_DATABASE_URL") and os.getenv("VELIA_WEB_SESSION_KEY"))})
             if action == "signature" and request.method in ("GET","POST"):
                 if storage.locked():
                     return reply({"ok":False,"error":"busy"},429)
@@ -566,10 +577,16 @@ def setup_voice_lab_routes(app, *, session_for, same_origin, origin=None):
                     v=quality[k]
                     if type(v) not in (int,float) or not math.isfinite(v) or not lo<=v<=hi or (k=="top_k" and type(v)!=int):raise ValueError("invalid_quality")
                 p["nano_quality"]=quality
-            kind = "design" if design else "moss"
-            url = endpoint(design=design)
-            if not url:
-                return reply({"ok":False,"error":"design_not_configured" if design and endpoint() else "engine_not_configured"},503)
+            local_v15=data.get("local_v15") is True
+            if local_v15:
+                lang=data.get("language")
+                if design or quality is not None or data.get("voice_design") is True or data.get("live_voice") is True or data.get("stream_pcm") is True or len(p["text"])>100 or not isinstance(lang,str) or lang not in LOCAL_V15_LANGUAGES:
+                    raise ValueError("invalid_local_v15")
+                p.update(local_v15=True,language=lang)
+            kind = "local_v15" if local_v15 else ("design" if design else "moss")
+            url = endpoint(design=design,local_v15=local_v15)
+            if not url or (local_v15 and not os.getenv("VELIA_LOCAL_V15_INTERNAL_TOKEN")):
+                return reply({"ok":False,"error":"local_v15_unavailable" if local_v15 else ("design_not_configured" if design and endpoint() else "engine_not_configured")},503)
             streaming = data.get("stream_pcm") is True and data.get("use_signature") is True
             live = data.get("live_voice") is True and data.get("use_signature") is True
             if live:
