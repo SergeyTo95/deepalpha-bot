@@ -96,7 +96,16 @@ class SignatureRuntime(OnnxTtsRuntime):
         return ort.InferenceSession(str(path_value),sess_options=options,providers=self.ort_providers)
     def generate_audio_frames(self,*args,**kwargs):
         start=time.monotonic()
+        deadline=getattr(self,"quality_deadline",None)
+        if deadline is not None:
+            original=kwargs.get("on_frame")
+            def guard(frames,step,frame):
+                if time.monotonic()>deadline:raise TimeoutError("quality_time_budget")
+                if original is not None:original(frames,step,frame)
+            kwargs["on_frame"]=guard
         frames=super().generate_audio_frames(*args,**kwargs)
+        if deadline is not None and len(frames)>=int(self.manifest["generation_defaults"]["max_new_frames"]):
+            raise ValueError("quality_frame_limit")
         print(f"MOSS_FRAME_GENERATION_MS={(time.monotonic()-start)*1000:.0f} frames={len(frames)}",flush=True)
         return frames
     def decode_full_audio_safe(self,frames):
@@ -160,6 +169,40 @@ def generate(text, raw, seed, *, incremental=False, preset=None):
         seconds=(len(audio)-44)/96000
         print(f"MOSS_TTS_DONE incremental={incremental} elapsed_ms={elapsed*1000:.0f} audio_seconds={seconds:.3f} rtf={elapsed/seconds:.3f}",flush=True)
         return audio
+
+def validate_quality(value):
+    if not isinstance(value,dict) or set(value)!={"temperature","top_p","top_k","repetition_penalty"}:
+        raise ValueError("invalid_quality")
+    for key,low,high in (("temperature",0.4,1.3),("top_p",0.5,1.0),("top_k",5,100),("repetition_penalty",1.0,1.5)):
+        v=value[key]
+        if type(v) not in (int,float) or not math.isfinite(v) or not low<=v<=high or (key=="top_k" and type(v)!=int):
+            raise ValueError("invalid_quality")
+    return value
+
+def generate_quality(text,raw,seed,quality):
+    # Full sampler uses actual host-side logits; fixed exported graph stays unchanged.
+    quality=validate_quality(quality)
+    defaults=runtime.manifest["generation_defaults"]
+    previous=dict(defaults)
+    rng=runtime.rng
+    start=time.monotonic()
+    runtime.quality_deadline=start+60
+    try:
+        defaults.update(audio_temperature=quality["temperature"],audio_top_p=quality["top_p"],
+                        audio_top_k=quality["top_k"],audio_repetition_penalty=quality["repetition_penalty"])
+        with tempfile.TemporaryDirectory(prefix="velia-moss-quality-") as tmp:
+            ref=Path(tmp)/"ref.wav";ref.write_bytes(raw)
+            result=runtime.synthesize(text=text,prompt_audio_path=ref,output_audio_path=Path(tmp)/"output.wav",
+                streaming=False,sample_mode="full",do_sample=True,max_new_frames=250,
+                enable_wetext=False,enable_normalize_tts_text=True,seed=seed)
+            audio=mono_wav(result)
+        print(f"MOSS_QUALITY_DONE elapsed_ms={(time.monotonic()-start)*1000:.0f} audio_seconds={(len(audio)-44)/96000:.3f}",flush=True)
+        return audio
+    finally:
+        defaults.clear();defaults.update(previous)
+        runtime.rng=rng
+        runtime.quality_deadline=None
+        runtime.codec_streaming_session.reset()
 
 def generate_stream(text,raw,seed,emit,*,first_frames=None):
     """Same sampler and reference; release decoded PCM as codec frames arrive."""
@@ -225,7 +268,7 @@ class Handler(BaseHTTPRequestHandler):
         self.wfile.write(body)
     def do_GET(self):
         if self.path=="/health":
-            self.respond(200,b'{"ok":true,"engine":"moss-tts-nano","signature_ready":true,"pcm_stream":true,"bundled_reference_sha256":"b6133f3616fcc685892f96101880302dc07e23d0e5464cf5aa83a2f0c7d6cf5b"}')
+            self.respond(200,b'{"ok":true,"engine":"moss-tts-nano","signature_ready":true,"pcm_stream":true,"nano_quality":true,"bundled_reference_sha256":"b6133f3616fcc685892f96101880302dc07e23d0e5464cf5aa83a2f0c7d6cf5b"}')
         elif self.path=="/voices":
             self.respond(200,json.dumps({"ok":True,"voices":builtin_voice_ids(runtime)},ensure_ascii=False).encode("utf-8"))
         else:
@@ -242,7 +285,11 @@ class Handler(BaseHTTPRequestHandler):
             text=body.get("input"); seed=body.get("seed",42)
             if not isinstance(text,str) or not text.strip() or len(text)>400 or type(seed)!=int or not 0<=seed<=2147483647:
                 raise ValueError("invalid_request")
+            quality=body.get("nano_quality")
             preset=body.get("preset_voice")
+            if quality is not None:
+                if streaming or preset is not None or len(text)>100:raise ValueError("invalid_quality_request")
+                validate_quality(quality)
             if preset is not None:
                 if streaming or not isinstance(preset,str) or preset not in builtin_voice_ids(runtime) or "reference_audio" in body or "reference_sha256" in body:
                     raise ValueError("invalid_preset")
@@ -276,7 +323,9 @@ class Handler(BaseHTTPRequestHandler):
                 self.wfile.write(b"0\r\n\r\n");self.wfile.flush()
                 self.close_connection=True
             else:
-                if preset is None:
+                if quality is not None:
+                    audio=generate_quality(text,raw,seed,quality)
+                elif preset is None:
                     audio=generate(text,raw,seed,incremental=use_incremental)
                 else:
                     audio=generate(text,None,seed,incremental=use_incremental,preset=preset)
@@ -291,7 +340,7 @@ class Handler(BaseHTTPRequestHandler):
                 self.close_connection=True
                 try:self.connection.shutdown(socket.SHUT_RDWR)
                 except OSError:pass
-            else:self.respond(502,b'{"error":"engine_error"}')
+            else:self.respond(502,b'{"error":"nano_quality_failed"}' if quality is not None else b'{"error":"engine_error"}')
         finally:
             log_cpu_delta(cpu_started,streaming)
             lock.release()
@@ -430,6 +479,13 @@ def qualify_image():
     }))
     print(f"MOSS_THREAD_SELECTED threads={best_threads}",flush=True)
     print("MOSS_SIGNATURE_SMOKE_OK MOSS_STREAM_SMOKE_OK IMAGE_QUALIFIED",flush=True)
+    try:
+        before=dict(runtime.manifest["generation_defaults"])
+        sample=generate_quality("Привет! Я Велия.",REFERENCE,42,{"temperature":0.65,"top_p":0.9,"top_k":25,"repetition_penalty":1.2})
+        if len(sample)<48044 or before!=runtime.manifest["generation_defaults"]:raise ValueError("quality_smoke_failed")
+        print("MOSS_QUALITY_SMOKE_OK",flush=True)
+    except Exception as exc:
+        print(f"MOSS_QUALITY_SMOKE_FAILED type={type(exc).__name__}",flush=True)
     # Native preset smoke test; do not disable the working live signature if upstream presets fail.
     try:
         voices=builtin_voice_ids(runtime)
