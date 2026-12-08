@@ -109,7 +109,9 @@ class SignatureRuntime(OnnxTtsRuntime):
         return read_pcm(Path(path).read_bytes(),int(meta["sample_rate"]),int(meta["channels"]))
     def resolve_prompt_audio_codes(self,*,voice,prompt_audio_path):
         if not prompt_audio_path:
-            raise ValueError("reference_required")
+            if not isinstance(voice,str) or voice not in builtin_voice_ids(self):
+                raise ValueError("invalid_preset")
+            return super().resolve_prompt_audio_codes(voice=voice,prompt_audio_path=None)
         raw=Path(prompt_audio_path).read_bytes()
         digest=hashlib.sha256(raw).hexdigest()
         if digest==REFERENCE_SHA:
@@ -121,6 +123,9 @@ class SignatureRuntime(OnnxTtsRuntime):
         self.private_hash=digest
         self.private_codes=codes
         return codes
+
+def builtin_voice_ids(rt):
+    return [row["voice"] for row in rt.list_builtin_voices() if isinstance(row.get("voice"),str) and 0<len(row["voice"])<=100]
 
 def mono_wav(result):
     audio=np.asarray(result["waveform"],dtype=np.float32)
@@ -140,12 +145,13 @@ def mono_wav(result):
         w.writeframes(np.round(np.clip(audio,-1,1)*32767).astype("<i2").tobytes())
     return buf.getvalue()
 
-def generate(text, raw, seed, *, incremental=False):
+def generate(text, raw, seed, *, incremental=False, preset=None):
     with tempfile.TemporaryDirectory(prefix="velia-moss-") as tmp:
         ref=Path(tmp)/"ref.wav"
-        ref.write_bytes(raw)
+        if raw is not None:ref.write_bytes(raw)
         start=time.monotonic()
-        result=runtime.synthesize(text=text,prompt_audio_path=ref,
+        kwargs={"prompt_audio_path":ref} if preset is None else {"voice":preset,"prompt_audio_path":None}
+        result=runtime.synthesize(text=text,**kwargs,
             output_audio_path=Path(tmp)/"output.wav",streaming=incremental,
             sample_mode="fixed",do_sample=True,max_new_frames=375,
             enable_wetext=False,enable_normalize_tts_text=True,seed=seed)
@@ -220,6 +226,8 @@ class Handler(BaseHTTPRequestHandler):
     def do_GET(self):
         if self.path=="/health":
             self.respond(200,b'{"ok":true,"engine":"moss-tts-nano","signature_ready":true,"pcm_stream":true,"bundled_reference_sha256":"b6133f3616fcc685892f96101880302dc07e23d0e5464cf5aa83a2f0c7d6cf5b"}')
+        elif self.path=="/voices":
+            self.respond(200,json.dumps({"ok":True,"voices":builtin_voice_ids(runtime)},ensure_ascii=False).encode("utf-8"))
         else:
             self.respond(404,b'{"error":"not_found"}')
     def do_POST(self):
@@ -234,7 +242,12 @@ class Handler(BaseHTTPRequestHandler):
             text=body.get("input"); seed=body.get("seed",42)
             if not isinstance(text,str) or not text.strip() or len(text)>400 or type(seed)!=int or not 0<=seed<=2147483647:
                 raise ValueError("invalid_request")
-            if body.get("reference_sha256")==REFERENCE_SHA and "reference_audio" not in body:
+            preset=body.get("preset_voice")
+            if preset is not None:
+                if streaming or not isinstance(preset,str) or preset not in builtin_voice_ids(runtime) or "reference_audio" in body or "reference_sha256" in body:
+                    raise ValueError("invalid_preset")
+                raw=None
+            elif body.get("reference_sha256")==REFERENCE_SHA and "reference_audio" not in body:
                 raw=REFERENCE
             elif isinstance(body.get("reference_audio"),str):
                 raw=base64.b64decode(body["reference_audio"],validate=True)
@@ -263,7 +276,11 @@ class Handler(BaseHTTPRequestHandler):
                 self.wfile.write(b"0\r\n\r\n");self.wfile.flush()
                 self.close_connection=True
             else:
-                audio=generate(text,raw,seed,incremental=use_incremental)
+                if preset is None:
+                    audio=generate(text,raw,seed,incremental=use_incremental)
+                else:
+                    audio=generate(text,None,seed,incremental=use_incremental,preset=preset)
+                    print(f"MOSS_PRESET_PREVIEW_OK bytes={len(audio)}",flush=True)
                 self.respond(200,audio,"audio/wav")
         except (BrokenPipeError,ConnectionResetError):
             pass
@@ -413,6 +430,15 @@ def qualify_image():
     }))
     print(f"MOSS_THREAD_SELECTED threads={best_threads}",flush=True)
     print("MOSS_SIGNATURE_SMOKE_OK MOSS_STREAM_SMOKE_OK IMAGE_QUALIFIED",flush=True)
+    # Native preset smoke test; do not disable the working live signature if upstream presets fail.
+    try:
+        voices=builtin_voice_ids(runtime)
+        if not voices:raise ValueError("no_builtin_presets")
+        sample=generate("Привет! Я Велия.",None,42,incremental=incremental,preset=voices[0])
+        if len(sample)<48044:raise ValueError("preset_audio_too_short")
+        print(f"MOSS_PRESET_SMOKE_OK voices={len(voices)} bytes={len(sample)}",flush=True)
+    except Exception as exc:
+        print(f"MOSS_PRESET_SMOKE_FAILED type={type(exc).__name__}",flush=True)
 
 if __name__=="__main__":
     import sys
