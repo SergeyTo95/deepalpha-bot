@@ -344,3 +344,41 @@ class DualVoiceStudioTest(VoiceLabRouteTest):
             with patch("desktop.voice_lab_routes.bundled_signature",return_value=None):
                 r=await self.client.post("/web-api/v1/voice-lab/restore-original",json={},headers=h)
                 self.assertEqual(r.status,404)
+
+
+class MossPresetStudioTest(VoiceLabRouteTest):
+    async def test_native_preset_without_reference_or_design(self):
+        import io,wave
+        from aiohttp.test_utils import TestServer
+        out=io.BytesIO()
+        with wave.open(out,"wb") as w:
+            w.setnchannels(1);w.setsampwidth(2);w.setframerate(48000);w.writeframes(bytes(96000))
+        calls=[]
+        async def health(request):return web.json_response({"ok":True})
+        async def voices(request):return web.json_response({"voices":["test-female"]})
+        async def speech(request):
+            calls.append(await request.json())
+            return web.Response(body=out.getvalue(),content_type="audio/wav")
+        app=web.Application()
+        app.router.add_get("/health",health)
+        app.router.add_get("/voices",voices)
+        app.router.add_post("/v1/audio/speech",speech)
+        async with TestServer(app) as worker:
+            env={"VELIA_VOICE_LAB_TESTER_IDS":"100001","VELIA_VOICE_LAB_TTS_URL":str(worker.make_url("/")).rstrip("/")}
+            with patch.dict(os.environ,env,clear=True),patch("desktop.voice_lab_routes.reference_database") as reference:
+                h={"X-Unit-Test-User":"100001","X-Unit-Test-Origin":"1"}
+                r=await self.client.get("/web-api/v1/voice-lab/moss-presets",headers=h)
+                self.assertEqual((await r.json())["voices"],["test-female"])
+                body={"name":"Native","description":"unused","text":"Привет","seed":42,"moss_preset":"test-female"}
+                for extra in ({"live_voice":True},{"use_signature":True},{"stream_pcm":True}):
+                    r=await self.client.post("/web-api/v1/voice-lab/preview",json={**body,**extra},headers=h)
+                    self.assertEqual(r.status,400)
+                r=await self.client.post("/web-api/v1/voice-lab/preview",json=body,headers=h)
+                self.assertEqual(r.status,202)
+                ident=(await r.json())["id"]
+                r=await self.client.get("/web-api/v1/voice-lab/job?wait=1&id="+ident,headers=h)
+                state=await r.json()
+                self.assertEqual(state["state"],"done")
+                self.assertEqual(state["preset"],"test-female")
+                self.assertEqual(calls,[{"model":"moss-tts-nano","input":"Привет","seed":42,"preset_voice":"test-female","response_format":"wav"}])
+                reference.assert_not_called()
