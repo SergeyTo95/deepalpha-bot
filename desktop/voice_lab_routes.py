@@ -63,8 +63,8 @@ def payload(p, reference=None, *, capabilities=None):
             "input": "(" + p["description"].replace("(", " ").replace(")", " ") + ")" + p["text"],
             "seed": p["seed"], "cfg_value": p["cfg_value"], "inference_timesteps": p["inference_timesteps"],
             "temperature": p["temperature"], "max_steps": 200}
-    if p.get("moss_preset") is not None:
-        return {"model":"moss-tts-nano","input":p["text"],"seed":p["seed"],"preset_voice":p["moss_preset"],"response_format":"wav"}
+    if p.get("voice_design") is True:
+        return {"model":"moss-voicegenerator","input":p["text"],"instruction":p["description"],"seed":p["seed"],"audio_temperature":p["temperature"],"response_format":"wav"}
     if reference is not None:
         result["input"] = p["text"]
         if (capabilities or {}).get("bundled_reference_sha256")==SIGNATURE_SHA256 and hashlib.sha256(reference).hexdigest()==SIGNATURE_SHA256:
@@ -263,16 +263,17 @@ def setup_voice_lab_routes(app, *, session_for, same_origin, origin=None):
 
     async def synthesize(p, url, reference=None):
         start = time.monotonic()
-        token = os.getenv("VELIA_VOICE_DESIGN_TTS_TOKEN" if reference is None and p.get("moss_preset") is None else "VELIA_VOICE_LAB_TTS_TOKEN","")
+        token = os.getenv("VELIA_VOICE_DESIGN_TTS_TOKEN" if reference is None else "VELIA_VOICE_LAB_TTS_TOKEN","")
         headers = {"Authorization":"Bearer "+token} if token else {}
         session=engine_session()
         capabilities={}
         if not await wait_for_engine(session,url,headers,capabilities=capabilities):
             logging.getLogger(__name__).warning("VOICE_LAB_ENGINE_NOT_READY")
             return reply({"ok":False,"error":"engine_not_ready"},503)
-        async with session.post(url,json=payload(p,reference,capabilities=capabilities),headers=headers,allow_redirects=False) as response:
+        timeout=ClientTimeout(total=600) if p.get("voice_design") else ClientTimeout(total=240)
+        async with session.post(url,json=payload(p,reference,capabilities=capabilities),headers=headers,allow_redirects=False,timeout=timeout) as response:
             if response.status != 200:
-                return reply({"ok":False,"error":"engine_error"},502)
+                return reply({"ok":False,"error":"design_generation_failed" if p.get("voice_design") else "engine_error"},502)
             chunks = bytearray()
             async for chunk in response.content.iter_chunked(65536):
                 chunks.extend(chunk)
@@ -395,22 +396,6 @@ def setup_voice_lab_routes(app, *, session_for, same_origin, origin=None):
             return reply({"ok":False,"error":"origin_not_allowed"},403)
         action = request.match_info["action"]
         try:
-            if action=="moss-presets" and request.method=="GET":
-                url=endpoint()
-                if not url:return reply({"ok":False,"error":"engine_not_configured"},503)
-                token=os.getenv("VELIA_VOICE_LAB_TTS_TOKEN","")
-                headers={"Authorization":"Bearer "+token} if token else {}
-                session=engine_session()
-                if not await wait_for_engine(session,url,headers):return reply({"ok":False,"error":"engine_not_ready"},503)
-                async with session.get(url.rsplit("/v1/audio/speech",1)[0]+"/voices",headers=headers,allow_redirects=False,timeout=ClientTimeout(total=10)) as response:
-                    if response.status!=200:return reply({"ok":False,"error":"moss_presets_unavailable"},503)
-                    raw=await response.content.read(16385)
-                    if len(raw)>16384:return reply({"ok":False,"error":"moss_presets_unavailable"},502)
-                    data=json.loads(raw)
-                    voices=data.get("voices",[])
-                    if not isinstance(voices,list):raise ValueError("invalid_presets")
-                    voices=list(dict.fromkeys(v for v in voices if isinstance(v,str) and 0<len(v)<=100))[:100]
-                    return reply({"ok":True,"voices":voices})
             if action == "warm-flash" and request.method == "POST":
                 url=flash_endpoint()
                 if not url or not flash_enabled():
@@ -510,7 +495,7 @@ def setup_voice_lab_routes(app, *, session_for, same_origin, origin=None):
                     # between the worker finishing and the browser finding out.
                     if request.query.get("wait")=="1" and job["state"]=="running":
                         await asyncio.wait({job["task"]},timeout=8)
-                    return reply({"ok":True,"state":job["state"],"kind":job.get("kind","moss"),"preset":job.get("preset"),**({"error":job["error"]} if job["state"]=="error" else {})})
+                    return reply({"ok":True,"state":job["state"],"kind":job.get("kind","moss"),**({"error":job["error"]} if job["state"]=="error" else {})})
                 if job["state"] != "done":
                     return reply({"ok":False,"error":"audio_not_ready"},409)
                 if job.get("stream"):
@@ -550,12 +535,13 @@ def setup_voice_lab_routes(app, *, session_for, same_origin, origin=None):
             candidate_id = data.get("candidate_id")
             if candidate_id is not None and (not isinstance(candidate_id,str) or len(candidate_id)!=32 or data.get("use_signature") is True or data.get("live_voice") is True):
                 raise ValueError("invalid_candidate")
-            preset=data.get("moss_preset")
-            if preset is not None:
-                if not isinstance(preset,str) or not 0<len(preset)<=100 or candidate_id is not None or data.get("use_signature") is True or data.get("live_voice") is True or data.get("stream_pcm") is True:
-                    raise ValueError("invalid_preset")
-                p["moss_preset"]=preset
-            design = data.get("use_signature") is not True and candidate_id is None and preset is None
+            design = data.get("use_signature") is not True and candidate_id is None
+            if data.get("voice_design") is True:
+                if not design or data.get("live_voice") is True or data.get("stream_pcm") is True:
+                    raise ValueError("invalid_design_mode")
+                if len(p["text"])>140 or any("\u0400"<=c<="\u052f" for c in p["text"]):
+                    return reply({"ok":False,"error":"design_english_chinese"},400)
+                p["voice_design"]=True
             kind = "design" if design else "moss"
             url = endpoint(design=design)
             if not url:
@@ -578,7 +564,7 @@ def setup_voice_lab_routes(app, *, session_for, same_origin, origin=None):
                         return reply({"ok":False,"error":"reference_missing"},400)
                 elif candidate_id is not None:
                     candidate=jobs.get(candidate_id)
-                    if not candidate or candidate["owner"]!=user or (candidate.get("kind")!="design" and not candidate.get("preset")) or candidate["state"]!="done" or time.monotonic()-candidate["finished"]>900:
+                    if not candidate or candidate["owner"]!=user or candidate.get("kind")!="design" or candidate["state"]!="done" or time.monotonic()-candidate["finished"]>900:
                         return reply({"ok":False,"error":"candidate_not_found"},404)
                     reference=candidate["audio"]
                     validate_reference(reference)
@@ -609,7 +595,7 @@ def setup_voice_lab_routes(app, *, session_for, same_origin, origin=None):
                 last[(user,kind)] = now
                 ident = uuid.uuid4().hex
                 # One running job globally; keep at most 8 completed WAVs in memory.
-                job = {"owner": user, "created": time.monotonic(), "state": "running", "fingerprint": fingerprint,"stream":streaming,"kind":kind,"preset":preset}
+                job = {"owner": user, "created": time.monotonic(), "state": "running", "fingerprint": fingerprint,"stream":streaming,"kind":kind}
                 if streaming:
                     job["pcm"]=bytearray()
                 jobs[ident] = job
