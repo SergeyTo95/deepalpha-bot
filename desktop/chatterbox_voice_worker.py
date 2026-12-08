@@ -164,7 +164,12 @@ class Handler(BaseHTTPRequestHandler):
             self.respond(200,result,"audio/wav")
         except (BrokenPipeError,ConnectionResetError):pass
         except Exception as exc:
-            print("CHATTERBOX_V3_ERROR",type(exc).__name__,flush=True)
+            safe_reasons={"speech_eos_missing","empty_speech","unexpected_kv_contract","unexpected_tokenizer_contract","nonfinite_logits","invalid_audio","q4_language_unqualified","invalid_reference","unsupported_language"}
+            reason=str(exc) if isinstance(exc,ValueError) and str(exc) in safe_reasons else type(exc).__name__
+            import traceback
+            frames=traceback.extract_tb(exc.__traceback__)
+            location=">".join(f"{Path(frame.filename).name}:{frame.name}:{frame.lineno}" for frame in frames[-4:])
+            print(f"CHATTERBOX_V3_ERROR backend={backend} reason={reason} location={location}",flush=True)
             try:self.respond(502,b'{"error":"engine_error"}')
             except OSError:pass
         finally:
