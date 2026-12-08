@@ -274,6 +274,8 @@ def setup_voice_lab_routes(app, *, session_for, same_origin, origin=None):
             if p.get("backend")=="q4":request_body["backend"]="q4"
         async with session.post(url,json=request_body,headers=headers,allow_redirects=False) as response:
             if response.status != 200:
+                if kind=="chatterbox" and p.get("backend")=="q4":
+                    return reply({"ok":False,"error":"q4_unqualified"},502)
                 return reply({"ok":False,"error":"engine_error"},502)
             chunks = bytearray()
             async for chunk in response.content.iter_chunked(65536):
