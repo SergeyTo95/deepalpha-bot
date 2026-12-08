@@ -39,10 +39,8 @@ class Q4Engine:
         if not set(self.cache_names).issubset({x.name for x in self.lm.get_inputs()}) or not set(self.output_names).issubset({x.name for x in self.lm.get_outputs()}):
             raise ValueError("unexpected_kv_contract")
 
-    def generate(self,text,raw,language,seed,public=False):
+    def condition(self,raw,public=False):
         started=time.monotonic()
-        if language not in ("ru","en","tr","de","fr","es","it","pt","ar","da","el","fi","hi","ms","nl","no","pl","sv","sw"):
-            raise ValueError("q4_language_unqualified")
         if public and self.public is not None:
             cond,prompt,speaker,features=self.public
         else:
@@ -54,6 +52,12 @@ class Q4Engine:
             cond,prompt,speaker,features=self.encoder.run(None,{"audio_values":ref[None,:]})
             if public:self.public=(cond,prompt,speaker,features)
         print(f"CHATTERBOX_Q4_CONDITION_MS={(time.monotonic()-started)*1000:.0f}",flush=True)
+        return cond,prompt,speaker,features
+
+    def generate(self,text,raw,language,seed,public=False,emit=None,combined=True):
+        if language not in ("ru","en","tr","de","fr","es","it","pt","ar","da","el","fi","hi","ms","nl","no","pl","sv","sw"):
+            raise ValueError("q4_language_unqualified")
+        cond,prompt,speaker,features=self.condition(raw,public)
         # Short clauses reduce autoregressive runaway. The ONNX export has
         # no native alignment analyzer and no validated Russian WER result.
         text=" ".join(text.split())
@@ -71,7 +75,23 @@ class Q4Engine:
         if not segments:raise ValueError("empty_speech")
         rng=np.random.default_rng(seed)
         pieces=[]
-        deadline=time.monotonic()+55
+        all_codes=[]
+        deadline=time.monotonic()+90
+        pause=np.zeros(int(self.sr*0.12),np.float32)
+        def decode(codes):
+            started=time.monotonic()
+            tokens=np.concatenate((prompt,np.array([codes],np.int64)),axis=1)
+            pcm=np.asarray(self.decoder.run(None,{"speech_tokens":tokens,"speaker_embeddings":speaker,"speaker_features":features})[0],dtype=np.float32).reshape(-1)
+            pcm=pcm[:max(0,(len(codes)-1)*960)]
+            if pcm.size==0 or not np.isfinite(pcm).all():raise ValueError("invalid_audio")
+            print(f"CHATTERBOX_Q4_DECODER_MS={(time.monotonic()-started)*1000:.0f} tokens={len(codes)}",flush=True)
+            return pcm
+        def mark(pcm):
+            started=time.monotonic()
+            pcm=np.asarray(self.watermarker.apply_watermark(pcm,sample_rate=self.sr),dtype=np.float32).reshape(-1)
+            if not pcm.size or not np.isfinite(pcm).all():raise ValueError("invalid_audio")
+            print(f"CHATTERBOX_Q4_WATERMARK_MS={(time.monotonic()-started)*1000:.0f}",flush=True)
+            return pcm
         for index,segment in enumerate(segments):
             if not segment.endswith((".", "!", "?", "…", ",", ";", ":")):segment+="."
             plain=segment.replace("\u0301","")
@@ -88,18 +108,23 @@ class Q4Engine:
                         raise
                     print("CHATTERBOX_Q4_RETRY_SAMPLED",flush=True)
             print(f"CHATTERBOX_Q4_T3_MS={(time.monotonic()-t3)*1000:.0f} tokens={len(generated)} segment={index+1}/{len(segments)}",flush=True)
-            decode=time.monotonic()
-            tokens=np.concatenate((prompt,np.array([generated],np.int64)),axis=1)
-            pcm=np.asarray(self.decoder.run(None,{"speech_tokens":tokens,"speaker_embeddings":speaker,"speaker_features":features})[0],dtype=np.float32).reshape(-1)
-            pcm=pcm[:max(0,(len(generated)-1)*960)]
-            if pcm.size==0 or not np.isfinite(pcm).all():raise ValueError("invalid_audio")
-            pieces.append(pcm)
-            print(f"CHATTERBOX_Q4_DECODER_MS={(time.monotonic()-decode)*1000:.0f}",flush=True)
-        pause=np.zeros(int(self.sr*0.12),np.float32)
-        pcm=np.concatenate([v for i,piece in enumerate(pieces) for v in ((pause,piece) if i else (piece,))])
-        pcm=self.watermarker.apply_watermark(pcm,sample_rate=self.sr)
-        print(f"CHATTERBOX_Q4_DECODER_MS={(time.monotonic()-decode)*1000:.0f}",flush=True)
-        return np.asarray(pcm,dtype=np.float32)
+            all_codes.extend(generated)
+            if emit is not None:
+                pcm=mark(decode(generated))
+                if index:pcm=np.concatenate((pause,pcm))
+                emit(pcm)
+                pieces.append(pcm)
+            elif not combined:
+                pieces.append(decode(generated))
+        if emit is not None:
+            return np.concatenate(pieces)
+        if combined:
+            # One decoder pass with one speaker prompt, not N repeated prompts.
+            # Experimental: compare pronunciation and transitions with segmented mode.
+            pcm=decode(all_codes)
+        else:
+            pcm=np.concatenate([v for i,piece in enumerate(pieces) for v in ((pause,piece) if i else (piece,))])
+        return mark(pcm)
 
     def decode_tokens(self,text,language,cond,rng,temperature,deadline):
         ids=np.array([self.tokenizer.encode(f"[{language}]{text}").ids],dtype=np.int64)
