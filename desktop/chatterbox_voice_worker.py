@@ -164,13 +164,13 @@ class Handler(BaseHTTPRequestHandler):
             self.respond(200,result,"audio/wav")
         except (BrokenPipeError,ConnectionResetError):pass
         except Exception as exc:
-            safe_reasons={"speech_eos_missing","empty_speech","unexpected_kv_contract","unexpected_tokenizer_contract","nonfinite_logits","invalid_audio","q4_language_unqualified","invalid_reference","unsupported_language"}
+            safe_reasons={"speech_eos_missing","empty_speech","q4_time_budget","invalid_speech_token","unexpected_kv_contract","unexpected_tokenizer_contract","nonfinite_logits","invalid_audio","q4_language_unqualified","invalid_reference","unsupported_language"}
             reason=str(exc) if isinstance(exc,ValueError) and str(exc) in safe_reasons else type(exc).__name__
             import traceback
             frames=traceback.extract_tb(exc.__traceback__)
             location=">".join(f"{Path(frame.filename).name}:{frame.name}:{frame.lineno}" for frame in frames[-4:])
             print(f"CHATTERBOX_V3_ERROR backend={backend} reason={reason} location={location}",flush=True)
-            try:self.respond(502,b'{"error":"engine_error"}')
+            try:self.respond(502,json.dumps({"error":"q4_unqualified" if backend=="q4" else "engine_error"}).encode())
             except OSError:pass
         finally:
             # Never retain user-specific conditioning between requests.
