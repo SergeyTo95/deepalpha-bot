@@ -1,0 +1,27 @@
+FROM python:3.12-slim-bookworm AS download
+RUN pip install --no-cache-dir huggingface-hub==1.33.0
+COPY desktop/moss_local_v15_prepare.py /prepare.py
+RUN python /prepare.py
+
+FROM python:3.12-slim-bookworm
+RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates libgomp1 libsndfile1 ffmpeg && rm -rf /var/lib/apt/lists/*
+RUN pip install --no-cache-dir torch==2.9.1 torchaudio==2.9.1 --index-url https://download.pytorch.org/whl/cpu
+RUN pip install --no-cache-dir transformers==5.0.0 accelerate==1.12.0 safetensors==0.6.2 numpy==2.1.0 scipy==1.16.2 librosa==0.11.0 einops==0.8.1 orjson==3.11.4 tiktoken==0.12.0 soundfile
+WORKDIR /opt/velia
+COPY --from=download /stage/model-meta/ /opt/velia/model/
+COPY --from=download /stage/model-part-1/ /opt/velia/model/
+COPY --from=download /stage/model-part-2/ /opt/velia/model/
+COPY --from=download /stage/model-part-3/ /opt/velia/model/
+COPY --from=download /stage/model-part-4/ /opt/velia/model/
+COPY --from=download /stage/model-part-5/ /opt/velia/model/
+COPY --from=download /stage/model-part-6/ /opt/velia/model/
+COPY --from=download /stage/codec-meta/ /opt/velia/codec/
+COPY --from=download /stage/codec-part-1/ /opt/velia/codec/
+COPY --from=download /stage/codec-part-2/ /opt/velia/codec/
+COPY --from=download /stage/codec-part-3/ /opt/velia/codec/
+COPY desktop/moss_local_v15_worker.py /opt/velia/worker.py
+RUN python -m py_compile worker.py && useradd --system --uid 10001 --no-user-group --gid nogroup velia-voice && mkdir -p /home/velia-voice && chown 10001:nogroup /home/velia-voice
+ENV HF_HUB_OFFLINE=1 PYTHONUNBUFFERED=1 OMP_NUM_THREADS=4 OPENBLAS_NUM_THREADS=1 HOME=/home/velia-voice
+USER velia-voice
+EXPOSE 8080
+CMD ["python","/opt/velia/worker.py"]
