@@ -24,6 +24,7 @@ MODEL=None
 ACCENTOR=None
 PUBLIC_REF_SHA='b6133f3616fcc685892f96101880302dc07e23d0e5464cf5aa83a2f0c7d6cf5b'
 PUBLIC_CONDS=None
+Q4=None
 LANGUAGES={}
 THREADS=int(os.environ.get("VOICE_CPU_THREADS","4"))
 
@@ -68,11 +69,51 @@ def wrap_stage(obj,name):
         finally:print(f"CHATTERBOX_STAGE {name} ms={(time.monotonic()-started)*1000:.0f}",flush=True)
     setattr(obj,name,timed)
 
-def synthesize(text,raw,language,seed):
+def load_native():
+    global MODEL,Q4,PUBLIC_CONDS
+    if MODEL is not None:return
+    Q4=None
+    PUBLIC_CONDS=None
+    gc.collect()
+    started=time.monotonic()
+    MODEL=ChatterboxMultilingualTTS.from_local("/opt/chatterbox/models","cpu",t3_model="v3")
+    for obj,name in ((MODEL,"prepare_conditionals"),(MODEL.t3,"inference"),(MODEL.s3gen,"inference")):
+        if hasattr(obj,name):wrap_stage(obj,name)
+    print(f"CHATTERBOX_LOAD_MS={(time.monotonic()-started)*1000:.0f} threads={THREADS}",flush=True)
+
+def load_q4():
+    global MODEL,Q4,PUBLIC_CONDS
+    if Q4 is not None:return
+    MODEL=None
+    PUBLIC_CONDS=None
+    gc.collect()
+    from chatterbox_q4 import Q4Engine
+    started=time.monotonic()
+    Q4=Q4Engine("/opt/chatterbox/q4",THREADS,russian_stress)
+    print(f"CHATTERBOX_Q4_LOAD_MS={(time.monotonic()-started)*1000:.0f}",flush=True)
+
+def pack_audio(pcm,rate,started,language,backend):
+    pcm=np.asarray(pcm,dtype=np.float32).reshape(-1)
+    if not pcm.size or not np.isfinite(pcm).all() or pcm.size*2+44>MAX_WAV:
+        raise ValueError("invalid_audio")
+    out=io.BytesIO()
+    with wave.open(out,"wb") as w:
+        w.setnchannels(1);w.setsampwidth(2);w.setframerate(rate)
+        w.writeframes(np.round(np.clip(pcm,-1,1)*32767).astype("<i2").tobytes())
+    print(f"CHATTERBOX_V3_DONE backend={backend} language={language} total_ms={(time.monotonic()-started)*1000:.0f} audio_s={pcm.size/rate:.3f}",flush=True)
+    return out.getvalue()
+
+def synthesize(text,raw,language,seed,backend="native"):
     validate_reference(raw)
     if language not in LANGUAGES:
         raise ValueError("unsupported_language")
     global PUBLIC_CONDS
+    started=time.monotonic()
+    if backend=="q4":
+        load_q4()
+        pcm=Q4.generate(text,raw,language,seed,hashlib.sha256(raw).hexdigest()==PUBLIC_REF_SHA)
+        return pack_audio(pcm,Q4.sr,started,language,backend)
+    load_native()
     torch.manual_seed(seed)
     with tempfile.TemporaryDirectory(prefix="velia-cb-") as tmp:
         p=Path(tmp)/"reference.wav"
@@ -88,16 +129,7 @@ def synthesize(text,raw,language,seed):
                 if is_public:PUBLIC_CONDS=MODEL.conds
             # Lower sampling variability without changing voice conditioning.
             audio=MODEL.generate(text,language_id=language,audio_prompt_path=None,exaggeration=0.5,cfg_weight=0.5,temperature=0.55,repetition_penalty=1.15,min_p=0.05,top_p=0.95)
-        pcm=audio.detach().cpu().numpy().astype(np.float32).reshape(-1)
-        if not pcm.size or not np.isfinite(pcm).all() or pcm.size*2+44>MAX_WAV:
-            raise ValueError("invalid_audio")
-        rate=int(MODEL.sr)
-        out=io.BytesIO()
-        with wave.open(out,"wb") as w:
-            w.setnchannels(1);w.setsampwidth(2);w.setframerate(rate)
-            w.writeframes(np.round(np.clip(pcm,-1,1)*32767).astype("<i2").tobytes())
-        print(f"CHATTERBOX_V3_DONE language={language} total_ms={(time.monotonic()-started)*1000:.0f} audio_s={pcm.size/rate:.3f}",flush=True)
-        return out.getvalue()
+        return pack_audio(audio.detach().cpu().numpy(),int(MODEL.sr),started,language,backend)
 
 class Handler(BaseHTTPRequestHandler):
     protocol_version="HTTP/1.1"
@@ -120,13 +152,15 @@ class Handler(BaseHTTPRequestHandler):
             text=data.get("input");seed=data.get("seed",42);language=data.get("language_id")
             if not isinstance(text,str) or not text.strip() or len(text)>400 or type(seed)!=int or not 0<=seed<=2147483647 or language not in LANGUAGES:
                 raise ValueError("invalid_request")
+            backend=data.get("backend","native")
+            if backend not in ("native","q4"):raise ValueError("invalid_backend")
             raw=base64.b64decode(data.get("reference_audio",""),validate=True)
             validate_reference(raw)
         except (ValueError,TypeError,AttributeError,EOFError,wave.Error,OSError):
             return self.respond(400,b'{"error":"invalid_request"}')
         if not LOCK.acquire(blocking=False):return self.respond(429,b'{"error":"generation_busy"}')
         try:
-            result=synthesize(text,raw,language,seed)
+            result=synthesize(text,raw,language,seed,backend)
             self.respond(200,result,"audio/wav")
         except (BrokenPipeError,ConnectionResetError):pass
         except Exception as exc:
@@ -135,7 +169,7 @@ class Handler(BaseHTTPRequestHandler):
             except OSError:pass
         finally:
             # Never retain user-specific conditioning between requests.
-            MODEL.conds=None
+            if MODEL is not None:MODEL.conds=None
             LOCK.release()
 
 class Server(ThreadingHTTPServer):
@@ -145,12 +179,8 @@ class Server(ThreadingHTTPServer):
 if __name__=="__main__":
     torch.set_num_threads(THREADS)
     torch.set_num_interop_threads(1)
-    started=time.monotonic()
     install_accentor()
-    MODEL=ChatterboxMultilingualTTS.from_local("/opt/chatterbox/models","cpu",t3_model="v3")
-    for obj,name in ((MODEL,"prepare_conditionals"),(MODEL.t3,"inference"),(MODEL.s3gen,"inference")):
-        if hasattr(obj,name):wrap_stage(obj,name)
-    print(f"CHATTERBOX_LOAD_MS={(time.monotonic()-started)*1000:.0f} threads={THREADS}",flush=True)
+    load_native()
     LANGUAGES=MODEL.get_supported_languages()
     if not {"ru","en","tr"}.issubset(LANGUAGES):
         raise RuntimeError("required_languages_missing")
