@@ -92,8 +92,11 @@ async def wait_for_engine(session, url, headers, *, wait=asyncio.sleep, clock=ti
                             raw=await response.content.read(4097)
                             if len(raw)<=4096:
                                 info=json.loads(raw)
-                                if isinstance(info,dict) and info.get("bundled_reference_sha256")==SIGNATURE_SHA256:
-                                    capabilities["bundled_reference_sha256"]=SIGNATURE_SHA256
+                                if isinstance(info,dict):
+                                    if info.get("bundled_reference_sha256")==SIGNATURE_SHA256:
+                                        capabilities["bundled_reference_sha256"]=SIGNATURE_SHA256
+                                    if info.get("engine")=="moss-voicegenerator":
+                                        capabilities["voice_design_ready"]=True
                         except (ValueError,TypeError,ClientConnectionError,asyncio.TimeoutError):
                             pass
                     return True
@@ -270,9 +273,15 @@ def setup_voice_lab_routes(app, *, session_for, same_origin, origin=None):
         if not await wait_for_engine(session,url,headers,capabilities=capabilities):
             logging.getLogger(__name__).warning("VOICE_LAB_ENGINE_NOT_READY")
             return reply({"ok":False,"error":"engine_not_ready"},503)
+        if p.get("voice_design") and not capabilities.get("voice_design_ready"):
+            logging.getLogger(__name__).warning("VOICE_DESIGN_ENGINE_VERSION_NOT_READY")
+            return reply({"ok":False,"error":"voice_design_deploying"},503)
         timeout=ClientTimeout(total=600) if p.get("voice_design") else ClientTimeout(total=240)
         async with session.post(url,json=payload(p,reference,capabilities=capabilities),headers=headers,allow_redirects=False,timeout=timeout) as response:
             if response.status != 200:
+                if p.get("voice_design"):
+                    logging.getLogger(__name__).warning("VOICE_DESIGN_UPSTREAM_STATUS=%d",response.status)
+                    if response.status==429:return reply({"ok":False,"error":"generation_busy"},429)
                 return reply({"ok":False,"error":"design_generation_failed" if p.get("voice_design") else "engine_error"},502)
             chunks = bytearray()
             async for chunk in response.content.iter_chunked(65536):
