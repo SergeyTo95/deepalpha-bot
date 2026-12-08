@@ -9,6 +9,9 @@ import tempfile
 import threading
 import time
 import wave
+import re
+import unicodedata
+import gc
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 import numpy as np
@@ -18,6 +21,9 @@ from chatterbox.mtl_tts import ChatterboxMultilingualTTS
 MAX_WAV=4*1024*1024
 LOCK=threading.Lock()
 MODEL=None
+ACCENTOR=None
+PUBLIC_REF_SHA='b6133f3616fcc685892f96101880302dc07e23d0e5464cf5aa83a2f0c7d6cf5b'
+PUBLIC_CONDS=None
 LANGUAGES={}
 THREADS=int(os.environ.get("VOICE_CPU_THREADS","4"))
 
@@ -29,17 +35,59 @@ def validate_reference(raw):
         if ch not in (1,2) or w.getsampwidth()!=2 or not 8000<=rate<=48000 or not 1<=n/rate<=20 or len(w.readframes(n))!=n*ch*2:
             raise ValueError("invalid_reference")
 
+def russian_stress(text):
+    text=unicodedata.normalize("NFC",text)
+    if "\u0301" in text:
+        return text
+    try:
+        marked=ACCENTOR(text) if ACCENTOR is not None else text
+        marked=re.sub(r"\+([аеёиоуыэюяАЕЁИОУЫЭЮЯ])",lambda m:m.group(1)+"\u0301",marked)
+        # Preserve the original wording, allowing only accents and restored ё.
+        clean=lambda v:unicodedata.normalize("NFC",v.replace("\u0301","")).replace("ё","е").replace("Ё","Е")
+        return marked if clean(marked)==clean(text) else text
+    except Exception as exc:
+        print("CHATTERBOX_STRESS_FALLBACK",type(exc).__name__,flush=True)
+        return text
+
+def install_accentor():
+    global ACCENTOR
+    from silero_stress import load_accentor
+    from chatterbox.models.tokenizers import tokenizer
+    ACCENTOR=load_accentor()
+    sample=russian_stress("Над чем мы будем работать?")
+    if "\u0301" not in sample:
+        raise RuntimeError("stress_smoke_failed")
+    tokenizer.add_russian_stress=russian_stress
+    print("CHATTERBOX_STRESS_READY",flush=True)
+
+def wrap_stage(obj,name):
+    original=getattr(obj,name)
+    def timed(*args,**kwargs):
+        started=time.monotonic()
+        try:return original(*args,**kwargs)
+        finally:print(f"CHATTERBOX_STAGE {name} ms={(time.monotonic()-started)*1000:.0f}",flush=True)
+    setattr(obj,name,timed)
+
 def synthesize(text,raw,language,seed):
     validate_reference(raw)
     if language not in LANGUAGES:
         raise ValueError("unsupported_language")
+    global PUBLIC_CONDS
     torch.manual_seed(seed)
     with tempfile.TemporaryDirectory(prefix="velia-cb-") as tmp:
         p=Path(tmp)/"reference.wav"
         p.write_bytes(raw)
         started=time.monotonic()
         with torch.inference_mode():
-            audio=MODEL.generate(text,language_id=language,audio_prompt_path=str(p),exaggeration=0.5,cfg_weight=0.5,temperature=0.8)
+            is_public=hashlib.sha256(raw).hexdigest()==PUBLIC_REF_SHA
+            if is_public and PUBLIC_CONDS is not None:
+                MODEL.conds=PUBLIC_CONDS
+                print("CHATTERBOX_PUBLIC_REFERENCE_CACHE_HIT",flush=True)
+            else:
+                MODEL.prepare_conditionals(str(p),exaggeration=0.5)
+                if is_public:PUBLIC_CONDS=MODEL.conds
+            # Lower sampling variability without changing voice conditioning.
+            audio=MODEL.generate(text,language_id=language,audio_prompt_path=None,exaggeration=0.5,cfg_weight=0.5,temperature=0.55,repetition_penalty=1.15,min_p=0.05,top_p=0.95)
         pcm=audio.detach().cpu().numpy().astype(np.float32).reshape(-1)
         if not pcm.size or not np.isfinite(pcm).all() or pcm.size*2+44>MAX_WAV:
             raise ValueError("invalid_audio")
@@ -97,7 +145,12 @@ class Server(ThreadingHTTPServer):
 if __name__=="__main__":
     torch.set_num_threads(THREADS)
     torch.set_num_interop_threads(1)
+    started=time.monotonic()
+    install_accentor()
     MODEL=ChatterboxMultilingualTTS.from_local("/opt/chatterbox/models","cpu",t3_model="v3")
+    for obj,name in ((MODEL,"prepare_conditionals"),(MODEL.t3,"inference"),(MODEL.s3gen,"inference")):
+        if hasattr(obj,name):wrap_stage(obj,name)
+    print(f"CHATTERBOX_LOAD_MS={(time.monotonic()-started)*1000:.0f} threads={THREADS}",flush=True)
     LANGUAGES=MODEL.get_supported_languages()
     if not {"ru","en","tr"}.issubset(LANGUAGES):
         raise RuntimeError("required_languages_missing")
