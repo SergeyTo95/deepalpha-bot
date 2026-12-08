@@ -33,6 +33,10 @@ class Q4Engine:
         self.decoder=session("conditional_decoder")
         self.watermarker=perth.PerthImplicitWatermarker()
         self.public=None
+        self.cache_names=[f"past_key_values.{i}.{kv}" for i in range(30) for kv in ("key","value")]
+        self.output_names=["logits"]+[name.replace("past_key_values.","present.",1) for name in self.cache_names]
+        if not set(self.cache_names).issubset({x.name for x in self.lm.get_inputs()}) or not set(self.output_names).issubset({x.name for x in self.lm.get_outputs()}):
+            raise ValueError("unexpected_kv_contract")
 
     def generate(self,text,raw,language,seed,public=False):
         started=time.monotonic()
@@ -49,38 +53,17 @@ class Q4Engine:
             cond,prompt,speaker,features=self.encoder.run(None,{"audio_values":ref[None,:]})
             if public:self.public=(cond,prompt,speaker,features)
         print(f"CHATTERBOX_Q4_CONDITION_MS={(time.monotonic()-started)*1000:.0f}",flush=True)
-        text=self.normalize(text) if language=="ru" else text
-        ids=np.array([self.tokenizer.encode(f"[{language}]{text}").ids],dtype=np.int64)
-        if not ids.size:raise ValueError("empty_tokens")
-        pos=np.where(ids>=6561,0,np.arange(ids.shape[1])[None,:]-1).astype(np.int64)
-        def embedding(ids,pos):
-            return self.embed.run(None,{"input_ids":ids,"position_ids":pos,"exaggeration":np.array([0.5],np.float32)})[0]
-        emb=np.concatenate((cond,embedding(ids,pos)),axis=1)
-        cache_names=[x.name for x in self.lm.get_inputs() if x.name.startswith("past_key_values.")]
-        if len(cache_names)!=60:raise ValueError("unexpected_kv_contract")
-        cache={name:np.zeros((1,16,0,64),dtype=np.float32) for name in cache_names}
-        mask=np.ones((1,emb.shape[1]),dtype=np.int64)
-        generated=[]
+        text=" ".join(text.split())
+        if not text.endswith((".", "!", "?", "…", "。", "！", "？")):text+="."
         t3=time.monotonic()
-        # Greedy decoding is intentional for first Q4 intelligibility comparison.
-        # Never silently truncate: fail if EOS is not produced within the bound.
-        for step in range(1000):
-            outputs=self.lm.run(None,{"inputs_embeds":emb,"attention_mask":mask,**cache})
-            logits=outputs[0][0,-1,:].copy()
-            if generated:
-                unique=np.unique(generated)
-                logits[unique]=np.where(logits[unique]<0,logits[unique]*1.2,logits[unique]/1.2)
-            # Keep the speech vocabulary and EOS only; reject BOS/invalid tokens.
-            logits[6561]=-np.inf
-            logits[6563:]=-np.inf
-            token=int(np.argmax(logits))
-            if token==6562:break
-            generated.append(token)
-            cache=dict(zip(cache_names,outputs[1:]))
-            mask=np.concatenate((mask,np.ones((1,1),dtype=np.int64)),axis=1)
-            emb=embedding(np.array([[token]],np.int64),np.array([[step+1]],np.int64))
-        else:raise ValueError("speech_eos_missing")
-        if not generated:raise ValueError("empty_speech")
+        marked=self.normalize(text) if language=="ru" else text
+        try:
+            generated=self.decode_tokens(marked,language,cond)
+        except ValueError as exc:
+            if str(exc) not in ("speech_eos_missing","empty_speech") or marked==text:
+                raise
+            print("CHATTERBOX_Q4_RETRY_PLAIN_TEXT",flush=True)
+            generated=self.decode_tokens(text,language,cond)
         print(f"CHATTERBOX_Q4_T3_MS={(time.monotonic()-t3)*1000:.0f} tokens={len(generated)}",flush=True)
         decode=time.monotonic()
         tokens=np.concatenate((prompt,np.array([generated],np.int64)),axis=1)
@@ -89,3 +72,40 @@ class Q4Engine:
         pcm=self.watermarker.apply_watermark(pcm,sample_rate=self.sr)
         print(f"CHATTERBOX_Q4_DECODER_MS={(time.monotonic()-decode)*1000:.0f}",flush=True)
         return np.asarray(pcm,dtype=np.float32)
+
+    def decode_tokens(self,text,language,cond):
+        ids=np.array([self.tokenizer.encode(f"[{language}]{text}").ids],dtype=np.int64)
+        if not ids.size or ids.shape[1]<3 or ids[0,-2:].tolist()!=[6561,6561]:
+            raise ValueError("unexpected_tokenizer_contract")
+        pos=np.where(ids>=6561,0,np.arange(ids.shape[1])[None,:]-1).astype(np.int64)
+        def embedding(ids,pos):
+            return self.embed.run(None,{"input_ids":ids,"position_ids":pos,"exaggeration":np.array([0.5],np.float32)})[0]
+        emb=np.concatenate((cond,embedding(ids,pos)),axis=1)
+        cache={name:np.zeros((1,16,0,64),dtype=np.float32) for name in self.cache_names}
+        mask=np.ones((1,emb.shape[1]),dtype=np.int64)
+        generated=[]
+        seen={6561}
+        budget=min(1000,max(180,len(text)*9+100))
+        for step in range(budget):
+            outputs=self.lm.run(self.output_names,{"inputs_embeds":emb,"attention_mask":mask,**cache})
+            logits=outputs[0][0,-1,:].copy()
+            if not np.isfinite(logits).all():raise ValueError("nonfinite_logits")
+            unique=np.fromiter(seen,dtype=np.int64)
+            logits[unique]=np.where(logits[unique]<0,logits[unique]*1.2,logits[unique]/1.2)
+            # Match the documented V3 export's full-vocabulary greedy decode.
+            token=int(np.argmax(logits))
+            if token==6562:
+                if not generated:raise ValueError("empty_speech")
+                # Only audio codes are valid decoder inputs, never special ids.
+                result=[v for v in generated if 0<=v<6561]
+                if not result:raise ValueError("empty_speech")
+                return result
+            generated.append(token)
+            seen.add(token)
+            cache=dict(zip(self.cache_names,outputs[1:]))
+            mask=np.concatenate((mask,np.ones((1,1),dtype=np.int64)),axis=1)
+            emb=embedding(np.array([[token]],np.int64),np.array([[step+1]],np.int64))
+            if (step+1)%100==0:
+                print(f"CHATTERBOX_Q4_PROGRESS tokens={step+1} budget={budget}",flush=True)
+        print(f"CHATTERBOX_Q4_EOS_MISSING tokens={len(generated)} budget={budget}",flush=True)
+        raise ValueError("speech_eos_missing")
