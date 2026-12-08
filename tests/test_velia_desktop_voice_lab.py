@@ -110,7 +110,7 @@ class VoiceLabAsyncJobTest(VoiceLabRouteTest):
         app.router.add_get("/health",health)
         app.router.add_post("/v1/audio/speech",speech)
         async with TestServer(app) as worker:
-            with patch.dict(os.environ,{"VELIA_VOICE_LAB_TESTER_IDS":"100001,200002","VELIA_VOICE_LAB_TTS_URL":str(worker.make_url("/")).rstrip("/")},clear=True):
+            with patch.dict(os.environ,{"VELIA_VOICE_LAB_TESTER_IDS":"100001,200002","VELIA_VOICE_DESIGN_TTS_URL":str(worker.make_url("/")).rstrip("/")},clear=True):
                 h={"X-Unit-Test-User":"100001","X-Unit-Test-Origin":"1"}
                 body={"name":"A","description":"Warm","text":"Hi"}
                 resp=await self.client.post("/web-api/v1/voice-lab/preview",json=body,headers=h)
@@ -321,3 +321,26 @@ class SignatureReferenceNegotiationTest(unittest.TestCase):
         self.assertNotIn("reference_audio",short)
         self.assertIn("reference_audio",payload(value,b"custom",capabilities=caps))
         self.assertIn("reference_audio",payload(value,reference,capabilities={"bundled_reference_sha256":"old"}))
+
+class DualVoiceStudioTest(VoiceLabRouteTest):
+    async def test_design_does_not_use_moss_when_unconfigured(self):
+        h={"X-Unit-Test-User":"100001","X-Unit-Test-Origin":"1"}
+        with patch.dict(os.environ,{"VELIA_VOICE_LAB_TESTER_IDS":"100001","VELIA_VOICE_LAB_TTS_URL":"http://moss.invalid:8080"},clear=True):
+            r=await self.client.post("/web-api/v1/voice-lab/preview",json={"name":"A","description":"Warm","text":"Hi"},headers=h)
+            self.assertEqual(r.status,503)
+            self.assertEqual((await r.json())["error"],"design_not_configured")
+
+    async def test_separate_endpoints(self):
+        with patch.dict(os.environ,{"VELIA_VOICE_LAB_TTS_URL":"http://moss.invalid:8080","VELIA_VOICE_DESIGN_TTS_URL":"http://design.invalid:8080"},clear=True):
+            self.assertEqual(endpoint(), "http://moss.invalid:8080/v1/audio/speech")
+            self.assertEqual(endpoint(design=True), "http://design.invalid:8080/v1/audio/speech")
+
+    async def test_candidate_owner_scope_and_restore(self):
+        h={"X-Unit-Test-User":"100001","X-Unit-Test-Origin":"1"}
+        with patch.dict(os.environ,{"VELIA_VOICE_LAB_TESTER_IDS":"100001","VELIA_VOICE_LAB_TTS_URL":"http://moss.invalid:8080"},clear=True):
+            r=await self.client.post("/web-api/v1/voice-lab/preview",json={"name":"A","description":"Warm","text":"Hi","candidate_id":"a"*32},headers=h)
+            self.assertEqual(r.status,404)
+            self.assertEqual((await r.json())["error"],"candidate_not_found")
+            with patch("desktop.voice_lab_routes.bundled_signature",return_value=None):
+                r=await self.client.post("/web-api/v1/voice-lab/restore-original",json={},headers=h)
+                self.assertEqual(r.status,404)
