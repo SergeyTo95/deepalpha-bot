@@ -1,0 +1,12 @@
+FROM python:3.12-slim-bookworm
+RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates libgomp1 libsndfile1 ffmpeg && rm -rf /var/lib/apt/lists/*
+WORKDIR /opt/voicegen
+RUN pip install --no-cache-dir torch==2.9.1 torchaudio==2.9.1 --index-url https://download.pytorch.org/whl/cpu
+RUN pip install --no-cache-dir transformers==5.0.0 accelerate==1.12.0 safetensors==0.6.2 numpy==2.1.0 scipy==1.16.2 librosa==0.11.0 einops==0.8.1 orjson==3.11.4 tiktoken==0.12.0 soundfile
+RUN python -c "from huggingface_hub import snapshot_download; snapshot_download('OpenMOSS-Team/MOSS-VoiceGenerator',revision='702ec467e43d4eb8c1ab48acc1de2f4c6455305c',local_dir='/opt/voicegen/models/voicegen',allow_patterns=['*.json','*.py','*.safetensors','*.txt','*.jinja','LICENSE','README.md']); snapshot_download('OpenMOSS-Team/MOSS-Audio-Tokenizer',revision='3cd226ba2947efa357ef453bcad111b6eafba782',local_dir='/opt/voicegen/models/codec',allow_patterns=['*.json','*.py','*.safetensors','LICENSE','README.md'])"
+COPY desktop/moss_voice_design_worker.py /opt/voicegen/worker.py
+RUN python -m py_compile worker.py && useradd --system --uid 10001 --no-user-group --gid nogroup velia-voice && mkdir -p /home/velia-voice && chown 10001:nogroup /home/velia-voice
+ENV HF_HUB_OFFLINE=1 PYTHONUNBUFFERED=1 OMP_NUM_THREADS=4 OPENBLAS_NUM_THREADS=1 HOME=/home/velia-voice
+USER velia-voice
+EXPOSE 8080
+CMD ["python","/opt/voicegen/worker.py"]
