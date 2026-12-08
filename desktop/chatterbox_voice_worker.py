@@ -16,7 +16,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 import numpy as np
 import torch
-from scipy.signal import resample_poly
+from chatterbox.mtl_tts import ChatterboxMultilingualTTS
 
 MAX_WAV=4*1024*1024
 LOCK=threading.Lock()
@@ -25,7 +25,7 @@ ACCENTOR=None
 PUBLIC_REF_SHA='b6133f3616fcc685892f96101880302dc07e23d0e5464cf5aa83a2f0c7d6cf5b'
 PUBLIC_CONDS=None
 Q4=None
-LANGUAGES={k:k for k in "ar da de el en es fi fr he hi it ja ko ms nl no pl pt ru sv sw tr zh".split()}
+LANGUAGES={}
 THREADS=int(os.environ.get("VOICE_CPU_THREADS","4"))
 
 def validate_reference(raw):
@@ -53,10 +53,12 @@ def russian_stress(text):
 def install_accentor():
     global ACCENTOR
     from silero_stress import load_accentor
+    from chatterbox.models.tokenizers import tokenizer
     ACCENTOR=load_accentor()
     sample=russian_stress("Над чем мы будем работать?")
     if "\u0301" not in sample:
         raise RuntimeError("stress_smoke_failed")
+    tokenizer.add_russian_stress=russian_stress
     print("CHATTERBOX_STRESS_READY",flush=True)
 
 def wrap_stage(obj,name):
@@ -74,9 +76,6 @@ def load_native():
     PUBLIC_CONDS=None
     gc.collect()
     started=time.monotonic()
-    from chatterbox.mtl_tts import ChatterboxMultilingualTTS
-    from chatterbox.models.tokenizers import tokenizer
-    tokenizer.add_russian_stress=russian_stress
     MODEL=ChatterboxMultilingualTTS.from_local("/opt/chatterbox/models","cpu",t3_model="v3")
     for obj,name in ((MODEL,"prepare_conditionals"),(MODEL.t3,"inference"),(MODEL.s3gen,"inference")):
         if hasattr(obj,name):wrap_stage(obj,name)
@@ -104,7 +103,7 @@ def pack_audio(pcm,rate,started,language,backend):
     print(f"CHATTERBOX_V3_DONE backend={backend} language={language} total_ms={(time.monotonic()-started)*1000:.0f} audio_s={pcm.size/rate:.3f}",flush=True)
     return out.getvalue()
 
-def synthesize(text,raw,language,seed,backend="native",combined=False):
+def synthesize(text,raw,language,seed,backend="native"):
     validate_reference(raw)
     if language not in LANGUAGES:
         raise ValueError("unsupported_language")
@@ -112,7 +111,7 @@ def synthesize(text,raw,language,seed,backend="native",combined=False):
     started=time.monotonic()
     if backend=="q4":
         load_q4()
-        pcm=Q4.generate(text,raw,language,seed,hashlib.sha256(raw).hexdigest()==PUBLIC_REF_SHA,combined=combined)
+        pcm=Q4.generate(text,raw,language,seed,hashlib.sha256(raw).hexdigest()==PUBLIC_REF_SHA)
         return pack_audio(pcm,Q4.sr,started,language,backend)
     load_native()
     torch.manual_seed(seed)
@@ -137,27 +136,14 @@ class Handler(BaseHTTPRequestHandler):
     def log_message(self,*args):pass
     def respond(self,status,body,kind="application/json"):
         self.send_response(status);self.send_header("Content-Type",kind)
-        self.send_header("Content-Length",str(len(body)));self.send_header("Cache-Control","no-store")
+        self.send_header("Content-Length",str(len(body)));self.send_header("Cache-Control","no-store");self.send_header("Connection","close");self.close_connection=True
         self.end_headers();self.wfile.write(body)
     def do_GET(self):
         if self.path=="/health":
             self.respond(200,json.dumps({"ok":True,"engine":"chatterbox-multilingual-v3","languages":list(LANGUAGES),"pcm_stream":False}).encode())
         else:self.respond(404,b'{"error":"not_found"}')
     def do_POST(self):
-        if self.path=="/warm-q4":
-            if not LOCK.acquire(blocking=False):return self.respond(409,b'{"state":"busy"}')
-            try:
-                load_q4()
-                ref=Path("/opt/chatterbox/velia-preview.wav").read_bytes()
-                if hashlib.sha256(ref).hexdigest()!=PUBLIC_REF_SHA:raise ValueError("invalid_public_reference")
-                Q4.condition(ref,True)
-                return self.respond(200,b'{"state":"ready"}')
-            except Exception as exc:
-                print("CHATTERBOX_Q4_WARM_ERROR",type(exc).__name__,flush=True)
-                return self.respond(502,b'{"error":"warm_failed"}')
-            finally:LOCK.release()
-        streaming=self.path=="/v1/audio/speech/stream"
-        if not streaming and self.path!="/v1/audio/speech":return self.respond(404,b'{"error":"not_found"}')
+        if self.path!="/v1/audio/speech":return self.respond(404,b'{"error":"not_found"}')
         try:
             n=int(self.headers.get("Content-Length","0"))
             if not 0<n<=6*1024*1024:return self.respond(413,b'{"error":"invalid_length"}')
@@ -167,44 +153,16 @@ class Handler(BaseHTTPRequestHandler):
             if not isinstance(text,str) or not text.strip() or len(text)>400 or type(seed)!=int or not 0<=seed<=2147483647 or language not in LANGUAGES:
                 raise ValueError("invalid_request")
             backend=data.get("backend","native")
-            if backend not in ("native","q4") or (streaming and backend!="q4"):raise ValueError("invalid_backend")
-            combined=data.get("combined") is True
+            if backend not in ("native","q4"):raise ValueError("invalid_backend")
             raw=base64.b64decode(data.get("reference_audio",""),validate=True)
             validate_reference(raw)
         except (ValueError,TypeError,AttributeError,EOFError,wave.Error,OSError):
             return self.respond(400,b'{"error":"invalid_request"}')
         if not LOCK.acquire(blocking=False):return self.respond(429,b'{"error":"generation_busy"}')
-        stream_started=False
         try:
-            if streaming:
-                started=time.monotonic()
-                load_q4()
-                self.send_response(200)
-                self.send_header("Content-Type","application/x-ndjson")
-                self.send_header("Cache-Control","no-store")
-                self.send_header("Connection","close")
-                self.end_headers()
-                self.close_connection=True
-                stream_started=True
-                total=0
-                def frame(obj):
-                    self.wfile.write(json.dumps(obj,separators=(",",":")).encode()+b"\n")
-                    self.wfile.flush()
-                def emit(pcm):
-                    nonlocal total
-                    pcm=resample_poly(pcm,2,1)
-                    raw_pcm=np.round(np.clip(pcm,-1,1)*32767).astype("<i2").tobytes()
-                    if total+len(raw_pcm)>MAX_WAV-44:raise ValueError("invalid_audio")
-                    if not total:print(f"CHATTERBOX_Q4_FIRST_PCM_MS={(time.monotonic()-started)*1000:.0f}",flush=True)
-                    total+=len(raw_pcm)
-                    for i in range(0,len(raw_pcm),32768):
-                        frame({"pcm":base64.b64encode(raw_pcm[i:i+32768]).decode("ascii")})
-                Q4.generate(text,raw,language,seed,hashlib.sha256(raw).hexdigest()==PUBLIC_REF_SHA,emit=emit)
-                frame({"done":True})
-                print(f"CHATTERBOX_Q4_STREAM_DONE_MS={(time.monotonic()-started)*1000:.0f} audio_s={total/96000:.3f}",flush=True)
-            else:
-                result=synthesize(text,raw,language,seed,backend,combined)
-                self.respond(200,result,"audio/wav")
+            print(f"CHATTERBOX_REQUEST_BEGIN backend={backend} language={language}",flush=True)
+            result=synthesize(text,raw,language,seed,backend)
+            self.respond(200,result,"audio/wav")
         except (BrokenPipeError,ConnectionResetError):pass
         except Exception as exc:
             safe_reasons={"speech_eos_missing","empty_speech","q4_time_budget","invalid_speech_token","unexpected_kv_contract","unexpected_tokenizer_contract","nonfinite_logits","invalid_audio","q4_language_unqualified","invalid_reference","unsupported_language"}
@@ -213,9 +171,7 @@ class Handler(BaseHTTPRequestHandler):
             frames=traceback.extract_tb(exc.__traceback__)
             location=">".join(f"{Path(frame.filename).name}:{frame.name}:{frame.lineno}" for frame in frames[-4:])
             print(f"CHATTERBOX_V3_ERROR backend={backend} reason={reason} location={location}",flush=True)
-            try:
-                if stream_started:frame({"error":"q4_unqualified"})
-                else:self.respond(502,json.dumps({"error":"q4_unqualified" if backend=="q4" else "engine_error"}).encode())
+            try:self.respond(502,json.dumps({"error":"q4_unqualified" if backend=="q4" else "engine_error"}).encode())
             except OSError:pass
         finally:
             # Never retain user-specific conditioning between requests.
@@ -230,6 +186,9 @@ if __name__=="__main__":
     torch.set_num_threads(THREADS)
     torch.set_num_interop_threads(1)
     install_accentor()
-    # Start HTTP without loading either large model; explicit warm or synthesis loads one.
+    load_native()
+    LANGUAGES=MODEL.get_supported_languages()
+    if not {"ru","en","tr"}.issubset(LANGUAGES):
+        raise RuntimeError("required_languages_missing")
     print("CHATTERBOX_V3_READY",len(LANGUAGES),flush=True)
     Server(("::",int(os.getenv("PORT","8080"))),Handler).serve_forever()
