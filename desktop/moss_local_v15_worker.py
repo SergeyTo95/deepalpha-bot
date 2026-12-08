@@ -11,14 +11,29 @@ LANGUAGES=dict(zip("zh yue en ar cs da nl fi fr de el he hi hu it ja ko mk ms fa
 MODEL=None;PROCESSOR=None
 LOCK=threading.Lock()
 MAX_WAV=4*1024*1024
-MODEL_DIR="/opt/velia/model"
-CODEC_DIR="/opt/velia/codec"
+MODEL_DIR="/data/models/model"
+CODEC_DIR="/data/models/codec"
+MODEL_REVISION="d6c6076c164060c822fbc6ef9fce409cb5f99cc6"
+CODEC_REVISION="f6e20e543b33d2c252a7ef71bdf8aa71e5ff9169"
+RECEIPT=Path("/data/models/qualified-v1.json")
 TOKEN=os.getenv("VELIA_LOCAL_V15_INTERNAL_TOKEN","")
+
+def prepare_weights():
+    from huggingface_hub import snapshot_download
+    marker=Path("/data/models/weights-v1.json")
+    expected={"model":MODEL_REVISION,"codec":CODEC_REVISION}
+    if marker.exists() and json.loads(marker.read_text())==expected:return
+    for name,rev,dest in (("OpenMOSS-Team/MOSS-TTS-Local-Transformer-v1.5",MODEL_REVISION,MODEL_DIR),("OpenMOSS-Team/MOSS-Audio-Tokenizer-v2",CODEC_REVISION,CODEC_DIR)):
+        print("VELIA_LOCAL_V15_DOWNLOAD_START "+name,flush=True)
+        snapshot_download(name,revision=rev,local_dir=dest,allow_patterns=["*.json","*.py","*.txt","*.jinja","*.safetensors","README.md","LICENSE"],max_workers=2)
+        print("VELIA_LOCAL_V15_DOWNLOAD_DONE "+name,flush=True)
+    temp=marker.with_suffix(".tmp");temp.write_text(json.dumps(expected));temp.replace(marker)
 
 def load():
     global MODEL,PROCESSOR
     if MODEL is not None:return
     t=time.monotonic()
+    prepare_weights()
     proc=AutoProcessor.from_pretrained(MODEL_DIR,trust_remote_code=True,codec_path=CODEC_DIR,
         codec_weight_dtype="bf16",codec_compute_dtype="bf16",codec_attention_implementation="sdpa",local_files_only=True)
     proc.audio_tokenizer=proc.audio_tokenizer.to("cpu").eval()
@@ -39,7 +54,11 @@ def generate(text,lang,raw,seed,temperature,top_p,top_k,penalty):
     with tempfile.TemporaryDirectory(prefix="velia-local-v15-") as tmp:
         ref=Path(tmp)/"reference.wav";ref.write_bytes(raw)
         with torch.inference_mode():
-            batch=PROCESSOR([[PROCESSOR.build_user_message(text=text,reference=[str(ref)],language=LANGUAGES[lang])]],mode="generation")
+            with wave.open(io.BytesIO(raw),"rb") as w:
+                ref_rate=w.getframerate();ref_channels=w.getnchannels()
+                pcm=np.frombuffer(w.readframes(w.getnframes()),dtype="<i2").astype(np.float32).reshape(-1,ref_channels).T.copy()/32768.0
+            reference_codes=PROCESSOR.encode_audios_from_wav(torch.from_numpy(pcm),ref_rate)
+            batch=PROCESSOR([[PROCESSOR.build_user_message(text=text,reference=reference_codes,language=LANGUAGES[lang])]],mode="generation")
             prepared=time.monotonic()
             outputs=MODEL.generate(input_ids=batch["input_ids"],attention_mask=batch["attention_mask"],
                 max_new_frames=180,do_sample=True,audio_temperature=temperature,audio_top_p=top_p,audio_top_k=top_k,audio_repetition_penalty=penalty)
@@ -66,7 +85,7 @@ class Handler(BaseHTTPRequestHandler):
     def reply(self,status,data,kind="application/json"):
         self.send_response(status);self.send_header("Content-Type",kind);self.send_header("Content-Length",str(len(data)));self.send_header("Cache-Control","no-store");self.end_headers();self.wfile.write(data)
     def do_GET(self):
-        if self.path=="/health":return self.reply(200,json.dumps({"ok":True,"engine":"moss-local-v1.5","loaded":MODEL is not None,"language_tags":True}).encode())
+        if self.path=="/health":return self.reply(200,json.dumps({"ok":True,"engine":"moss-local-v1.5","loaded":MODEL is not None,"language_tags":True,"qualified":RECEIPT.exists()}).encode())
         self.reply(404,b'{"error":"not_found"}')
     def do_POST(self):
         if self.path!="/v1/audio/speech":return self.reply(404,b'{"error":"not_found"}')
@@ -99,5 +118,19 @@ if __name__=="__main__":
     if not TOKEN:raise RuntimeError("missing_internal_token")
     torch.set_num_threads(int(os.getenv("VOICE_CPU_THREADS","4")))
     torch.set_num_interop_threads(1)
+    # Run one cold + two warm multilingual probes on first provision. Retain
+    # only non-personal metrics on volume; later wake-ups do not re-run probes.
+    if not RECEIPT.exists():
+        ref=Path("/opt/velia/reference.wav").read_bytes()
+        validate_reference(ref)
+        results=[]
+        for lang,phrase in (("ru","Привет! Я Велия."),("en","Hello, I am Velia."),("tr","Merhaba, ben Velia.")):
+            start=time.monotonic()
+            raw=generate(phrase,lang,ref,42,1.7,.8,25,1.0)
+            with wave.open(io.BytesIO(raw),"rb") as w:duration=w.getnframes()/w.getframerate()
+            elapsed=time.monotonic()-start
+            results.append({"lang":lang,"seconds":round(elapsed,3),"audio_seconds":round(duration,3),"rtf":round(elapsed/duration,3)})
+            print("VELIA_LOCAL_V15_SMOKE "+json.dumps(results[-1]),flush=True)
+        temp=RECEIPT.with_suffix(".tmp");temp.write_text(json.dumps(results));temp.replace(RECEIPT)
     print("VELIA_LOCAL_V15_HTTP_READY",flush=True)
     Server(("::",int(os.getenv("PORT","8080"))),Handler).serve_forever()
