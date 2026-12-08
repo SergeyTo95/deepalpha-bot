@@ -386,3 +386,48 @@ class ChatterboxPreviewTest(VoiceLabRouteTest):
                 self.assertEqual(result["state"],"done")
                 self.assertEqual(result["kind"],"chatterbox")
                 self.assertEqual(received,[{"input":"Merhaba","seed":42,"language_id":"tr","reference_audio":base64.b64encode(ref).decode("ascii")}])
+
+class Q4WarmQueueTest(VoiceLabRouteTest):
+    async def test_preview_accepted_during_warmup(self):
+        import io,wave
+        from aiohttp.test_utils import TestServer
+        out=io.BytesIO()
+        with wave.open(out,"wb") as w:
+            w.setnchannels(1);w.setsampwidth(2);w.setframerate(16000);w.writeframes(bytes(32000))
+        ref=out.getvalue()
+        entered=asyncio.Event()
+        release=asyncio.Event()
+        calls=[]
+        async def health(request):return web.json_response({"ok":True})
+        async def warm(request):
+            entered.set()
+            await release.wait()
+            return web.json_response({"state":"ready"})
+        async def speech(request):
+            calls.append(await request.json())
+            return web.Response(body=ref,content_type="audio/wav")
+        app=web.Application()
+        app.router.add_get("/health",health)
+        app.router.add_post("/warm-q4",warm)
+        app.router.add_post("/v1/audio/speech",speech)
+        async with TestServer(app) as worker:
+            env={"VELIA_VOICE_LAB_TESTER_IDS":"100001","VELIA_CHATTERBOX_TTS_URL":str(worker.make_url("/")).rstrip("/")}
+            with patch.dict(os.environ,env,clear=True),patch("desktop.voice_lab_routes.reference_database",return_value=ref):
+                h={"X-Unit-Test-User":"100001","X-Unit-Test-Origin":"1"}
+                try:
+                    r=await self.client.post("/web-api/v1/voice-lab/warm-q4",json={},headers=h)
+                    self.assertEqual(r.status,202)
+                    await asyncio.wait_for(entered.wait(),2)
+                    body={"name":"A","description":"Warm","text":"Привет","use_signature":True,"preview_engine":"chatterbox","chatterbox_backend":"q4","language_id":"ru"}
+                    r=await self.client.post("/web-api/v1/voice-lab/preview",json=body,headers=h)
+                    self.assertEqual(r.status,202)
+                    ident=(await r.json())["id"]
+                    r=await self.client.get("/web-api/v1/voice-lab/job?id="+ident,headers=h)
+                    self.assertEqual((await r.json())["phase"],"warming")
+                    self.assertEqual(calls,[])
+                    release.set()
+                    r=await self.client.get("/web-api/v1/voice-lab/job?wait=1&id="+ident,headers=h)
+                    self.assertEqual((await r.json())["state"],"done")
+                    self.assertEqual(len(calls),1)
+                finally:
+                    release.set()
