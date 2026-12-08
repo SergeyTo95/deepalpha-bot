@@ -50,8 +50,9 @@ def profile(data):
         result[key] = kind(value)
     return result
 
-def endpoint():
-    raw = os.getenv("VELIA_VOICE_LAB_TTS_URL", "").strip()
+def endpoint(*, design=False):
+    name = "VELIA_VOICE_DESIGN_TTS_URL" if design else "VELIA_VOICE_LAB_TTS_URL"
+    raw = os.getenv(name, "").strip()
     url = urlsplit(raw)
     if url.scheme not in ("http", "https") or not url.hostname or url.username or url.password or url.query or url.fragment:
         return ""
@@ -260,7 +261,7 @@ def setup_voice_lab_routes(app, *, session_for, same_origin, origin=None):
 
     async def synthesize(p, url, reference=None):
         start = time.monotonic()
-        token = os.getenv("VELIA_VOICE_LAB_TTS_TOKEN","")
+        token = os.getenv("VELIA_VOICE_DESIGN_TTS_TOKEN" if reference is None else "VELIA_VOICE_LAB_TTS_TOKEN","")
         headers = {"Authorization":"Bearer "+token} if token else {}
         session=engine_session()
         capabilities={}
@@ -418,7 +419,7 @@ def setup_voice_lab_routes(app, *, session_for, same_origin, origin=None):
                     warm_task.add_done_callback(tasks.discard)
                 return reply({"ok":True,"state":"warming"},202)
             if action == "status" and request.method == "GET":
-                return reply({"ok":True,"engine_configured":bool(endpoint()),"storage_configured":bool(os.getenv("VELIA_WEB_GUEST_DATABASE_URL") and os.getenv("VELIA_WEB_SESSION_KEY"))})
+                return reply({"ok":True,"engine_configured":bool(endpoint()),"design_configured":bool(endpoint(design=True)),"original_available":bundled_signature() is not None,"storage_configured":bool(os.getenv("VELIA_WEB_GUEST_DATABASE_URL") and os.getenv("VELIA_WEB_SESSION_KEY"))})
             if action == "signature" and request.method in ("GET","POST"):
                 if storage.locked():
                     return reply({"ok":False,"error":"busy"},429)
@@ -434,6 +435,15 @@ def setup_voice_lab_routes(app, *, session_for, same_origin, origin=None):
                     if ref is None:
                         return reply({"ok":True,"saved":False})
                     return reply({"ok":True,"saved":True,"duration":validate_reference(ref)})
+            if action == "restore-original" and request.method == "POST":
+                if storage.locked():
+                    return reply({"ok":False,"error":"busy"},429)
+                ref=bundled_signature()
+                if ref is None:
+                    return reply({"ok":False,"error":"reference_missing"},404)
+                async with storage:
+                    await asyncio.to_thread(reference_database,user,ref)
+                return reply({"ok":True,"saved":True,"duration":validate_reference(ref)})
             if action == "signature-audio" and request.method == "GET":
                 if storage.locked():
                     return reply({"ok":False,"error":"busy"},429)
@@ -519,9 +529,14 @@ def setup_voice_lab_routes(app, *, session_for, same_origin, origin=None):
                     return reply({"ok":False,"error":"busy"},429)
                 async with storage:
                     return reply({"ok":True,"profile":await asyncio.to_thread(database,user,"POST",p)})
-            url = endpoint()
+            candidate_id = data.get("candidate_id")
+            if candidate_id is not None and (not isinstance(candidate_id,str) or len(candidate_id)!=32 or data.get("use_signature") is True or data.get("live_voice") is True):
+                raise ValueError("invalid_candidate")
+            design = data.get("use_signature") is not True and candidate_id is None
+            kind = "design" if design else "moss"
+            url = endpoint(design=design)
             if not url:
-                return reply({"ok":False,"error":"engine_not_configured"},503)
+                return reply({"ok":False,"error":"design_not_configured" if design and endpoint() else "engine_not_configured"},503)
             streaming = data.get("stream_pcm") is True and data.get("use_signature") is True
             live = data.get("live_voice") is True and data.get("use_signature") is True
             if live:
@@ -538,6 +553,12 @@ def setup_voice_lab_routes(app, *, session_for, same_origin, origin=None):
                     reference = await asyncio.to_thread(reference_database,user)
                     if reference is None:
                         return reply({"ok":False,"error":"reference_missing"},400)
+                elif candidate_id is not None:
+                    candidate=jobs.get(candidate_id)
+                    if not candidate or candidate["owner"]!=user or candidate.get("kind")!="design" or candidate["state"]!="done" or time.monotonic()-candidate["finished"]>900:
+                        return reply({"ok":False,"error":"candidate_not_found"},404)
+                    reference=candidate["audio"]
+                    validate_reference(reference)
                 reference_hash=hashlib.sha256(reference).hexdigest() if reference is not None else ""
                 fingerprint=hashlib.sha256(json.dumps([p,reference_hash,streaming,url],sort_keys=True,ensure_ascii=False).encode()).hexdigest()
                 # Exact, account-scoped cache only. Never reuse another user's
@@ -548,7 +569,7 @@ def setup_voice_lab_routes(app, *, session_for, same_origin, origin=None):
                             if job["state"]=="done":
                                 logging.getLogger(__name__).info("VOICE_SIGNATURE_AUDIO_CACHE_HIT")
                             return reply({"ok":True,"id":ident,"state":job["state"],"stream_pcm":bool(job.get("stream"))},202)
-                if any(job["state"]=="running" for job in jobs.values()):
+                if any(job["state"]=="running" and job.get("kind","moss")==kind for job in jobs.values()):
                     return reply({"ok":False,"error":"generation_busy"},429)
                 now=time.monotonic()
                 if live:
@@ -560,12 +581,12 @@ def setup_voice_lab_routes(app, *, session_for, same_origin, origin=None):
                     if len(history)>=12:
                         return reply({"ok":False,"error":"generation_busy"},429)
                     history.append(now)
-                elif now-last.get(user,-1000)<(0 if streaming else 10):
+                elif now-last.get((user,kind),-1000)<(0 if streaming else 10):
                     return reply({"ok":False,"error":"generation_busy"},429)
-                last[user] = now
+                last[(user,kind)] = now
                 ident = uuid.uuid4().hex
                 # One running job globally; keep at most 8 completed WAVs in memory.
-                job = {"owner": user, "created": time.monotonic(), "state": "running", "fingerprint": fingerprint,"stream":streaming}
+                job = {"owner": user, "created": time.monotonic(), "state": "running", "fingerprint": fingerprint,"stream":streaming,"kind":kind}
                 if streaming:
                     job["pcm"]=bytearray()
                 jobs[ident] = job
