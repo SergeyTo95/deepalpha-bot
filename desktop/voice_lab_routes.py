@@ -192,8 +192,6 @@ def setup_voice_lab_routes(app, *, session_for, same_origin, origin=None):
     last_warm = -1000.0
     flash_warm_task = None
     last_flash_warm = -1000.0
-    q4_warm_task=None
-    last_q4_warm=-1000.0
     live_requests = {}
     jobs = {}
     tasks = set()
@@ -261,19 +259,6 @@ def setup_voice_lab_routes(app, *, session_for, same_origin, origin=None):
             pass
         logging.getLogger(__name__).info("VOICE_FLASH_WARM_UNAVAILABLE")
 
-    async def warm_q4_engine(url):
-        token=os.getenv("VELIA_CHATTERBOX_TTS_TOKEN","")
-        headers={"Authorization":"Bearer "+token} if token else {}
-        try:
-            session=engine_session()
-            if await wait_for_engine(session,url,headers):
-                async with session.post(url.rsplit("/v1/audio/speech",1)[0]+"/warm-q4",headers=headers,allow_redirects=False) as response:
-                    logging.getLogger(__name__).info("VOICE_Q4_WARM_STATUS=%d",response.status)
-                    return response.status==200
-        except (ClientConnectionError,asyncio.TimeoutError):
-            logging.getLogger(__name__).warning("VOICE_Q4_WARM_UNAVAILABLE")
-        return False
-
     async def synthesize(p, url, reference=None, *, kind=None):
         start = time.monotonic()
         token = os.getenv("VELIA_CHATTERBOX_TTS_TOKEN" if kind=="chatterbox" else "VELIA_VOICE_DESIGN_TTS_TOKEN" if reference is None else "VELIA_VOICE_LAB_TTS_TOKEN","")
@@ -286,9 +271,7 @@ def setup_voice_lab_routes(app, *, session_for, same_origin, origin=None):
         request_body=payload(p,reference,capabilities=capabilities)
         if kind=="chatterbox":
             request_body={"input":p["text"],"seed":p["seed"],"language_id":p["language_id"],"reference_audio":base64.b64encode(reference).decode("ascii")}
-            if p.get("backend")=="q4":
-                request_body["backend"]="q4"
-                if p.get("combined"):request_body["combined"]=True
+            if p.get("backend")=="q4":request_body["backend"]="q4"
         async with session.post(url,json=request_body,headers=headers,allow_redirects=False) as response:
             if response.status != 200:
                 if kind=="chatterbox" and p.get("backend")=="q4":
@@ -350,44 +333,10 @@ def setup_voice_lab_routes(app, *, session_for, same_origin, origin=None):
         logging.getLogger(__name__).info("VOICE_SIGNATURE_STREAM_DONE_MS=%s",job["headers"]["X-Generation-Ms"])
         job["state"]="done"
 
-    async def synthesize_q4_pcm(job,p,url,reference):
-        start=time.monotonic()
-        token=os.getenv("VELIA_CHATTERBOX_TTS_TOKEN","")
-        headers={"Authorization":"Bearer "+token} if token else {}
-        session=engine_session()
-        if not await wait_for_engine(session,url,headers):raise RuntimeError("engine_not_ready")
-        body={"input":p["text"],"seed":p["seed"],"language_id":p["language_id"],"reference_audio":base64.b64encode(reference).decode("ascii"),"backend":"q4"}
-        done=False
-        async with session.post(url+"/stream",json=body,headers=headers,allow_redirects=False) as response:
-            if response.status!=200 or response.content_type!="application/x-ndjson":raise RuntimeError("q4_unqualified")
-            async for line in response.content:
-                if len(line)>65536:raise RuntimeError("invalid_engine_audio")
-                packet=json.loads(line)
-                if done or packet.get("error"):raise RuntimeError("q4_unqualified")
-                if packet.get("done") is True:
-                    done=True
-                    continue
-                pcm=base64.b64decode(packet["pcm"],validate=True)
-                if not pcm or len(pcm)%2:raise RuntimeError("invalid_engine_audio")
-                if len(job["pcm"])+len(pcm)>MAX_WAV-44:raise RuntimeError("audio_too_large")
-                if not job["pcm"]:
-                    job["first_pcm_ms"]=round((time.monotonic()-start)*1000)
-                    logging.getLogger(__name__).info("VOICE_Q4_FIRST_PCM_MS=%d",job["first_pcm_ms"])
-                job["pcm"].extend(pcm)
-        if not done or not job["pcm"]:raise RuntimeError("q4_unqualified")
-        job["headers"]={"X-Generation-Ms":str(round((time.monotonic()-start)*1000)),"X-Audio-Seconds":str(round(len(job["pcm"])/96000,3))}
-        job["state"]="done"
-
     async def complete_job(job, p, url, reference=None):
         try:
-            if job.get("kind")=="chatterbox" and q4_warm_task is not None and not q4_warm_task.done():
-                job["phase"]="warming"
-                # Join the existing bounded warmup; do not reject or create another synthesis.
-                await asyncio.wait_for(asyncio.shield(q4_warm_task),timeout=365)
-            job["phase"]="generating"
             if job.get("stream"):
-                if job.get("kind")=="chatterbox":await synthesize_q4_pcm(job,p,url,reference)
-                else:await synthesize_pcm(job,p,url,reference)
+                await synthesize_pcm(job,p,url,reference)
                 return
             response = await synthesize(p, url, reference, kind=job.get("kind"))
             if response.status == 200 and response.content_type == "audio/wav":
@@ -402,7 +351,7 @@ def setup_voice_lab_routes(app, *, session_for, same_origin, origin=None):
             raise
         except RuntimeError as exc:
             code=str(exc)
-            job.update(state="error",error=code if code in {"engine_not_ready","engine_error","invalid_engine_audio","audio_too_large","q4_unqualified"} else "voice_lab_unavailable")
+            job.update(state="error",error=code if code in {"engine_not_ready","engine_error","invalid_engine_audio","audio_too_large"} else "voice_lab_unavailable")
         except asyncio.TimeoutError:
             job.update(state="error", error="engine_timeout")
         except ClientConnectionError:
@@ -439,7 +388,7 @@ def setup_voice_lab_routes(app, *, session_for, same_origin, origin=None):
         return web.FileResponse(Path(__file__).resolve().parent / "voice_lab_assets" / "voice_lab.js", headers={"Cache-Control":"no-store"})
 
     async def api(request):
-        nonlocal warm_task, last_warm, flash_warm_task, last_flash_warm, q4_warm_task, last_q4_warm
+        nonlocal warm_task, last_warm, flash_warm_task, last_flash_warm
         try:
             user = await auth(request)
         except AuthenticationUnavailable:
@@ -450,25 +399,6 @@ def setup_voice_lab_routes(app, *, session_for, same_origin, origin=None):
             return reply({"ok":False,"error":"origin_not_allowed"},403)
         action = request.match_info["action"]
         try:
-            if action=="warm-q4" and request.method=="GET":
-                if q4_warm_task is None:return reply({"ok":True,"state":"not_started"})
-                if not q4_warm_task.done():return reply({"ok":True,"state":"warming"})
-                if q4_warm_task.cancelled() or q4_warm_task.exception() is not None:return reply({"ok":True,"state":"failed"})
-                return reply({"ok":True,"state":"ready" if q4_warm_task.result() else "failed"})
-            if action=="warm-q4" and request.method=="POST":
-                url=endpoint(chatterbox=True)
-                if not url:return reply({"ok":False,"error":"chatterbox_not_configured"},503)
-                now=time.monotonic()
-                if any(job["state"]=="running" and job.get("kind")=="chatterbox" for job in jobs.values()):return reply({"ok":True,"state":"busy"},202)
-                if (q4_warm_task is None or q4_warm_task.done()) and now-last_q4_warm>=30:
-                    last_q4_warm=now
-                    q4_warm_task=asyncio.create_task(warm_q4_engine(url))
-                    tasks.add(q4_warm_task)
-                    q4_warm_task.add_done_callback(tasks.discard)
-                if q4_warm_task is not None and q4_warm_task.done():
-                    ready=not q4_warm_task.cancelled() and q4_warm_task.exception() is None and q4_warm_task.result()
-                    return reply({"ok":True,"state":"ready" if ready else "failed"})
-                return reply({"ok":True,"state":"warming"},202)
             if action == "warm-flash" and request.method == "POST":
                 url=flash_endpoint()
                 if not url or not flash_enabled():
@@ -568,7 +498,7 @@ def setup_voice_lab_routes(app, *, session_for, same_origin, origin=None):
                     # between the worker finishing and the browser finding out.
                     if request.query.get("wait")=="1" and job["state"]=="running":
                         await asyncio.wait({job["task"]},timeout=8)
-                    return reply({"ok":True,"state":job["state"],"kind":job.get("kind","moss"),"backend":job.get("backend","native"),"first_pcm_ms":job.get("first_pcm_ms"),"phase":job.get("phase","generating"),"stream_pcm":bool(job.get("stream")),**({"error":job["error"]} if job["state"]=="error" else {})})
+                    return reply({"ok":True,"state":job["state"],"kind":job.get("kind","moss"),"backend":job.get("backend","native"),**({"error":job["error"]} if job["state"]=="error" else {})})
                 if job["state"] != "done":
                     return reply({"ok":False,"error":"audio_not_ready"},409)
                 if job.get("stream"):
@@ -623,15 +553,12 @@ def setup_voice_lab_routes(app, *, session_for, same_origin, origin=None):
                 backend=data.get("chatterbox_backend","native")
                 if backend not in ("native","q4"):raise ValueError("invalid_backend")
                 if backend=="q4" and language in ("zh","ja","ko","he"):raise ValueError("q4_language_unqualified")
-                if backend=="q4":
-                    p["backend"]="q4"
-                    if data.get("q4_combined") is True:p["combined"]=True
-                if data.get("q4_stream") is True and backend!="q4":raise ValueError("invalid_backend")
+                if backend=="q4":p["backend"]="q4"
             kind = "chatterbox" if chatterbox else "design" if design else "moss"
             url = endpoint(design=design,chatterbox=chatterbox)
             if not url:
                 return reply({"ok":False,"error":"chatterbox_not_configured" if chatterbox else "design_not_configured" if design and endpoint() else "engine_not_configured"},503)
-            streaming = (chatterbox and p.get("backend")=="q4" and data.get("q4_stream") is True) or (data.get("stream_pcm") is True and data.get("use_signature") is True)
+            streaming = data.get("stream_pcm") is True and data.get("use_signature") is True
             live = data.get("live_voice") is True and data.get("use_signature") is True
             if live:
                 context_state=data.get("context_state")
@@ -680,7 +607,7 @@ def setup_voice_lab_routes(app, *, session_for, same_origin, origin=None):
                 last[(user,kind)] = now
                 ident = uuid.uuid4().hex
                 # One running job globally; keep at most 8 completed WAVs in memory.
-                job = {"owner": user, "created": time.monotonic(), "state": "running", "fingerprint": fingerprint,"stream":streaming,"kind":kind,"backend":p.get("backend","native"),"phase":"warming" if chatterbox and q4_warm_task is not None and not q4_warm_task.done() else "generating"}
+                job = {"owner": user, "created": time.monotonic(), "state": "running", "fingerprint": fingerprint,"stream":streaming,"kind":kind,"backend":p.get("backend","native")}
                 if streaming:
                     job["pcm"]=bytearray()
                 jobs[ident] = job
