@@ -269,8 +269,10 @@ def setup_voice_lab_routes(app, *, session_for, same_origin, origin=None):
             if await wait_for_engine(session,url,headers):
                 async with session.post(url.rsplit("/v1/audio/speech",1)[0]+"/warm-q4",headers=headers,allow_redirects=False) as response:
                     logging.getLogger(__name__).info("VOICE_Q4_WARM_STATUS=%d",response.status)
+                    return response.status==200
         except (ClientConnectionError,asyncio.TimeoutError):
             logging.getLogger(__name__).warning("VOICE_Q4_WARM_UNAVAILABLE")
+        return False
 
     async def synthesize(p, url, reference=None, *, kind=None):
         start = time.monotonic()
@@ -443,6 +445,11 @@ def setup_voice_lab_routes(app, *, session_for, same_origin, origin=None):
             return reply({"ok":False,"error":"origin_not_allowed"},403)
         action = request.match_info["action"]
         try:
+            if action=="warm-q4" and request.method=="GET":
+                if q4_warm_task is None:return reply({"ok":True,"state":"not_started"})
+                if not q4_warm_task.done():return reply({"ok":True,"state":"warming"})
+                if q4_warm_task.cancelled() or q4_warm_task.exception() is not None:return reply({"ok":True,"state":"failed"})
+                return reply({"ok":True,"state":"ready" if q4_warm_task.result() else "failed"})
             if action=="warm-q4" and request.method=="POST":
                 url=endpoint(chatterbox=True)
                 if not url:return reply({"ok":False,"error":"chatterbox_not_configured"},503)
