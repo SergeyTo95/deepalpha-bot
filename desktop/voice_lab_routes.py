@@ -271,6 +271,7 @@ def setup_voice_lab_routes(app, *, session_for, same_origin, origin=None):
         request_body=payload(p,reference,capabilities=capabilities)
         if kind=="chatterbox":
             request_body={"input":p["text"],"seed":p["seed"],"language_id":p["language_id"],"reference_audio":base64.b64encode(reference).decode("ascii")}
+            if p.get("backend")=="q4":request_body["backend"]="q4"
         async with session.post(url,json=request_body,headers=headers,allow_redirects=False) as response:
             if response.status != 200:
                 return reply({"ok":False,"error":"engine_error"},502)
@@ -495,7 +496,7 @@ def setup_voice_lab_routes(app, *, session_for, same_origin, origin=None):
                     # between the worker finishing and the browser finding out.
                     if request.query.get("wait")=="1" and job["state"]=="running":
                         await asyncio.wait({job["task"]},timeout=8)
-                    return reply({"ok":True,"state":job["state"],"kind":job.get("kind","moss"),**({"error":job["error"]} if job["state"]=="error" else {})})
+                    return reply({"ok":True,"state":job["state"],"kind":job.get("kind","moss"),"backend":job.get("backend","native"),**({"error":job["error"]} if job["state"]=="error" else {})})
                 if job["state"] != "done":
                     return reply({"ok":False,"error":"audio_not_ready"},409)
                 if job.get("stream"):
@@ -547,6 +548,10 @@ def setup_voice_lab_routes(app, *, session_for, same_origin, origin=None):
                 if language not in ("ar","da","de","el","en","es","fi","fr","he","hi","it","ja","ko","ms","nl","no","pl","pt","ru","sv","sw","tr","zh"):
                     raise ValueError("unsupported_language")
                 p["language_id"]=language
+                backend=data.get("chatterbox_backend","native")
+                if backend not in ("native","q4"):raise ValueError("invalid_backend")
+                if backend=="q4" and language in ("zh","ja","ko","he"):raise ValueError("q4_language_unqualified")
+                if backend=="q4":p["backend"]="q4"
             kind = "chatterbox" if chatterbox else "design" if design else "moss"
             url = endpoint(design=design,chatterbox=chatterbox)
             if not url:
@@ -600,7 +605,7 @@ def setup_voice_lab_routes(app, *, session_for, same_origin, origin=None):
                 last[(user,kind)] = now
                 ident = uuid.uuid4().hex
                 # One running job globally; keep at most 8 completed WAVs in memory.
-                job = {"owner": user, "created": time.monotonic(), "state": "running", "fingerprint": fingerprint,"stream":streaming,"kind":kind}
+                job = {"owner": user, "created": time.monotonic(), "state": "running", "fingerprint": fingerprint,"stream":streaming,"kind":kind,"backend":p.get("backend","native")}
                 if streaming:
                     job["pcm"]=bytearray()
                 jobs[ident] = job
