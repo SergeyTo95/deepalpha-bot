@@ -9,9 +9,9 @@ from contextlib import aclosing
 from aiohttp import ClientSession, ClientTimeout, ClientError, ClientConnectionError, ClientResponseError, web
 from velia_desktop_routes import AuthenticationUnavailable
 from desktop.voice_irina import IrinaVoice, VOICE as IRINA_VOICE
-from desktop.voice_lab_routes import allowed as signature_allowed, bundled_signature, endpoint as signature_endpoint
+from desktop.voice_lab_routes import allowed as signature_allowed, bundled_signature, endpoint as signature_endpoint, velvet_only, live_allowed, live_reference
 
-SIGNATURE_VOICE = {"voiceURI":"voxcpm2:velia-signature-01","name":"VELIA VELVET · тестовый голос","lang":"ru-RU","gender":"female","localService":False}
+SIGNATURE_VOICE = {"voiceURI":"voxcpm2:velia-signature-01","name":"VELIA VELVET","lang":"ru-RU","languages":["ru-RU","en-US","tr-TR","de-DE","fr-FR","es-ES","it-IT","pt-BR","ja-JP","zh-CN","ko-KR","ar-SA","bn-BD","bg-BG","cs-CZ","da-DK","nl-NL","fi-FI","ka-GE","el-GR","gu-IN","he-IL","hi-IN","hu-HU","id-ID","kn-IN","ms-MY","ml-IN","mr-IN","nb-NO","or-IN","pl-PL","pa-IN","ro-RO","sk-SK","sv-SE","fil-PH","ta-IN","te-IN","th-TH","uk-UA","ur-PK","vi-VN"],"gender":"female","localService":False}
 
 VOICES = [{"voiceURI": "speechkit:" + key, "name": name, "lang": "ru-RU", "localService": False}
           for key, name in [("jane", "Джейн"), ("omazh", "Омаж"), ("marina", "Марина")]]
@@ -27,6 +27,7 @@ EDGE_VOICES = [
 ]
 
 def enabled():
+    if velvet_only():return False
     return (os.getenv("VELIA_WEB_TTS_PROVIDER") == "edge"
         or os.getenv("VELIA_WEB_TTS_PROVIDER") == "speechkit" and bool(os.getenv("VELIA_SPEECHKIT_API_KEY")))
 
@@ -187,7 +188,7 @@ def setup_voice_routes(app, *, session_for, same_origin, json_response, origin=N
         history.append(now)
         return True
     pool = None
-    if os.getenv("VELIA_WEB_TTS_REUSE_ENABLED", "").lower() in {"true", "1"}:
+    if not velvet_only() and os.getenv("VELIA_WEB_TTS_REUSE_ENABLED", "").lower() in {"true", "1"}:
         from desktop.voice_transport import EdgeSpeechPool
         pool = EdgeSpeechPool()
         async def pool_lifecycle(application):
@@ -205,7 +206,7 @@ def setup_voice_routes(app, *, session_for, same_origin, json_response, origin=N
                     yield audio
         else:
             yield await synthesize(fields)
-    channel_enabled = bool(origin) and os.getenv('VELIA_WEB_TTS_CHANNEL_ENABLED', '').lower() in {'true', '1'}
+    channel_enabled = not velvet_only() and bool(origin) and os.getenv('VELIA_WEB_TTS_CHANNEL_ENABLED', '').lower() in {'true', '1'}
     if channel_enabled:
         from desktop.voice_channel import setup_voice_channel
         setup_voice_channel(app, origin=origin, session_for=session_for, json_response=json_response,
@@ -313,6 +314,9 @@ def setup_voice_routes(app, *, session_for, same_origin, json_response, origin=N
     async def catalog(request):
         try:
             session = await session_for(request)
+            if velvet_only():
+                available=bool(session and live_allowed(int(session.user_id)) and signature_endpoint() and await asyncio.to_thread(live_reference,int(session.user_id)))
+                return json_response({"voices":[SIGNATURE_VOICE] if available else [],"signature_only":True,"signature_ready":available,**({"transcription":True} if session and transcription_enabled() else {}),**({"turn_preview":True} if session and turn_preview_enabled() else {})})
             if not session:
                 return json_response({"error": "unauthorized"}, 401)
             voices = voice_catalog()
@@ -330,6 +334,8 @@ def setup_voice_routes(app, *, session_for, same_origin, json_response, origin=N
             session = await session_for(request)
             if not session:
                 return json_response({"error": "unauthorized"}, 401)
+            if velvet_only():
+                return json_response({"error":"legacy_voice_disabled"},403)
             allow_irina = irina.available_to(session.user_id)
             if not enabled() and not allow_irina:
                 return json_response({"error": "tts_not_configured"}, 503)
