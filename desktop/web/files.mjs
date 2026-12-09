@@ -11,6 +11,17 @@ export function prepareFile(file) {
   if(file.size>15*1024*1024)throw new Error('Максимальный размер файла — 15 МБ.');
   return file.type===type?file:new File([file],file.name,{type,lastModified:file.lastModified});
 }
+// Display-only shortening: keep the real filename for uploads and downloads.
+export function shortFileName(name,max=24) {
+  const chars=Array.from(String(name||'Файл'));
+  if(chars.length<=max)return chars.join('');
+  const dot=chars.lastIndexOf('.');
+  const ext=dot>0&&chars.length-dot<=8?chars.slice(dot):[];
+  const base=ext.length?chars.slice(0,dot):chars;
+  const room=Math.max(5,max-ext.length-1);
+  const tail=Math.min(6,Math.floor(room/2));
+  return base.slice(0,room-tail).join('')+'…'+base.slice(-tail).join('')+ext.join('');
+}
 export const fileSize = bytes => bytes<1024*1024 ? Math.ceil(bytes/1024)+' КБ' : (bytes/1024/1024).toFixed(1)+' МБ';
 export function setupFileTools({toast}) {
   const dialog=document.createElement('dialog');dialog.className='file-dialog';dialog.setAttribute('aria-labelledby','file-view-title');

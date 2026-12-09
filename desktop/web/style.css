@@ -1957,3 +1957,18 @@ dialog::backdrop {
 .voice-lab-shortcut > span:nth-child(2) { font-size:13px; font-weight:600; }
 .voice-lab-shortcut small { font-weight:400; }
 .voice-lab-shortcut[hidden] { display:none !important; }
+
+
+/* Compact attachment composer; full filenames remain accessible on preview. */
+.attachment-preview { align-items:center; gap:5px; min-width:0; }
+.file-chip { align-items:center; min-width:0; width:max-content; max-width:100%; border:1px solid var(--border); border-radius:10px; overflow:hidden; }
+.attachment-preview .file-chip .file-chip-view { display:flex; align-items:center; gap:6px; min-width:0; min-height:34px; border:0; padding:6px 8px; background:transparent; white-space:nowrap; }
+.file-chip-icon,.file-chip-size { flex:none; color:var(--soft); }
+.file-chip-name { min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+.attachment-preview .file-chip .file-chip-remove { min-height:34px; min-width:34px; flex:none; padding:4px; text-align:center; border:0; background:transparent; font-size:17px; }
+.file-tools-menu { font-size:12px; color:var(--soft); max-width:100%; }
+.file-tools-menu summary { cursor:pointer; padding:6px 8px; white-space:nowrap; }
+.file-tools-menu .file-shortcuts { margin:4px 0; }
+.file-tools-menu:not([open]) .file-shortcuts { display:none; }
+.message-files { max-width:100%; min-width:0; }
+.message-files button,.message-files span { white-space:nowrap; overflow:hidden; text-overflow:ellipsis; max-width:100%; }

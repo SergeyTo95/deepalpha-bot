@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {prepareFile,fileSize} from '../files.mjs';
+import {prepareFile,fileSize,shortFileName} from '../files.mjs';
 test('text formats normalize to the server-supported MIME without changing bytes',async()=>{
   for(const name of ['REPORT.CSV','note.md','data.json','note.txt']){const file=new File(['<script>example</script>'],name,{type:'application/json'}),prepared=prepareFile(file);assert.equal(prepared.type,'text/plain');assert.equal(await prepared.text(),await file.text());assert.equal(prepared.name,name);}
 });
@@ -17,4 +17,14 @@ test('meeting formats preserve original bytes and normalize recording MIME',asyn
     const file=new File(['source bytes'],name,{type:'application/octet-stream'}),prepared=prepareFile(file);
     assert.equal(prepared.type,mime);assert.equal(await prepared.text(),'source bytes');assert.equal(prepared.name,name);
   }
+});
+
+
+test('file labels keep the beginning, ending and extension without changing the original',()=>{
+  const name='file_000000009c6081f4a925b8a826cd346b.png';
+  const label=shortFileName(name,24);
+  assert.ok(label.startsWith('file_')&&label.includes('…')&&label.endsWith('d346b.png'));
+  assert.ok(Array.from(label).length<=24);
+  assert.equal(shortFileName('cat.jpg'),'cat.jpg');
+  assert.ok(shortFileName('очень_длинное_название_фотографии.jpeg').endsWith('.jpeg'));
 });

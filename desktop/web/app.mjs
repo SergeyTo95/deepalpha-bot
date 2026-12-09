@@ -29,7 +29,7 @@ import {collaborationClient,pendingCollaborationInvite,clearCollaborationInvite}
 import {wantsProjectCheck} from './project-checks.mjs';
 import {setupFeatures, featureRequest, chatSpecialty} from "./features.mjs";
 import {isAgentixBusinessBrief,businessContinuationReminder} from "./agentix-business-builder.mjs";
-import {prepareFile, fileSize, setupFileTools} from "./files.mjs";
+import {prepareFile, fileSize, shortFileName, setupFileTools} from "./files.mjs";
 import {isSpreadsheet, workbookAttachment} from "./table-tools.mjs";
 import {searchHistory} from "./history-search.mjs";
 import {pdfReferences, readablePdfReferences} from "./pdf-preview.mjs";
@@ -136,7 +136,37 @@ const fileTools=setupFileTools({toast});
 const notebook=new Notebook(featureRequest);
 let mapViews=[];
 function clearFiles(){selectedFiles=[];$("attachment-input").value="";$("attachment-preview").replaceChildren();}
-function filePreview(){const target=$("attachment-preview");target.replaceChildren();selectedFiles.forEach((item,i)=>{const chip=document.createElement('div');chip.className='file-chip';const view=document.createElement('button');view.type='button';view.textContent=item.file.name+' · '+fileSize(item.file.size)+(item.file.type.startsWith('image/')&&(model!=="velia-pro"||profile?.free_api_tiers)?' · Распознавание текста':'');view.onclick=()=>fileTools.previewFile(item.file).catch(()=>toast('Не удалось открыть файл.'));const remove=document.createElement('button');remove.type='button';remove.textContent='×';remove.setAttribute('aria-label','Удалить '+item.file.name);remove.onclick=()=>{selectedFiles.splice(i,1);filePreview();resizePrompt();};chip.append(view,remove);target.append(chip);});if(selectedFiles.length){const bar=document.createElement('div');bar.className='file-shortcuts';for(const [title,prompt] of [['Протокол встречи','Подготовь протокол встречи: решения, поручения и открытые вопросы.'],['Пересказать','Кратко перескажи содержание прикреплённых файлов.'],['Извлечь текст','Извлеки текст из прикреплённых файлов. Отметь неразборчивые места.'],['Проверить ошибки','Проверь прикреплённые файлы на ошибки и несоответствия.']]){const b=document.createElement('button');b.type='button';b.textContent=title;b.onclick=()=>{$('prompt').value=prompt;resizePrompt();$('prompt').focus();};bar.append(b);}if(selectedFiles.length===2&&selectedFiles.every(item=>canExtractLocalText(item.file))){const b=document.createElement('button');b.type='button';b.textContent='Сравнить документы';b.onclick=()=>fileTools.compareFiles(selectedFiles[0].file,selectedFiles[1].file);bar.append(b);}target.append(bar);}}
+function filePreview(){
+  const target=$("attachment-preview");target.replaceChildren();
+  selectedFiles.forEach((item,i)=>{
+    const chip=document.createElement('div');chip.className='file-chip';
+    const view=document.createElement('button');view.type='button';view.className='file-chip-view';
+    view.title=item.file.name;view.setAttribute('aria-label','Открыть '+item.file.name);
+    const icon=document.createElement('span');icon.className='file-chip-icon';icon.setAttribute('aria-hidden','true');
+    icon.textContent=item.file.type.startsWith('image/')?'▧':'▤';
+    const name=document.createElement('span');name.className='file-chip-name';name.textContent=shortFileName(item.file.name,22);
+    const size=document.createElement('span');size.className='file-chip-size';size.textContent=fileSize(item.file.size);
+    view.append(icon,name,size);view.onclick=()=>fileTools.previewFile(item.file).catch(()=>toast('Не удалось открыть файл.'));
+    const remove=document.createElement('button');remove.type='button';remove.className='file-chip-remove';remove.textContent='×';
+    remove.setAttribute('aria-label','Удалить '+item.file.name);
+    remove.onclick=()=>{selectedFiles.splice(i,1);filePreview();resizePrompt();};
+    chip.append(view,remove);target.append(chip);
+  });
+  if(!selectedFiles.length)return;
+  const imagesOnly=selectedFiles.every(item=>item.file.type.startsWith('image/'));
+  const menu=document.createElement('details');menu.className='file-tools-menu';
+  const summary=document.createElement('summary');summary.textContent='Действия';menu.append(summary);
+  const bar=document.createElement('div');bar.className='file-shortcuts';
+  const actions=imagesOnly?[['Описать изображение','Что изображено на картинке?'],['Извлечь текст','Извлеки видимый текст с изображений. Отметь неразборчивые места.']]:
+    [['Протокол встречи','Подготовь протокол встречи: решения, поручения и открытые вопросы.'],['Пересказать','Кратко перескажи содержание прикреплённых файлов.'],['Извлечь текст','Извлеки текст из прикреплённых файлов. Отметь неразборчивые места.'],['Проверить ошибки','Проверь прикреплённые файлы на ошибки и несоответствия.']];
+  for(const [title,prompt] of actions){const button=document.createElement('button');button.type='button';button.textContent=title;
+    button.onclick=()=>{$('prompt').value=prompt;menu.open=false;resizePrompt();$('prompt').focus();};bar.append(button);}
+  if(selectedFiles.length===2&&selectedFiles.every(item=>canExtractLocalText(item.file))){
+    const button=document.createElement('button');button.type='button';button.textContent='Сравнить документы';
+    button.onclick=()=>{menu.open=false;fileTools.compareFiles(selectedFiles[0].file,selectedFiles[1].file);};bar.append(button);
+  }
+  menu.append(bar);target.append(menu);
+}
 function addFiles(files) {
   if (busy) return;
   if (!profile) { openAuth(); return; }
@@ -699,7 +729,7 @@ function messageNode(message, index) {
   if(message.mapData){const controller=new AbortController();mapViews.push(controller);const view=mapResultNode(message.mapData,{signal:controller.signal,autoOpen:!busy&&!message.pending&&index===current().messages.length-1,toast,openPlaces:draft=>features.open('map',draft),openReminder:draft=>features.open('pulse',{...draft,resource:{kind:'chat',id:current().id}})});if(view)article.append(view);}
   if(message.pulseIds?.length||message.pulseDraft){const box=document.createElement('section');box.className='chat-pulse-result';for(const id of (message.pulseIds||[]).slice(0,12)){const item=pulse.state().items.find(p=>p.item_id===id);if(item){const p=document.createElement('p');p.textContent=item.title+' · '+pulseWhen(item);box.append(p);}}const b=document.createElement('button');b.type='button';b.textContent=message.pulseDraft?'Уточнить напоминание':'Открыть Пульс';b.onclick=()=>features.open('pulse',message.pulseDraft||{});box.append(b);article.append(box);}
   if(message.role==='user'&&!wantsPulse(message.content)&&/(?:надо бы|нужно будет|обещал[аи]?).{0,100}(?:завтра|сегодня|пятниц|понедельник|вторник|сред|четверг|суббот|воскрес)/iu.test(message.content)){const b=document.createElement('button');b.type='button';b.textContent='Напомнить об этом';b.onclick=()=>features.open('pulse',{title:message.content.slice(0,500),resource:{kind:'chat',id:current().id}});article.append(b);}
-  if(message.fileNames?.length){const files=document.createElement('div');files.className='message-files';message.fileNames.forEach((name,i)=>{const id=message.attachmentIds?.[i],available=!!fileTools.get(id),item=document.createElement(available?'button':'span');item.textContent=name;if(available){item.type='button';item.onclick=()=>{const original=fileTools.get(id);if(original)fileTools.previewFile(original).catch(()=>toast('Не удалось открыть файл.'));else toast('Оригинал больше не доступен в этой сессии. Прикрепи файл заново.');};}else item.title='Оригинал недоступен для просмотра в этой сессии.';files.append(item);});article.append(files);}
+  if(message.fileNames?.length){const files=document.createElement('div');files.className='message-files';message.fileNames.forEach((name,i)=>{const id=message.attachmentIds?.[i],available=!!fileTools.get(id),item=document.createElement(available?'button':'span');item.textContent=shortFileName(name,24);item.title=name;item.setAttribute('aria-label',name);if(available){item.type='button';item.onclick=()=>{const original=fileTools.get(id);if(original)fileTools.previewFile(original).catch(()=>toast('Не удалось открыть файл.'));else toast('Оригинал больше не доступен в этой сессии. Прикрепи файл заново.');};}else item.title=name+' — оригинал недоступен в этой сессии.';files.append(item);});article.append(files);}
   if (message.role === 'assistant' && !message.pending) {
     const references = pdfReferences(message.content);
     if (references.length) {
@@ -1863,7 +1893,7 @@ async function generate(retry = false, voiceTurn = false) {
       if (!profile || agentMode || !chat.remote) {toast("Для файлов открой обычный диалог после входа.");return;}
       abort = new AbortController();
       setBusy(true);
-      try {for(const item of filesForTurn){$("generation-status").textContent="Читаю файл «"+item.file.name+"»…";const r=await featureRequest(`conversations/${chat.id}/attachments`,{method:"POST",file:await workbookAttachment(item.file,abort.signal),key:item.key,chatModel:model,signal:abort.signal});attachments.push(r.attachment.id);fileTools.remember(r.attachment.id,item.file);}}
+      try {for(const item of filesForTurn){$("generation-status").textContent=(item.file.type.startsWith("image/")?"Анализирую фото «":"Читаю файл «")+shortFileName(item.file.name,22)+"»…";const r=await featureRequest(`conversations/${chat.id}/attachments`,{method:"POST",file:await workbookAttachment(item.file,abort.signal),key:item.key,chatModel:model,signal:abort.signal});attachments.push(r.attachment.id);fileTools.remember(r.attachment.id,item.file);}}
       catch(error){toast(error.name==="AbortError"?"Отправка остановлена.":error.message);return;}finally{abort=null;setBusy(false);$("generation-status").textContent="";}
     }
     chat.messages.push({ role: "user", content: text, attachmentIds:attachments, fileNames:filesForTurn.map(x=>x.file.name), requestId: crypto.randomUUID(),
