@@ -8,7 +8,7 @@ import os
 import re
 import secrets
 from contextvars import ContextVar
-from functools import wraps
+from functools import lru_cache, wraps
 from urllib.parse import urlsplit
 
 LOG = logging.getLogger(__name__)
@@ -52,6 +52,19 @@ def applies(feature=""):
     return enabled() and (_SCOPE.get() is not None or str(feature).lower().startswith("velia"))
 
 
+@lru_cache(maxsize=1)
+def _configured_secrets():
+    # Only process configuration, never DB records or arbitrary user data.
+    # Railway environment changes restart the process and therefore this cache.
+    values = set()
+    for name, value in os.environ.items():
+        if (name.endswith(("_API_KEY", "_TOKEN", "_SECRET", "_PASSWORD", "_FERNET_KEY"))
+                or name in {"DATABASE_URL", "REDIS_URL"}):
+            if 16 <= len(value) <= 4096 and not value.startswith("${{"):
+                values.add(value)
+    return tuple(sorted(values, key=lambda value: (-len(value), value)))[:256]
+
+
 def _luhn(value):
     digits = [int(c) for c in value if "0" <= c <= "9"]
     if not 13 <= len(digits) <= 19 or len(set(digits)) == 1:
@@ -89,6 +102,9 @@ class PrivacyScope:
         if not isinstance(value, str) or len(value) > 512_000:
             raise PrivacyBlocked("privacy_input_too_large")
         # Secret detection always precedes reversible identity masking.
+        for secret in _configured_secrets():
+            if secret in value:
+                value = value.replace(secret, self.redact(secret))
         value = _PEM.sub(lambda m: self.redact(m[0]), value)
         value = _URL_CREDENTIAL.sub(lambda m: m[1] + self.redact(m[0]) + "@", value)
         value = _URL_SECRET.sub(lambda m: m[1] + self.redact(m[0]), value)
@@ -100,6 +116,11 @@ class PrivacyScope:
             if _REMOVED not in m["value"] else m[0], value)
         value = _EMAIL.sub(lambda m: self.mask(m[0]), value)
         value = _PHONE.sub(lambda m: self.mask(m[0]), value)
+        # Also replace repeats of recognised identities elsewhere in history.
+        # The bounded map is request-local and discarded on completion.
+        for identity, marker in self.forward.items():
+            if len(identity) >= 5 and identity in value:
+                value = re.sub(r"(?<!\w)" + re.escape(identity) + r"(?!\w)", lambda _: marker, value)
         return value
 
     def content(self, value, depth=0):
