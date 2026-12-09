@@ -32,9 +32,11 @@ ROUTES += [
     ("POST", "developer/projects/{projectId}/test-runs"),
     ("GET", "developer/projects/{projectId}/test-runs/latest"),
 ]
+ROUTES += [("GET", "gallery"), ("POST", "gallery/delete")]
 PATTERNS = [(method, re.compile(re.sub(r"\{[^}]+\}", "[A-Za-z0-9_-]{1,128}", path) + r"\Z"))
             for method, path in ROUTES]
 BINARY_ROUTES = [
+    ("GET", re.compile(r"gallery/[A-Za-z0-9_-]{1,128}/content\Z")),
     ("POST", re.compile(r"conversations/[A-Za-z0-9_-]{1,128}/attachments\Z")),
     ("POST", re.compile(r"studio/sessions/[A-Za-z0-9_-]{1,128}/assets\Z")),
     ("PUT", re.compile(r"medical/cases/[A-Za-z0-9_-]{1,128}/study/chunks/[0-9]{1,6}\Z")),
@@ -47,7 +49,7 @@ PATTERNS += [
     ('GET', re.compile(r'economy/creem-test/(?:catalog|account)\Z')),
     ('POST', re.compile(r'economy/creem-test/(?:checkout|upgrade-plus)\Z')),
 ]
-QUERY_KEYS = {"offset", "limit", "conversation_id", "mode", "kind", "project_id", "before_revision", "unread_only", "client_request_id", "user_id", "expires", "signature", "installation_id"}
+QUERY_KEYS = {"offset", "limit", "conversation_id", "mode", "kind", "project_id", "before_revision", "unread_only", "client_request_id", "user_id", "expires", "signature", "installation_id", "before"}
 SENSITIVE = {
     "accesstoken", "refreshtoken", "idtoken", "apikey", "apitoken", "providerapikey",
     "authorization", "clientsecret", "webhooksecret", "privatekey",
