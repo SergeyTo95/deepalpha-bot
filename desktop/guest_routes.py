@@ -170,7 +170,7 @@ def setup_guest_routes(app, *, origin, handlers, json_response, store=None, web_
                     await response.prepare(request)
                     async for event in stream_turn(client, config, payload["messages"],
                             search=web_search.search if request.get(SEARCH) and web_search and web_search.available else None,
-                            max_tokens=payload.get("max_tokens")):
+                            max_tokens=payload.get("max_tokens"),guest_flash=True):
                         if "sources" in event:
                             await response.write(source_event(event["sources"]))
                         if "text" in event:
