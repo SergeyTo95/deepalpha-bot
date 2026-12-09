@@ -294,3 +294,28 @@ def test_install_ordering_is_idempotent():
     assert first is service.list_conversations_ordered
     assert chat.list_conversations is first
     assert mobile.list_conversations is first
+
+
+
+def test_encrypted_share_roundtrip_preserves_valid_link_and_legacy_reader(monkeypatch):
+    from services import velia_storage_crypto as storage
+    monkeypatch.setenv("VELIA_STORAGE_ENCRYPTION_ENABLED", "true")
+    monkeypatch.setenv("VELIA_STORAGE_ROOT_KEY", "Synthetic-share-root-test-only-0123456789")
+    monkeypatch.delenv("VELIA_STORAGE_PREVIOUS_ROOT_KEY", raising=False)
+    cursor = FakeCursor(source_titles={"chat-a": "Private title"},
+        share_messages=[{"role": "user", "content": "Private question"}])
+    monkeypatch.setattr(service, "get_connection", lambda: FakeConnection(cursor))
+    share = service.create_share_snapshot(23, "chat-a")
+    params = next(params for query, params in cursor.calls if "INSERT INTO velia_conversation_shares" in query)
+    snapshot = json.loads(params[5])
+    assert list(snapshot) == ["encrypted_snapshot"]
+    assert "Private question" not in params[5] and "Private title" not in params[4]
+    assert storage.open_text(params[4], 23, purpose="share_title") == "Private title"
+    cursor.public_share_row = {"share_id": share["id"], "title": params[4],
+        "snapshot_json": snapshot, "created_at": params[6], "expires_at": params[7], "user_id": 23}
+    fetched = service.get_public_share(share["token"])
+    assert fetched["title"] == "Private title"
+    assert fetched["messages"] == [{"role": "user", "content": "Private question"}]
+    cursor.public_share_row["user_id"] = 24
+    with pytest.raises(storage.StorageCryptoError):
+        service.get_public_share(share["token"])
