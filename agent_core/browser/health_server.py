@@ -41,6 +41,12 @@ DEFAULT_SESSION_IDLE_SECONDS = 3600
 DEFAULT_PROFILE_RETENTION_SECONDS = 30 * 24 * 3600
 DEFAULT_MAX_SESSIONS = 4
 DEFAULT_TAKEOVER_IDLE_SECONDS = 600
+# Synthetic release checks have a separate identity and bounded lifetime.
+PROBE_USER = "99057701"
+PROBE_IDLE_SECONDS = 180
+
+def _is_release_probe(user_id, conversation):
+    return user_id == PROBE_USER and re.fullmatch(r"deca5770-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}", conversation) is not None
 
 fixture_id = "velia-agent-core-browser-service"
 fixture_token = secrets.token_hex(32)
@@ -88,6 +94,7 @@ class BrowserSession:
     browser: asyncio.subprocess.Process
     agent_session_id: str | None = None
     agent_context_turns: int = 0
+    release_probe: bool = False
     takeover_kind: str | None = None
     takeover_expires_at: float = 0.0
     last_used: float = field(default_factory=time.monotonic)
@@ -316,10 +323,11 @@ async def _cleanup_expired_sessions():
             for key, session in list(sessions.items()):
                 if session.lock.locked():
                     continue
-                if now - session.last_used >= SESSION_IDLE_SECONDS:
+                ttl = PROBE_IDLE_SECONDS if session.release_probe else SESSION_IDLE_SECONDS
+                if now - session.last_used >= ttl and (session.release_probe or not session.takeover_kind or session.takeover_expires_at <= time.time()):
                     expired.append(sessions.pop(key))
         for session in expired:
-            await _dispose_session(session)
+            await _dispose_session(session, purge=session.release_probe)
 
 
 async def _cleanup_retained_profiles():
@@ -439,6 +447,7 @@ async def _new_session(user_id, conversation="default"):
         endpoint=endpoint,
         browser=process,
         agent_session_id=agent_session_id,
+        release_probe=_is_release_probe(user_id, conversation),
         takeover_kind=takeover_kind,
         takeover_expires_at=takeover_expires_at,
     )
@@ -479,6 +488,29 @@ async def _get_session(user_id, conversation="default"):
     return created, False
 
 
+async def release_probe(request):
+    # Internal authenticated endpoint; never dispose or purge ordinary accounts.
+    if not _internal_authorized(request):
+        return web.json_response({"ok": False, "error": "unauthorized"}, status=401)
+    identity = _request_identity(request)
+    if not identity or not _is_release_probe(*identity):
+        return web.json_response({"ok": False, "error": "invalid_probe_identity"}, status=400)
+    key = _session_key(*identity)
+    async with storage_lock:
+        async with sessions_lock:
+            session = sessions.get(key)
+            if session and (not session.release_probe or session.lock.locked()):
+                return web.json_response({"ok": False, "error": "probe_busy"}, status=409)
+            if session:
+                sessions.pop(key)
+        if session:
+            await _dispose_session(session, purge=True)
+        else:
+            # A failed launch may have left a synthetic profile on disk.
+            await asyncio.to_thread(shutil.rmtree, _session_root(*identity), True)
+    print("VELIA_AGENT_CORE_RELEASE_PROBE_CLEANED", flush=True)
+    return web.json_response({"ok": True, "released": True})
+
 async def health(_request):
     await _cleanup_expired_sessions()
     return web.json_response({
@@ -488,6 +520,8 @@ async def health(_request):
         "browser": "playwright-mcp-attach",
         "persistent_sessions": True,
         "active_sessions": len(sessions),
+        "release_probe_cleanup": True,
+        "active_release_probes": sum(session.release_probe for session in sessions.values()),
         "session_idle_seconds": SESSION_IDLE_SECONDS,
         "profile_retention_seconds": PROFILE_RETENTION_SECONDS,
         "durable_storage": not str(SESSION_BASE).startswith("/tmp/"),
@@ -824,6 +858,7 @@ app = web.Application(client_max_size=MAX_RUN_BODY)
 app.cleanup_ctx.append(session_lifecycle)
 app.router.add_get("/health", health)
 app.router.add_post("/v1/run", run_browser_task)
+app.router.add_post("/v1/probe/release", release_probe)
 app.router.add_get("/v1/takeover/state", browser_takeover_state)
 app.router.add_post("/v1/takeover/action", browser_takeover_action)
 # Private loopback model route used only by the child Agent Core process. It is
