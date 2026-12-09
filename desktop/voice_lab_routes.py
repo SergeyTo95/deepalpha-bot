@@ -50,7 +50,7 @@ def profile(data):
         result[key] = kind(value)
     return result
 
-LOCAL_V15_LANGUAGES=set("zh yue en ar cs da nl fi fr de el he hi hu it ja ko mk ms fa pl pt ro ru es sw sv tl th tr vi".split())
+LOCAL_V15_LANGUAGES=set("en_us en_gb fr_fr de es it pt_br ja cmn ko ar bn bg cs da nl fi ka el gu he hi hu id kn ms ml mr no or pl pa ro ru sk sv tl ta te th tr uk ur vi".split())
 
 def endpoint(*, design=False, local_v15=False):
     name = "VELIA_LOCAL_V15_TTS_URL" if local_v15 else ("VELIA_VOICE_DESIGN_TTS_URL" if design else "VELIA_VOICE_LAB_TTS_URL")
@@ -67,7 +67,7 @@ def payload(p, reference=None, *, capabilities=None):
             "temperature": p["temperature"], "max_steps": 200}
     if p.get("local_v15") is True:
         if reference is None:raise ValueError("reference_required")
-        return {"model":"moss-local-v1.5","input":p["text"],"language":p["language"],"seed":p["seed"],"reference_audio":base64.b64encode(reference).decode("ascii"),"audio_temperature":1.7,"audio_top_p":0.8,"audio_top_k":25,"audio_repetition_penalty":1.0,"response_format":"wav"}
+        return {"model":"zonos3","input":p["text"],"language":p["language"],"seed":p["seed"],"reference_audio":base64.b64encode(reference).decode("ascii"),"response_format":"wav"}
     if p.get("voice_design") is True:
         return {"model":"moss-voicegenerator","input":p["text"],"instruction":p["description"],"seed":p["seed"],"audio_temperature":p["temperature"],"response_format":"wav"}
     if reference is not None:
@@ -103,7 +103,7 @@ async def wait_for_engine(session, url, headers, *, wait=asyncio.sleep, clock=ti
                                         capabilities["bundled_reference_sha256"]=SIGNATURE_SHA256
                                     if info.get("nano_quality") is True:
                                         capabilities["nano_quality"]=True
-                                    if info.get("engine")=="moss-local-v1.5" and info.get("language_tags") is True:
+                                    if info.get("engine")=="zonos3-mini" and info.get("language_tags") is True:
                                         capabilities["local_v15_ready"]=True
                                     if info.get("engine")=="moss-voicegenerator":
                                         capabilities["voice_design_ready"]=True
