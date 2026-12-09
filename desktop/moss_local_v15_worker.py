@@ -15,7 +15,7 @@ MODEL_DIR="/data/models/model"
 CODEC_DIR="/data/models/codec"
 MODEL_REVISION="d6c6076c164060c822fbc6ef9fce409cb5f99cc6"
 CODEC_REVISION="f6e20e543b33d2c252a7ef71bdf8aa71e5ff9169"
-RECEIPT=Path("/data/models/qualified-v1.json")
+RECEIPT=Path("/data/models/qualified-v2.json")
 TOKEN=os.getenv("VELIA_LOCAL_V15_INTERNAL_TOKEN","")
 
 def prepare_weights():
@@ -52,6 +52,13 @@ def validate_reference(raw):
         if w.getsampwidth()!=2 or w.getnchannels() not in (1,2) or not 8000<=w.getframerate()<=48000 or not 1<=w.getnframes()/w.getframerate()<=20:
             raise ValueError("invalid_reference")
 
+def target_frames(text,lang):
+    # The v1.5 processor supports a native duration hint at 12.5 frames/s.
+    # This is a conditioning hint, not a hard truncation or padding rule.
+    chars=sum(not ch.isspace() for ch in text)
+    cps=5.0 if lang in {"zh","yue","ja","ko"} else 12.0
+    return round(12.5*min(12.0,max(1.5,chars/cps+0.6)))
+
 def generate(text,lang,raw,seed,temperature,top_p,top_k,penalty):
     started=time.monotonic();load();loaded=time.monotonic()
     torch.manual_seed(seed)
@@ -62,14 +69,17 @@ def generate(text,lang,raw,seed,temperature,top_p,top_k,penalty):
                 ref_rate=w.getframerate();ref_channels=w.getnchannels()
                 pcm=np.frombuffer(w.readframes(w.getnframes()),dtype="<i2").astype(np.float32).reshape(-1,ref_channels).T.copy()/32768.0
             reference_codes=PROCESSOR.encode_audios_from_wav(torch.from_numpy(pcm),ref_rate)
-            batch=PROCESSOR([[PROCESSOR.build_user_message(text=text,reference=reference_codes,language=LANGUAGES[lang])]],mode="generation")
+            hint=target_frames(text,lang)
+            batch=PROCESSOR([[PROCESSOR.build_user_message(text=text,reference=reference_codes,language=LANGUAGES[lang],tokens=hint)]],mode="generation")
             prepared=time.monotonic()
             outputs=MODEL.generate(input_ids=batch["input_ids"],attention_mask=batch["attention_mask"],
-                max_new_frames=180,do_sample=True,audio_temperature=temperature,audio_top_p=top_p,audio_top_k=top_k,audio_repetition_penalty=penalty)
+                max_new_frames=180,do_sample=True,text_temperature=0.7,audio_temperature=temperature,audio_top_p=top_p,audio_top_k=top_k,audio_repetition_penalty=penalty)
             generated=time.monotonic()
             if len(outputs)!=1:raise ValueError("invalid_generation")
             start_length,ids=outputs[0]
-            if len(ids)-int(start_length)-1>=180:raise ValueError("frame_limit")
+            frames=len(ids)-int(start_length)-1
+            print(f"VELIA_LOCAL_V15_FRAMES lang={lang} hint={hint} frames={frames} generation_ms={(generated-prepared)*1000:.0f}",flush=True)
+            if frames>=180:raise ValueError("frame_limit")
             messages=PROCESSOR.decode(outputs)
             if len(messages)!=1 or messages[0] is None or len(messages[0].audio_codes_list)!=1:raise ValueError("empty_audio")
             audio=messages[0].audio_codes_list[0].detach().float().cpu().numpy()
@@ -111,8 +121,9 @@ class Handler(BaseHTTPRequestHandler):
         except (BrokenPipeError,ConnectionResetError):pass
         except Exception as exc:
             import traceback
-            print("VELIA_LOCAL_V15_ERROR",type(exc).__name__,[(f.name,f.lineno) for f in traceback.extract_tb(exc.__traceback__)[-6:]],flush=True)
-            try:self.reply(502,b'{"error":"local_v15_generation_failed"}')
+            reason=str(exc) if isinstance(exc,ValueError) and str(exc) in {"frame_limit","invalid_generation","empty_audio","invalid_audio"} else "local_v15_generation_failed"
+            print("VELIA_LOCAL_V15_ERROR",type(exc).__name__,reason,[(f.name,f.lineno) for f in traceback.extract_tb(exc.__traceback__)[-6:]],flush=True)
+            try:self.reply(502,json.dumps({"error":reason}).encode())
             except OSError:pass
         finally:LOCK.release()
 class Server(ThreadingHTTPServer):
@@ -128,7 +139,7 @@ if __name__=="__main__":
         ref=Path("/opt/velia/reference.wav").read_bytes()
         validate_reference(ref)
         results=[]
-        for lang,phrase in (("ru","Привет! Я Велия."),("en","Hello, I am Velia."),("tr","Merhaba, ben Velia.")):
+        for lang,phrase in (("ru","Привет! Я Велия. Как ты себя сегодня чувствуешь?"),("en","Hello, I am Velia."),("tr","Merhaba, ben Velia.")):
             start=time.monotonic()
             raw=generate(phrase,lang,ref,42,1.7,.8,25,1.0)
             with wave.open(io.BytesIO(raw),"rb") as w:duration=w.getnframes()/w.getframerate()
