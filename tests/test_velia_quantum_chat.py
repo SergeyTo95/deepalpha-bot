@@ -1347,3 +1347,38 @@ def test_free_flash_voice_recovers_empty_qwen_before_any_text(free_tiers, monkey
         assert client.calls[1][1]["json"]["model"]=="glm-4.5-flash"
     finally:
         _VOICE_CIRCUITS.clear()
+
+
+def test_flash_extended_reserves_are_opt_in_and_pinned(free_tiers, monkeypatch):
+    import velia_free_models as free
+    monkeypatch.setenv("VELIA_VOICE_RESERVES_ENABLED","true")
+    monkeypatch.setenv("VELIA_VOICE_GROQ_FREE_ACCOUNT","true")
+    monkeypatch.setenv("VELIA_FLASH_GPT_OSS_120B_RESERVE_ENABLED","true")
+    monkeypatch.setenv("VELIA_FLASH_TEXT_RESERVES_ENABLED","true")
+    assert free.flash_text_reserves_enabled()
+    routes=free.voice_reserves("flash")
+    assert any(r.model=="openai/gpt-oss-120b" for r in routes)
+    assert not any(r.model=="openai/gpt-oss-120b" for r in free.voice_reserves("quantum"))
+    monkeypatch.setenv("VELIA_VOICE_GROQ_FREE_ACCOUNT","false")
+    assert not any(r.model=="openai/gpt-oss-120b" for r in free.voice_reserves("flash"))
+
+
+def test_flash_text_falls_back_before_output(free_tiers, monkeypatch):
+    from velia_quantum_transport import _VOICE_CIRCUITS
+    _VOICE_CIRCUITS.clear()
+    monkeypatch.setenv("VELIA_VOICE_RESERVES_ENABLED","true")
+    monkeypatch.setenv("VELIA_VOICE_GROQ_FREE_ACCOUNT","true")
+    monkeypatch.setenv("VELIA_FLASH_TEXT_RESERVES_ENABLED","true")
+    monkeypatch.setenv("VELIA_FLASH_QWEN_VOICE_ENABLED","false")
+    class SequenceClient(Client):
+        def post(self,url,**kwargs):
+            self.calls.append((url,kwargs))
+            return Response(429,json.dumps({"error":{"code":"1308"}}).encode()) if len(self.calls)==1 else Response(body=wire("Поняла."))
+    client=SequenceClient(None)
+    monkeypatch.setattr(quantum.requests,"Session",lambda:client)
+    try:
+        result=quantum.generate("Привет",chat_mode="flash")
+        assert result["ok"] and result["fallback_used"]
+        assert client.calls[-1][1]["json"]["model"]=="openai/gpt-oss-20b"
+    finally:
+        _VOICE_CIRCUITS.clear()
