@@ -10,6 +10,7 @@ except ModuleNotFoundError:  # pragma: no cover - minimal unit-test environment
     psycopg2 = None
 
 from db.database import get_connection
+from services import velia_storage_crypto as storage
 
 
 MAX_PREFERRED_NAME_CHARS = 80
@@ -89,8 +90,8 @@ def ensure_velia_user_profile_table() -> None:
 def _serialize_profile(row: Any, user_id: int) -> Dict[str, Any]:
     return {
         "user_id": int(user_id),
-        "preferred_name": str(_row_value(row, "preferred_name", 1, "") or ""),
-        "about_me": str(_row_value(row, "about_me", 2, "") or ""),
+        "preferred_name": storage.open_text(_row_value(row, "preferred_name", 1, ""), user_id, purpose="profile_name"),
+        "about_me": storage.open_text(_row_value(row, "about_me", 2, ""), user_id, purpose="profile_about"),
         "updated_at": _iso(_row_value(row, "updated_at", 4)),
     }
 
@@ -155,7 +156,8 @@ def update_user_profile(
                 updated_at=NOW()
             RETURNING user_id, preferred_name, about_me, created_at, updated_at
             """,
-            (int(user_id), normalized_name, normalized_about),
+            (int(user_id), storage.seal_text(normalized_name, user_id, purpose="profile_name"),
+                storage.seal_text(normalized_about, user_id, purpose="profile_about")),
         )
         row = cursor.fetchone()
         conn.commit()

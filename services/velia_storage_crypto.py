@@ -19,7 +19,7 @@ LOG = logging.getLogger(__name__)
 TEXT_PREFIX = "vps1:"
 BYTES_PREFIX = b"VPSB1\x00"
 _CONTEXT_TOKEN = re.compile(r"(?m)^vps1:[A-Za-z0-9_-]+={0,2}$")
-_PURPOSES = {"attachment_text", "attachment_bytes", "connector_vault", "chat_message", "conversation_title"}
+_PURPOSES = {"attachment_text", "attachment_bytes", "connector_vault", "chat_message", "conversation_title", "profile_name", "profile_about", "memory_user", "memory_assistant"}
 
 
 class StorageCryptoError(RuntimeError):

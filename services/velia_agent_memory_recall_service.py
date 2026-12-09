@@ -10,6 +10,7 @@ import requests
 
 from db.database import get_connection
 from services import velia_memory_shadow_service as memory_transport
+from services import velia_privacy_shield as privacy
 from services.velia_agent_memory_namespace_service import resolve_memory_namespace
 
 logger = logging.getLogger(__name__)
@@ -45,7 +46,7 @@ def _env_float(name: str, default: float, minimum: float, maximum: float) -> flo
 
 
 def recall_enabled() -> bool:
-    return _env_bool("VELIA_AGENT_MEMORY_RECALL_ENABLED", False)
+    return memory_transport.external_memory_allowed() and _env_bool("VELIA_AGENT_MEMORY_RECALL_ENABLED", False)
 
 
 def _latest_user_query(user_id: int, conversation_id: str) -> str:
@@ -124,7 +125,14 @@ def search_agent_memory(
     query: str,
     limit: Optional[int] = None,
 ) -> Dict[str, Any]:
+    if not memory_transport.external_memory_allowed():
+        raise AgentMemoryRecallError("privacy_external_memory_blocked")
     clean_query = _WS_RE.sub(" ", str(query or "").strip())[:2048]
+    if privacy.enabled():
+        try:
+            clean_query = privacy.protect_search(clean_query)
+        except privacy.PrivacyBlocked:
+            raise AgentMemoryRecallError("privacy_external_memory_query_blocked") from None
     clean_agent_id = str(memory_agent_id or "").strip()
     if int(user_id) <= 0 or not clean_agent_id or not clean_query:
         raise AgentMemoryRecallError("memory_recall_identity_invalid")
@@ -140,6 +148,11 @@ def search_agent_memory(
         "limit": maximum,
     }
     endpoint = memory_transport._memory_endpoint()
+    if privacy.enabled():
+        try:
+            privacy.require_https_endpoint(endpoint)
+        except privacy.PrivacyBlocked:
+            raise AgentMemoryRecallError("privacy_external_memory_endpoint_blocked") from None
     url = f"{endpoint}/v3/atomic/search"
     connect_timeout = _env_float("VELIA_AGENT_MEMORY_RECALL_CONNECT_TIMEOUT_SECONDS", 1.0, 0.3, 10.0)
     read_timeout = _env_float("VELIA_AGENT_MEMORY_RECALL_READ_TIMEOUT_SECONDS", 3.0, 0.5, 15.0)
@@ -151,7 +164,8 @@ def search_agent_memory(
             json=payload,
             headers=_headers(user_agent="Velyon-Agent-Memory-Recall/1.0"),
             timeout=(connect_timeout, read_timeout),
-            verify=verify_tls,
+            verify=True if privacy.enabled() else verify_tls,
+            **({"allow_redirects": False} if privacy.enabled() else {}),
         )
     except requests.RequestException as exc:
         raise AgentMemoryRecallError(f"memory_recall_transport_{exc.__class__.__name__}") from exc

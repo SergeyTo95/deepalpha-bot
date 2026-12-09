@@ -10,6 +10,7 @@ from urllib.parse import urlsplit, urlunsplit
 import requests
 
 from db.database import get_connection
+from services import velia_privacy_shield as privacy, velia_storage_crypto as storage
 
 
 logger = logging.getLogger(__name__)
@@ -63,8 +64,14 @@ def _parse_user_allowlist(value: Optional[str]) -> Set[int]:
     return result
 
 
+def external_memory_allowed() -> bool:
+    # Privacy Shield never mirrors complete conversations to an unapproved
+    # external memory store. Keep existing local chat and pending records.
+    return not privacy.enabled() or _env_bool("VELIA_EXTERNAL_MEMORY_APPROVED", False)
+
+
 def shadow_capture_enabled() -> bool:
-    return _env_bool("VELIA_MEMORY_SHADOW_ENABLED", False)
+    return external_memory_allowed() and _env_bool("VELIA_MEMORY_SHADOW_ENABLED", False)
 
 
 def shadow_capture_enabled_for_user(user_id: int) -> bool:
@@ -197,8 +204,8 @@ def enqueue_completed_turn(
                 clean_conversation_id,
                 clean_user_message_id,
                 clean_assistant_message_id,
-                normalized_user,
-                normalized_assistant,
+                storage.seal_text(normalized_user, user_id, purpose="memory_user"),
+                storage.seal_text(normalized_assistant, user_id, purpose="memory_assistant"),
             ),
         )
         row = cursor.fetchone()
@@ -246,6 +253,8 @@ def recover_stale_shadow_events() -> int:
 
 
 def claim_next_shadow_event(worker_id: str) -> Optional[Dict[str, Any]]:
+    if not external_memory_allowed():
+        return None
     ensure_velia_memory_shadow_tables()
     conn = get_connection()
     cursor = conn.cursor()
@@ -339,8 +348,8 @@ def _memory_agent_id() -> str:
 def build_shadow_payload(event: Dict[str, Any]) -> Dict[str, Any]:
     user_id = int(event.get("user_id") or 0)
     conversation_id = str(event.get("conversation_id") or "").strip()
-    user_content = str(event.get("user_content") or "").strip()
-    assistant_content = str(event.get("assistant_content") or "").strip()
+    user_content = storage.open_text(event.get("user_content"), user_id, purpose="memory_user").strip()
+    assistant_content = storage.open_text(event.get("assistant_content"), user_id, purpose="memory_assistant").strip()
     if user_id <= 0 or not conversation_id or not user_content or not assistant_content:
         raise ValueError("invalid_memory_event")
     return {
@@ -356,8 +365,13 @@ def build_shadow_payload(event: Dict[str, Any]) -> Dict[str, Any]:
 
 
 def send_shadow_event(event: Dict[str, Any]) -> Dict[str, Any]:
+    if not external_memory_allowed():
+        raise ValueError("privacy_external_memory_blocked")
     endpoint = _memory_endpoint()
     payload = build_shadow_payload(event)
+    if privacy.enabled():
+        privacy.require_https_endpoint(endpoint)
+        payload = privacy.protect_openai(payload)
     url = f"{endpoint}/v3/conversation/add"
     headers = {
         "Authorization": f"Bearer {_memory_api_key()}",
@@ -376,7 +390,8 @@ def send_shadow_event(event: Dict[str, Any]) -> Dict[str, Any]:
             json=payload,
             headers=headers,
             timeout=(connect_timeout, read_timeout),
-            verify=verify_tls,
+            verify=True if privacy.enabled() else verify_tls,
+            **({"allow_redirects": False} if privacy.enabled() else {}),
         )
     except requests.RequestException as exc:
         return {

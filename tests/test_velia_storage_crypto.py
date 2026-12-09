@@ -117,3 +117,64 @@ def test_upload_completion_persists_ciphertext_and_context_reads_plaintext(crypt
     monkeypatch.setattr(context, "get_connection", lambda: Connection(cursor))
     result = context.attachment_prompt_context(100, "conversation-1")
     assert "private attachment example" in result and crypto.TEXT_PREFIX not in result
+
+
+
+def test_profile_fields_encrypt_on_write_and_read(crypto, monkeypatch):
+    from services import velia_user_profile_service as profile
+    class Cursor:
+        def execute(self, query, params=None):
+            self.params = params
+        def fetchone(self):
+            owner, name, about = self.params
+            return (owner, name, about, None, None)
+        def close(self):
+            pass
+    class Connection:
+        def cursor(self, *args, **kwargs):
+            return cursor
+        def commit(self):
+            pass
+        def rollback(self):
+            pass
+        def close(self):
+            pass
+    cursor = Cursor()
+    monkeypatch.setattr(profile, "get_user_profile", lambda user_id: {"preferred_name": "", "about_me": ""})
+    monkeypatch.setattr(profile, "get_connection", lambda: Connection())
+    result = profile.update_user_profile(100, preferred_name="Synthetic Name", about_me="Synthetic private profile")
+    assert result["preferred_name"] == "Synthetic Name"
+    assert result["about_me"] == "Synthetic private profile"
+    assert cursor.params[1].startswith(crypto.TEXT_PREFIX) and cursor.params[2].startswith(crypto.TEXT_PREFIX)
+    assert "Synthetic Name" not in cursor.params
+    with pytest.raises(crypto.StorageCryptoError):
+        profile._serialize_profile((100, cursor.params[1], cursor.params[2], None, None), 101)
+
+
+def test_external_memory_default_denies_network_and_preserves_queue(crypto, monkeypatch):
+    from services import velia_memory_shadow_service as memory
+    from services import velia_agent_memory_recall_service as recall
+    monkeypatch.setenv("VELIA_PRIVACY_SHIELD_ENABLED", "true")
+    monkeypatch.setenv("VELIA_MEMORY_SHADOW_ENABLED", "true")
+    monkeypatch.setenv("VELIA_MEMORY_SHADOW_ALLOW_ALL", "true")
+    monkeypatch.setenv("VELIA_AGENT_MEMORY_RECALL_ENABLED", "true")
+    monkeypatch.delenv("VELIA_EXTERNAL_MEMORY_APPROVED", raising=False)
+    def forbidden(*args, **kwargs):
+        pytest.fail("unexpected network or database access")
+    monkeypatch.setattr(memory.requests, "post", forbidden)
+    monkeypatch.setattr(memory, "get_connection", forbidden)
+    assert not memory.shadow_capture_enabled_for_user(100)
+    assert memory.claim_next_shadow_event("test") is None
+    assert not recall.recall_enabled()
+    with pytest.raises(ValueError, match="privacy_external_memory_blocked"):
+        memory.send_shadow_event({})
+    with pytest.raises(recall.AgentMemoryRecallError, match="privacy_external_memory_blocked"):
+        recall.search_agent_memory(user_id=100, memory_agent_id="test", query="test")
+    event = {"user_id": 100, "conversation_id": "test", "user_content": crypto.seal_text("private question", 100, purpose="memory_user"),
+        "assistant_content": crypto.seal_text("private answer", 100, purpose="memory_assistant")}
+    payload = memory.build_shadow_payload(event)
+    assert payload["messages"][0]["content"] == "private question"
+    assert payload["messages"][1]["content"] == "private answer"
+    monkeypatch.setenv("VELIA_EXTERNAL_MEMORY_APPROVED", "true")
+    assert memory.shadow_capture_enabled_for_user(100)
+    assert recall.recall_enabled()
