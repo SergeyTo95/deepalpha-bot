@@ -10,6 +10,17 @@ ROOT=Path("/data/zonos3")
 REFERENCE=Path("/opt/velia/reference.wav").read_bytes()
 REFERENCE_SHA=hashlib.sha256(REFERENCE).hexdigest()
 LANGUAGES={x["code"] for x in json.loads(Path("/opt/velia/languages.json").read_text())["server"]}
+LACI_DIR=Path("/opt/velia/laci_heads")
+LACI_SUFFIX={"en_us":"","en_gb":"","fr_fr":"_fr","pt_br":"_pt","cmn":"_zh"}
+LACI_LANGUAGES=set()
+
+def laci_args():
+    args=[]
+    for lang in sorted(LANGUAGES):
+        path=LACI_DIR/("zonos3_mini_heads"+LACI_SUFFIX.get(lang,"_"+lang)+".json")
+        if not path.is_file():raise RuntimeError("missing_laci_heads_"+lang)
+        args.extend(["--laci-heads",lang+"="+str(path)])
+    return args
 TOKEN=os.getenv("VELIA_LOCAL_V15_INTERNAL_TOKEN","")
 NATIVE_TOKEN=secrets.token_hex(32)
 NATIVE="http://127.0.0.1:1919"
@@ -81,7 +92,10 @@ def request_for(text,lang,raw,seed,quality=False,controls=None):
     req={"text":text,"language":lang,"stream":True,"format":"pcm","seed":seed,
         "speaker_mode":"embedding","speaker_embedding_base64":embedding(raw),
         "stream_codebooks":10 if quality else 1,"stream_codebooks_scope":"first",
-        "max_tokens":min(360,max(90,len(text)*3+45))}
+        "max_tokens":min(360,max(160,len(text)*3+45))}
+    if lang in LACI_LANGUAGES:
+        req["laci"]=True
+        req["short_text"]="auto"
     if controls:req["controls"]=validate_controls(controls)
     return req
 
@@ -120,7 +134,7 @@ def prepare():
     print("ZONOS3_WEIGHTS_READY",flush=True)
     g=ROOT/"gguf"
     env=dict(os.environ,ZONOS3_ACCESS_TOKEN=NATIVE_TOKEN)
-    process=subprocess.Popen(["/usr/local/bin/zonos3-server",str(g/"backbone-ptq.gguf"),"--zac",str(g/"zac-keep2.gguf"),"--spk-encoder",str(g/"spk-encoder.gguf"),"--steer",str(g/"steer.gguf"),"--cpu","--host","127.0.0.1","--port","1919","--batch","1","--zac-threads","1","--max","360"],env=env)
+    process=subprocess.Popen(["/usr/local/bin/zonos3-server",str(g/"backbone-ptq.gguf"),"--zac",str(g/"zac-keep2.gguf"),"--spk-encoder",str(g/"spk-encoder.gguf"),"--steer",str(g/"steer.gguf"),"--cpu","--host","127.0.0.1","--port","1919","--batch","1","--zac-threads","1","--max","360",*laci_args()],env=env)
     deadline=time.monotonic()+240
     while time.monotonic()<deadline:
         if process.poll() is not None:raise RuntimeError("native_process_exited")
@@ -130,6 +144,11 @@ def prepare():
         except (OSError,ValueError):pass
         time.sleep(1)
     else:raise RuntimeError("native_not_ready")
+    with native("/v2/capabilities",timeout=5) as response:
+        supported=json.load(response).get("laci_languages",[])
+    LACI_LANGUAGES.update(supported)
+    if LACI_LANGUAGES!=LANGUAGES:raise RuntimeError("laci_languages_mismatch")
+    print(f"ZONOS3_LACI_READY languages={len(LACI_LANGUAGES)}",flush=True)
     return process
 
 class Handler(BaseHTTPRequestHandler):
@@ -140,7 +159,7 @@ class Handler(BaseHTTPRequestHandler):
     def do_GET(self):
         if self.path=="/health":
             if SERVER is None or SERVER.poll() is not None:return self.respond(503,b'{"ok":false}')
-            return self.respond(200,json.dumps({"ok":True,"engine":"zonos3-mini","signature_ready":True,"pcm_stream":True,"language_tags":True,"voice_design_ready":True,"reference_prepare":True,"bundled_reference_sha256":REFERENCE_SHA}).encode())
+            return self.respond(200,json.dumps({"ok":True,"engine":"zonos3-mini","signature_ready":True,"pcm_stream":True,"language_tags":True,"voice_design_ready":True,"reference_prepare":True,"laci_languages":sorted(LACI_LANGUAGES),"bundled_reference_sha256":REFERENCE_SHA}).encode())
         self.respond(404,b'{"error":"not_found"}')
     def do_POST(self):
         stream=self.path=="/v1/audio/speech/stream"
@@ -201,6 +220,8 @@ if __name__=="__main__":
         print(f"ZONOS3_SMOKE_OK lang={lang} total_ms={(time.monotonic()-start)*1000:.0f} audio_s={duration:.3f}",flush=True)
     sample=wav_bytes(b"".join(pcm_chunks(request_for("Привет! Я Велия.","ru",REFERENCE,42,True,{"texture.soft":1.0,"pitch.pitch_range":0.5}))))
     print("ZONOS3_STEERING_SMOKE_OK bytes="+str(len(sample)),flush=True)
+    short=wav_bytes(b"".join(pcm_chunks(request_for("Поняла.","ru",REFERENCE,42,True))))
+    print("ZONOS3_LACI_SHORT_SMOKE_OK bytes="+str(len(short)),flush=True)
     print("ZONOS3_HTTP_READY",flush=True)
     try:Server(("::",int(os.getenv("PORT","8080"))),Handler).serve_forever()
     finally:SERVER.terminate()
