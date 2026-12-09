@@ -29,7 +29,11 @@ def run_case(label, prompt, check):
         and "<think>" not in text
         and result.get("provider") == ("velia-flash" if free_models.enabled() else "bonsai")
         and result.get("estimated_cost_usd") == 0
-        and not result.get("fallback_used")
+        # The explicitly enabled free Flash pool is a valid production route.
+        # Retain zero-cost, public-model, answer-quality and exact-stream checks.
+        and (not result.get("fallback_used") or (
+            free_models.enabled() and free_models.flash_text_reserves_enabled()
+            and bool(free_models.voice_reserves("flash"))))
         and bool(pieces)
         and "".join(pieces).strip() == text.strip()
     )
@@ -41,6 +45,7 @@ def run_case(label, prompt, check):
         "text": text,
         "usage": result.get("usage"),
         "reason": result.get("reason"),
+        "fallback_used": bool(result.get("fallback_used")),
         "provider": result.get("provider"),
         "estimated_cost_usd": result.get("estimated_cost_usd"),
     }
