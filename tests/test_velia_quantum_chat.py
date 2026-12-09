@@ -1323,3 +1323,27 @@ def test_paid_pro_pilot_is_account_scoped_and_requires_bounded_key(free_tiers, m
         assert result["text"] == "Поняла"
     else:
         assert result["reason"] == "pro_free_guard_required"
+
+
+def test_free_flash_voice_recovers_empty_qwen_before_any_text(free_tiers, monkeypatch):
+    from velia_quantum_transport import _VOICE_CIRCUITS
+    _VOICE_CIRCUITS.clear()
+    monkeypatch.setenv("VELIA_VOICE_RESERVES_ENABLED", "true")
+    monkeypatch.setenv("VELIA_VOICE_GROQ_FREE_ACCOUNT", "true")
+    monkeypatch.setenv("VELIA_FLASH_QWEN_VOICE_ENABLED", "true")
+    class SequenceClient(Client):
+        def post(self, url, **kwargs):
+            self.calls.append((url, kwargs))
+            return Response(body=wire(content="" if len(self.calls)==1 else "Я тебя слышу."))
+    client=SequenceClient(None)
+    monkeypatch.setattr(quantum.requests, "Session", lambda:client)
+    emitted=[]
+    try:
+        result=quantum.generate("Тест системы", chat_mode="flash", voice_turn=True, on_delta=emitted.append)
+        assert result["ok"] and result["fallback_used"]
+        assert "".join(emitted)=="Я тебя слышу."
+        assert len(client.calls)==2
+        assert client.calls[0][1]["json"]["model"]=="qwen/qwen3.8-27b"
+        assert client.calls[1][1]["json"]["model"]=="glm-4.5-flash"
+    finally:
+        _VOICE_CIRCUITS.clear()
