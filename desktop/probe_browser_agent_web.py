@@ -35,14 +35,15 @@ class TransientProbeFailure(RuntimeError):
     pass
 
 
-async def probe_turns(client, url, headers, prompts, *, wait=asyncio.sleep):
+async def probe_turns(client, url, headers, prompts, *, wait=asyncio.sleep, cleanup=None):
     """Retry only this fixed read-only acceptance, with a fresh isolated session.
 
     A transient upstream outage must still produce two verified turns before a
     release can pass. Never apply this retry policy to actual user Agent jobs.
     """
     for attempt in range(len(RETRY_DELAYS) + 1):
-        agent_chat_id = str(uuid.uuid4())
+        # Mark only synthetic QA sessions; real browser sessions never use cleanup.
+        agent_chat_id = "deca5770-" + str(uuid.uuid4())[9:]
         turns = []
         try:
             for index, prompt in enumerate(prompts, start=1):
@@ -78,6 +79,10 @@ async def probe_turns(client, url, headers, prompts, *, wait=asyncio.sleep):
             print(f"VELIA_WEB_BROWSER_AGENT_PROBE_FAILURE attempt={attempt + 1} detail={detail}", flush=True)
             if attempt == len(RETRY_DELAYS):
                 raise RuntimeError("browser_agent_web_unavailable_after_3_attempts") from None
+        finally:
+            if cleanup is not None:
+                await cleanup(agent_chat_id)
+        if attempt < len(RETRY_DELAYS):
             await wait(RETRY_DELAYS[attempt])
 
 
@@ -123,6 +128,27 @@ async def authority():
         yield str(server.make_url("/")).rstrip("/")
 
 
+async def release_probe_session(client, agent_origin, secret, session_id):
+    headers = {"Authorization": "Bearer " + secret, "X-Velia-User": str(FIXTURE_USER),
+               "X-Velia-Session": session_id}
+    for attempt in range(3):
+        try:
+            async with client.post(agent_origin.rstrip("/") + "/v1/probe/release",
+                                   headers=headers, allow_redirects=False) as response:
+                if response.status == 200:
+                    result = await response.json()
+                    if result.get("released") is True:
+                        print("VELIA_WEB_BROWSER_AGENT_PROBE_RELEASED", flush=True)
+                        return
+                elif response.status not in {409, 502, 503, 504}:
+                    break
+        except (ClientError, TimeoutError):
+            pass
+        if attempt < 2:
+            await asyncio.sleep(2)
+    raise RuntimeError("browser_agent_probe_release_failed")
+
+
 async def run():
     agent_origin = str(os.getenv("VELIA_AGENT_CORE_BROWSER_ORIGIN", "") or "").strip()
     secret = str(os.getenv("VELIA_AGENT_CORE_INTERNAL_KEY", "") or "").strip()
@@ -137,6 +163,8 @@ async def run():
             health = await response.json()
             if response.status != 200 or health.get("durable_storage") is not True:
                 raise RuntimeError("browser_agent_storage_not_durable")
+            if health.get("release_probe_cleanup") is not True:
+                raise RuntimeError("browser_agent_probe_cleanup_not_deployed")
             storage = health.get("storage")
             low_space = storage.get("low_space") if isinstance(storage, dict) else None
             count = health.get("active_sessions")
@@ -199,8 +227,10 @@ async def run():
                             "точный URL и заголовок страницы одной короткой фразой."
                         ),
                     ]
+                    async def cleanup(session_id):
+                        await release_probe_session(client, agent_origin, secret, session_id)
                     turns = await probe_turns(client,
-                        gateway.make_url("/web-api/v1/agent/browser"), headers, prompts)
+                        gateway.make_url("/web-api/v1/agent/browser"), headers, prompts, cleanup=cleanup)
 
                     if turns[0]["session_id"] != turns[1]["session_id"]:
                         raise RuntimeError("browser_agent_web_session_not_resumed")
