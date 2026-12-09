@@ -28,7 +28,7 @@ TABLE = re.compile(r"\bvelia_messages\b", re.I)
 SQL = re.compile(r"\b(select|insert|update|delete|join|from|alter|create)\b", re.I)
 
 
-def inventory(root):
+def inventory(root, table_pattern=TABLE):
     root = Path(root)
     results = []
     for path in sorted(root.rglob("*.py")):
@@ -42,7 +42,7 @@ def inventory(root):
             source = path.read_text(encoding="utf-8")
         except (OSError, UnicodeError):
             continue
-        if not TABLE.search(source):
+        if not table_pattern.search(source):
             continue
         try:
             parsed = ast.parse(source)
@@ -51,7 +51,7 @@ def inventory(root):
             continue
         lines = sorted({node.lineno for node in ast.walk(parsed)
             if isinstance(node, ast.Constant) and isinstance(node.value, str)
-            and TABLE.search(node.value) and SQL.search(node.value)})
+            and table_pattern.search(node.value) and SQL.search(node.value)})
         if lines:
             results.extend((rel.as_posix(), number) for number in lines)
         else:
@@ -71,6 +71,13 @@ def main():
           (len({path for path, _ in findings}), len(unknown)), flush=True)
     for path in unknown:
         print("VELYON_STORAGE_SQL_REVIEW_REQUIRED path=" + path, flush=True)
+    # Separate inventory for the next rollout: title readers may live outside
+    # the message-table consumer list. Only source paths, never SQL or data.
+    for table in ("velia_conversations", "velia_background_chat", "velia_conversation_shares"):
+        paths = sorted({path for path, _ in inventory(root, re.compile(r"\b" + table + r"\b", re.I))})
+        print("VELYON_STORAGE_AUX_AUDIT table=%s files=%d" % (table, len(paths)), flush=True)
+        for path in paths:
+            print("VELYON_STORAGE_AUX_REFERENCE table=%s path=%s" % (table, path), flush=True)
     return 0
 
 
