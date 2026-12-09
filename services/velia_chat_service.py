@@ -94,7 +94,7 @@ def is_debug_usage_enabled_for_user(user_id: int) -> bool:
         return False
     raw = str(os.getenv("VELIA_MOBILE_DEBUG_USER_IDS", "") or "").strip()
     if not raw:
-        return True
+        return False  # An empty diagnostic allowlist never grants access.
     allowed = set()
     for part in raw.split(","):
         try:
@@ -255,7 +255,6 @@ def _serialize_message(row: Any, *, debug_usage: bool = False) -> Dict[str, Any]
             "total_tokens": int(_row_value(row, "total_tokens", 13, 0) or 0),
             "cached_input_tokens": int(_row_value(row, "cached_input_tokens", 14, 0) or 0),
             "reasoning_tokens": int(_row_value(row, "reasoning_tokens", 15, 0) or 0),
-            "estimated_cost_usd": float(_row_value(row, "estimated_cost_usd", 16, 0.0) or 0.0),
             "latency_ms": int(_row_value(row, "latency_ms", 17, 0) or 0),
         }
     return result

@@ -178,6 +178,5 @@ def public_generation_metadata(result: Dict[str, Any], *, debug_usage: bool = Fa
             "total_tokens": int(usage.get("total_tokens") or 0),
             "cached_input_tokens": int(usage.get("cached_input_tokens") or 0),
             "reasoning_tokens": int(usage.get("reasoning_tokens") or 0),
-            "estimated_cost_usd": float(result.get("estimated_cost_usd") or 0.0),
         }
     return metadata

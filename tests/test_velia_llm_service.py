@@ -55,6 +55,8 @@ def test_structured_generation_returns_usage_without_exposing_reasoning(monkeypa
     public = velia_llm_service.public_generation_metadata(result, debug_usage=True)
     assert public["request_id"] == "request-1"
     assert public["usage"]["total_tokens"] == 160
+    assert "estimated_cost_usd" not in public["usage"]
+    assert result["estimated_cost_usd"] == 0.0012
     assert "provider" not in public
     assert "model" not in public
     assert "reasoning" not in public

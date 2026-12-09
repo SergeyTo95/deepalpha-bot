@@ -431,7 +431,11 @@ def setup_velia_mobile_routes(
         user_id = int(auth["user_id"])
         if not is_debug_usage_enabled_for_user(user_id):
             return _json_response({"ok": False, "error": "forbidden"}, status=403)
-        return _json_response({"ok": True, "usage": get_usage_summary(user_id)})
+        summary = get_usage_summary(user_id)
+        # Only personal usage counts, never provider costs or global totals.
+        public_usage = {key: summary[key] for key in (
+            "user_messages", "per_user_daily_message_limit") if key in summary}
+        return _json_response({"ok": True, "usage": public_usage})
 
     app.router.add_get("/mobile-connect", handle_mobile_connect)
     app.router.add_get("/mobile-api/v1/health", handle_health)

@@ -66,3 +66,23 @@ def test_build_prompt_enforces_feminine_velia_persona(monkeypatch):
     assert "female AI assistant" in prompt
     assert "'поняла'" in prompt
     assert "never use masculine self-reference" in prompt
+
+
+
+def test_mobile_debug_usage_requires_explicit_allowlist(monkeypatch):
+    from services import velia_chat_service as chat
+    monkeypatch.setenv("VELIA_MOBILE_DEBUG_USAGE", "true")
+    monkeypatch.delenv("VELIA_MOBILE_DEBUG_USER_IDS", raising=False)
+    assert not chat.is_debug_usage_enabled_for_user(123)
+    monkeypatch.setenv("VELIA_MOBILE_DEBUG_USER_IDS", "456")
+    assert not chat.is_debug_usage_enabled_for_user(123)
+    assert chat.is_debug_usage_enabled_for_user(456)
+
+
+def test_mobile_message_never_exposes_internal_cost_or_upstream():
+    from services import velia_chat_service as chat
+    message = chat._serialize_message({"role": "assistant", "provider": "pro_kimi",
+        "model": "kimi-k3.1-pro", "estimated_cost_usd": 0.05, "total_tokens": 100}, debug_usage=True)
+    assert "estimated_cost_usd" not in message["usage"]
+    assert "provider" not in message and "model" not in message
+    assert message["chat_mode"] == "pro"
