@@ -17,8 +17,8 @@ test('confirmed pauses still require stable silence and uncertain ones use a bou
  const p=createEndpointPolicy();[1,1,1].forEach(x=>p.push(x));
  for(let i=0;i<11;i++)p.push(0);
  assert.equal(p.push(0),'score');p.score(.91);
- assert.equal(p.push(0),'wait');assert.equal(p.push(0),'wait');assert.equal(p.push(0),'end');
- assert.equal(p.quietMs,480);assert.equal(p.push(.9),'wait');assert.equal(p.quietMs,0);
+ for(let i=13;i<25;i++)assert.equal(p.push(0),'wait');assert.equal(p.push(0),'end');
+ assert.equal(p.quietMs,800);assert.equal(p.push(.9),'wait');assert.equal(p.quietMs,0);
  for(let i=1;i<46;i++){const d=p.push(0);assert.notEqual(d,'end');if(d==='score')p.score(.01);}
  assert.equal(p.push(0),'end');
 });
