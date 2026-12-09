@@ -11,6 +11,7 @@ except ModuleNotFoundError:  # pragma: no cover - minimal unit-test environment
     psycopg2 = None
 
 from db.database import get_connection
+from services import velia_storage_crypto as storage
 from services.velia_llm_service import generate_velia_chat_result, public_generation_metadata
 from velia_natural_writing import BASE_STYLE, advanced_instruction, original_writing_instruction
 
@@ -239,7 +240,7 @@ def _serialize_message(row: Any, *, debug_usage: bool = False) -> Dict[str, Any]
         "id": str(_row_value(row, "message_id", 0, "")),
         "conversation_id": str(_row_value(row, "conversation_id", 1, "")),
         "role": str(_row_value(row, "role", 3, "")),
-        "content": str(_row_value(row, "content", 4, "")),
+        "content": storage.open_message(_row_value(row, "content", 4, ""), _row_value(row, "user_id", 2, 0)),
         "status": str(_row_value(row, "status", 5, "completed")),
         "reply_to_message_id": _row_value(row, "reply_to_message_id", 7),
         "request_id": _row_value(row, "request_id", 8),
@@ -554,7 +555,7 @@ def _build_prompt(user_id: int, conversation_id: str) -> str:
     used_chars = 0
     for row in reversed(rows):
         role = str(_row_value(row, "role", 0, "user"))
-        content = str(_row_value(row, "content", 1, "")).strip()
+        content = storage.open_message(_row_value(row, "content", 1, ""), user_id).strip()
         if not content:
             continue
         label = "USER" if role == "user" else "ASSISTANT"
@@ -578,7 +579,7 @@ def _build_prompt(user_id: int, conversation_id: str) -> str:
         "Return only the final answer intended for the user."
     )
     # STE80 only changes model guidance. Store the original user text unchanged.
-    last_user = next((str(_row_value(row, "content", 1, "")) for row in reversed(rows)
+    last_user = next((storage.open_message(_row_value(row, "content", 1, ""), user_id) for row in reversed(rows)
         if str(_row_value(row, "role", 0, "")) == "user"), "")
     # Editorial guidance remains a single model call, and is applied only when
     # the current request explicitly asks for original prose.
@@ -719,7 +720,7 @@ def send_message(
                 user_message_id,
                 str(conversation_id),
                 int(user_id),
-                normalized_content,
+                storage.seal_message(normalized_content, user_id),
                 idempotency_key,
                 request_id,
                 now,
@@ -827,7 +828,7 @@ def send_message(
                           latency_ms, error_code, created_at, updated_at
                 """,
                 (
-                    text,
+                    storage.seal_message(text, user_id),
                     str(generation.get("provider") or ""),
                     str(generation.get("model") or ""),
                     usage.get("prompt_tokens"),

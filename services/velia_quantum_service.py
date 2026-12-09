@@ -10,6 +10,7 @@ from http.cookiejar import DefaultCookiePolicy
 import requests
 import velia_free_models as free_models
 from services import velia_privacy_shield as privacy
+from services import velia_storage_crypto as storage
 from velia_quantum_turn import Turn, source_suffix
 from velia_quantum_transport import completion, _voice_failed, record_flash_route
 from velia_quantum_search import configuration as search_configuration, search as run_web_search
@@ -124,7 +125,7 @@ def conversation_messages(chat, user_id, conversation_id, *, prompt, request_id)
     messages, chunks, used = [], [], 0
     for row in rows:
         role = str(chat._row_value(row, "role", 0))
-        content = str(chat._row_value(row, "content", 1, "")).strip()
+        content = storage.open_message(chat._row_value(row, "content", 1, ""), user_id).strip()
         if not content:
             continue
         chunk = ("USER" if role == "user" else "ASSISTANT") + ": " + content

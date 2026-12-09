@@ -178,3 +178,33 @@ def test_external_memory_default_denies_network_and_preserves_queue(crypto, monk
     monkeypatch.setenv("VELIA_EXTERNAL_MEMORY_APPROVED", "true")
     assert memory.shadow_capture_enabled_for_user(100)
     assert recall.recall_enabled()
+
+
+
+def test_chat_message_storage_separate_rollout_gate(crypto, monkeypatch):
+    monkeypatch.delenv("VELIA_CHAT_STORAGE_ENCRYPTION_ENABLED", raising=False)
+    assert crypto.seal_message("private text", 100) == "private text"
+    monkeypatch.setenv("VELIA_CHAT_STORAGE_ENCRYPTION_ENABLED", "true")
+    ciphertext = crypto.seal_message("private text", 100)
+    assert ciphertext.startswith(crypto.MESSAGE_PREFIX)
+    assert ciphertext != crypto.seal_message("private text", 100)
+    assert crypto.open_message(ciphertext, 100) == "private text"
+    assert crypto.open_message("legacy plaintext", 100) == "legacy plaintext"
+    with pytest.raises(crypto.StorageCryptoError):
+        crypto.open_message(ciphertext, 101)
+    with pytest.raises(crypto.StorageCryptoError):
+        crypto.open_message(ciphertext[:-3] + "AAA", 100)
+    monkeypatch.setenv("VELIA_CHAT_STORAGE_ENCRYPTION_ENABLED", "false")
+    assert crypto.open_message(ciphertext, 100) == "private text"
+
+
+def test_serialization_decrypts_chat_without_exposing_ciphertext(crypto, monkeypatch):
+    from services import velia_chat_service as chat
+    monkeypatch.setenv("VELIA_CHAT_STORAGE_ENCRYPTION_ENABLED", "true")
+    encoded = crypto.seal_message("private message", 100)
+    row = {"message_id": "test", "conversation_id": "test", "user_id": 100,
+           "role": "assistant", "content": encoded, "status": "completed"}
+    result = chat._serialize_message(row)
+    assert result["content"] == "private message"
+    assert encoded not in str(result)
+    assert row["content"] == encoded

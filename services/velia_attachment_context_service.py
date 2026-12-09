@@ -201,7 +201,7 @@ def attachment_prompt_context(
             continue
         group = group_by_id.get(message_id)
         if group is None:
-            user_content = str(_row_value(row, "content", 1, "") or "").strip()
+            user_content = storage.open_message(_row_value(row, "content", 1, ""), user_id).strip()
             # The same user turn already exists in the ordinary transcript. A
             # bounded copy here is only an association label for its files.
             associated_text = (user_content or "[attachment-only message]")[:1000]

@@ -17,6 +17,7 @@ from cryptography.hazmat.primitives.kdf.hkdf import HKDF
 
 LOG = logging.getLogger(__name__)
 TEXT_PREFIX = "vps1:"
+MESSAGE_PREFIX = "vpsm1:"
 BYTES_PREFIX = b"VPSB1\x00"
 _CONTEXT_TOKEN = re.compile(r"(?m)^vps1:[A-Za-z0-9_-]+={0,2}$")
 _PURPOSES = {"attachment_text", "attachment_bytes", "connector_vault", "chat_message", "conversation_title", "profile_name", "profile_about", "memory_user", "memory_assistant"}
@@ -108,6 +109,29 @@ def open_text(value, user_id, *, purpose="attachment_text"):
         return _open(raw, user_id, purpose).decode("utf-8")
     except (ValueError, UnicodeError) as exc:
         raise StorageCryptoError("privacy_storage_ciphertext_invalid") from None
+
+
+def message_writes_enabled():
+    return enabled() and os.getenv("VELIA_CHAT_STORAGE_ENCRYPTION_ENABLED", "").strip().lower() in {"1", "true", "yes", "on"}
+
+
+def seal_message(value, user_id):
+    value = str(value or "")
+    if not message_writes_enabled() or not value:
+        return value
+    return MESSAGE_PREFIX + base64.urlsafe_b64encode(
+        _seal(value.encode("utf-8"), user_id, "chat_message")).decode("ascii")
+
+
+def open_message(value, user_id):
+    value = str(value or "")
+    if not value.startswith(MESSAGE_PREFIX):
+        return value
+    try:
+        raw = base64.b64decode(value[len(MESSAGE_PREFIX):], altchars=b"-_", validate=True)
+        return _open(raw, user_id, "chat_message").decode("utf-8")
+    except (ValueError, UnicodeError):
+        raise StorageCryptoError("privacy_message_ciphertext_invalid") from None
 
 
 def open_attachment_context(value, user_id):

@@ -96,7 +96,7 @@ def _build_prompt_with_attachments(
     used_chars = 0
     for row in reversed(rows):
         role = str(chat_module._row_value(row, "role", 0, "user"))
-        content = str(chat_module._row_value(row, "content", 1, "")).strip()
+        content = storage.open_message(chat_module._row_value(row, "content", 1, ""), user_id).strip()
         attachment_context = storage.open_attachment_context(
             chat_module._row_value(row, "attachment_context", 2, ""), user_id
         ).strip()
@@ -267,7 +267,7 @@ def install(chat_module: Any) -> None:
                     user_message_id,
                     str(conversation_id),
                     int(user_id),
-                    normalized_content,
+                    storage.seal_message(normalized_content, user_id),
                     idempotency_key,
                     request_id,
                     now,
@@ -441,7 +441,7 @@ def install(chat_module: Any) -> None:
                               latency_ms, error_code, created_at, updated_at
                     """,
                     (
-                        text,
+                        storage.seal_message(text, user_id),
                         str(generation.get("provider") or ""),
                         str(generation.get("model") or ""),
                         usage.get("prompt_tokens"),

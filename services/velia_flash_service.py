@@ -259,7 +259,7 @@ def build_prompt(chat_module, user_id, conversation_id):
     messages = []
     for row in rows:
         role = str(chat_module._row_value(row, "role", 0))
-        content = str(chat_module._row_value(row, "content", 1) or "")
+        content = storage.open_message(chat_module._row_value(row, "content", 1), user_id)
         if include_attachments and role == "user":
             attachment_context = storage.open_attachment_context(
                 chat_module._row_value(row, "attachment_context", 2, ""), user_id
