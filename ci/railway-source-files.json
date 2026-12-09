@@ -291,6 +291,7 @@
   "docs/velia-repowise-spike.md",
   "docs/velia-telegram-migration.md",
   "docs/velia-webpush.md",
+  "docs/velyon-media-storage.md",
   "docs/velyon-privacy-shield.md",
   "docs/velyon-storage-encryption.md",
   "medical_worker/Dockerfile",

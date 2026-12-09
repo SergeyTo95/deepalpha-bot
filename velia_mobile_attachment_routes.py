@@ -327,13 +327,8 @@ def setup_velia_mobile_attachment_routes(app: web.Application) -> None:
             int(auth["user_id"]),
             str(request.match_info.get("attachment_id") or ""),
         )
-        if not attachment:
-            return _json_response(
-                {"ok": False, "error": "attachment_not_found"},
-                status=404,
-            )
-        mime_type = str(attachment.get("mime_type") or "").strip().lower()
-        content = bytes(attachment.get("content_bytes") or b"")
+        mime_type = str((attachment or {}).get("mime_type") or "").strip().lower()
+        content = bytes((attachment or {}).get("content_bytes") or b"")
         if not content:
             from services import velia_media_gallery as gallery
             if gallery.enabled():

@@ -56,9 +56,11 @@ def setup_gallery_routes(app):
             uid=owner(request)
             if request.content_length is not None and request.content_length>16384:
                 raise AttachmentError("gallery_invalid_selection",status=413)
-            raw=await request.content.readexactly(request.content_length) if request.content_length is not None else await request.content.read(16385)
-            if len(raw)>16384:
-                raise AttachmentError("gallery_invalid_selection",status=413)
+            raw=bytearray()
+            async for chunk in request.content.iter_chunked(4096):
+                raw.extend(chunk)
+                if len(raw)>16384:
+                    raise AttachmentError("gallery_invalid_selection",status=413)
             import json
             try:
                 payload=json.loads(raw)
@@ -72,7 +74,8 @@ def setup_gallery_routes(app):
             deleted=await asyncio.to_thread(gallery.delete_photos,uid,payload.get("ids"),all_photos=all_photos)
             # Logical removal is immediate. The durable queue retries physical removal.
             try:
-                await asyncio.to_thread(gallery.cleanup, min(50,deleted))
+                if deleted:
+                    await asyncio.to_thread(gallery.cleanup, min(5,deleted))
             except Exception:
                 LOG.warning("VELYON_GALLERY_CLEANUP_DEFERRED")
             return _json_response({"ok":True,"removed":deleted,"purge":"scheduled"})

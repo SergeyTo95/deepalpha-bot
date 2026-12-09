@@ -104,7 +104,7 @@ def _quota(user_id):
     from services.velia_mobile_commercial_service import commercial_state_for_user
     state = commercial_state_for_user(int(user_id))
     # Actual current entitlement is resolved server side; no client-supplied plan.
-    return QUOTAS.get(str(state.get("plan_code", "free")).lower(), QUOTAS["free"])
+    return QUOTAS.get(str((state.get("account") or {}).get("plan_code", "free")).lower(), QUOTAS["free"])
 
 
 def store_photo(user_id, attachment_id, raw, mime, *, preserve=False):
@@ -163,6 +163,7 @@ def store_photo(user_id, attachment_id, raw, mime, *, preserve=False):
 def list_photos(user_id, *, limit=40, before=None):
     ensure_schema()
     limit = max(1, min(100, int(limit)))
+    quota = _quota(user_id)
     conn = get_connection()
     cur = conn.cursor()
     try:
@@ -181,7 +182,7 @@ def list_photos(user_id, *, limit=40, before=None):
         photos = [{"id":str(r[0]),"size_bytes":int(r[1]),"mime_type":r[2],"width":int(r[3]),"height":int(r[4]),
             "created_at":str(r[5]),"conversation_id":str(r[6])} for r in rows[:limit]]
         return {"photos":photos,"next_cursor":photos[-1]["id"] if len(rows)>limit else None,
-                "used_bytes":used,"quota_bytes":_quota(user_id)}
+                "used_bytes":used,"quota_bytes":quota}
     finally:
         cur.close()
         conn.close()
@@ -215,7 +216,20 @@ def read_photo(user_id, attachment_id):
             body.close()
         if len(data) != int(size):
             raise ValueError("size")
-        return crypto.open_media(data,user_id,attachment_id),mime
+        plain = crypto.open_media(data,user_id,attachment_id)
+        conn = get_connection()
+        cur = conn.cursor()
+        try:
+            cur.execute("""SELECT 1 FROM velia_media_gallery g JOIN velia_attachments a
+                ON a.attachment_id=g.attachment_id AND a.user_id=g.user_id
+                WHERE g.attachment_id=%s AND g.user_id=%s AND g.object_key=%s AND g.state='ready'
+                  AND a.deleted_at IS NULL AND a.extraction_status='ready'""",(str(attachment_id),int(user_id),key))
+            if not cur.fetchone():
+                return None
+        finally:
+            cur.close()
+            conn.close()
+        return plain,mime
     except Exception:
         raise AttachmentError("gallery_storage_unavailable", status=503) from None
 

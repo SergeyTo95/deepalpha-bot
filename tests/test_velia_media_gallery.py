@@ -55,3 +55,9 @@ def test_gallery_delete_rejects_invalid_ids(monkeypatch):
     monkeypatch.setattr(gallery,"get_connection",lambda:pytest.fail("unexpected DB"))
     with pytest.raises(gallery.AttachmentError):
         gallery.delete_photos(23,["not-id"])
+
+
+def test_quota_uses_server_entitlement(monkeypatch):
+    from services import velia_mobile_commercial_service as commercial
+    monkeypatch.setattr(commercial,"commercial_state_for_user",lambda uid:{"ok":True,"account":{"plan_code":"pro"}})
+    assert gallery._quota(23)==2_000_000_000
