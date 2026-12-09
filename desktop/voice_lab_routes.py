@@ -73,6 +73,7 @@ def payload(p, reference=None, *, capabilities=None):
     if reference is None:raise ValueError("reference_required")
     result={"model":"zonos3","input":p["text"],"seed":p["seed"],"response_format":"wav"}
     if p.get("language"):result["language"]=p["language"]
+    if p.get("language_hint"):result["language_hint"]=p["language_hint"]
     if p.get("controls"):result["controls"]=p["controls"]
     if p.get("quality") is True:result["quality"]=True
     if (capabilities or {}).get("bundled_reference_sha256")==SIGNATURE_SHA256 and hashlib.sha256(reference).hexdigest()==SIGNATURE_SHA256:
@@ -106,6 +107,7 @@ async def wait_for_engine(session, url, headers, *, wait=asyncio.sleep, clock=ti
                                     if info.get("engine")=="zonos3-mini" and info.get("language_tags") is True:
                                         capabilities["local_v15_ready"]=True
                                         capabilities["voice_design_ready"]=info.get("voice_design_ready") is True
+                                        capabilities["reference_prepare"]=info.get("reference_prepare") is True
                         except (ValueError,TypeError,ClientConnectionError,asyncio.TimeoutError):
                             pass
                     return True
@@ -240,12 +242,20 @@ def setup_voice_lab_routes(app, *, session_for, same_origin, origin=None):
     def reply(value, status=200):
         return web.json_response(value, status=status, headers={"Cache-Control":"no-store"})
 
-    async def warm_engine(url):
+    async def warm_engine(url,user):
         token = os.getenv("VELIA_LOCAL_V15_INTERNAL_TOKEN","")
         headers = {"Authorization":"Bearer "+token} if token else {}
         try:
             async with ClientSession(timeout=ClientTimeout(total=125),trust_env=False) as session:
-                ready = await wait_for_engine(session,url,headers)
+                capabilities={}
+                ready = await wait_for_engine(session,url,headers,capabilities=capabilities)
+                if ready and capabilities.get("reference_prepare"):
+                    reference=await asyncio.to_thread(reference_database,user)
+                    if reference is not None:
+                        fields=payload({"text":"warm","seed":42},reference,capabilities=capabilities)
+                        fields={k:v for k,v in fields.items() if k in {"reference_audio","reference_sha256"}}
+                        async with session.post(url.rsplit("/speech",1)[0]+"/prepare",json=fields,headers=headers,allow_redirects=False,timeout=ClientTimeout(total=12)) as response:
+                            ready=response.status==200
             logging.getLogger(__name__).info("VOICE_LAB_WARM_READY=%s", ready)
             return ready
         except (ClientConnectionError, asyncio.TimeoutError):
@@ -441,7 +451,7 @@ def setup_voice_lab_routes(app, *, session_for, same_origin, origin=None):
                     return reply({"ok":True,"state":"busy"},202)
                 if (warm_task is None or warm_task.done()) and now-last_warm >= 30:
                     last_warm = now
-                    warm_task = asyncio.create_task(warm_engine(url))
+                    warm_task = asyncio.create_task(warm_engine(url,user))
                     tasks.add(warm_task)
                     warm_task.add_done_callback(tasks.discard)
                 return reply({"ok":True,"state":"warming"},202)
@@ -566,6 +576,8 @@ def setup_voice_lab_routes(app, *, session_for, same_origin, origin=None):
             if not isinstance(lang,str) or (lang!="auto" and lang not in LOCAL_V15_LANGUAGES):
                 raise ValueError("invalid_language")
             p["language"]=lang
+            hint=data.get("language_hint")
+            if isinstance(hint,str) and hint in LOCAL_V15_LANGUAGES:p["language_hint"]=hint
             quality=data.get("quality") is True
             p["quality"]=quality
             p["voice_design"]=design
