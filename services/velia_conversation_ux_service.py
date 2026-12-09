@@ -478,8 +478,8 @@ def create_share_snapshot(user_id: int, conversation_id: str) -> Dict[str, Any]:
                 _token_hash(token),
                 uid,
                 normalized_id,
-                title,
-                json.dumps(snapshot, ensure_ascii=False),
+                storage.seal_text(title, uid, purpose='share_title'),
+                json.dumps({'encrypted_snapshot': storage.seal_json(snapshot, uid, purpose='share_snapshot')} if storage.enabled() else snapshot, ensure_ascii=False),
                 created_at,
                 expires_at,
             ),
@@ -516,7 +516,7 @@ def get_public_share(token: str) -> Optional[Dict[str, Any]]:
     try:
         cursor.execute(
             """
-            SELECT share_id, title, snapshot_json, created_at, expires_at
+            SELECT share_id, title, snapshot_json, created_at, expires_at, user_id
             FROM velia_conversation_shares
             WHERE token_hash=%s AND revoked_at IS NULL
               AND (expires_at IS NULL OR expires_at>%s)
@@ -535,6 +535,8 @@ def get_public_share(token: str) -> Optional[Dict[str, Any]]:
                 return None
         if not isinstance(snapshot, dict):
             return None
+        if "encrypted_snapshot" in snapshot:
+            snapshot = storage.open_json(snapshot["encrypted_snapshot"], _row_value(row, "user_id", 5), purpose="share_snapshot")
         messages = snapshot.get("messages")
         if not isinstance(messages, list):
             return None
@@ -551,7 +553,7 @@ def get_public_share(token: str) -> Optional[Dict[str, Any]]:
             })
         return {
             "id": str(_row_value(row, "share_id", 0, "")),
-            "title": str(snapshot.get("title") or _row_value(row, "title", 1, ""))[:120],
+            "title": str(snapshot.get("title") or storage.open_text(_row_value(row, "title", 1, ""), _row_value(row, "user_id", 5), purpose="share_title"))[:120],
             "messages": safe_messages,
             "created_at": str(snapshot.get("created_at") or _iso(_row_value(row, "created_at", 3)) or ""),
             "expires_at": _iso(_row_value(row, "expires_at", 4)),

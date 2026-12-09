@@ -5,6 +5,8 @@ import json
 import time
 import uuid
 
+from services import velia_storage_crypto as storage
+
 ACTIVE = ('queued', 'running')
 
 
@@ -68,7 +70,8 @@ class JobStore:
         if row is None:
             return None
         result = dict(zip([d[0] for d in cur.description], row))
-        result['payload'] = json.loads(result['payload'])
+        result['payload'] = storage.open_json(result['payload'], result['user_id'], purpose='background_payload')
+        result['result'] = storage.open_text(result['result'], result['user_id'], purpose='background_result')
         return result
 
     def get(self, user, job_id):
@@ -109,7 +112,7 @@ class JobStore:
             job['payload'] = self.prepare(cur, job)
         columns = list(job)
         self.execute(cur, 'INSERT INTO velia_background_chat ('+','.join(columns)+') VALUES ('+','.join('?' for _ in columns)+')',
-            tuple(json.dumps(job[k], ensure_ascii=False) if k == 'payload' else job[k] for k in columns))
+            tuple(storage.seal_json(job[k], job['user_id'], purpose='background_payload') if k == 'payload' else job[k] for k in columns))
         return job
 
     def claim(self):
@@ -155,7 +158,7 @@ class JobStore:
                 return False
             current['payload'].update(fields)
             self.execute(cur, 'UPDATE velia_background_chat SET payload=?,lease_until=?,updated_at=? WHERE id=? AND user_id=?',
-                (json.dumps(current['payload'], ensure_ascii=False), time.time()+600, time.time(), job['id'], job['user_id']))
+                (storage.seal_json(current['payload'], current['user_id'], purpose='background_payload'), time.time()+600, time.time(), job['id'], job['user_id']))
             job['payload'].update(fields)
             return True
 
@@ -176,7 +179,7 @@ class JobStore:
             current['payload'].pop('messages',None)
             current['payload'].pop('agent_result',None)
             self.execute(cur, 'UPDATE velia_background_chat SET status=?,result=?,error=?,payload=?,lease=NULL,updated_at=? WHERE id=?',
-                (current['status'], current['result'], current['error'], json.dumps(current['payload'],ensure_ascii=False), time.time(), job['id']))
+                (current['status'], storage.seal_text(current['result'], current['user_id'], purpose='background_result'), current['error'], storage.seal_json(current['payload'], current['user_id'], purpose='background_payload'), time.time(), job['id']))
             return True
 
     def change(self, user, job_id, *, note=None, key=None):
@@ -209,7 +212,7 @@ class JobStore:
                 job['payload']['notes'] = notes
                 job['revision'] += 1
             self.execute(cur, 'UPDATE velia_background_chat SET status=?,payload=?,revision=?,error=?,updated_at=? WHERE id=? AND user_id=?',
-                (job['status'], json.dumps(job['payload'], ensure_ascii=False), job['revision'], job['error'], time.time(), job_id, int(user)))
+                (job['status'], storage.seal_json(job['payload'], job['user_id'], purpose='background_payload'), job['revision'], job['error'], time.time(), job_id, int(user)))
             return job
 
     def wait(self, job, text, *, options=(), later_minutes=0):
@@ -236,7 +239,7 @@ class JobStore:
                 self.question(cur, current, 'assistant', text)
             status = 'scheduled' if later_minutes else 'waiting_user'
             self.execute(cur, 'UPDATE velia_background_chat SET status=?,payload=?,lease=NULL,attempts=0,available_at=?,updated_at=? WHERE id=? AND user_id=?',
-                (status, json.dumps(current['payload'], ensure_ascii=False), time.time()+later_minutes*60 if later_minutes else 0,
+                (status, storage.seal_json(current['payload'], current['user_id'], purpose='background_payload'), time.time()+later_minutes*60 if later_minutes else 0,
                  time.time(), job['id'], job['user_id']))
             return True
 
@@ -263,7 +266,7 @@ class JobStore:
             if self.question:
                 self.question(cur, job, 'user', text)
             self.execute(cur, "UPDATE velia_background_chat SET status='queued',payload=?,available_at=0,updated_at=? WHERE id=? AND user_id=?",
-                (json.dumps(job['payload'], ensure_ascii=False), time.time(), job_id, int(user)))
+                (storage.seal_json(job['payload'], job['user_id'], purpose='background_payload'), time.time(), job_id, int(user)))
             job['status'] = 'queued'
             return job
 

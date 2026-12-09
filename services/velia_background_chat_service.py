@@ -59,12 +59,12 @@ def prepare(cur, job):
             (data['resume_from'],user,cid,job['model']))
         parent=cur.fetchone()
         if not parent:raise JobError('background_task_not_found',404)
-        parent=json.loads(parent[0])
+        parent=storage.open_json(parent[0], user, purpose='background_payload')
         if parent.get('user_action_required') not in agent.HANDOFFS or parent.get('resumed_by'):
             raise JobError('background_task_finished',409)
         parent.update(resumed_by=job['id'],user_action_required=None)
         cur.execute('UPDATE velia_background_chat SET payload=%s,updated_at=%s WHERE id=%s AND user_id=%s',
-            (json.dumps(parent,ensure_ascii=False),time.time(),data['resume_from'],user))
+            (storage.seal_json(parent,user,purpose='background_payload'),time.time(),data['resume_from'],user))
     user_id, assistant_id = str(uuid.uuid4()), str(uuid.uuid4())
     cur.execute("""INSERT INTO velia_messages(message_id,conversation_id,user_id,role,content,status,idempotency_key,request_id)
         VALUES (%s,%s,%s,'user',%s,'completed',%s,%s)""", (user_id,cid,user,storage.seal_message(data['content'],user),job['request_key'],job['id']))

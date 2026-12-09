@@ -257,3 +257,39 @@ def test_release_migration_inspect_never_applies(crypto, monkeypatch, capsys):
     monkeypatch.setattr(migration, "release_maintenance", maintenance)
     migration.release_report()
     assert '"remaining": 5' in capsys.readouterr().out
+
+
+
+def test_background_job_payload_and_result_encrypted(crypto, tmp_path):
+    import sqlite3
+    from velia_background_jobs import JobStore
+    database = tmp_path / "synthetic-jobs.sqlite"
+    connect = lambda: sqlite3.connect(database)
+    jobs = JobStore(connect, sqlite=True)
+    jobs.initialize()
+    job = jobs.create(100, "synthetic-chat", "pro", "synthetic-request", {"content": "private question"})
+    with connect() as conn:
+        raw = conn.execute("SELECT payload FROM velia_background_chat").fetchone()[0]
+        assert raw.startswith(crypto.TEXT_PREFIX)
+        assert "private question" not in raw
+    assert jobs.get(100, job["id"])["payload"]["content"] == "private question"
+    running = jobs.claim()
+    assert jobs.checkpoint(running, {"notes": [{"text": "private note"}]})
+    assert jobs.finish(running, "private result")
+    with connect() as conn:
+        payload, result = conn.execute("SELECT payload, result FROM velia_background_chat").fetchone()
+        assert payload.startswith(crypto.TEXT_PREFIX) and result.startswith(crypto.TEXT_PREFIX)
+        assert "private note" not in payload and "private result" not in result
+    assert jobs.get(100, job["id"])["result"] == "private result"
+
+
+def test_share_json_ciphertext_requires_owner_and_purpose(crypto):
+    snapshot = {"title": "private title", "messages": [{"role": "user", "content": "private message"}]}
+    token = crypto.seal_json(snapshot, 100, purpose="share_snapshot")
+    assert token.startswith(crypto.TEXT_PREFIX)
+    assert "private message" not in token
+    assert crypto.open_json(token, 100, purpose="share_snapshot") == snapshot
+    with pytest.raises(crypto.StorageCryptoError):
+        crypto.open_json(token, 101, purpose="share_snapshot")
+    with pytest.raises(crypto.StorageCryptoError):
+        crypto.open_json(token, 100, purpose="background_payload")

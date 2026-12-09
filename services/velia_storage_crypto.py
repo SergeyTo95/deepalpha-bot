@@ -6,6 +6,7 @@ The storage root is provided by deployment secrets, never by a client.
 """
 import base64
 import logging
+import json
 import os
 import re
 from functools import lru_cache
@@ -20,7 +21,7 @@ TEXT_PREFIX = "vps1:"
 MESSAGE_PREFIX = "vpsm1:"
 BYTES_PREFIX = b"VPSB1\x00"
 _CONTEXT_TOKEN = re.compile(r"(?m)^vps1:[A-Za-z0-9_-]+={0,2}$")
-_PURPOSES = {"attachment_text", "attachment_bytes", "connector_vault", "chat_message", "conversation_title", "profile_name", "profile_about", "memory_user", "memory_assistant"}
+_PURPOSES = {"attachment_text", "attachment_bytes", "connector_vault", "chat_message", "conversation_title", "profile_name", "profile_about", "memory_user", "memory_assistant", "background_payload", "background_result", "share_snapshot", "share_title"}
 
 
 class StorageCryptoError(RuntimeError):
@@ -109,6 +110,20 @@ def open_text(value, user_id, *, purpose="attachment_text"):
         return _open(raw, user_id, purpose).decode("utf-8")
     except (ValueError, UnicodeError) as exc:
         raise StorageCryptoError("privacy_storage_ciphertext_invalid") from None
+
+
+def seal_json(value, user_id, *, purpose):
+    return seal_text(json.dumps(value, ensure_ascii=False), user_id, purpose=purpose)
+
+
+def open_json(value, user_id, *, purpose):
+    try:
+        decoded = json.loads(open_text(value, user_id, purpose=purpose))
+    except (TypeError, ValueError):
+        raise StorageCryptoError("privacy_storage_json_invalid") from None
+    if not isinstance(decoded, dict):
+        raise StorageCryptoError("privacy_storage_json_invalid")
+    return decoded
 
 
 def message_writes_enabled():
