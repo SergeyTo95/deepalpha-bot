@@ -114,7 +114,9 @@ export function createPCMPlayer(context,{onPlaying=()=>{},onBuffering=()=>{}}={}
 // Do not start from a single PCM fragment. A slow/short stream plays only once
 // complete; faster streams start with a conservative measured headroom.
 export function signatureBufferReady(seconds,elapsed,final=false){
- return final ? seconds>0 : seconds>=2.4&&elapsed>=0.35&&seconds>=1.20*elapsed+0.5;
+ // Fast streams can start with less initial audio only when measured lead
+ // is comfortably ahead of real time. Slow streams keep the original gate.
+ return final ? seconds>0 : elapsed>=0.35&&(seconds>=2.4&&seconds>=1.20*elapsed+0.5||seconds>=1.6&&seconds>=1.6*elapsed+0.8);
 }
 export function createSignatureWorkletPlayer(context,{onPlaying,onBuffering}){
  const node=new AudioWorkletNode(context,'velia-signature-pcm',{numberOfInputs:0,numberOfOutputs:1,outputChannelCount:[1]});
