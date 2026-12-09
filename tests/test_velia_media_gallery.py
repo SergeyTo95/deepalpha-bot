@@ -61,3 +61,27 @@ def test_quota_uses_server_entitlement(monkeypatch):
     from services import velia_mobile_commercial_service as commercial
     monkeypatch.setattr(commercial,"commercial_state_for_user",lambda uid:{"ok":True,"account":{"plan_code":"pro"}})
     assert gallery._quota(23)==2_000_000_000
+
+
+def test_r2_probe_synthetic_roundtrip_and_deletion(ready,monkeypatch,capsys):
+    from botocore.exceptions import ClientError
+    class FakeR2:
+        def __init__(self): self.objects={}
+        def put_object(self,**kwargs):
+            assert kwargs["Key"].startswith("probes/")
+            assert b"synthetic media connectivity probe" not in kwargs["Body"]
+            self.objects[kwargs["Key"]]=kwargs["Body"]
+        def get_object(self,**kwargs):
+            return {"Body":io.BytesIO(self.objects[kwargs["Key"]])}
+        def delete_object(self,**kwargs):
+            self.objects.pop(kwargs["Key"],None)
+        def head_object(self,**kwargs):
+            if kwargs["Key"] not in self.objects:
+                raise ClientError({"Error":{"Code":"404"}},"HeadObject")
+            return {}
+    fake=FakeR2()
+    monkeypatch.setenv("VELIA_R2_GALLERY_ENABLED","true")
+    monkeypatch.setattr(gallery,"_r2",lambda:(fake,"synthetic"))
+    gallery.verify_r2()
+    assert fake.objects=={}
+    assert "VELYON_R2_READY" in capsys.readouterr().out

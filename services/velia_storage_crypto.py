@@ -233,6 +233,13 @@ def main():
     try:
         verify_configuration()
         verify_chat_configuration()
+        if os.getenv("VELIA_R2_GALLERY_ENABLED", "").strip().lower() in {"1","true","yes","on"}:
+            from services import velia_media_gallery
+            try:
+                velia_media_gallery.verify_r2()
+            except Exception as exc:
+                print("VELYON_R2_CHECK_FAILED error_type=" + type(exc).__name__, flush=True)
+                raise StorageCryptoError("privacy_r2_probe_failed") from None
         if os.getenv("VELIA_STORAGE_MIGRATION_MODE", "").strip().lower() in {"inspect", "apply"}:
             from services import velia_storage_migration
             velia_storage_migration.release_report()

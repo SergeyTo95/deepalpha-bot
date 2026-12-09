@@ -305,3 +305,35 @@ def cleanup(limit=50):
     finally:
         cur.close()
         conn.close()
+
+
+def verify_r2():
+    """Only a random synthetic encrypted object, never user photos or credentials."""
+    if not enabled():
+        return
+    client,bucket=_r2()
+    aid=str(uuid.uuid4())
+    key="probes/"+aid
+    plain=b"VELIA synthetic media connectivity probe"
+    encrypted=crypto.seal_media(plain,1,aid)
+    try:
+        client.put_object(Bucket=bucket,Key=key,Body=encrypted,ContentType="application/octet-stream")
+        response=client.get_object(Bucket=bucket,Key=key)
+        body=response["Body"]
+        try:
+            actual=body.read(len(encrypted)+1)
+        finally:
+            body.close()
+        if actual != encrypted or crypto.open_media(actual,1,aid)!=plain:
+            raise ValueError("probe_integrity")
+    finally:
+        client.delete_object(Bucket=bucket,Key=key)
+    from botocore.exceptions import ClientError
+    try:
+        client.head_object(Bucket=bucket,Key=key)
+    except ClientError as exc:
+        if str(exc.response.get("Error",{}).get("Code","")) not in {"404","NoSuchKey","NotFound"}:
+            raise
+    else:
+        raise ValueError("probe_delete_failed")
+    print("VELYON_R2_READY encrypted_put_get_delete=true",flush=True)
