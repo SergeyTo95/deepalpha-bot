@@ -37,7 +37,7 @@ export function conversationLanguages(current='',devices=[],voices=[]) {
  return [...choices].sort((a,b)=>a[1].localeCompare(b[1],'ru'));
 }
 export function recognitionLanguage(saved, page, device, account='') {
-  const language=canonicalLanguage(account)||canonicalLanguage(saved)||canonicalLanguage(device)||canonicalLanguage(page)||'ru-RU';
+  const language=canonicalLanguage(account)||canonicalLanguage(saved)||canonicalLanguage(page)||canonicalLanguage(device)||'ru-RU';
   return LANGUAGES.find(([id])=>id.toLowerCase()===language.toLowerCase())?.[0]
     || LANGUAGES.find(([id])=>id.split('-')[0]===language.toLowerCase())?.[0] || language;
 }
@@ -244,7 +244,9 @@ export function setupVoice({send, busy, toast, interrupt = () => {}, modelName =
     fetch('/web-api/v1/voice/events',{method:'POST',credentials:'same-origin',keepalive:true,
       headers:{'Content-Type':'application/json','X-Velia-Request':'1'},body:JSON.stringify(event)}).catch(()=>{});
   }
-  let language = recognitionLanguage('',document.documentElement.lang,navigator.language,accountLanguage()), voiceURI = '', rate = 1;
+  let voiceLanguage='';try{voiceLanguage=canonicalLanguage(localStorage.getItem('velia-voice-language'));}catch{}
+  const chosenLanguage=()=>voiceLanguage||recognitionLanguage('',document.documentElement.lang,navigator.language,accountLanguage());
+  let language=chosenLanguage(), voiceURI='', rate=1;
   try {voiceURI = localStorage.getItem('velia-voice-mode')==='manual'?(localStorage.getItem('velia-voice-uri')||''):''; rate = Number(localStorage.getItem('velia-voice-rate')) || 1;} catch {}
   rate = Math.max(.7, Math.min(1.4, rate));
   const node = (tag, text, cls) => {const n = document.createElement(tag); if(text)n.textContent=text;if(cls)n.className=cls;return n;};
@@ -322,7 +324,7 @@ export function setupVoice({send, busy, toast, interrupt = () => {}, modelName =
   const voiceSelectors=new Set(), speechTests=new Set();
   const choices = () => availableVoices([...remoteVoices,...(synth?.getVoices()||[])],language);
   const effectiveURI = () => voiceURI || automaticVoice([...remoteVoices,...(synth?.getVoices()||[])],language)?.voiceURI || '';
-  function syncLanguage(){const next=recognitionLanguage('',document.documentElement.lang,navigator.language,accountLanguage());if(next!==language){const reopen=dialog.open;stop();language=next;refreshVoices();if(reopen)begin();}else refreshVoices();}
+  function syncLanguage(){const next=chosenLanguage();if(next!==language){const reopen=dialog.open;stop();language=next;refreshVoices();if(reopen)begin();}else refreshVoices();}
   const canSpeak = () => !!synth || isRemoteVoice(effectiveURI());
   function refreshVoices(){
     const list=choices();
@@ -558,9 +560,13 @@ export function setupVoice({send, busy, toast, interrupt = () => {}, modelName =
     }catch(error){if(error.name!=='AbortError')remoteFailed();}
   }
   function voiceControl(){const label=node('label','Голос Велии','voice-profile'), select=node('select');select.setAttribute('aria-label','Голос');voiceSelectors.add(select);select.onchange=()=>{const reopen=dialog.open;stop();voiceURI=select.value;save();refreshVoices();if(voiceURI===SIGNATURE_VOICE){unlockSignature();preparedPlayer.warm();warmSignature();}if(reopen)begin();};label.append(select);return label;}
+  const languageLabel=node('label','Язык разговора','voice-profile'),languageSelect=node('select');languageSelect.setAttribute('aria-label','Язык разговора');
+  const autoOption=node('option','Автоматически (язык аккаунта)');autoOption.value='';languageSelect.append(autoOption);
+  for(const [id,name] of conversationLanguages(language,[navigator.language])){const option=node('option',name);option.value=id;languageSelect.append(option);}
+  languageSelect.value=voiceLanguage;languageSelect.onchange=()=>{voiceLanguage=canonicalLanguage(languageSelect.value);try{localStorage.setItem('velia-voice-language',voiceLanguage);}catch{}syncLanguage();};languageLabel.append(languageSelect);
   const callActions=node('div','','voice-call-actions');
   callActions.append(mute,interruptButton,record,nativeInput,resumeSpeech,reconnect);
-  dialog.append(close,title,modelLabel,orb,state,transcript,smartNotice,callActions);
+  dialog.append(close,title,modelLabel,orb,state,transcript,languageLabel,smartNotice,callActions);
   document.body.append(dialog);refreshVoices();synth?.addEventListener('voiceschanged',refreshVoices);
   function syncInputControls(){
     smartNotice.hidden=!smart;
