@@ -125,6 +125,9 @@ test('adaptive Signature waits for measured headroom, then permits early playbac
  assert.equal(signatureBufferReady(1,.5),false);
  assert.equal(signatureBufferReady(2.5,3),false);
  assert.equal(signatureBufferReady(2.5,1.5),true);
+ assert.equal(signatureBufferReady(1.6,.4),true);
+ assert.equal(signatureBufferReady(1.6,.9),false);
+ assert.equal(signatureBufferReady(1.6,.1),false);
  assert.equal(signatureBufferReady(1,5,true),true);
  assert.equal(signatureBufferReady(0,5,true),false);
 });
