@@ -9,6 +9,7 @@ from contextlib import contextmanager
 from http.cookiejar import DefaultCookiePolicy
 import requests
 import velia_free_models as free_models
+from services import velia_privacy_shield as privacy
 from velia_quantum_turn import Turn, source_suffix
 from velia_quantum_transport import completion, _voice_failed, record_flash_route
 from velia_quantum_search import configuration as search_configuration, search as run_web_search
@@ -187,6 +188,7 @@ def editorial_system_instruction(messages, *, voice_turn=False):
     return original_writing_instruction(latest, voice=voice_turn)
 
 
+@privacy.protected_generation()
 def generate(prompt, *, request_id="", on_delta=None, voice_turn=False, web_search=False, messages=None, account_language="", chat_mode="quantum", _editorial_internal=False, _voice_recovery=0):
     # Editorial Mode makes two calls to this SAME configured VELIA mode. The
     # private first draft is never streamed to, or saved by, the client.

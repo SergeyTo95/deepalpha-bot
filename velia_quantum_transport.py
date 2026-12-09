@@ -20,6 +20,7 @@ import threading
 import time
 import requests
 
+from services import velia_privacy_shield as privacy
 from velia_quantum_provider import (QuantumError, provider_error_details,
     read_provider_error, response_error, verify_minimax_budget, verify_zero_spend,
     verify_zero_spend_async, payload, require_pro_kimi_route, require_minimax_route)
@@ -130,6 +131,12 @@ def sync_error_details(response):
 
 @contextmanager
 def _completion(client, config, body, *, timeout, retry_overload=False, voice_entry=False):
+    try:
+        body = privacy.protect_openai(body)
+        if config.provider != "self_hosted":
+            privacy.require_https_endpoint(config.base_url)
+    except privacy.PrivacyBlocked as exc:
+        raise QuantumError(exc.code, 400) from None
     for attempt in range(2):
         check_overload(config)
         if config.provider == "pro_minimax":
@@ -165,6 +172,12 @@ def _completion(client, config, body, *, timeout, retry_overload=False, voice_en
 
 @asynccontextmanager
 async def _completion_async(client, config, body, *, retry_overload=False, voice_entry=False):
+    try:
+        body = privacy.protect_openai(body)
+        if config.provider != "self_hosted":
+            privacy.require_https_endpoint(config.base_url)
+    except privacy.PrivacyBlocked as exc:
+        raise QuantumError(exc.code, 400) from None
     for attempt in range(2):
         check_overload(config)
         await verify_zero_spend_async(client, config)

@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import os
 
-from cryptography.fernet import Fernet, InvalidToken
+from cryptography.fernet import Fernet, InvalidToken, MultiFernet
 
 
 class ConnectorCryptoError(RuntimeError):
@@ -12,12 +12,15 @@ class ConnectorCryptoError(RuntimeError):
         self.status = 503 if code == "velia_connector_encryption_not_configured" else 400
 
 
-def _fernet() -> Fernet:
+def _fernet() -> MultiFernet:
     raw = str(os.getenv("VELIA_CONNECTOR_FERNET_KEY") or "").strip()
     if not raw:
         raise ConnectorCryptoError("velia_connector_encryption_not_configured")
     try:
-        return Fernet(raw.encode("ascii"))
+        previous = [key.strip() for key in os.getenv("VELIA_CONNECTOR_FERNET_PREVIOUS_KEYS", "").split(",") if key.strip()]
+        if len(previous) > 4:
+            raise ValueError("too_many_previous_keys")
+        return MultiFernet([Fernet(key.encode("ascii")) for key in [raw, *previous]])
     except (ValueError, UnicodeEncodeError) as exc:
         raise ConnectorCryptoError("velia_connector_encryption_key_invalid") from exc
 
