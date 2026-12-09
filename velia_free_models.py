@@ -116,6 +116,8 @@ def voice_reserves(mode='flash'):
         return tuple(routes)
     if key and _on('VELIA_VOICE_GROQ_FREE_ACCOUNT'):
         routes.append(QuantumConfig('voice_groq','https://api.groq.com/openai/v1','openai/gpt-oss-20b',key,1024))
+        if mode == 'flash' and _on('VELIA_FLASH_GPT_OSS_120B_RESERVE_ENABLED'):
+            routes.append(QuantumConfig('voice_groq','https://api.groq.com/openai/v1','openai/gpt-oss-120b',key,1024))
     key, account = _key('VELIA_VOICE_CF_API_TOKEN'), os.getenv('VELIA_VOICE_CF_ACCOUNT_ID','').strip()
     if key and re.fullmatch(r'[a-fA-F0-9]{32}',account) and _on('VELIA_VOICE_CF_FREE_ACCOUNT'):
         routes.append(QuantumConfig('voice_cloudflare',f'https://api.cloudflare.com/client/v4/accounts/{account}/ai/v1',
@@ -124,6 +126,10 @@ def voice_reserves(mode='flash'):
     if key:
         routes.append(QuantumConfig('voice_openrouter','https://openrouter.ai/api/v1','openrouter/free',key,1024))
     return tuple(routes)
+
+
+def flash_text_reserves_enabled():
+    return voice_reserves_enabled() and _on('VELIA_FLASH_TEXT_RESERVES_ENABLED')
 
 
 def require_voice_reserve(config):
