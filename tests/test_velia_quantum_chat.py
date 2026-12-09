@@ -1494,6 +1494,7 @@ def test_smart_flash_ranks_measured_fast_route(smart_flash):
 
 
 def test_native_context_keeps_encrypted_visual_description_in_actual_user_turn(monkeypatch):
+    monkeypatch.setenv("VELIA_FILE_ANALYST_ENABLED","true")
     from services import velia_storage_crypto as storage
     monkeypatch.setenv("VELIA_STORAGE_ENCRYPTION_ENABLED","true")
     monkeypatch.setenv("VELIA_STORAGE_ROOT_KEY","Synthetic-vision-context-test-root-0123456789")

@@ -103,7 +103,7 @@ def conversation_messages(chat, user_id, conversation_id, *, prompt, request_id)
     max_chars = chat._env_int("VELIA_CHAT_CONTEXT_CHARS", 24000, 2000, 120000)
     # Load linked, owner-scoped file descriptions with each real turn. A
     # rebuilt plain transcript must never be the sole source of attachments.
-    include_files = bool(getattr(chat, "_velia_attachment_chat_patch_installed", False))
+    include_files = bool(getattr(chat, "_velia_attachment_chat_patch_installed", False)) and os.getenv("VELIA_FILE_ANALYST_ENABLED","").strip().lower() in {"1","true","yes","on"}
     attachment_column = ""
     if include_files:
         from services.velia_attachment_service import attachment_context_sql

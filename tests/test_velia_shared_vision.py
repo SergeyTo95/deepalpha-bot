@@ -43,11 +43,38 @@ def test_vision_failure_keeps_saved_image_without_inventing_description(monkeypa
 
 def test_child_has_no_provider_secrets(monkeypatch):
     monkeypatch.setenv("GEMINI_API_KEY","not-for-worker")
-    def run(args,**kw):
-        assert kw["env"]["HF_HUB_OFFLINE"]=="1"
-        assert "GEMINI_API_KEY" not in kw["env"]
-        assert "VELIA_STORAGE_ROOT_KEY" not in kw["env"]
-        assert kw["timeout"]==55
-        return type("Result",(),{"stdout":b"A red square."})()
-    monkeypatch.setattr(vision.subprocess,"run",run)
+    env=vision._worker_env()
+    assert env["HF_HUB_OFFLINE"]=="1"
+    assert "GEMINI_API_KEY" not in env
+    assert "VELIA_STORAGE_ROOT_KEY" not in env
+    monkeypatch.setattr(vision,"_exchange",lambda data:b"A red square.")
     assert vision.describe(picture(),"image/png")=="A red square."
+
+
+def test_cached_live_description_skips_both_analyzers(monkeypatch):
+    monkeypatch.setenv("VELIA_SHARED_VISION_ENABLED","true")
+    monkeypatch.setenv("VELIA_R2_GALLERY_ENABLED","true")
+    cached=vision._VERSION+": A red square."
+    monkeypatch.setattr(vision,"_cached_description",lambda *args:cached)
+    monkeypatch.setattr(vision,"describe",lambda *args:pytest.fail("unexpected Vision"))
+    monkeypatch.setattr(ocr,"inspect_text_attachment",lambda *args:pytest.fail("unexpected OCR"))
+    monkeypatch.setattr(gallery,"store_photo",lambda *a,**k:None)
+    result=vision.inspect_image(picture(),{"kind":"image","mime_type":"image/png"},user_id=12,attachment_id="new")
+    assert result["extracted_text"]==cached
+
+
+def test_cache_query_is_scoped_and_excludes_deleted(monkeypatch):
+    from db import database
+    from services import velia_storage_crypto as storage
+    from types import SimpleNamespace
+    monkeypatch.setenv("VELIA_STORAGE_ENCRYPTION_ENABLED","true")
+    monkeypatch.setenv("VELIA_STORAGE_ROOT_KEY","Synthetic-vision-cache-test-root-0123456789")
+    monkeypatch.delenv("VELIA_STORAGE_PREVIOUS_ROOT_KEY",raising=False)
+    value=vision._VERSION+": A red square."
+    calls=[]
+    cursor=SimpleNamespace(execute=lambda sql,params:calls.append((sql,params)),
+        fetchall=lambda:[(storage.seal_text(value,12),)],close=lambda:None)
+    monkeypatch.setattr(database,"get_connection",lambda:SimpleNamespace(cursor=lambda:cursor,close=lambda:None))
+    assert vision._cached_description(picture(),"image/png",12,"new")==value
+    assert calls[0][1][0]==12 and calls[0][1][-1]=="new"
+    assert "a.deleted_at IS NULL" in calls[0][0] and "c.deleted_at IS NULL" in calls[0][0]

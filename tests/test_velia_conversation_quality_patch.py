@@ -232,6 +232,7 @@ def test_embedded_user_marker_does_not_become_a_memory_command(monkeypatch):
 
 
 def test_deterministic_transcript_preserves_linked_vision_context(monkeypatch):
+    monkeypatch.setenv("VELIA_FILE_ANALYST_ENABLED","true")
     from services import velia_storage_crypto as storage
     monkeypatch.setenv("VELIA_STORAGE_ENCRYPTION_ENABLED","true")
     monkeypatch.setenv("VELIA_STORAGE_ROOT_KEY","Synthetic-quality-vision-root-0123456789")

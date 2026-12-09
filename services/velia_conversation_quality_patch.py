@@ -1,4 +1,5 @@
 import logging
+import os
 import re
 from typing import Any, Dict, List, Optional
 
@@ -176,7 +177,7 @@ def _deterministic_transcript(
         2000,
         120000,
     )
-    include_files = bool(getattr(velia_chat_service_module, "_velia_attachment_chat_patch_installed", False))
+    include_files = bool(getattr(velia_chat_service_module, "_velia_attachment_chat_patch_installed", False)) and os.getenv("VELIA_FILE_ANALYST_ENABLED","").strip().lower() in {"1","true","yes","on"}
     attachment_column = ""
     if include_files:
         from services.velia_attachment_service import attachment_context_sql
