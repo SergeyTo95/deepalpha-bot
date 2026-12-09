@@ -15,6 +15,7 @@ from urllib.parse import urlsplit
 from aiohttp import ClientSession, ClientTimeout, ClientConnectionError, web
 import base64
 import hashlib
+from functools import lru_cache
 from cryptography.fernet import Fernet
 from desktop.guest_store import GuestStore
 from velia_desktop_routes import AuthenticationUnavailable, flash_endpoint, flash_enabled
@@ -31,6 +32,60 @@ MAX_WAV = 4 * 1024 * 1024
 def allowed(user_id):
     ids = {v.strip() for v in os.getenv("VELIA_VOICE_LAB_TESTER_IDS", "").split(",") if v.strip().isdigit()}
     return str(user_id).isdigit() and int(user_id) > 0 and str(user_id) in ids
+
+def velvet_only():
+    return os.getenv("VELIA_VELVET_ONLY","").lower() in {"1","true"}
+
+
+def live_allowed(user):
+    return allowed(user) or (velvet_only() and type(user) is int and user > 0)
+
+
+@lru_cache(maxsize=1)
+def published_velvet():
+    # Pin the approved owner's saved custom WAV once. Never select a random
+    # tester, fall back to the bundled voice, or expose the WAV to clients.
+    ids={v.strip() for v in os.getenv("VELIA_VOICE_LAB_TESTER_IDS","").split(",") if v.strip().isdigit() and int(v)>0}
+    owner=os.getenv("VELIA_VELVET_REFERENCE_OWNER","").strip()
+    if not owner and len(ids)==1:owner=next(iter(ids))
+    if owner not in ids:return None
+    connection=get_connection()
+    cursor=connection.cursor()
+    try:
+        cursor.execute("CREATE TABLE IF NOT EXISTS velia_published_voice (name TEXT PRIMARY KEY, record TEXT NOT NULL)")
+        cursor.execute("SELECT record FROM velia_published_voice WHERE name=%s",("VELIA VELVET",))
+        row=cursor.fetchone()
+        if row is None:
+            cursor.execute("CREATE TABLE IF NOT EXISTS velia_voice_lab_signature (owner BIGINT PRIMARY KEY, record TEXT NOT NULL)")
+            cursor.execute("SELECT record FROM velia_voice_lab_signature WHERE owner=%s",(int(owner),))
+            source=cursor.fetchone()
+            if not source:return None
+            raw=cipher().decrypt(source[0].encode("ascii"))
+            validate_reference(raw)
+            if hashlib.sha256(raw).hexdigest()==SIGNATURE_SHA256:return None
+            cursor.execute("INSERT INTO velia_published_voice(name,record) VALUES(%s,%s) ON CONFLICT(name) DO NOTHING",("VELIA VELVET",source[0]))
+            cursor.execute("SELECT record FROM velia_published_voice WHERE name=%s",("VELIA VELVET",))
+            row=cursor.fetchone()
+        raw=cipher().decrypt(row[0].encode("ascii"))
+        validate_reference(raw)
+        if hashlib.sha256(raw).hexdigest()==SIGNATURE_SHA256:return None
+        connection.commit()
+        return raw
+    except Exception:
+        connection.rollback()
+        logging.getLogger(__name__).warning("VELIA_PUBLISHED_VOICE_UNAVAILABLE")
+        return None
+    finally:
+        cursor.close()
+        connection.close()
+
+
+def live_reference(user):
+    if not velvet_only():return reference_database(user)
+    raw=published_velvet()
+    if raw is None:published_velvet.cache_clear()
+    return raw
+
 
 def profile(data):
     if not isinstance(data, dict):
@@ -250,7 +305,7 @@ def setup_voice_lab_routes(app, *, session_for, same_origin, origin=None):
                 capabilities={}
                 ready = await wait_for_engine(session,url,headers,capabilities=capabilities)
                 if ready and capabilities.get("reference_prepare"):
-                    reference=await asyncio.to_thread(reference_database,user)
+                    reference=await asyncio.to_thread(live_reference,user)
                     if reference is not None:
                         fields=payload({"text":"warm","seed":42},reference,capabilities=capabilities)
                         fields={k:v for k,v in fields.items() if k in {"reference_audio","reference_sha256"}}
@@ -424,7 +479,10 @@ def setup_voice_lab_routes(app, *, session_for, same_origin, origin=None):
             user = await auth(request)
         except AuthenticationUnavailable:
             return reply({"ok":False,"error":"authentication_unavailable"},503)
-        if not allowed(user):
+        action = request.match_info["action"]
+        tester=allowed(user)
+        live_api=action in {"warm","warm-flash","preview","job","audio","pcm","cancel-stream"}
+        if not tester and not (live_api and live_allowed(user)):
             return reply({"ok":False,"error":"not_available"}, 404)
         if request.method != "GET" and not same_origin(request):
             return reply({"ok":False,"error":"origin_not_allowed"},403)
@@ -491,7 +549,7 @@ def setup_voice_lab_routes(app, *, session_for, same_origin, origin=None):
                 return web.Response(body=ref,content_type="audio/wav",headers={"Cache-Control":"no-store"})
             if action == "cancel-stream" and request.method == "POST":
                 job = jobs.get(request.query.get("id",""))
-                if not job or job["owner"] != user or not job.get("stream"):
+                if not job or job["owner"] != user or not job.get("stream") or (not tester and not job.get("live")):
                     return reply({"ok":False,"error":"job_not_found"},404)
                 if job["state"] == "running":
                     job["task"].cancel()
@@ -500,7 +558,7 @@ def setup_voice_lab_routes(app, *, session_for, same_origin, origin=None):
             if action in ("job","audio","pcm") and request.method == "GET":
                 ident = request.query.get("id","")
                 job = jobs.get(ident)
-                if not job or job["owner"] != user or (job["state"] != "running" and time.monotonic()-job["finished"] > 900):
+                if not job or job["owner"] != user or (not tester and not job.get("live")) or (job["state"] != "running" and time.monotonic()-job["finished"] > 900):
                     return reply({"ok":False,"error":"job_not_found"},404)
                 if action == "pcm":
                     if not job.get("stream"):
@@ -552,6 +610,8 @@ def setup_voice_lab_routes(app, *, session_for, same_origin, origin=None):
             if raw is None:
                 return reply({"ok":False,"error":"invalid_length"},413)
             data = json.loads(raw)
+            if not tester and (action!="preview" or not isinstance(data,dict) or data.get("live_voice") is not True or data.get("use_signature") is not True):
+                return reply({"ok":False,"error":"not_available"},404)
             if action == "delete":
                 ident = data.get("id","") if isinstance(data,dict) else ""
                 if not isinstance(ident,str) or len(ident)!=32 or any(c not in "0123456789abcdef" for c in ident):
@@ -601,7 +661,7 @@ def setup_voice_lab_routes(app, *, session_for, same_origin, origin=None):
                 prune_jobs()
                 reference = bundled_signature() if design else None
                 if data.get("use_signature") is True:
-                    reference = await asyncio.to_thread(reference_database,user)
+                    reference = await asyncio.to_thread(live_reference if live else reference_database,user)
                     if reference is None:
                         return reply({"ok":False,"error":"reference_missing"},400)
                 elif candidate_id is not None:
@@ -640,7 +700,7 @@ def setup_voice_lab_routes(app, *, session_for, same_origin, origin=None):
                 last[(user,kind)] = now
                 ident = uuid.uuid4().hex
                 # One running job globally; keep at most 8 completed WAVs in memory.
-                job = {"owner": user, "created": time.monotonic(), "state": "running", "fingerprint": fingerprint,"stream":streaming,"kind":kind,"nano_mode":"quality" if quality is not None else "fast"}
+                job = {"owner": user, "created": time.monotonic(), "state": "running", "fingerprint": fingerprint,"stream":streaming,"live":live,"kind":kind,"nano_mode":"quality" if quality is not None else "fast"}
                 if streaming:
                     job["pcm"]=bytearray()
                 jobs[ident] = job
@@ -673,7 +733,7 @@ def setup_voice_lab_routes(app, *, session_for, same_origin, origin=None):
             user=await auth(request)
         except AuthenticationUnavailable:
             return reply({"ok":False,"error":"authentication_unavailable"},503)
-        if not allowed(user):return reply({"ok":False,"error":"not_available"},404)
+        if not live_allowed(user):return reply({"ok":False,"error":"not_available"},404)
         if sockets.get(user,0)>=2 or sum(sockets.values())>=8:
             return reply({"ok":False,"error":"busy"},429)
         sockets[user]=sockets.get(user,0)+1
@@ -688,9 +748,9 @@ def setup_voice_lab_routes(app, *, session_for, same_origin, origin=None):
                         if not isinstance(data,dict) or set(data)!={"id","offset"}:raise ValueError()
                         ident=data["id"];offset=data["offset"]
                         if not isinstance(ident,str) or len(ident)!=32 or type(offset)!=int or offset<0 or offset%2:raise ValueError()
-                        if await auth(request)!=user or not allowed(user):break
+                        if await auth(request)!=user or not live_allowed(user):break
                         job=jobs.get(ident)
-                        if not job or job["owner"]!=user or not job.get("stream") or offset>len(job["pcm"]):raise ValueError()
+                        if not job or job["owner"]!=user or not job.get("stream") or (not allowed(user) and not job.get("live")) or offset>len(job["pcm"]):raise ValueError()
                         await ws.send_json({"type":"start","id":ident})
                         async with asyncio.timeout(240):
                             while not ws.closed:
