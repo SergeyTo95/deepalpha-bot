@@ -1,0 +1,7 @@
+# Velyon storage encryption — incremental rollout
+
+Application-side AES-256-GCM, unique random nonce per write, HKDF domain separation, per-user and purpose authentication. No new database or Railway services. The configured storage root must be high entropy and backed up in a secret manager; changing it without preserving the previous root permanently loses access. Production can reference the existing master encryption root without copying its value into source code. Independent root recommended in a later key ceremony.
+
+The first encrypted-write scope is attachment text and legacy original-byte writes. Current upload reservations already discard original bytes. Readers accept legacy plaintext and ciphertext even after disabling encrypted writes. Do not roll back to software older than these readers after encrypted records exist. Existing plaintext attachments need a separate controlled migration after verifying the live readers and backup; chat history, titles, memory, integrations, backup/WAL copies and browser-side credentials are not yet encrypted by this feature.
+
+Optional derived connector vault uses a separate key and a version prefix. Existing explicitly configured Fernet keys still take precedence for new writes and legacy ciphertext; unknown legacy keys are never fabricated. No automatic rotation. The root key and any previous root must stay out of prompts, logs and source.

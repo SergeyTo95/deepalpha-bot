@@ -59,7 +59,7 @@ def _configured_secrets():
     values = set()
     for name, value in os.environ.items():
         if (name.endswith(("_API_KEY", "_TOKEN", "_SECRET", "_PASSWORD", "_FERNET_KEY"))
-                or name in {"DATABASE_URL", "REDIS_URL"}):
+                or name in {"DATABASE_URL", "REDIS_URL", "MASTER_ENCRYPTION_KEY", "VELIA_STORAGE_ROOT_KEY", "VELIA_STORAGE_PREVIOUS_ROOT_KEY"}):
             if 16 <= len(value) <= 4096 and not value.startswith("${{"):
                 values.add(value)
     return tuple(sorted(values, key=lambda value: (-len(value), value)))[:256]
