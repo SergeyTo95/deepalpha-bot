@@ -270,7 +270,7 @@ def _voice_candidates(config, reserves, body):
     from velia_free_models import require_voice_reserve
     preferred=[candidate for candidate in reserves if candidate.provider=='voice_groq_qwen']
     others=[candidate for candidate in reserves if candidate.provider!='voice_groq_qwen']
-    if config.provider!='zai' or len(others)>3 or len(preferred)>1 or any(m.get('role')=='tool' or m.get('tool_calls') for m in body['messages']):
+    if config.provider!='zai' or len(others)>4 or len(preferred)>1 or any(m.get('role')=='tool' or m.get('tool_calls') for m in body['messages']):
         raise QuantumError('quantum_free_guard_required',503)
     for candidate in reserves:require_voice_reserve(candidate)
     return [*preferred,config,*others]
