@@ -233,6 +233,21 @@ def main():
     try:
         verify_configuration()
         verify_chat_configuration()
+        if os.getenv("VELIA_SHARED_VISION_ENABLED", "").strip().lower() in {"1","true","yes","on"}:
+            import io
+            from PIL import Image, ImageDraw
+            from services import velia_shared_vision
+            synthetic=Image.new("RGB",(256,256),"white")
+            ImageDraw.Draw(synthetic).rectangle((48,48,208,208),fill="red")
+            output=io.BytesIO()
+            synthetic.save(output,format="PNG")
+            try:
+                result=velia_shared_vision.describe(output.getvalue(),"image/png")
+                if not result or "red" not in result.lower():
+                    raise ValueError("probe_semantics")
+            except Exception:
+                raise StorageCryptoError("privacy_local_vision_probe_failed") from None
+            print("VELYON_SHARED_VISION_PROBE_READY local_cpu=true",flush=True)
         if os.getenv("VELIA_R2_GALLERY_ENABLED", "").strip().lower() in {"1","true","yes","on"}:
             from services import velia_media_gallery
             try:
