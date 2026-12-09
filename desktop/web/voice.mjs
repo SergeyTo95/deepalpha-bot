@@ -463,14 +463,26 @@ export function setupVoice({send, busy, toast, interrupt = () => {}, modelName =
     }catch{return null;}})();
     return job;
   }
+  function primeSignature(part){
+    if(!part||audioJobs.size||document.hidden||speechPaused||streamBlocked)return;
+    const job=downloadPart(part,SIGNATURE_VOICE);
+    // A rejected background job must not poison the next foreground request.
+    void job.ready.then(audio=>{if(!audio)audioJobs.delete(job);});
+  }
   function primeNext(){
     const uri=effectiveURI();
+    if(uri===SIGNATURE_VOICE){
+      // The native worker allows one generation at a time. Its current PCM
+      // must be complete before starting exactly one subsequent fragment.
+      if(active&&currentUtterance&&playingPart?.generated&&!speechPaused&&!streamBlocked)primeSignature(streamQueue[0]);
+      return;
+    }
     if(uri!==SIGNATURE_VOICE&&active&&!deviceFallback&&!speechPaused&&!streamBlocked&&!document.hidden&&currentUtterance&&streamQueue.length&&isRemoteVoice(uri)){
       const remaining=playingPart?.started?(playingPart.chars/(14*rate)-(performance.now()-playingPart.started)/1000):0;
       for(const part of streamQueue.slice(0,prefetchDepth(remaining,readyMs))){if(audioJobs.size>=2)break;downloadPart(part,uri);}
     }
   }
-  async function playPart(part,done,fail){
+  async function playPart(part,done,fail,onGenerated=()=>{}){
     const uri=effectiveURI(),token=speechEpoch,requested=performance.now();
     let audible=false, settled=false, startTimer;
     const speaking=playedURI=>{
@@ -507,7 +519,7 @@ export function setupVoice({send, busy, toast, interrupt = () => {}, modelName =
     const localVoice=fastDeviceVoice(synth?.getVoices()||[],language);
     if(uri===SIGNATURE_VOICE)status('Велия готовит ответ…','thinking');
     const job=downloadPart(part,uri);
-    remoteAbort=job.controller;currentUtterance={};playingPart={chars:part.length,started:null};
+    remoteAbort=job.controller;currentUtterance={};playingPart={chars:part.length,started:null,generated:false};
     const live=()=>!settled&&token===speechEpoch&&!job.controller.signal.aborted;
     const remoteFailed=()=>{
       if(!live())return;
@@ -534,6 +546,7 @@ export function setupVoice({send, busy, toast, interrupt = () => {}, modelName =
         remoteStream={cancel:()=>{player.cancel();audio.cancel();},pause:()=>{void signatureContext.suspend().catch(()=>{});},resume:()=>{void signatureContext.resume().catch(()=>{});}};
         await audio.consume(player);
         player.finish();
+        if(live()&&playingPart){playingPart.generated=true;onGenerated();primeNext();}
         await player.drain();
         if(!live())return;
         settled=true;releasePlayback();done();return;
@@ -556,6 +569,7 @@ export function setupVoice({send, busy, toast, interrupt = () => {}, modelName =
       };
       player.onerror=()=>{if(valid())remoteFailed();};
       player.src=remoteURL;
+      if(uri===SIGNATURE_VOICE&&audio.blob&&live()&&playingPart){playingPart.generated=true;onGenerated();primeNext();}
       await player.play();
     }catch(error){if(error.name!=='AbortError')remoteFailed();}
   }
@@ -665,7 +679,7 @@ export function setupVoice({send, busy, toast, interrupt = () => {}, modelName =
       const part=chunks[index++];
       if(resume)status('Велия готовит ответ…','thinking');
       const fail=()=>{if(token!==speechEpoch)return;clearTimeout(speechTimer);speechEpoch++;cancelAudio();currentUtterance=null;active=false;synth?.cancel();status('Озвучивание прервалось. Полный ответ сохранён в диалоге.','error');};
-      speechTimer=setTimeout(fail,effectiveURI()===SIGNATURE_VOICE?SIGNATURE_TIMEOUT_MS+60000:45000);playPart(part,next,fail);
+      speechTimer=setTimeout(fail,effectiveURI()===SIGNATURE_VOICE?SIGNATURE_TIMEOUT_MS+60000:45000);playPart(part,next,fail,()=>{if(token===speechEpoch&&effectiveURI()===SIGNATURE_VOICE)primeSignature(chunks[index]);});
     };next();
   }
   function pumpStream(){
