@@ -4,6 +4,7 @@ import velia_free_models as free_models
 from typing import Any, Dict, List, Optional
 
 from db.database import get_connection
+from services import velia_storage_crypto as storage
 from services import velia_flash_service as flash
 from services import velia_quantum_service as quantum
 from services.velia_attachment_service import (
@@ -96,8 +97,8 @@ def _build_prompt_with_attachments(
     for row in reversed(rows):
         role = str(chat_module._row_value(row, "role", 0, "user"))
         content = str(chat_module._row_value(row, "content", 1, "")).strip()
-        attachment_context = str(
-            chat_module._row_value(row, "attachment_context", 2, "") or ""
+        attachment_context = storage.open_attachment_context(
+            chat_module._row_value(row, "attachment_context", 2, ""), user_id
         ).strip()
         if not content and not attachment_context:
             continue

@@ -4,6 +4,7 @@ from collections import defaultdict
 from typing import Any, Dict, Iterable, List
 
 from db.database import get_connection
+from services import velia_storage_crypto as storage
 
 
 _ATTACHMENT_FRAME_TOKEN_RE = re.compile(
@@ -195,7 +196,7 @@ def attachment_prompt_context(
     group_by_id: Dict[str, Dict[str, Any]] = {}
     for row in rows:
         message_id = str(_row_value(row, "message_id", 0, ""))
-        extracted_text = str(_row_value(row, "extracted_text", 4, "") or "").strip()
+        extracted_text = storage.open_text(_row_value(row, "extracted_text", 4, ""), user_id).strip()
         if not message_id or not extracted_text:
             continue
         group = group_by_id.get(message_id)

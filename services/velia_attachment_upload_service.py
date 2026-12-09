@@ -5,6 +5,7 @@ import uuid
 from typing import Any, Dict
 
 from db.database import get_connection
+from services import velia_storage_crypto as storage
 from services import velia_attachment_service as attachment_service
 
 
@@ -257,7 +258,7 @@ def _complete_attachment(
                 str(inspected["kind"]),
                 inspected.get("width"),
                 inspected.get("height"),
-                str(inspected["extracted_text"]),
+                storage.seal_text(inspected["extracted_text"], user_id),
                 str(attachment_id),
                 int(user_id),
             ),

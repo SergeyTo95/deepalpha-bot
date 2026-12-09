@@ -12,6 +12,7 @@ from xml.etree import ElementTree
 from PIL import Image
 
 from db.database import get_connection
+from services import velia_storage_crypto as storage
 from services.gemini_gateway import call_gemini
 from services.kimi_gateway import call_kimi_vision
 
@@ -573,8 +574,8 @@ def create_attachment(
                 digest,
                 inspected.get("width"),
                 inspected.get("height"),
-                raw,
-                inspected["extracted_text"],
+                storage.seal_bytes(raw, user_id),
+                storage.seal_text(inspected["extracted_text"], user_id),
                 _utcnow(),
             ),
         )
@@ -655,7 +656,7 @@ def get_attachment_content(
                 width,
                 height,
             ) = row
-        raw = bytes(content_bytes or b"")
+        raw = storage.open_bytes(content_bytes, user_id)
         if not raw or str(kind or "") != "image":
             return None
         return {

@@ -261,8 +261,8 @@ def build_prompt(chat_module, user_id, conversation_id):
         role = str(chat_module._row_value(row, "role", 0))
         content = str(chat_module._row_value(row, "content", 1) or "")
         if include_attachments and role == "user":
-            attachment_context = str(
-                chat_module._row_value(row, "attachment_context", 2, "") or ""
+            attachment_context = storage.open_attachment_context(
+                chat_module._row_value(row, "attachment_context", 2, ""), user_id
             ).strip()
             if attachment_context:
                 from services.velia_attachment_context_service import _framed_attachment
@@ -488,6 +488,7 @@ _RETRIABLE_STREAM_ERRORS = {
 
 
 from services import velia_privacy_shield as privacy
+from services import velia_storage_crypto as storage
 
 
 @privacy.protected_generation()
