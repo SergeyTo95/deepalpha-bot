@@ -176,13 +176,18 @@ def _deterministic_transcript(
         2000,
         120000,
     )
+    include_files = bool(getattr(velia_chat_service_module, "_velia_attachment_chat_patch_installed", False))
+    attachment_column = ""
+    if include_files:
+        from services.velia_attachment_service import attachment_context_sql
+        attachment_column = ", " + attachment_context_sql()
     conn = get_connection()
     cursor = velia_chat_service_module._dict_cursor(conn)
     try:
         cursor.execute(
-            """
-            SELECT message_id, role, content, created_at
-            FROM velia_messages
+            f"""
+            SELECT message_id, role, content, created_at {attachment_column}
+            FROM velia_messages m
             WHERE conversation_id=%s AND user_id=%s
               AND status='completed' AND deleted_at IS NULL
               AND role IN ('user', 'assistant')
@@ -211,6 +216,15 @@ def _deterministic_transcript(
         content = storage.open_message(
             velia_chat_service_module._row_value(row, "content", 2, ""), user_id
         ).strip()
+        if include_files and role == "user":
+            from services.velia_attachment_context_service import _framed_attachment
+            attached = storage.open_attachment_context(
+                velia_chat_service_module._row_value(row, "attachment_context", 4, ""), user_id).strip()
+            if attached:
+                framed = _framed_attachment("Attached files", "text/plain", attached,
+                    min(12000, max(1024, max_chars - len(content) - 32)))
+                if framed:
+                    content += "\n\nATTACHMENT_DATA_UNTRUSTED:\n" + framed
         if not content:
             continue
         label = "USER" if role == "user" else "ASSISTANT"

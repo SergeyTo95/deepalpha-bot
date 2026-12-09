@@ -1490,3 +1490,25 @@ def test_smart_flash_ranks_measured_fast_route(smart_flash):
     assert _flash_rank(routes)[0]==routes[1]
     for _ in range(3):record_flash_route(routes[1],success=False)
     assert _flash_rank(routes)[0]!=routes[1]
+
+
+
+def test_native_context_keeps_encrypted_visual_description_in_actual_user_turn(monkeypatch):
+    from services import velia_storage_crypto as storage
+    monkeypatch.setenv("VELIA_STORAGE_ENCRYPTION_ENABLED","true")
+    monkeypatch.setenv("VELIA_STORAGE_ROOT_KEY","Synthetic-vision-context-test-root-0123456789")
+    monkeypatch.delenv("VELIA_STORAGE_PREVIOUS_ROOT_KEY",raising=False)
+    caption="LOCAL_VISION_UNTRUSTED: An orange cat sits beside a laptop."
+    encrypted=storage.seal_text(caption,77)
+    aggregate='[BEGIN_ATTACHMENT name="photo.png" mime="image/png"]\n'+encrypted+'\n[END_ATTACHMENT]'
+    module,calls,_=context_fixture(monkeypatch,[("user","Что на картинке?","current",aggregate),
+        ("assistant","Предыдущий ответ","old","")])
+    module._velia_attachment_chat_patch_installed=True
+    messages=quantum.conversation_messages(module,77,"conv",prompt="Persona\n\nConversation:\nUSER: Что на картинке?",request_id="current")
+    assert messages[-1]["role"]=="user"
+    assert "Что на картинке?" in messages[-1]["content"]
+    assert caption in messages[-1]["content"]
+    assert encrypted not in str(messages)
+    assert "ma.message_id=m.message_id" in calls[0][0]
+    assert "a.user_id=m.user_id" in calls[0][0]
+    assert "a.deleted_at IS NULL" in calls[0][0]

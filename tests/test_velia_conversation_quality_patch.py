@@ -228,3 +228,26 @@ def test_embedded_user_marker_does_not_become_a_memory_command(monkeypatch):
 
     assert result["text"] == "Перевод"
     assert len(original_calls) == 1
+
+
+
+def test_deterministic_transcript_preserves_linked_vision_context(monkeypatch):
+    from services import velia_storage_crypto as storage
+    monkeypatch.setenv("VELIA_STORAGE_ENCRYPTION_ENABLED","true")
+    monkeypatch.setenv("VELIA_STORAGE_ROOT_KEY","Synthetic-quality-vision-root-0123456789")
+    monkeypatch.delenv("VELIA_STORAGE_PREVIOUS_ROOT_KEY",raising=False)
+    caption="LOCAL_VISION_UNTRUSTED: A cat beside a laptop."
+    encrypted=storage.seal_text(caption,77)
+    queries=[]
+    cursor=SimpleNamespace(execute=lambda sql,args:queries.append(sql),
+        fetchall=lambda:[{"message_id":"u","role":"user","content":"What is in the image?",
+            "created_at":"2026-01-01", "attachment_context":"[BEGIN_ATTACHMENT]\n"+encrypted+"\n[END_ATTACHMENT]"}],
+        close=lambda:None)
+    conn=SimpleNamespace(close=lambda:None)
+    monkeypatch.setattr(quality_patch,"get_connection",lambda:conn)
+    module=SimpleNamespace(_env_int=lambda *args:24000,_dict_cursor=lambda _:cursor,
+        _row_value=lambda row,key,index,default=None:row.get(key,default),
+        _velia_attachment_chat_patch_installed=True)
+    transcript=quality_patch._deterministic_transcript(module,77,"conv")
+    assert caption in transcript and encrypted not in transcript
+    assert "a.user_id=m.user_id" in queries[0]
