@@ -66,6 +66,7 @@ def embedding(raw):
     return encoded
 
 def request_for(text,lang,raw,seed,quality=False):
+    lang=language(text,lang)
     return {"text":text,"language":lang,"stream":True,"format":"pcm","seed":seed,
         "speaker_mode":"embedding","speaker_embedding_base64":embedding(raw),
         "stream_codebooks":10 if quality else 1,"stream_codebooks_scope":"first",
@@ -168,7 +169,7 @@ class Server(ThreadingHTTPServer):
 if __name__=="__main__":
     if not TOKEN:raise RuntimeError("missing_internal_token")
     SERVER=prepare()
-    for lang,phrase in (("ru","Привет! Я Велия."),("en","Hello, I am Velia."),("tr","Merhaba, ben Velia.")):
+    for lang,phrase in (("ru","Привет! Я Велия."),("en_us","Hello, I am Velia."),("tr","Merhaba, ben Velia.")):
         start=time.monotonic()
         wav=wav_bytes(b"".join(pcm_chunks(request_for(phrase,lang,REFERENCE,42))))
         with wave.open(io.BytesIO(wav),"rb") as w:duration=w.getnframes()/w.getframerate()
