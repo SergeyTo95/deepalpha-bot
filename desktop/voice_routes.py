@@ -11,7 +11,7 @@ from velia_desktop_routes import AuthenticationUnavailable
 from desktop.voice_irina import IrinaVoice, VOICE as IRINA_VOICE
 from desktop.voice_lab_routes import allowed as signature_allowed, bundled_signature, endpoint as signature_endpoint
 
-SIGNATURE_VOICE = {"voiceURI":"voxcpm2:velia-signature-01","name":"Велия · Signature 01 (бета)","lang":"ru-RU","gender":"female","localService":False}
+SIGNATURE_VOICE = {"voiceURI":"voxcpm2:velia-signature-01","name":"VELIA VELVET · тестовый голос","lang":"ru-RU","gender":"female","localService":False}
 
 VOICES = [{"voiceURI": "speechkit:" + key, "name": name, "lang": "ru-RU", "localService": False}
           for key, name in [("jane", "Джейн"), ("omazh", "Омаж"), ("marina", "Марина")]]
