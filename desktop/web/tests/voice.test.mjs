@@ -55,14 +55,14 @@ test('fast voice uses only an actually reported local voice in the selected lang
  assert.equal(fastDeviceVoice(voices,'ru-RU').voiceURI,'ru-local');
  assert.equal(fastDeviceVoice(voices,'tr-TR'),null);assert.equal(fastDeviceVoice([],'ru-RU'),null);
 });
-test('recognition follows saved choice then device language independently of Russian UI',()=>{
- assert.equal(recognitionLanguage('', 'ru', 'en-US'),'en-US');
+test('recognition follows account, explicit choice, interface, then device language',()=>{
+ assert.equal(recognitionLanguage('', 'ru', 'en-US'),'ru-RU');
  assert.equal(recognitionLanguage('tr-TR', 'ru', 'en-US'),'tr-TR');
  assert.equal(recognitionLanguage('', '', 'de-DE'),'de-DE');
  assert.equal(recognitionLanguage('', '', ''),'ru-RU');
- assert.equal(recognitionLanguage('', 'ru', 'ja-JP'),'ja-JP');
+ assert.equal(recognitionLanguage('', 'ru', 'ja-JP'),'ru-RU');
  assert.equal(recognitionLanguage('ar-EG', 'ru', 'ja-JP'),'ar-EG');
- assert.equal(recognitionLanguage('not_a_locale!', 'ru', 'hi-IN'),'hi-IN');
+ assert.equal(recognitionLanguage('not_a_locale!', 'ru', 'hi-IN'),'ru-RU');
  assert.equal(recognitionLanguage('', 'ru', ''),'ru-RU');
 });
 test('language selection includes ISO languages and additional device or voice locales',()=>{
