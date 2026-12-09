@@ -571,7 +571,8 @@ def test_quantum_budget_accepts_real_dict_cursor_rows(monkeypatch):
     assert "AS user_count" in seen[0][0] and "AS total_count" in seen[0][0]
 
 
-def test_postgres_quantum_followup_reaches_model_with_current_user_after_previous_offer(enabled, monkeypatch, postgres_chat):
+@pytest.mark.parametrize('encrypted', [False, True])
+def test_postgres_quantum_followup_reaches_model_with_current_user_after_previous_offer(enabled, monkeypatch, postgres_chat, encrypted):
     proxy, connect = postgres_chat
     from services import velia_attachment_service
     monkeypatch.setattr(velia_attachment_service, 'get_connection', connect)
@@ -579,6 +580,14 @@ def test_postgres_quantum_followup_reaches_model_with_current_user_after_previou
     monkeypatch.setenv('VELIA_CHAT_ENABLED', 'true')
     monkeypatch.delenv('VELIA_CHAT_BETA_USER_IDS', raising=False)
     monkeypatch.setenv('VELIA_QUANTUM_USER_DAILY_LIMIT', '5')
+    from services import velia_storage_crypto as storage
+    from services import velia_storage_migration as migration
+    from db import database
+    monkeypatch.setenv('VELIA_STORAGE_ENCRYPTION_ENABLED', 'true' if encrypted else 'false')
+    monkeypatch.setenv('VELIA_CHAT_STORAGE_ENCRYPTION_ENABLED', 'true' if encrypted else 'false')
+    monkeypatch.setenv('VELIA_STORAGE_ROOT_KEY', 'Synthetic-storage-test-only-root-9876543210')
+    monkeypatch.delenv('VELIA_STORAGE_PREVIOUS_ROOT_KEY', raising=False)
+    monkeypatch.setattr(database, 'get_connection', connect)
     questions = ['Привет Привет Привет', 'Давай составим план проекта', 'давай Давай']
     answers = ['Привет, Сергей!', 'Начнём с выбора первой задачи?', 'Выбери одну задачу на сегодня.']
     seen = []
@@ -607,6 +616,28 @@ def test_postgres_quantum_followup_reaches_model_with_current_user_after_previou
         {'role':'user','content':questions[0]}, {'role':'assistant','content':answers[0]},
         {'role':'user','content':questions[1]}, {'role':'assistant','content':answers[1]},
         {'role':'user','content':questions[2]}]
+    with connect() as conn, conn.cursor() as cursor:
+        cursor.execute("SELECT content FROM velia_messages WHERE conversation_id=%s AND user_id=77 AND content<>''", (cid,))
+        raw = [row[0] for row in cursor.fetchall()]
+    assert len(raw) == 6
+    if encrypted:
+        assert all(value.startswith(storage.MESSAGE_PREFIX) for value in raw)
+        assert set(storage.open_message(value, 77) for value in raw) == set(questions+answers)
+        assert migration.migrate_text_records('messages')['legacy_rows'] == 0
+    else:
+        assert set(raw) == set(questions+answers)
+        monkeypatch.setenv('VELIA_STORAGE_ENCRYPTION_ENABLED', 'true')
+        monkeypatch.setenv('VELIA_CHAT_STORAGE_ENCRYPTION_ENABLED', 'true')
+        assert migration.migrate_text_records('messages')['legacy_rows'] == 6
+        assert migration.migrate_text_records('messages', apply=True, limit=2)['updated'] == 2
+        assert migration.migrate_text_records('messages')['legacy_rows'] == 4
+        assert migration.migrate_text_records('messages', apply=True, limit=100)['updated'] == 4
+        assert migration.migrate_text_records('messages')['legacy_rows'] == 0
+        with connect() as conn, conn.cursor() as cursor:
+            cursor.execute("SELECT content FROM velia_messages WHERE conversation_id=%s AND user_id=77", (cid,))
+            assert set(storage.open_message(row[0], 77) for row in cursor.fetchall()) == set(questions+answers)
+        listed = chat.list_messages(77, cid)
+        assert set(message['content'] for message in listed) == set(questions+answers)
 
 
 def test_postgres_quantum_history_idempotency_quotas_and_owner(enabled, monkeypatch, postgres_chat):

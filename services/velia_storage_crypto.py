@@ -200,6 +200,9 @@ def main():
     try:
         verify_configuration()
         verify_chat_configuration()
+        if os.getenv("VELIA_STORAGE_MIGRATION_MODE", "").strip().lower() in {"inspect", "apply"}:
+            from services import velia_storage_migration
+            velia_storage_migration.release_report()
     except StorageCryptoError as exc:
         print("VELYON_STORAGE_CRYPTO_FAILED reason=" + exc.code, flush=True)
         return 1

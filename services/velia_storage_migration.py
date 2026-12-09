@@ -5,6 +5,8 @@ Run only after the encrypted-reader build is live and a recoverable backup
 has been verified. One invocation encrypts at most the requested batch.
 """
 import argparse
+import os
+import time
 from services import velia_storage_crypto as storage
 
 
@@ -118,6 +120,61 @@ def migrate_text_records(scope, *, apply=False, limit=25):
     finally:
         cur.close()
         conn.close()
+
+
+def release_maintenance(*, apply=False, max_seconds=45, batches_per_scope=5):
+    """Bounded release maintenance. Count-only by default; no new workers.
+    Caller must separately establish backup/recovery readiness before apply.
+    """
+    from db.database import get_connection
+    started = time.monotonic()
+    tables = {"messages": "velia_messages", "profiles": "velia_user_profiles",
+              "memory": "velia_memory_shadow_outbox", "attachments": "velia_attachments"}
+    if apply and not storage.message_writes_enabled():
+        raise storage.StorageCryptoError("privacy_storage_not_enabled")
+    result = {}
+    for scope, table in tables.items():
+        if time.monotonic() - started >= max_seconds:
+            break
+        conn = get_connection()
+        cur = conn.cursor()
+        try:
+            cur.execute("SELECT to_regclass(%s)", (table,))
+            exists = bool(cur.fetchone()[0])
+        finally:
+            cur.close()
+            conn.close()
+        if not exists:
+            result[scope] = {"present": False}
+            continue
+        action = migrate if scope == "attachments" else lambda **kw: migrate_text_records(scope, **kw)
+        updated = 0
+        if apply:
+            for _ in range(min(5, max(1, int(batches_per_scope)))):
+                if time.monotonic() - started >= max_seconds:
+                    break
+                count = action(apply=True, limit=50)["updated"]
+                updated += count
+                if count < 50:
+                    break
+        stats = action(apply=False)
+        remaining = stats.get("legacy_rows", stats.get("legacy_ready_rows", 0))
+        result[scope] = {"present": True, "updated": updated, "remaining": remaining}
+    return result
+
+
+def release_report():
+    mode = os.getenv("VELIA_STORAGE_MIGRATION_MODE", "").strip().lower()
+    if mode not in {"inspect", "apply"}:
+        return
+    if mode == "apply" and os.getenv("VELIA_STORAGE_MIGRATION_BACKUP_VERIFIED", "").strip().lower() != "true":
+        raise storage.StorageCryptoError("privacy_migration_backup_not_verified")
+    try:
+        report = release_maintenance(apply=(mode == "apply"))
+    except Exception:
+        raise storage.StorageCryptoError("privacy_storage_migration_failed") from None
+    import json
+    print("VELYON_STORAGE_MIGRATION_REPORT " + json.dumps(report, sort_keys=True), flush=True)
 
 
 def main():

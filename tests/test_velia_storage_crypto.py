@@ -237,3 +237,23 @@ def test_chat_release_gate_fails_on_unknown_reader(crypto, monkeypatch, capsys):
     monkeypatch.setattr(audit, "unreviewed", lambda root: [])
     crypto.verify_chat_configuration()
     assert "VELYON_CHAT_STORAGE_CRYPTO_READY" in capsys.readouterr().out
+
+
+
+def test_release_migration_requires_explicit_backup_verification(crypto, monkeypatch):
+    from services import velia_storage_migration as migration
+    monkeypatch.setenv("VELIA_STORAGE_MIGRATION_MODE", "apply")
+    monkeypatch.delenv("VELIA_STORAGE_MIGRATION_BACKUP_VERIFIED", raising=False)
+    with pytest.raises(crypto.StorageCryptoError, match="privacy_migration_backup_not_verified"):
+        migration.release_report()
+
+
+def test_release_migration_inspect_never_applies(crypto, monkeypatch, capsys):
+    from services import velia_storage_migration as migration
+    monkeypatch.setenv("VELIA_STORAGE_MIGRATION_MODE", "inspect")
+    def maintenance(*, apply):
+        assert not apply
+        return {"messages": {"updated": 0, "remaining": 5}}
+    monkeypatch.setattr(migration, "release_maintenance", maintenance)
+    migration.release_report()
+    assert '"remaining": 5' in capsys.readouterr().out
