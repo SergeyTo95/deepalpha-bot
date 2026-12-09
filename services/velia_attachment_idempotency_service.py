@@ -529,7 +529,18 @@ def create_attachment_idempotently(
         return existing
 
     try:
-        if chat_mode in {"flash", "quantum"} or free_models.enabled():
+        from services import velia_media_gallery as gallery
+        if gallery.enabled() and preflight["kind"] == "image":
+            from services.velia_attachment_text_service import inspect_text_attachment
+            try:
+                inspected = inspect_text_attachment(raw, str(preflight["mime_type"]))
+            except attachment_service.AttachmentError as exc:
+                if exc.code != "image_has_no_readable_text":
+                    raise
+                inspected = {**preflight, "extracted_text": "IMAGE_STORED_UNTRUSTED: Photo saved locally. No readable text or visual analysis was available."}
+            gallery.store_photo(user_id, attachment_id, raw, str(preflight["mime_type"]),
+                preserve="OCR_TEXT_ONLY_UNTRUSTED" in inspected.get("extracted_text", ""))
+        elif chat_mode in {"flash", "quantum"} or free_models.enabled():
             from services.velia_attachment_text_service import inspect_text_attachment
             inspected = inspect_text_attachment(raw, str(preflight["mime_type"]))
         else:

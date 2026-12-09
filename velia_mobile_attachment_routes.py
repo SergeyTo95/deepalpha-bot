@@ -334,6 +334,16 @@ def setup_velia_mobile_attachment_routes(app: web.Application) -> None:
             )
         mime_type = str(attachment.get("mime_type") or "").strip().lower()
         content = bytes(attachment.get("content_bytes") or b"")
+        if not content:
+            from services import velia_media_gallery as gallery
+            if gallery.enabled():
+                try:
+                    photo = await asyncio.to_thread(gallery.read_photo, int(auth["user_id"]),
+                        str(request.match_info.get("attachment_id") or ""))
+                    if photo:
+                        content, mime_type = photo
+                except AttachmentError as exc:
+                    return _error_response(exc)
         if mime_type not in _ALLOWED_IMAGE_MIME_TYPES or not content:
             return _json_response(
                 {"ok": False, "error": "attachment_not_found"},
@@ -369,6 +379,9 @@ def setup_velia_mobile_attachment_routes(app: web.Application) -> None:
                 status=404,
             )
         return _json_response({"ok": True})
+
+    from services.velia_media_gallery_routes import setup_gallery_routes
+    setup_gallery_routes(app)
 
     app.router.add_post(
         "/mobile-api/v1/conversations/{conversation_id}/attachments",
