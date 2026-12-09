@@ -246,10 +246,11 @@ def _voice_failed(config, delay=30):
 
 def _voice_candidates(config, reserves, body):
     from velia_free_models import require_voice_reserve
-    if config.provider!='zai' or len(reserves)>3 or any(m.get('role')=='tool' or m.get('tool_calls') for m in body['messages']):
+    if config.provider!='zai' or len(reserves)>5 or any(m.get('role')=='tool' or m.get('tool_calls') for m in body['messages']):
         raise QuantumError('quantum_free_guard_required',503)
     for candidate in reserves:require_voice_reserve(candidate)
-    return [config,*reserves]
+    preferred=[route for route in reserves if route.provider=='voice_groq_qwen']
+    return [*preferred,config,*[route for route in reserves if route.provider!='voice_groq_qwen']]
 
 
 def _voice_body(config, primary, body):
