@@ -362,3 +362,21 @@ class ZonosPayloadTest(unittest.TestCase):
         for c in ({"identity.gender":3},{"texture.soft":-1},{"unknown":1}):
             with self.assertRaises(ValueError):
                 profile({"name":"A","description":"Warm","text":"Hi","controls":c})
+
+
+class PublishedVelvetTest(VoiceLabRouteTest):
+    async def test_public_live_access_does_not_open_studio(self):
+        from desktop.voice_lab_routes import live_allowed, live_reference
+        with patch.dict(os.environ,{"VELIA_VELVET_ONLY":"true","VELIA_VOICE_LAB_TESTER_IDS":"100001"},clear=True):
+            self.assertTrue(live_allowed(200002))
+            self.assertFalse(live_allowed(0))
+            headers={"X-Unit-Test-User":"200002","X-Unit-Test-Origin":"1"}
+            for path in ("/voice-lab","/web-api/v1/voice-lab/signature","/web-api/v1/voice-lab/signature-audio","/web-api/v1/voice-lab/profiles"):
+                r=await self.client.get(path,headers=headers)
+                self.assertEqual(r.status,404)
+            r=await self.client.post("/web-api/v1/voice-lab/preview",json={"name":"A","description":"Warm","text":"Hi"},headers=headers)
+            self.assertEqual(r.status,404)
+            r=await self.client.post("/web-api/v1/voice-lab/preview",json={"name":"A","description":"Warm","text":"Hi","use_signature":True,"live_voice":True},headers=headers)
+            self.assertEqual(r.status,503)
+            with patch("desktop.voice_lab_routes.published_velvet",return_value=b"approved-reference"):
+                self.assertEqual(live_reference(200002),b"approved-reference")
