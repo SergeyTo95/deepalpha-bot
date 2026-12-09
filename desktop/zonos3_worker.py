@@ -23,7 +23,7 @@ def native(path,payload=None,timeout=120):
     req=urllib.request.Request(NATIVE+path,data=None if payload is None else json.dumps(payload).encode(),headers={"Content-Type":"application/json","Authorization":"Bearer "+NATIVE_TOKEN,"X-TTS-Session-ID":SESSION})
     return urllib.request.urlopen(req,timeout=timeout)
 
-def language(text,requested=None):
+def language(text,requested=None,hint=None):
     aliases={"en":"en_us","fr":"fr_fr","pt":"pt_br","zh":"cmn","nb":"no","fil":"tl"}
     if requested not in (None,"","auto"):
         code=aliases.get(requested,requested)
@@ -34,6 +34,9 @@ def language(text,requested=None):
     if re.search(r"[\u4e00-\u9fff]",text):return "cmn"
     if re.search(r"[\u0400-\u04ff]",text):
         if re.search("[іїєґІЇЄҐ]",text):return "uk"
+        if re.search("[ыэёЫЭЁ]",text):return "ru"
+        if hint in {"ru","uk","bg"}:return hint
+        if len(text.strip())<60:return "ru"
     import langid
     code=langid.classify(text)[0]
     return aliases.get(code,code) if aliases.get(code,code) in LANGUAGES else ("ru" if re.search(r"[\u0400-\u04ff]",text) else "en_us")
@@ -137,23 +140,30 @@ class Handler(BaseHTTPRequestHandler):
     def do_GET(self):
         if self.path=="/health":
             if SERVER is None or SERVER.poll() is not None:return self.respond(503,b'{"ok":false}')
-            return self.respond(200,json.dumps({"ok":True,"engine":"zonos3-mini","signature_ready":True,"pcm_stream":True,"language_tags":True,"voice_design_ready":True,"bundled_reference_sha256":REFERENCE_SHA}).encode())
+            return self.respond(200,json.dumps({"ok":True,"engine":"zonos3-mini","signature_ready":True,"pcm_stream":True,"language_tags":True,"voice_design_ready":True,"reference_prepare":True,"bundled_reference_sha256":REFERENCE_SHA}).encode())
         self.respond(404,b'{"error":"not_found"}')
     def do_POST(self):
         stream=self.path=="/v1/audio/speech/stream"
-        if not stream and self.path!="/v1/audio/speech":return self.respond(404,b'{"error":"not_found"}')
+        warm=self.path=="/v1/audio/prepare"
+        if not warm and not stream and self.path!="/v1/audio/speech":return self.respond(404,b'{"error":"not_found"}')
         if not TOKEN or not hmac.compare_digest(self.headers.get("Authorization",""),"Bearer "+TOKEN):return self.respond(401,b'{"error":"unauthorized"}')
         try:
             n=int(self.headers.get("Content-Length","0"))
             if not 0<n<=6*1024*1024:raise ValueError("invalid_length")
             body=json.loads(self.rfile.read(n));text=body.get("input");seed=body.get("seed",42)
-            if not isinstance(text,str) or not text.strip() or len(text)>400 or type(seed)!=int or not 0<=seed<=2147483647:raise ValueError("invalid_request")
-            lang=language(text,body.get("language"));raw=ref_from(body)
-            controls=validate_controls(body.get("controls",{}))
+            raw=ref_from(body)
+            if not warm:
+                if not isinstance(text,str) or not text.strip() or len(text)>400 or type(seed)!=int or not 0<=seed<=2147483647:raise ValueError("invalid_request")
+                lang=language(text,body.get("language"),body.get("language_hint"))
+                controls=validate_controls(body.get("controls",{}))
         except (ValueError,TypeError,AttributeError,EOFError,wave.Error):return self.respond(400,b'{"error":"invalid_request"}')
-        if not LOCK.acquire(blocking=False):return self.respond(429,b'{"error":"generation_busy"}')
+        if not (LOCK.acquire(blocking=False) if warm else LOCK.acquire(timeout=8)):return self.respond(429,b'{"error":"generation_busy"}')
         headers=False
         try:
+            if warm:
+                start=time.monotonic();embedding(raw)
+                print(f"ZONOS3_REFERENCE_READY_MS={(time.monotonic()-start)*1000:.0f}",flush=True)
+                return self.respond(200,b'{"ok":true}')
             request=request_for(text,lang,raw,seed,body.get("quality") is True,controls)
             chunks=pcm_chunks(request)
             first=next(chunks)
@@ -179,6 +189,10 @@ class Server(ThreadingHTTPServer):
     daemon_threads=True
 if __name__=="__main__":
     if not TOKEN:raise RuntimeError("missing_internal_token")
+    assert language("Хорошо, я тебя слышу.","auto","ru")=="ru"
+    assert language("Я тебе чую, привіт.","auto","ru")=="uk"
+    assert language("Hello, how are you?","auto","ru")=="en_us"
+    assert language("Merhaba, nasılsın?","auto","ru")=="tr"
     SERVER=prepare()
     for lang,phrase in (("ru","Привет! Я Велия."),("en_us","Hello, I am Velia."),("tr","Merhaba, ben Velia.")):
         start=time.monotonic()
