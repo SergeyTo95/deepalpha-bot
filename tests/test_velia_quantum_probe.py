@@ -174,31 +174,36 @@ def test_offline_deploy_accepts_valid_owned_model_without_external_call(enabled,
 
 @pytest.mark.parametrize("verification_exit", [0, 42])
 @pytest.mark.parametrize("superagent_exit", [0, 47])
-def test_release_shell_preserves_required_checks_and_fails_before_later_checks(tmp_path, verification_exit, superagent_exit):
+@pytest.mark.parametrize("storage_exit", [0, 43])
+def test_release_shell_preserves_required_checks_and_fails_before_later_checks(tmp_path, verification_exit, superagent_exit, storage_exit):
     import os
     import subprocess
     binary = tmp_path / "python"
     log = tmp_path / "commands.log"
     binary.write_text('#!/bin/sh\nprintf "%s\\n" "$*" >> "$VELIA_CHECK_LOG"\n'
                       'if [ "$1" = "ci/railway-verified-ci.py" ]; then exit "$VELIA_VERIFY_EXIT"; fi\n'
+                      'if [ "$1" = "-m" ] && [ "$2" = "services.velia_storage_crypto" ]; then exit "$VELIA_STORAGE_EXIT"; fi\n'
                       'if [ "$1" = "-m" ] && [ "$2" = "services.velia_superagent_chat_service" ]; then exit "$VELIA_SUPERAGENT_EXIT"; fi\n')
     binary.chmod(0o755)
     result = subprocess.run(["sh", str(Path(__file__).resolve().parents[1] / "ci/railway-predeploy.sh")],
         env={**os.environ, "PATH": str(tmp_path) + os.pathsep + os.environ["PATH"],
              "VELIA_CHECK_LOG": str(log), "VELIA_VERIFY_EXIT": str(verification_exit),
-             "VELIA_SUPERAGENT_EXIT": str(superagent_exit)},
+             "VELIA_SUPERAGENT_EXIT": str(superagent_exit), "VELIA_STORAGE_EXIT": str(storage_exit)},
         capture_output=True, timeout=5)
     calls = log.read_text().splitlines()
-    assert result.returncode == (verification_exit or superagent_exit)
+    assert result.returncode == (verification_exit or storage_exit or superagent_exit)
     assert calls[0] == "ci/railway-verified-ci.py verify"
     if verification_exit:
         assert len(calls) == 1
+    elif storage_exit:
+        assert calls == ["ci/railway-verified-ci.py verify", "-m services.velia_storage_crypto"]
     else:
-        assert calls[1] == "ci/probe-velia-flash.py"
-        assert "public_capability" in calls[2]
+        assert calls[1] == "-m services.velia_storage_crypto"
+        assert calls[2] == "ci/probe-velia-flash.py"
+        assert "public_capability" in calls[3]
         expected = ["ci/probe-selected-model-inputs.py", "ci/probe-velia-quantum.py --config-only",
             "-m services.velia_superagent_chat_service"]
         if not superagent_exit:
             expected.append("-m scripts.velia_creem_plan_change_probe --predeploy-discover")
             expected.append("-m scripts.velia_creem_plan_change_probe --predeploy-test-plan-change")
-        assert calls[3:] == expected
+        assert calls[4:] == expected
