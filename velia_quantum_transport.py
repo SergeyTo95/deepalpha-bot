@@ -202,11 +202,11 @@ def _backup_body(config, backup, body, exc):
 
 
 @contextmanager
-def completion(client, config, body, *, timeout, retry_overload=False, backup=None, on_route=None, reserves=(), voice_turn=False):
+def completion(client, config, body, *, timeout, retry_overload=False, backup=None, on_route=None, reserves=(), voice_turn=False, smart_flash=False):
     # Catch only entry failures: exceptions while consuming a successful stream
     # propagate to the caller and can never restart a turn on another provider.
     if reserves or (voice_turn and config.provider == "zai"):
-        with _voice_completion(client, config, body, timeout=timeout, reserves=reserves, on_route=on_route) as response:
+        with _voice_completion(client, config, body, timeout=timeout, reserves=reserves, on_route=on_route, smart_flash=smart_flash) as response:
             yield response
         return
     with ExitStack() as stack:
@@ -240,6 +240,37 @@ async def completion_async(client, config, body, *, retry_overload=False, backup
 
 
 _VOICE_CIRCUITS = {}
+
+_FLASH_ROUTE_STATS = {}
+
+def record_flash_route(config, first_text_ms=None, *, success=False):
+    # Process-local bounded statistics; no user identifiers, prompts or audio.
+    key = _identity(config)
+    now = time.monotonic()
+    with _LOCK:
+        old = _FLASH_ROUTE_STATS.get(key)
+        latency, penalty = (old[0], old[1]*0.8) if old and now-old[2]<600 else (None, 0.0)
+        if success and isinstance(first_text_ms,(float,int)) and 0 <= first_text_ms <= 120000:
+            latency = first_text_ms if latency is None else .75*latency+.25*first_text_ms
+        elif not success:
+            penalty = min(4000., penalty+750.)
+        if len(_FLASH_ROUTE_STATS)>=256 and key not in _FLASH_ROUTE_STATS:
+            _FLASH_ROUTE_STATS.pop(next(iter(_FLASH_ROUTE_STATS)))
+        _FLASH_ROUTE_STATS[key]=(latency,penalty,now)
+
+
+def _flash_rank(candidates):
+    now=time.monotonic()
+    with _LOCK:
+        def score(item):
+            index, config=item
+            initial=550+index*200
+            stats=_FLASH_ROUTE_STATS.get(_identity(config))
+            if not stats or now-stats[2]>=600:return initial
+            latency,penalty,_=stats
+            return (latency if latency is not None else initial)+penalty
+        return [route for _,route in sorted(enumerate(candidates),key=score)]
+
 
 
 def _voice_ready(config):
@@ -282,21 +313,25 @@ def _voice_body(config, primary, body):
 
 
 @contextmanager
-def _voice_completion(client, config, body, *, timeout, reserves, on_route):
+def _voice_completion(client, config, body, *, timeout, reserves, on_route, smart_flash=False):
     last=QuantumError('quantum_overloaded',503)
     with ExitStack() as stack:
-        for candidate in _voice_candidates(config,reserves,body):
+        candidates=_voice_candidates(config,reserves,body)
+        if smart_flash:candidates=_flash_rank(candidates)
+        for candidate in candidates:
             if not _voice_ready(candidate):continue
             try:
                 response=stack.enter_context(_completion(client,candidate,_voice_body(candidate,config,body),timeout=timeout,voice_entry=True))
             except requests.Timeout:
                 last=QuantumError('quantum_timeout',504)
                 _voice_failed(candidate)
+                if smart_flash:record_flash_route(candidate,success=False)
                 LOG.warning("VELIA_VOICE_HEADER_TIMEOUT provider=%s upstream=%s reserves=%d",candidate.provider,candidate.model,len(reserves))
                 continue
             except QuantumError as exc:
                 if not getattr(exc,'voice_retryable',False):raise
                 last=exc;_voice_failed(candidate,getattr(exc,'voice_retry_after',30))
+                if smart_flash:record_flash_route(candidate,success=False)
                 continue
             if candidate!=config:
                 LOG.info("VELIA_VOICE_ROUTE_SELECTED provider=%s upstream=%s",candidate.provider,candidate.model)
