@@ -400,7 +400,8 @@ export function setupVoice({send, busy, toast, interrupt = () => {}, modelName =
     const pcm=SIGNATURE_STREAMING_ENABLED&&await signatureContextRunning(signatureContext);
     if(signal.aborted)throw new DOMException('Aborted','AbortError');
     const contextState=['running','suspended','interrupted','closed'].includes(signatureContext?.state)?signatureContext.state:'unavailable';
-    const body={name:'VELIA Signature 01',description:'Fixed reference voice',text,seed:42,cfg_value:2,inference_timesteps:8,temperature:1,use_signature:true,live_voice:true,stream_pcm:pcm,context_state:contextState,worklet_ready:signatureWorkletReady};
+    const baseLanguage=language.split('-')[0].toLowerCase();const languageHint=({en:'en_us',fr:'fr_fr',pt:'pt_br',zh:'cmn',nb:'no',fil:'tl'})[baseLanguage]||baseLanguage;
+    const body={name:'VELIA VELVET',description:'Fixed reference voice',text,seed:42,cfg_value:2,inference_timesteps:8,temperature:1,use_signature:true,live_voice:true,language:'auto',language_hint:languageHint,stream_pcm:pcm,context_state:contextState,worklet_ready:signatureWorkletReady};
     if(text.length>400)throw Error('signature_text_too_long');
     const job=await(await request('preview',{method:'POST',headers,body:JSON.stringify(body)})).json();
     if(!job.id)throw Error('signature_unavailable');
