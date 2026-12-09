@@ -60,7 +60,7 @@ def error_code(code, mode):
     return str(code).replace("quantum_", mode + "_", 1)
 
 
-VOICE_PROVIDERS = frozenset({'voice_groq', 'voice_cloudflare', 'voice_openrouter'})
+VOICE_PROVIDERS = frozenset({'voice_groq', 'voice_groq_qwen', 'voice_cloudflare', 'voice_openrouter'})
 
 
 def _on(name):
@@ -83,7 +83,11 @@ def voice_reserves(mode='flash'):
     routes = []
     key = _key('GROQ_API_KEY')
     if key and _on('VELIA_VOICE_GROQ_FREE_ACCOUNT'):
+        if mode=='flash' and _on('VELIA_FLASH_QWEN_VOICE_ENABLED'):
+            routes.append(QuantumConfig('voice_groq_qwen','https://api.groq.com/openai/v1','qwen/qwen3.8-27b',key,1024,thinking_enabled=False))
         routes.append(QuantumConfig('voice_groq','https://api.groq.com/openai/v1','openai/gpt-oss-20b',key,1024))
+        if mode=='flash' and _on('VELIA_FLASH_GPT_OSS_120B_RESERVE_ENABLED'):
+            routes.append(QuantumConfig('voice_groq','https://api.groq.com/openai/v1','openai/gpt-oss-120b',key,1024))
     key, account = _key('VELIA_VOICE_CF_API_TOKEN'), os.getenv('VELIA_VOICE_CF_ACCOUNT_ID','').strip()
     if key and re.fullmatch(r'[a-fA-F0-9]{32}',account) and _on('VELIA_VOICE_CF_FREE_ACCOUNT'):
         routes.append(QuantumConfig('voice_cloudflare',f'https://api.cloudflare.com/client/v4/accounts/{account}/ai/v1',
@@ -92,6 +96,10 @@ def voice_reserves(mode='flash'):
     if key:
         routes.append(QuantumConfig('voice_openrouter','https://openrouter.ai/api/v1','openrouter/free',key,1024))
     return tuple(routes)
+
+
+def guest_flash_reserves_enabled():
+    return voice_reserves_enabled() and _on('VELIA_GUEST_FLASH_RESERVES_ENABLED')
 
 
 def require_voice_reserve(config):
@@ -105,9 +113,12 @@ def voice_payload(config, result, tools, tool_choice):
     require_voice_reserve(config)
     if (tools and any(t.get('type')!='function' for t in tools)) or tool_choice not in (None,'auto','required'):
         raise QuantumError('quantum_free_guard_required',503)
-    if config.provider=='voice_groq':
+    if config.provider in {'voice_groq','voice_groq_qwen'}:
         result['max_completion_tokens']=result.pop('max_tokens')
-        result.update(reasoning_effort='low',include_reasoning=False)
+        if config.provider=='voice_groq_qwen':
+            result.update(reasoning_effort='none',reasoning_format='hidden')
+        else:
+            result.update(reasoning_effort='low',include_reasoning=False)
     if config.provider=='voice_cloudflare':
         result['options']={'rejectIfBusy':True}
     if config.provider=='voice_openrouter':
