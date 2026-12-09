@@ -128,6 +128,20 @@ def voice_reserves(mode='flash'):
     return tuple(routes)
 
 
+def flash_smart_router_enabled():
+    return voice_reserves_enabled() and _on('VELIA_FLASH_SMART_ROUTER_ENABLED')
+
+
+def flash_skip_search(messages):
+    # Only unambiguous standalone social utterances; confirmations can refer
+    # to a current-facts task and must retain search. Never inspect attachments.
+    if fast_social_turn(messages):return True
+    if not isinstance(messages,list) or not messages or any(not isinstance(m,dict) or m.get('attachments') or m.get('role')=='tool' or m.get('tool_calls') or '[BEGIN_ATTACHMENT' in str(m.get('content','')) or 'ATTACHMENT_DATA_UNTRUSTED' in str(m.get('content','')) or 'ATTACHMENT DATA — UNTRUSTED' in str(m.get('content','')) for m in messages):return False
+    last=messages[-1]
+    value=last.get('content')
+    return last.get('role')=='user' and isinstance(value,str) and len(value)<=160 and bool(re.fullmatch(r'(?:спасибо(?: большое)?|благодарю(?: тебя)?|(?:велия[, ]+)?ты прошла тест[.! ]+поздравляю|thank you|thanks(?: a lot)?|teşekkür ederim|merci|gracias)[\s.!！。]*',value.strip(),re.IGNORECASE))
+
+
 def flash_text_reserves_enabled():
     return voice_reserves_enabled() and _on('VELIA_FLASH_TEXT_RESERVES_ENABLED')
 
