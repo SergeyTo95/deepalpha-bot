@@ -195,3 +195,38 @@ def test_session_cookie_params_keep_only_session_cookies():
         "sameSite": "Lax",
     }]
     assert "expires" not in rows[0]
+
+
+def test_release_probe_identity_is_strictly_scoped():
+    ident = "deca5770-1234-4567-8abc-123456789abc"
+    assert browser._is_release_probe(browser.PROBE_USER, ident)
+    assert not browser._is_release_probe("7", ident)
+    assert not browser._is_release_probe(browser.PROBE_USER, "aaaaaaaa-1234-4567-8abc-123456789abc")
+
+
+@pytest.mark.asyncio
+async def test_release_probe_rejects_users_and_preserves_user_profiles(monkeypatch, tmp_path):
+    browser.sessions.clear()
+    monkeypatch.setattr(browser, "SESSION_BASE", tmp_path)
+    monkeypatch.setenv("VELIA_AGENT_CORE_INTERNAL_KEY", "test-internal-key")
+    ident = "deca5770-1234-4567-8abc-123456789abc"
+    class Process:
+        returncode = 0
+    disposed = []
+    async def dispose(session, purge=False):
+        disposed.append((session.user_key, purge))
+    monkeypatch.setattr(browser, "_dispose_session", dispose)
+    for user in ("7", browser.PROBE_USER):
+        key = browser._session_key(user, ident)
+        browser.sessions[key] = browser.BrowserSession(user_key=key, root=tmp_path/key,
+            endpoint="http://127.0.0.1:9222", browser=Process(), release_probe=user == browser.PROBE_USER)
+    headers = {"Authorization":"Bearer test-internal-key", "X-Velia-Session":ident}
+    try:
+        denied = await browser.release_probe(request(**{**headers,"X-Velia-User":"7"}))
+        assert denied.status == 400 and not disposed
+        released = await browser.release_probe(request(**{**headers,"X-Velia-User":browser.PROBE_USER}))
+        assert released.status == 200
+        assert disposed == [(browser._session_key(browser.PROBE_USER,ident),True)]
+        assert browser._session_key("7",ident) in browser.sessions
+    finally:
+        browser.sessions.clear()
