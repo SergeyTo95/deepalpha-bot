@@ -331,6 +331,8 @@ def _generate_once(messages, *, request_id="", on_delta=None):
         ), ""), voice=voice_fast)
     )}
     history = [dict(m) for m in messages if m.get("role") in {"user", "assistant"}]
+    protected = privacy.protect_openai({"messages": [system] + history})["messages"]
+    system, history = protected[0], protected[1:]
     if not history:
         return error("empty_message", request_id)
     started = time.monotonic()
@@ -485,6 +487,10 @@ _RETRIABLE_STREAM_ERRORS = {
 }
 
 
+from services import velia_privacy_shield as privacy
+
+
+@privacy.protected_generation()
 def generate(messages, *, request_id="", on_delta=None, on_reset=None):
     """Generate once, with one same-provider recovery after a broken mobile stream."""
     if free_models.enabled():

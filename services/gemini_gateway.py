@@ -99,6 +99,10 @@ def _precheck(feature: str, is_background: bool) -> Optional[str]:
     return None
 
 
+from services import velia_privacy_shield as privacy
+
+
+@privacy.protected_generation(velia_feature_only=True)
 def call_gemini(*, feature: str, origin: str = "", is_background: bool = False,
                      request_id: Optional[str] = None, cycle_id: Optional[str] = None,
                      job_id: Optional[str] = None, model: str, payload: Dict[str, Any],
@@ -115,6 +119,8 @@ def call_gemini(*, feature: str, origin: str = "", is_background: bool = False,
                   user_id=user_id, chat_id=chat_id, is_background=is_background, worker_id=WORKER_ID, model=model)
     if block:
         return _block(block, **common)
+    if privacy.applies(feature):
+        payload = privacy.protect_gemini(payload)
     models = [model]
     if allow_fallback_model if allow_fallback_model is not None else env_bool("GEMINI_ALLOW_FALLBACK_MODEL", False):
         for m in fallback_models or []:

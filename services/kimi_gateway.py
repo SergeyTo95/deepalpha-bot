@@ -240,6 +240,10 @@ def _precheck(is_background: bool) -> Optional[str]:
     return None
 
 
+from services import velia_privacy_shield as privacy
+
+
+@privacy.protected_generation(velia_feature_only=True)
 def call_kimi(
     *,
     prompt: str,
@@ -307,6 +311,9 @@ def call_kimi(
         "Content-Type": "application/json",
     }
     endpoint = f"{kimi_base_url()}/chat/completions"
+    if privacy.applies(feature):
+        privacy.require_https_endpoint(kimi_base_url())
+        payload = privacy.protect_openai(payload)
     last: Dict[str, Any] = {
         "ok": False,
         "text": "",

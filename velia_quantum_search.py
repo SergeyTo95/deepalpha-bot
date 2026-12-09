@@ -56,6 +56,11 @@ def search(query, *, scope="general"):
     if (configured is None or not isinstance(query, str) or not 1 <= len(query.strip()) <= 400
             or scope not in {"general", "official_health"}):
         raise QuantumError("quantum_web_search_unavailable", 503)
+    from services import velia_privacy_shield as privacy
+    try:
+        query = privacy.protect_search(query)
+    except privacy.PrivacyBlocked:
+        raise QuantumError("privacy_search_blocked", 400) from None
     provider, key = configured
     query = " ".join(query.split()[:50])
     headers = {"Accept": "application/json", "User-Agent": "VELIA-Quantum/1.0"}

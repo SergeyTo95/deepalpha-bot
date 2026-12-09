@@ -87,6 +87,10 @@ def _safe_emit(callback: Optional[Callable[..., None]], *args: Any) -> None:
         )
 
 
+from services import velia_privacy_shield as privacy
+
+
+@privacy.protected_generation(velia_feature_only=True)
 def call_kimi_stream(
     *,
     prompt: str,
@@ -161,6 +165,10 @@ def call_kimi_stream(
         "Accept": "text/event-stream",
     }
     endpoint = f"{kimi_gateway.kimi_base_url()}/chat/completions"
+    if privacy.applies(feature):
+        privacy.require_https_endpoint(kimi_gateway.kimi_base_url())
+        payload = privacy.protect_openai(payload)
+        payload.pop("prompt_cache_key", None)
     last: Dict[str, Any] = {
         "ok": False,
         "text": "",

@@ -336,6 +336,11 @@ def inspect_attachment(
     if not raw:
         raise AttachmentError("empty_attachment")
 
+    from services import velia_privacy_shield as privacy
+    if privacy.enabled():
+        from services.velia_attachment_text_service import inspect_text_attachment
+        return inspect_text_attachment(raw, mime_type)
+
     if mime_type in _ALLOWED_IMAGE_MIME_TYPES:
         _, width, height = _verify_image(raw, mime_type)
         extracted_text = _analyze_image(
