@@ -1382,3 +1382,80 @@ def test_flash_text_falls_back_before_output(free_tiers, monkeypatch):
         assert client.calls[-1][1]["json"]["model"]=="openai/gpt-oss-20b"
     finally:
         _VOICE_CIRCUITS.clear()
+
+
+@pytest.fixture
+def smart_flash(free_tiers, monkeypatch):
+    import velia_quantum_transport as transport
+    monkeypatch.setenv("VELIA_FLASH_SMART_ROUTER_ENABLED","true")
+    monkeypatch.setenv("VELIA_VOICE_RESERVES_ENABLED","true")
+    monkeypatch.setenv("VELIA_FLASH_TEXT_RESERVES_ENABLED","true")
+    monkeypatch.setenv("VELIA_VOICE_GROQ_FREE_ACCOUNT","true")
+    monkeypatch.setenv("VELIA_FLASH_QWEN_VOICE_ENABLED","true")
+    transport._FLASH_ROUTE_STATS.clear()
+    transport._VOICE_CIRCUITS.clear()
+    yield free_tiers
+    transport._FLASH_ROUTE_STATS.clear()
+    transport._VOICE_CIRCUITS.clear()
+
+
+@pytest.mark.parametrize("replacement,ok", [
+    ("Начало истории. Затем герой вернулся.",True),
+    ("Совсем другая история.",False),
+])
+def test_smart_flash_recovery_never_replays_partial_prefix(smart_flash,monkeypatch,replacement,ok):
+    replies=[Response(body=wire("Начало истории.",done=False)),Response(body=wire(replacement))]
+    class SequenceClient(Client):
+        def post(self,url,**kwargs):
+            self.calls.append((url,kwargs));return replies.pop(0)
+    client=SequenceClient(None)
+    monkeypatch.setattr(quantum.requests,"Session",lambda:client)
+    emitted=[]
+    result=quantum.generate("Расскажи историю",chat_mode="flash",voice_turn=True,on_delta=emitted.append)
+    assert result["ok"] is ok and len(client.calls)==2
+    assert client.calls[0][1]["json"]["model"]!=client.calls[1][1]["json"]["model"]
+    if ok:
+        assert result["fallback_used"] and result["text"]=="".join(emitted)==replacement
+    else:
+        assert "".join(emitted)=="Начало истории."
+
+
+def test_smart_flash_reuses_search_after_second_call_quota(smart_flash,monkeypatch):
+    seen=[]
+    monkeypatch.setattr(quantum,"search_configuration",lambda:("tavily","fixture"))
+    def search(*args,**kwargs):
+        seen.append(args)
+        return {"results":[{"title":"Python","url":"https://python.org","snippet":"Public evidence"}]}
+    monkeypatch.setattr(quantum,"run_web_search",search)
+    replies=[Response(body=native_tool_wire()),Response(429,json.dumps({"error":{"code":"rate_limit_exceeded"}}).encode()),Response(body=wire("Нашла сведения."))]
+    class SequenceClient(Client):
+        def post(self,url,**kwargs):
+            self.calls.append((url,kwargs));return replies.pop(0)
+    client=SequenceClient(None)
+    monkeypatch.setattr(quantum.requests,"Session",lambda:client)
+    emitted=[]
+    result=quantum.generate("Проверь актуальную версию Python",chat_mode="flash",voice_turn=True,web_search=True,on_delta=emitted.append)
+    assert result["ok"] and result["fallback_used"] and len(seen)==1 and len(client.calls)==3
+    assert "tools" not in client.calls[-1][1]["json"]
+    assert "Public evidence" in client.calls[-1][1]["json"]["messages"][-1]["content"]
+    assert "https://python.org" in result["text"] and result["text"]=="".join(emitted)
+
+
+def test_smart_flash_social_and_current_search_are_distinct(smart_flash,monkeypatch):
+    monkeypatch.setattr(quantum,"search_configuration",lambda:("tavily","fixture"))
+    client=Client(Response(body=wire("Спасибо!")))
+    monkeypatch.setattr(quantum.requests,"Session",lambda:client)
+    assert quantum.generate("Велия, ты прошла тест. Поздравляю.",chat_mode="flash",voice_turn=True,web_search=True)["ok"]
+    assert "tools" not in client.calls[-1][1]["json"]
+    assert quantum.generate("Какая сегодня погода?",chat_mode="flash",voice_turn=True,web_search=True)["ok"]
+    assert "tools" in client.calls[-1][1]["json"]
+
+
+def test_smart_flash_ranks_measured_fast_route(smart_flash):
+    from velia_quantum_transport import _flash_rank,record_flash_route
+    routes=[smart_flash.configuration("flash"),*smart_flash.voice_reserves("flash")]
+    record_flash_route(routes[0],1800,success=True)
+    record_flash_route(routes[1],260,success=True)
+    assert _flash_rank(routes)[0]==routes[1]
+    for _ in range(3):record_flash_route(routes[1],success=False)
+    assert _flash_rank(routes)[0]!=routes[1]
