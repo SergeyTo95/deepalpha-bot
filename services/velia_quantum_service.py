@@ -186,7 +186,7 @@ def editorial_system_instruction(messages, *, voice_turn=False):
     return original_writing_instruction(latest, voice=voice_turn)
 
 
-def generate(prompt, *, request_id="", on_delta=None, voice_turn=False, web_search=False, messages=None, account_language="", chat_mode="quantum", _editorial_internal=False, _voice_recovery=False):
+def generate(prompt, *, request_id="", on_delta=None, voice_turn=False, web_search=False, messages=None, account_language="", chat_mode="quantum", _editorial_internal=False, _voice_recovery=0):
     # Editorial Mode makes two calls to this SAME configured VELIA mode. The
     # private first draft is never streamed to, or saved by, the client.
     if not _editorial_internal and editorial.eligible(messages, voice=voice_turn):
@@ -202,6 +202,7 @@ def generate(prompt, *, request_id="", on_delta=None, voice_turn=False, web_sear
         return editorial.two_pass(messages, create, on_delta=on_delta)
     free_tier = free_models.enabled()
     config = free_models.configuration(chat_mode, voice=voice_turn) if free_tier else configuration()
+    use_reserves = free_tier and (voice_turn or (chat_mode == "flash" and free_models.flash_text_reserves_enabled()))
     public_id = "velia-" + chat_mode if free_tier else MODEL_ID
     result = {"ok": False, "text": "", "provider": public_id, "model": public_id,
         "request_id": request_id, "fallback_used": False, "estimated_cost_usd": 0.0}
@@ -250,11 +251,11 @@ def generate(prompt, *, request_id="", on_delta=None, voice_turn=False, web_sear
             while True:
                 body = turn.body()
                 with completion(client, config, body, timeout=(5, 60) if voice_turn else (10, 120),
-                        voice_turn=bool(free_tier and voice_turn and turn.calls == 1),
+                        voice_turn=bool(use_reserves and turn.calls == 1),
                         retry_overload=turn.calls == 1,
                         backup=groq_backup_configuration(config) if not free_tier and turn.calls == 1 else None,
                         on_route=select_route,
-                        reserves=free_models.voice_reserves(chat_mode) if free_tier and voice_turn and turn.calls==1 else ()) as response:
+                        reserves=free_models.voice_reserves(chat_mode) if use_reserves and turn.calls==1 else ()) as response:
                     if headers_at is None:
                         headers_at = time.monotonic()
                     if "text/event-stream" not in response.headers.get("Content-Type", ""):
@@ -295,20 +296,19 @@ def generate(prompt, *, request_id="", on_delta=None, voice_turn=False, web_sear
             "finish_reason": turn.decoder.finish_reason}
     except QuantumError as exc:
         outcome = exc.code
-        # Recover only an empty/malformed initial Flash voice response from
-        # the opted-in free Qwen route, before any text or search execution.
+        # Recover only an empty/malformed initial Flash response, before
+        # any text or search execution, within a bounded retry budget.
         # The retry uses the existing free route policy and never replays
         # a partial answer, a tool continuation or a paid request.
-        if (free_tier and voice_turn and chat_mode == "flash" and not _voice_recovery
+        if (use_reserves and chat_mode == "flash" and _voice_recovery < 2
                 and exc.code == "quantum_invalid_response" and first_text_at is None
-                and config.provider == "voice_groq_qwen"
                 and "turn" in locals() and turn.calls == 1 and not turn.searched):
             _voice_failed(config, 30)
             LOG.warning("VELIA_FLASH_VOICE_EMPTY_RESPONSE_RECOVERY")
             recovered = generate(prompt, request_id=request_id, on_delta=on_delta,
-                voice_turn=True, web_search=web_search, messages=messages,
+                voice_turn=voice_turn, web_search=web_search, messages=messages,
                 account_language=account_language, chat_mode=chat_mode,
-                _editorial_internal=True, _voice_recovery=True)
+                _editorial_internal=True, _voice_recovery=_voice_recovery+1)
             outcome = "recovered" if recovered.get("ok") else str(recovered.get("reason", exc.code))
             return {**recovered, "fallback_used": True}
         return {**result, "reason": free_models.error_code(exc.code, chat_mode) if free_tier else exc.code}
