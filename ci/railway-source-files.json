@@ -693,6 +693,7 @@
   "services/velia_software_factory_workspace_execution_service.py",
   "services/velia_software_factory_workspace_hardening_patch.py",
   "services/velia_software_factory_workspace_service.py",
+  "services/velia_storage_audit.py",
   "services/velia_storage_crypto.py",
   "services/velia_storage_migration.py",
   "services/velia_studio_generation_service.py",

@@ -216,3 +216,12 @@ def test_message_migration_denies_write_before_gate(crypto, monkeypatch):
     monkeypatch.delenv("VELIA_CHAT_STORAGE_ENCRYPTION_ENABLED", raising=False)
     with pytest.raises(crypto.StorageCryptoError):
         migration.migrate_text_records("messages", apply=True)
+
+
+
+def test_sql_inventory_reports_unreviewed_module(tmp_path):
+    from services import velia_storage_audit as audit
+    source = tmp_path / "unknown_reader.py"
+    source.write_text('query = "SELECT content FROM velia_messages"', encoding="utf-8")
+    assert audit.inventory(tmp_path) == [("unknown_reader.py", 1)]
+    assert "unknown_reader.py" not in audit.REVIEWED
