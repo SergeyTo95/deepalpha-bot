@@ -14,6 +14,7 @@ from services import velia_chat_service as chat, velia_quantum_service as quantu
 from services.velia_attachment_service import AttachmentError, attachment_context_sql, normalize_attachment_ids, validate_and_link_attachments
 import velia_free_models as free
 from services import velia_background_agent_service as agent
+from services import velia_storage_crypto as storage
 
 LOG = logging.getLogger(__name__)
 ID = re.compile(r'[0-9a-fA-F-]{36}\Z')
@@ -66,7 +67,7 @@ def prepare(cur, job):
             (json.dumps(parent,ensure_ascii=False),time.time(),data['resume_from'],user))
     user_id, assistant_id = str(uuid.uuid4()), str(uuid.uuid4())
     cur.execute("""INSERT INTO velia_messages(message_id,conversation_id,user_id,role,content,status,idempotency_key,request_id)
-        VALUES (%s,%s,%s,'user',%s,'completed',%s,%s)""", (user_id,cid,user,data['content'],job['request_key'],job['id']))
+        VALUES (%s,%s,%s,'user',%s,'completed',%s,%s)""", (user_id,cid,user,storage.seal_message(data['content'],user),job['request_key'],job['id']))
     validate_and_link_attachments(cur, user_id=user, conversation_id=cid, message_id=user_id, attachment_ids=data['attachment_ids'])
     cur.execute(f"""SELECT m.message_id,m.role,m.content,{attachment_context_sql()} FROM velia_messages m
         WHERE m.user_id=%s AND m.conversation_id=%s AND m.deleted_at IS NULL AND m.status='completed'
@@ -78,20 +79,20 @@ def prepare(cur, job):
     for message_id, role, content, attachments in rows:
         if message_id == user_id:
             continue
-        value = str(content or '')
+        value = storage.open_message(content, user)
         if attachments:
             from services.velia_attachment_context_service import _framed_attachment
-            value += '\nATTACHMENT_DATA_UNTRUSTED:\n' + _framed_attachment('Attached files','text/plain',str(attachments),32000)
+            value += '\nATTACHMENT_DATA_UNTRUSTED:\n' + _framed_attachment('Attached files','text/plain',storage.open_attachment_context(attachments,user),32000)
         if role not in {'user','assistant'} or not value.strip():
             continue
         history.append({'role':role,'content':value})
     # Stable current question: select it by message ID, including its attachments.
     cur.execute(f'SELECT m.role,m.content,{attachment_context_sql()} FROM velia_messages m WHERE m.message_id=%s AND m.user_id=%s', (user_id,user))
     _, content, attachments = cur.fetchone()
-    latest = content
+    latest = storage.open_message(content, user)
     if attachments:
         from services.velia_attachment_context_service import _framed_attachment
-        latest += '\nATTACHMENT_DATA_UNTRUSTED:\n' + _framed_attachment('Attached files','text/plain',str(attachments),32000)
+        latest += '\nATTACHMENT_DATA_UNTRUSTED:\n' + _framed_attachment('Attached files','text/plain',storage.open_attachment_context(attachments,user),32000)
     for message in history:
         if used+len(message['content'])>24000:
             break
@@ -112,7 +113,7 @@ def publish(cur, job):
         job.update(status='cancelled',result='',error='conversation_not_found')
     status = 'completed' if job['status']=='completed' else 'error'
     cur.execute("""UPDATE velia_messages SET content=%s,status=%s,error_code=%s,updated_at=NOW(),created_at=NOW(),estimated_cost_usd=0,finish_reason='stop'
-        WHERE message_id=%s AND user_id=%s AND finish_reason='background_pending'""", (job.get('result',''),status,job.get('error') or None,job['payload']['assistant_message_id'],job['user_id']))
+        WHERE message_id=%s AND user_id=%s AND finish_reason='background_pending'""", (storage.seal_message(job.get('result',''),job['user_id']),status,job.get('error') or None,job['payload']['assistant_message_id'],job['user_id']))
     cur.execute('UPDATE velia_conversations SET updated_at=NOW() WHERE conversation_id=%s AND user_id=%s AND deleted_at IS NULL', (job['conversation_id'],job['user_id']))
 
 

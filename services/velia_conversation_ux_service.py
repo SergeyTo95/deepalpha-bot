@@ -13,6 +13,7 @@ except ModuleNotFoundError:  # pragma: no cover - minimal unit-test environment
     psycopg2 = None
 
 from db.database import get_connection
+from services import velia_storage_crypto as storage
 
 
 _SCHEMA_READY = False
@@ -335,7 +336,7 @@ def merge_conversations(
             )
             for row in cursor.fetchall() or []:
                 role = str(_row_value(row, "role", 0, ""))
-                content = str(_row_value(row, "content", 1, ""))
+                content = storage.open_message(_row_value(row, "content", 1, ""), uid)
                 created_at = now + timedelta(microseconds=copied + 1)
                 cursor.execute(
                     """
@@ -349,7 +350,7 @@ def merge_conversations(
                         target_id,
                         uid,
                         role,
-                        content,
+                        storage.seal_message(content, uid),
                         created_at,
                         created_at,
                     ),
@@ -449,7 +450,7 @@ def create_share_snapshot(user_id: int, conversation_id: str) -> Dict[str, Any]:
         total_characters = 0
         for row in rows:
             role = str(_row_value(row, "role", 0, ""))
-            content = str(_row_value(row, "content", 1, ""))
+            content = storage.open_message(_row_value(row, "content", 1, ""), uid)
             total_characters += len(content)
             if total_characters > _MAX_SHARE_CHARACTERS:
                 raise ConversationUxError("conversation_too_large_to_share", status=413)

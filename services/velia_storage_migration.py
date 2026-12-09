@@ -58,13 +58,77 @@ def migrate(*, apply=False, limit=25):
         conn.close()
 
 
+def migrate_text_records(scope, *, apply=False, limit=25):
+    """Fixed schema allowlist. Never interpolate an operator-supplied SQL identifier."""
+    from db.database import get_connection
+    configurations = {
+        "messages": ("velia_messages", "message_id", (("content", "chat_message"),)),
+        "profiles": ("velia_user_profiles", "user_id", (("preferred_name", "profile_name"), ("about_me", "profile_about"))),
+        "memory": ("velia_memory_shadow_outbox", "event_id", (("user_content", "memory_user"), ("assistant_content", "memory_assistant"))),
+    }
+    table, identity, fields = configurations[scope]
+    message_scope = scope == "messages"
+    prefix = storage.MESSAGE_PREFIX if message_scope else storage.TEXT_PREFIX
+    if apply:
+        if not storage.enabled() or (message_scope and not storage.message_writes_enabled()):
+            raise storage.StorageCryptoError("privacy_storage_not_enabled")
+        storage.verify_configuration()
+    condition = " OR ".join(f"({field} <> '' AND left({field}, %s) <> %s)" for field, _ in fields)
+    params = tuple(part for _ in fields for part in (len(prefix), prefix))
+    limit = min(100, max(1, int(limit)))
+    conn = get_connection()
+    cur = conn.cursor()
+    try:
+        cur.execute("SET LOCAL lock_timeout = '2s'")
+        cur.execute("SET LOCAL statement_timeout = '30s'")
+        if not apply:
+            cur.execute(f"SELECT count(*) FROM {table} WHERE ({condition})", params)
+            count = int(cur.fetchone()[0])
+            conn.rollback()
+            return {"legacy_rows": count, "updated": 0}
+        columns = ", ".join(field for field, _ in fields)
+        cur.execute(f"SELECT {identity}, user_id, {columns} FROM {table} WHERE ({condition}) "
+                    f"ORDER BY {identity} LIMIT %s FOR UPDATE SKIP LOCKED", (*params, limit))
+        rows = cur.fetchall()
+        for record_id, owner, *values in rows:
+            encrypted = []
+            for value, (_, purpose) in zip(values, fields):
+                value = str(value or "")
+                if message_scope:
+                    plain = storage.open_message(value, owner)
+                    result = value if value.startswith(prefix) else storage.seal_message(plain, owner)
+                    verified = storage.open_message(result, owner)
+                else:
+                    plain = storage.open_text(value, owner, purpose=purpose)
+                    result = value if value.startswith(prefix) else storage.seal_text(plain, owner, purpose=purpose)
+                    verified = storage.open_text(result, owner, purpose=purpose)
+                if verified != plain:
+                    raise storage.StorageCryptoError("privacy_storage_verify_failed")
+                encrypted.append(result)
+            assignments = ", ".join(f"{field}=%s" for field, _ in fields)
+            cur.execute(f"UPDATE {table} SET {assignments} WHERE {identity}=%s AND user_id=%s",
+                        (*encrypted, record_id, owner))
+            if cur.rowcount != 1:
+                raise storage.StorageCryptoError("privacy_storage_migration_conflict")
+        conn.commit()
+        return {"updated": len(rows)}
+    except Exception:
+        conn.rollback()
+        raise
+    finally:
+        cur.close()
+        conn.close()
+
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--apply", action="store_true")
+    parser.add_argument("--scope", choices=["attachments", "messages", "profiles", "memory"], default="attachments")
     parser.add_argument("--limit", type=int, default=25)
     args = parser.parse_args()
     try:
-        result = migrate(apply=args.apply, limit=args.limit)
+        result = (migrate(apply=args.apply, limit=args.limit) if args.scope == "attachments"
+                  else migrate_text_records(args.scope, apply=args.apply, limit=args.limit))
     except Exception:
         print("VELYON_STORAGE_MIGRATION_FAILED", flush=True)
         return 1

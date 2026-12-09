@@ -208,3 +208,11 @@ def test_serialization_decrypts_chat_without_exposing_ciphertext(crypto, monkeyp
     assert result["content"] == "private message"
     assert encoded not in str(result)
     assert row["content"] == encoded
+
+
+
+def test_message_migration_denies_write_before_gate(crypto, monkeypatch):
+    from services import velia_storage_migration as migration
+    monkeypatch.delenv("VELIA_CHAT_STORAGE_ENCRYPTION_ENABLED", raising=False)
+    with pytest.raises(crypto.StorageCryptoError):
+        migration.migrate_text_records("messages", apply=True)
