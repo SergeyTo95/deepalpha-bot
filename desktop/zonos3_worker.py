@@ -65,12 +65,22 @@ def embedding(raw):
     if len(CACHE)>8:CACHE.popitem(last=False)
     return encoded
 
-def request_for(text,lang,raw,seed,quality=False):
+CONTROL_LIMITS={"identity.gender":(-2,2),"identity.age":(-2,2),"pitch.pitch":(-2,2),"pitch.pitch_range":(-2,2),"texture.soft":(0,4)}
+
+def validate_controls(value):
+    if not isinstance(value,dict) or len(value)>len(CONTROL_LIMITS):raise ValueError("invalid_controls")
+    for k,v in value.items():
+        if k not in CONTROL_LIMITS or type(v) not in (int,float) or not np.isfinite(v) or not CONTROL_LIMITS[k][0]<=v<=CONTROL_LIMITS[k][1]:raise ValueError("invalid_controls")
+    return value
+
+def request_for(text,lang,raw,seed,quality=False,controls=None):
     lang=language(text,lang)
-    return {"text":text,"language":lang,"stream":True,"format":"pcm","seed":seed,
+    req={"text":text,"language":lang,"stream":True,"format":"pcm","seed":seed,
         "speaker_mode":"embedding","speaker_embedding_base64":embedding(raw),
         "stream_codebooks":10 if quality else 1,"stream_codebooks_scope":"first",
         "max_tokens":min(360,max(90,len(text)*3+45))}
+    if controls:req["controls"]=validate_controls(controls)
+    return req
 
 def pcm_chunks(request):
     start=time.monotonic();state=None;tail=b"";count=0;first=None
@@ -127,7 +137,7 @@ class Handler(BaseHTTPRequestHandler):
     def do_GET(self):
         if self.path=="/health":
             if SERVER is None or SERVER.poll() is not None:return self.respond(503,b'{"ok":false}')
-            return self.respond(200,json.dumps({"ok":True,"engine":"zonos3-mini","signature_ready":True,"pcm_stream":True,"language_tags":True,"bundled_reference_sha256":REFERENCE_SHA}).encode())
+            return self.respond(200,json.dumps({"ok":True,"engine":"zonos3-mini","signature_ready":True,"pcm_stream":True,"language_tags":True,"voice_design_ready":True,"bundled_reference_sha256":REFERENCE_SHA}).encode())
         self.respond(404,b'{"error":"not_found"}')
     def do_POST(self):
         stream=self.path=="/v1/audio/speech/stream"
@@ -139,11 +149,12 @@ class Handler(BaseHTTPRequestHandler):
             body=json.loads(self.rfile.read(n));text=body.get("input");seed=body.get("seed",42)
             if not isinstance(text,str) or not text.strip() or len(text)>400 or type(seed)!=int or not 0<=seed<=2147483647:raise ValueError("invalid_request")
             lang=language(text,body.get("language"));raw=ref_from(body)
+            controls=validate_controls(body.get("controls",{}))
         except (ValueError,TypeError,AttributeError,EOFError,wave.Error):return self.respond(400,b'{"error":"invalid_request"}')
         if not LOCK.acquire(blocking=False):return self.respond(429,b'{"error":"generation_busy"}')
         headers=False
         try:
-            request=request_for(text,lang,raw,seed,body.get("quality") is True)
+            request=request_for(text,lang,raw,seed,body.get("quality") is True,controls)
             chunks=pcm_chunks(request)
             first=next(chunks)
             if stream:
@@ -174,6 +185,8 @@ if __name__=="__main__":
         wav=wav_bytes(b"".join(pcm_chunks(request_for(phrase,lang,REFERENCE,42))))
         with wave.open(io.BytesIO(wav),"rb") as w:duration=w.getnframes()/w.getframerate()
         print(f"ZONOS3_SMOKE_OK lang={lang} total_ms={(time.monotonic()-start)*1000:.0f} audio_s={duration:.3f}",flush=True)
+    sample=wav_bytes(b"".join(pcm_chunks(request_for("Привет! Я Велия.","ru",REFERENCE,42,True,{"texture.soft":1.0,"pitch.pitch_range":0.5}))))
+    print("ZONOS3_STEERING_SMOKE_OK bytes="+str(len(sample)),flush=True)
     print("ZONOS3_HTTP_READY",flush=True)
     try:Server(("::",int(os.getenv("PORT","8080"))),Handler).serve_forever()
     finally:SERVER.terminate()
