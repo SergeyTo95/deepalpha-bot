@@ -274,7 +274,7 @@ export function setupVoice({send, busy, toast, interrupt = () => {}, modelName =
   const capture=createVoiceCapture({
     streamOpened:stream=>smart?.attach(stream),
     streamClosed:()=>smart?.detach(),
-    changed:recording=>{record.textContent=recording?'Отправить реплику':'Записать реплику';record.disabled=micMuted||pending||!!currentUtterance||captureBusy&&!recording;},
+    changed:recording=>{record.textContent=recording?'Отправить реплику':'Записать реплику';record.disabled=micMuted||pending||!!currentUtterance||captureBusy&&!recording;if(recording&&active&&!micMuted)status(smart?'Слушаю тебя…':'Говори. Нажми «Отправить реплику», когда закончишь.','listening');},
     ready:text=>{captureBusy=false;const at=recordingStopAt;recordingStopAt=null;if(!active||micMuted)return;showTranscript({final:text});acceptTurn(text,epoch,at===null?null:{kind:'record_stop',at});},
     error:code=>{captureBusy=false;if(!active)return;if(smart){fallBackSmart();return;}status(({permission:'Разреши микрофон в настройках сайта.',too_long:'Запись длиннее 45 секунд. Повтори реплику короче.',too_large:'Запись слишком большая. Повтори реплику короче.',limit:'Лимит распознавания исчерпан. Попробуй позже.',empty:'Запись пуста. Повтори реплику.',timeout:'Распознавание задержалось. Повтори запись.',unavailable:'Сервис распознавания сейчас недоступен.'})[code]||'Не удалось распознать запись. Повтори реплику.','listening');}
   });
@@ -288,7 +288,7 @@ export function setupVoice({send, busy, toast, interrupt = () => {}, modelName =
     if(captureBusy)return;
     recordingMode=true;if(!active)begin();if(!active)return;
     clearTimeout(timer);cancelRecognitionTurn();const old=recognition;recognition=null;old?.abort();
-    showTranscript({});recordingStopAt=null;captureBusy=true;status('Говори. Нажми «Отправить реплику», когда закончишь.','listening');capture.start(language);
+    showTranscript({});recordingStopAt=null;captureBusy=true;status('Подключаю микрофон…','thinking');void capture.start(language,{reuse:!!smart});
   };
   const resumeSpeech=node('button','Продолжить озвучку','voice-resume');resumeSpeech.hidden=true;
   resumeSpeech.onclick=()=>{if(!active||!speechPaused)return;speechPaused=false;resumeSpeech.hidden=true;unlockSignature();speechEpoch++;pumpStream();};
@@ -502,7 +502,7 @@ export function setupVoice({send, busy, toast, interrupt = () => {}, modelName =
       return;
     }
     const localVoice=fastDeviceVoice(synth?.getVoices()||[],language);
-    if(uri===SIGNATURE_VOICE)status('Готовлю фирменный голос Велии…','thinking');
+    if(uri===SIGNATURE_VOICE)status('Велия готовит ответ…','thinking');
     const job=downloadPart(part,uri);
     remoteAbort=job.controller;currentUtterance={};playingPart={chars:part.length,started:null};
     const live=()=>!settled&&token===speechEpoch&&!job.controller.signal.aborted;
@@ -527,7 +527,7 @@ export function setupVoice({send, busy, toast, interrupt = () => {}, modelName =
       if(!audio)throw Error('tts_unavailable');
       if(audio.pcm){
         if(!await signatureContextRunning(signatureContext)){audio.cancel();throw Error('audio_context_unavailable');}
-        const player=createAdaptivePCMPlayer(signatureContext,{worklet:signatureWorkletReady,onPlaying:()=>{if(live())speaking(uri);},onBuffering:()=>{if(live()&&active)status('Готовлю продолжение голоса…','thinking');}});
+        const player=createAdaptivePCMPlayer(signatureContext,{worklet:signatureWorkletReady,onPlaying:()=>{if(live())speaking(uri);},onBuffering:()=>{if(live()&&active)status('Велия готовит ответ…','thinking');}});
         remoteStream={cancel:()=>{player.cancel();audio.cancel();},pause:()=>{void signatureContext.suspend().catch(()=>{});},resume:()=>{void signatureContext.resume().catch(()=>{});}};
         await audio.consume(player);
         player.finish();
@@ -545,7 +545,7 @@ export function setupVoice({send, busy, toast, interrupt = () => {}, modelName =
       const player=remoteAudio;
       const valid=()=>live()&&remoteAudio===player&&delivery===playbackSerial;
       releasePlaybackStatus=trackPlaybackStatus(player,{valid,speaking:()=>speaking(uri),buffering:()=>{
-        if(active&&!document.hidden&&!speechPaused)status('Готовлю голос…','thinking');
+        if(active&&!document.hidden&&!speechPaused)status('Велия готовит ответ…','thinking');
       }});
       player.onended=()=>{
         if(!valid())return;
@@ -574,27 +574,30 @@ export function setupVoice({send, busy, toast, interrupt = () => {}, modelName =
   let streamText='',streamCursor=0,streamQueue=[],streamDone=false,streamBlocked=false,completedSpeech=[],currentSpeech='';
   function stop(){signatureChannel.close();stopSignatureKeepWarm();smartStarting=false;closeSmart();reportFlow('cancelled');speechFlow=null;deviceFallback=null;capture.cancel();captureBusy=false;showTranscript({});resumeWhenVisible=false;micMuted=false;mute.textContent='Микрофон';mute.setAttribute('aria-pressed','false');speechPaused=false;resumeSpeech.hidden=true;recognitionFailures=0;recordingStopAt=null;latency=null;cancelAudio();streamText='';streamCursor=0;streamQueue=[];streamDone=false;streamBlocked=false;completedSpeech=[];currentSpeech='';clearTimeout(waitingTimer);cancelRecognitionTurn();deferredAnswer=null;active=false;pending=false;epoch++;speechEpoch++;clearTimeout(timer);clearTimeout(speechTimer);currentUtterance=null;const old=recognition;recognition=null;old?.abort();synth?.cancel();status('Разговор завершён.');}
   close.onclick=()=>{stop();dialog.close();};dialog.addEventListener('cancel',stop);dialog.addEventListener('close',stop);
-  function later(token, delay=400){clearTimeout(timer);timer=setTimeout(()=>{if(active&&token===epoch)listen();},delay);}
+  function later(token, delay=0){clearTimeout(timer);timer=setTimeout(()=>{if(active&&token===epoch)listen();},delay);}
   function listen(){
     if(!active||pending||recognition||currentUtterance||speechPaused||captureBusy||document.hidden)return;
     clearTimeout(timer);
     if(micMuted){status('Микрофон выключен. Нажми «Включить микрофон», чтобы продолжить.','paused');return;}
-    if(busy()){later(epoch);return;}
+    if(busy()){status('Подключаю микрофон…','thinking');later(epoch,50);return;}
     if(smart){
-      if(!smart.ready){status('Подготавливаю умные паузы…','thinking');return;}
-      showTranscript({});recordingStopAt=null;captureBusy=true;status('Слушаю тебя…','listening');void capture.start(language);return;
+      if(!smart.ready){status('Подключаю микрофон…','thinking');return;}
+      showTranscript({});recordingStopAt=null;captureBusy=true;status('Подключаю микрофон…','thinking');void capture.start(language,{reuse:true});return;
     }
     if(recordingMode){status('Нажми «Записать реплику», чтобы продолжить.','listening');return;}
     if(!Recognition)return;
     showTranscript({});
     const token=epoch, r=new Recognition();recognition=r;r.lang=language;r.interimResults=true;r.continuous=false;r.maxAlternatives=3;
     if(recognitionHintsEnabled)addRecognitionHints(r,language);
-    status('Слушаю тебя…','listening');
+    status('Подключаю микрофон…','thinking');
     const valid=()=>active&&!micMuted&&token===epoch&&recognition===r;
-    const incomplete=()=>{if(!valid())return;recognition=null;status('Не расслышала конец фразы. Повтори, пожалуйста.','listening');later(token,800);};
-    cancelRecognitionTurn=bindRecognitionTurn(r,{valid,finish:finishTurn,incomplete,transcript:showTranscript});
+    const listening=()=>{if(valid())status('Слушаю тебя…','listening');};
+    r.onaudiostart=listening;
+    const incomplete=()=>{if(!valid())return;recognition=null;status('Подключаю микрофон…','thinking');later(token,50);};
+    cancelRecognitionTurn=bindRecognitionTurn(r,{valid,finish:finishTurn,incomplete,transcript:parts=>{listening();showTranscript(parts);}});
     r.onerror=e=>{
-      if(!valid()||e.error==='no-speech')return;
+      if(!valid())return;
+      if(e.error==='no-speech'){cancelRecognitionTurn();recognition=null;r.abort();status('Подключаю микрофон…','thinking');later(token,50);return;}
       cancelRecognitionTurn();recognition=null;r.abort();
       if(e.error==='phrases-not-supported'&&recognitionHintsEnabled){
         recognitionHintsEnabled=false;
@@ -618,7 +621,7 @@ export function setupVoice({send, busy, toast, interrupt = () => {}, modelName =
     function finishTurn(text,start){if(!valid())return;recognition=null;acceptTurn(text,token,start);}
     try{r.start();}catch{cancelRecognitionTurn();recognition=null;active=false;status('Микрофон недоступен. Проверь разрешение и повтори.','error');}
   }
-  async function acceptTurn(text,token,start){if(!active||pending||micMuted||token!==epoch)return;if(!hasRecognizedSpeech(text)){status('Жду твою реплику…','listening');later(token,800);return;}recognitionFailures=0;if(isVoiceEndCommand(text)){close.click();return;}refreshSignatureActivity();signatureKeepWarmTick();const now=performance.now();deviceFallback=null;latency={start,recognized:now,firstText:null,reported:false,model:/quantum/i.test(modelName())?'quantum':/pro/i.test(modelName())?'pro':'flash'};speechFlow={model:latency.model,segments:0,corrections:0,interruptions:0,pauses:0,maxGap:0,maxSynthesis:0,lastEnd:null,reported:false};pending=true;streamText='';streamCursor=0;streamQueue=[];streamDone=false;streamBlocked=false;completedSpeech=[];currentSpeech='';status('Велия готовит ответ…','thinking');waitingTimer=setTimeout(()=>{if(pending&&active&&!speechPaused)status('Ответ задерживается. Запрос ещё выполняется…','thinking');},20000);try{const sending=send(text);prepareAnswerChannel();await sending;if(pending&&deferredAnswer===null&&active&&token===epoch)failure();}catch{if(token===epoch)failure();}}
+  async function acceptTurn(text,token,start){if(!active||pending||micMuted||token!==epoch)return;if(!hasRecognizedSpeech(text)){status('Подключаю микрофон…','thinking');later(token,50);return;}recognitionFailures=0;if(isVoiceEndCommand(text)){close.click();return;}refreshSignatureActivity();signatureKeepWarmTick();const now=performance.now();deviceFallback=null;latency={start,recognized:now,firstText:null,reported:false,model:/quantum/i.test(modelName())?'quantum':/pro/i.test(modelName())?'pro':'flash'};speechFlow={model:latency.model,segments:0,corrections:0,interruptions:0,pauses:0,maxGap:0,maxSynthesis:0,lastEnd:null,reported:false};pending=true;streamText='';streamCursor=0;streamQueue=[];streamDone=false;streamBlocked=false;completedSpeech=[];currentSpeech='';status('Велия готовит ответ…','thinking');waitingTimer=setTimeout(()=>{if(pending&&active&&!speechPaused)status('Ответ задерживается. Запрос ещё выполняется…','thinking');},20000);try{const sending=send(text);prepareAnswerChannel();await sending;if(pending&&deferredAnswer===null&&active&&token===epoch)failure();}catch{if(token===epoch)failure();}}
   function begin(forceNative=false){
     if(active||smartStarting)return;
     stop();
@@ -637,7 +640,7 @@ export function setupVoice({send, busy, toast, interrupt = () => {}, modelName =
       if(!forceNative&&smartPreferred&&smartAllowed&&recordingEnabled){
         recordingMode=true;
         smart=createLiveTurnCapture({onReady:listen,onEnd:finishCapturedTurn,onFailure:fallBackSmart});
-        status('Подготавливаю умные паузы…','thinking');
+        status('Подключаю микрофон…','thinking');
         smart.warm();
       }else listen();
     };
@@ -651,9 +654,9 @@ export function setupVoice({send, busy, toast, interrupt = () => {}, modelName =
     prepareMedia();
     if(!canSpeak()){if(resume){active=false;status('Озвучивание недоступно. Ответ сохранён в диалоге.','error');}else toast('Озвучивание недоступно в этом браузере.');return;}
     const token=++speechEpoch, conversation=epoch, chunks=speechChunks(text);let index=0;synth?.cancel();
-    const next=()=>{if(token!==speechEpoch)return;clearTimeout(speechTimer);currentUtterance=null;if(index>=chunks.length){if(resume&&active&&conversation===epoch){status('Жду твою реплику…','listening');later(conversation);}return;}
+    const next=()=>{if(token!==speechEpoch)return;clearTimeout(speechTimer);currentUtterance=null;if(index>=chunks.length){if(resume&&active&&conversation===epoch){status('Подключаю микрофон…','thinking');later(conversation);}return;}
       const part=chunks[index++];
-      if(resume)status('Готовлю голос…','thinking');
+      if(resume)status('Велия готовит ответ…','thinking');
       const fail=()=>{if(token!==speechEpoch)return;clearTimeout(speechTimer);speechEpoch++;cancelAudio();currentUtterance=null;active=false;synth?.cancel();status('Озвучивание прервалось. Полный ответ сохранён в диалоге.','error');};
       speechTimer=setTimeout(fail,effectiveURI()===SIGNATURE_VOICE?SIGNATURE_TIMEOUT_MS+60000:45000);playPart(part,next,fail);
     };next();
@@ -661,9 +664,9 @@ export function setupVoice({send, busy, toast, interrupt = () => {}, modelName =
   function pumpStream(){
     if(!active||speechPaused||streamBlocked||document.hidden)return;
     if(currentUtterance){primeNext();return;}
-    if(!streamQueue.length){if(streamDone){reportFlow('complete');closeChannel();status('Жду твою реплику…','listening');later(epoch);}else status('Велия готовит продолжение…','thinking');return;}
+    if(!streamQueue.length){if(streamDone){reportFlow('complete');closeChannel();status('Подключаю микрофон…','thinking');later(epoch);}else status('Велия готовит ответ…','thinking');return;}
     const part=streamQueue.shift(),token=speechEpoch;currentSpeech=part;
-    status('Готовлю голос…','thinking');
+    status('Велия готовит ответ…','thinking');
     const done=()=>{if(token!==speechEpoch)return;refreshSignatureActivity();if(speechFlow)speechFlow.lastEnd=performance.now();clearTimeout(speechTimer);completedSpeech.push(part);currentSpeech='';currentUtterance=null;pumpStream();};
     const fail=()=>{
       if(token!==speechEpoch)return;
