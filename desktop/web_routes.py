@@ -704,7 +704,15 @@ def setup_web_routes(app, *, origin, upstream, authenticate, allowed, valid_sess
     setup_meeting_routes(app, session_for=session_for, same_origin=same_origin, json_response=json_response)
     from desktop.voice_routes import setup_voice_routes
     setup_voice_routes(app, session_for=session_for, same_origin=same_origin, json_response=json_response, origin=origin)
-    setup_voice_lab_routes(app, session_for=session_for, same_origin=same_origin, origin=origin)
+    def voice_lab_same_origin(request):
+        # Only the authenticated, bounded WAV upload has a binary body.
+        # Keep every origin/CSRF check, and leave all other endpoints JSON-only.
+        if request.method == "POST" and request.path == "/web-api/v1/voice-lab/signature" and request.content_type == "audio/wav":
+            return (request.headers.get("Origin") == origin
+                and request.headers.get("X-Velia-Request") == "1"
+                and request.headers.get("Sec-Fetch-Site", "same-origin") == "same-origin")
+        return same_origin(request)
+    setup_voice_lab_routes(app, session_for=session_for, same_origin=voice_lab_same_origin, origin=origin)
     from desktop.figma_routes import setup_figma_routes
     figma_bridge = setup_figma_routes(app, session_for=session_for, same_origin=same_origin, json_response=json_response, origin=origin)
     from desktop.cloud_connections import create_cloud_connections
