@@ -225,3 +225,15 @@ def test_sql_inventory_reports_unreviewed_module(tmp_path):
     source.write_text('query = "SELECT content FROM velia_messages"', encoding="utf-8")
     assert audit.inventory(tmp_path) == [("unknown_reader.py", 1)]
     assert "unknown_reader.py" not in audit.REVIEWED
+
+
+
+def test_chat_release_gate_fails_on_unknown_reader(crypto, monkeypatch, capsys):
+    from services import velia_storage_audit as audit
+    monkeypatch.setenv("VELIA_CHAT_STORAGE_ENCRYPTION_ENABLED", "true")
+    monkeypatch.setattr(audit, "unreviewed", lambda root: ["unknown.py"])
+    with pytest.raises(crypto.StorageCryptoError, match="privacy_chat_sql_review_required"):
+        crypto.verify_chat_configuration()
+    monkeypatch.setattr(audit, "unreviewed", lambda root: [])
+    crypto.verify_chat_configuration()
+    assert "VELYON_CHAT_STORAGE_CRYPTO_READY" in capsys.readouterr().out

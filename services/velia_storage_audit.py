@@ -59,6 +59,10 @@ def inventory(root):
     return results
 
 
+def unreviewed(root):
+    return sorted({path for path, _ in inventory(root) if path not in REVIEWED})
+
+
 def main():
     root = Path(__file__).resolve().parents[1]
     findings = inventory(root)

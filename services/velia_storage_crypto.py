@@ -176,9 +176,30 @@ def verify_configuration():
     LOG.info("VELYON_STORAGE_CRYPTO_READY algorithm=AES-256-GCM owner_binding=true")
 
 
+def verify_chat_configuration():
+    if not message_writes_enabled():
+        return
+    from pathlib import Path
+    from services import velia_storage_audit as audit
+    if audit.unreviewed(Path(__file__).resolve().parents[1]):
+        raise StorageCryptoError("privacy_chat_sql_review_required")
+    original = "VELIA synthetic chat encryption probe"
+    encrypted = seal_message(original, 1)
+    if not encrypted.startswith(MESSAGE_PREFIX) or encrypted == original or open_message(encrypted, 1) != original:
+        raise StorageCryptoError("privacy_chat_probe_failed")
+    try:
+        open_message(encrypted, 2)
+    except StorageCryptoError:
+        pass
+    else:
+        raise StorageCryptoError("privacy_chat_owner_binding_failed")
+    print("VELYON_CHAT_STORAGE_CRYPTO_READY algorithm=AES-256-GCM owner_binding=true", flush=True)
+
+
 def main():
     try:
         verify_configuration()
+        verify_chat_configuration()
     except StorageCryptoError as exc:
         print("VELYON_STORAGE_CRYPTO_FAILED reason=" + exc.code, flush=True)
         return 1
