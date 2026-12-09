@@ -22,7 +22,7 @@ import requests
 
 from velia_quantum_provider import (QuantumError, provider_error_details,
     read_provider_error, response_error, verify_minimax_budget, verify_zero_spend,
-    verify_zero_spend_async, payload)
+    verify_zero_spend_async, payload, require_pro_kimi_route, require_minimax_route)
 
 LOG = logging.getLogger(__name__)
 HEADERS = {"Accept": "text/event-stream", "Accept-Encoding": "identity",
@@ -134,6 +134,8 @@ def _completion(client, config, body, *, timeout, retry_overload=False, voice_en
         check_overload(config)
         if config.provider == "pro_minimax":
             verify_minimax_budget(client, config)
+        elif config.provider == "pro_kimi":
+            require_pro_kimi_route(config)
         else:
             verify_zero_spend(client, config)
         with client.post(config.base_url + "/chat/completions", json=body,
@@ -153,6 +155,7 @@ def _completion(client, config, body, *, timeout, retry_overload=False, voice_en
             if delay is None:
                 error = response_error(response.status_code, provider_code=code, quota_reason=reason)
                 error.before_response = response.status_code == 429 and code in {"1302", "1305"}
+                error.pro_kimi_retryable = config.provider == "pro_kimi" and response.status_code in {402, 404, 429, 500, 502, 503, 504, 529}
                 error.voice_retryable = response.status_code in {402,429,502,503,529} and code not in {"1301","1000","1001","1003","1005","1220"}
                 error.voice_retry_after = _voice_delay(response.headers)
                 raise error
@@ -192,6 +195,12 @@ async def _completion_async(client, config, body, *, retry_overload=False, voice
 
 
 def _backup_body(config, backup, body, exc):
+    if config.provider == "pro_kimi" and backup is not None and backup.provider == "pro_minimax" and getattr(exc, "pro_kimi_retryable", False):
+        require_pro_kimi_route(config)
+        require_minimax_route(backup)
+        LOG.info("VELIA_PRO_BACKUP from=pro_kimi to=pro_minimax reason=%s", exc.code)
+        return payload(backup, body["messages"], stream=True,
+            max_tokens=body.get("max_completion_tokens"), tools=body.get("tools"), tool_choice=body.get("tool_choice"))
     if (config.provider != "zai" or backup is None or backup.provider != "groq"
             or not getattr(exc, "before_response", False)
             or exc.code not in {"quantum_overloaded", "quantum_rate_limited"}):
@@ -212,7 +221,18 @@ def completion(client, config, body, *, timeout, retry_overload=False, backup=No
     with ExitStack() as stack:
         try:
             response = stack.enter_context(_completion(client, config, body,
-                timeout=timeout, retry_overload=retry_overload))
+                timeout=timeout, retry_overload=retry_overload,
+                voice_entry=bool(voice_turn and config.provider == "pro_kimi")))
+        except requests.ConnectTimeout:
+            # A failed connection has not submitted the paid prompt.
+            if config.provider != "pro_kimi" or backup is None:
+                raise
+            exc = QuantumError("quantum_timeout", 504)
+            exc.pro_kimi_retryable = True
+            converted = _backup_body(config, backup, body, exc)
+            if on_route:
+                on_route(backup)
+            response = stack.enter_context(_completion(client, backup, converted, timeout=timeout))
         except QuantumError as exc:
             converted = _backup_body(config, backup, body, exc)
             if on_route:

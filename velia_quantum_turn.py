@@ -9,7 +9,7 @@ import velia_free_models as free_models
 import logging
 import re
 from velia_code_quality import guidance as engineering_guidance
-from velia_quantum_provider import QuantumError, StreamDecoder, payload, groq_backup_configuration, minimax_cost
+from velia_quantum_provider import QuantumError, StreamDecoder, payload, groq_backup_configuration, minimax_cost, pro_kimi_cost
 from velia_quantum_transport import completion_async
 LOG = logging.getLogger(__name__)
 
@@ -122,7 +122,7 @@ class Turn:
         self.calls += 1
         if self.calls > 2:
             raise QuantumError("quantum_invalid_response")
-        self.decoder = StreamDecoder(capture_reasoning=self.config.provider == "zai" and self.config.thinking_enabled)
+        self.decoder = StreamDecoder(capture_reasoning=self.config.provider == "pro_kimi" or (self.config.provider == "zai" and self.config.thinking_enabled))
         self.tool = None
         self.text = ""
         self.markup = ToolMarkupFilter()
@@ -180,6 +180,11 @@ class Turn:
             self.usage[key] = self.usage.get(key, 0) + value
         if self.config.provider == "pro_minimax":
             self.cost_usd += minimax_cost(self.decoder.usage, self.decoder.reported_cost_usd)
+        elif self.config.provider == "pro_kimi":
+            self.cost_usd += pro_kimi_cost(self.decoder.usage)
+            LOG.info("VELIA_PRO_KIMI_USAGE prompt_tokens=%s completion_tokens=%s total_tokens=%s estimated_cost_usd=%.6f",
+                self.decoder.usage.get("prompt_tokens"), self.decoder.usage.get("completion_tokens"),
+                self.decoder.usage.get("total_tokens"), pro_kimi_cost(self.decoder.usage))
         if self.tool is None:
             if not self.text.strip() or self.decoder.finish_reason != "stop":
                 raise QuantumError("quantum_invalid_response")

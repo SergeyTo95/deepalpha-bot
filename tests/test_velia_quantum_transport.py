@@ -774,3 +774,75 @@ def test_flash_qwen_rate_limit_falls_back_to_primary(routes,monkeypatch):
         assert client.calls[1][1]["json"]["model"]==primary.model
     finally:
         transport._VOICE_CIRCUITS.clear()
+
+
+
+@pytest.fixture
+def paid_pro_routes(monkeypatch):
+    import velia_free_models as models
+    monkeypatch.setenv("VELIA_FREE_API_TIERS_ENABLED", "true")
+    monkeypatch.setenv("VELIA_PRO_KIMI_ENABLED", "true")
+    monkeypatch.setenv("KIMI_API_KEY", "kimi-test-key")
+    monkeypatch.setenv("KIMI_BASE_URL", provider.PRO_KIMI_URL)
+    monkeypatch.setenv("VELIA_PRO_KIMI_MODEL", provider.PRO_KIMI_MODEL)
+    monkeypatch.setenv("VELIA_PRO_MINIMAX_ENABLED", "true")
+    monkeypatch.setenv("VELIA_PRO_MINIMAX_API_KEY", "minimax-test-key")
+    monkeypatch.setenv("VELIA_ZAI_API_KEY", "zai-test-key")
+    monkeypatch.setenv("VELIA_VOICE_RESERVES_ENABLED", "true")
+    monkeypatch.setenv("VELIA_VOICE_GROQ_FREE_ACCOUNT", "true")
+    monkeypatch.setenv("GROQ_API_KEY", "groq-test-key")
+    return models
+
+
+def test_paid_pro_routes_only_pro_to_kimi_for_text_and_voice(paid_pro_routes, monkeypatch):
+    models = paid_pro_routes
+    for voice in (True, False):
+        config = models.configuration("pro", voice=voice)
+        assert config.provider == "pro_kimi"
+        assert config.base_url == provider.PRO_KIMI_URL
+        assert config.model == provider.PRO_KIMI_MODEL
+        assert config.max_tokens == (1024 if voice else 8192)
+        assert models.pro_minimax_backup_configuration(voice=voice).provider == "pro_minimax"
+        body = provider.payload(config, [{"role": "user", "content": "synthetic"}], stream=True)
+        assert body["max_completion_tokens"] == config.max_tokens
+        assert "max_tokens" not in body
+        assert models.configuration("flash", voice=voice).provider == "zai"
+        assert models.configuration("quantum", voice=voice).provider == "zai"
+    assert models.voice_reserves("pro") == ()
+    assert any(c.provider == "voice_groq" for c in models.voice_reserves("flash"))
+    assert any(c.provider == "voice_groq" for c in models.voice_reserves("quantum"))
+    monkeypatch.setenv("KIMI_BASE_URL", "https://untrusted.invalid/v1")
+    assert models.pro_kimi_configuration() is None
+    assert models.configuration("pro").provider == "pro_minimax"
+
+
+@pytest.mark.parametrize("status", [402, 404, 429, 500, 502, 503, 504])
+def test_paid_pro_explicit_rejection_uses_minimax_once(paid_pro_routes, monkeypatch, status):
+    models = paid_pro_routes
+    primary = models.configuration("pro")
+    backup = models.pro_minimax_backup_configuration()
+    verified = []
+    monkeypatch.setattr(transport, "verify_minimax_budget", lambda client, config: verified.append(config))
+    client = Client(Response(status, "unavailable"), Response())
+    selected = []
+    request("sync", client, primary, backup=backup, on_route=selected.append)
+    assert selected == verified == [backup]
+    assert [url for url, _ in client.calls] == [primary.base_url + "/chat/completions", backup.base_url + "/chat/completions"]
+    assert [args["headers"]["Authorization"] for _, args in client.calls] == ["Bearer kimi-test-key", "Bearer minimax-test-key"]
+    assert client.calls[1][1]["json"]["model"] == backup.model
+    assert client.calls[1][1]["json"]["messages"] == client.calls[0][1]["json"]["messages"]
+
+
+def test_paid_pro_no_replay_after_stream_or_auth_failure(paid_pro_routes):
+    models = paid_pro_routes
+    primary, backup = models.configuration("pro"), models.pro_minimax_backup_configuration()
+    client = Client(Response(401, "invalid_key"), Response())
+    with pytest.raises(QuantumError):
+        request("sync", client, primary, backup=backup)
+    assert len(client.calls) == 1
+    client = Client(Response(), Response())
+    def broken(_response):
+        raise QuantumError("quantum_provider_error")
+    with pytest.raises(QuantumError):
+        request("sync", client, primary, backup=backup, consume=broken)
+    assert len(client.calls) == 1

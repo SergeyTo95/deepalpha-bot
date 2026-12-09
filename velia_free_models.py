@@ -3,12 +3,44 @@ import os
 import re
 from contextlib import contextmanager
 from contextvars import ContextVar
-from velia_quantum_provider import MINIMAX_MODEL, MINIMAX_URL, QuantumConfig, ZAI_URL
+from velia_quantum_provider import (MINIMAX_MODEL, MINIMAX_URL, PRO_KIMI_MODEL,
+    PRO_KIMI_URL, QuantumConfig, ZAI_URL)
 
 TIERS = {"flash": ("zai", "glm-4.5-flash", 2048),
          "quantum": ("zai", "glm-4.7-flash", 4096),
          "pro": ("zai", "glm-4.7-flash", 8192)}
 _PRO_PILOT = ContextVar("velia_pro_minimax_pilot", default=None)
+
+
+def pro_kimi_enabled():
+    """Explicit operator opt-in; paid PRO routing only."""
+    return enabled() and _on("VELIA_PRO_KIMI_ENABLED")
+
+
+def pro_kimi_configuration(*, voice=False):
+    if not pro_kimi_enabled():
+        return None
+    key = _key("KIMI_API_KEY")
+    base = os.getenv("KIMI_BASE_URL", "").strip().rstrip("/")
+    model = os.getenv("VELIA_PRO_KIMI_MODEL", PRO_KIMI_MODEL).strip()
+    if not key or base != PRO_KIMI_URL or model != PRO_KIMI_MODEL:
+        return None
+    return QuantumConfig("pro_kimi", PRO_KIMI_URL, PRO_KIMI_MODEL, key,
+                         max_tokens=1024 if voice else 8192,
+                         reasoning_effort="low" if voice else "high",
+                         thinking_enabled=not voice)
+
+
+def pro_minimax_backup_configuration(*, voice=False):
+    if not pro_kimi_enabled() or not _on("VELIA_PRO_MINIMAX_ENABLED"):
+        return None
+    key = _key("VELIA_PRO_MINIMAX_API_KEY")
+    if not key:
+        return None
+    # The transport still checks the dedicated, non-resetting $5 key cap.
+    return QuantumConfig("pro_minimax", MINIMAX_URL, MINIMAX_MODEL, key,
+                         max_tokens=1024 if voice else 8192,
+                         thinking_enabled=not voice)
 
 
 def minimax_pilot_configuration(user_id):
@@ -60,6 +92,8 @@ def enabled():
 def configuration(mode, *, voice=False):
     if not enabled() or mode not in TIERS:
         return None
+    if mode == "pro" and pro_kimi_enabled():
+        return pro_kimi_configuration(voice=voice) or pro_minimax_backup_configuration(voice=voice)
     if mode == "pro" and not voice and (pilot := _PRO_PILOT.get()) is not None:
         return pilot
     provider, model, limit = TIERS[mode]
@@ -107,6 +141,8 @@ def voice_reserves(mode='flash'):
     """Fixed endpoints/models. Account-plan attestations are not billing API proofs."""
     if not enabled() or mode not in TIERS:
         return ()
+    if mode == 'pro' and pro_kimi_enabled():
+        return ()  # Paid PRO never enters the shared free voice reserve chain.
     routes = []
     key = _key('GROQ_API_KEY')
     if mode == 'flash' and key and _on('VELIA_FLASH_QWEN_VOICE_ENABLED') and _on('VELIA_VOICE_GROQ_FREE_ACCOUNT'):

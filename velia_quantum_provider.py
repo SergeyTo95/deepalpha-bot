@@ -31,6 +31,8 @@ ZAI_URL = "https://api.z.ai/api/paas/v4"
 ZAI_FREE_MODEL = "glm-4.7-flash"
 MINIMAX_URL = "https://openrouter.ai/api/v1"
 MINIMAX_MODEL = "minimax/minimax-m3.1-flash"
+PRO_KIMI_URL = "https://taynik.store/v1"
+PRO_KIMI_MODEL = "kimi-k3.1-pro"
 MINIMAX_KEY_BUDGET_USD = 5
 MINIMAX_PRICE_PER_MILLION = {"prompt": 0.15, "completion": 0.60}
 GROQ_URL = "https://api.groq.com/openai/v1"
@@ -246,7 +248,7 @@ def require_zero_spend_key(raw):
 
 
 async def verify_zero_spend_async(client, config):
-    if config.provider == "pro_minimax":
+    if config.provider in {"pro_minimax", "pro_kimi"}:
         # The paid pilot is available only through the authenticated backend.
         raise QuantumError("quantum_free_guard_required", 503)
     if config.provider.startswith('voice_'):
@@ -284,7 +286,7 @@ async def verify_zero_spend_async(client, config):
 
 
 def verify_zero_spend(client, config):
-    if config.provider == "pro_minimax":
+    if config.provider in {"pro_minimax", "pro_kimi"}:
         raise QuantumError("quantum_free_guard_required", 503)
     if config.provider.startswith('voice_'):
         from velia_free_models import verify_voice_key
@@ -342,6 +344,24 @@ def verify_minimax_budget(client, config):
         raise QuantumError("quantum_free_guard_required", 503) from None
 
 
+def require_pro_kimi_route(config):
+    # Never forward this credential to a client-selected model or another host.
+    from velia_free_models import pro_kimi_configuration
+    allowed = pro_kimi_configuration(voice=config.max_tokens <= 1024)
+    if (allowed is None or config.provider != "pro_kimi"
+            or config.base_url != PRO_KIMI_URL or config.model != PRO_KIMI_MODEL
+            or config.api_key != allowed.api_key or not 0 < config.max_tokens <= 8192):
+        raise QuantumError("quantum_free_guard_required", 503)
+
+
+def pro_kimi_cost(usage):
+    # Estimate only: $3.99 / 5 million package tokens. Provider debit rules
+    # are not independently verified; do not use this as a billing authority.
+    total = usage.get("total_tokens", 0) or (
+        usage.get("prompt_tokens", 0) + usage.get("completion_tokens", 0))
+    return max(0, total) * 0.798 / 1_000_000
+
+
 def require_minimax_route(config):
     if config.base_url != MINIMAX_URL or config.model != MINIMAX_MODEL:
         raise QuantumError("quantum_free_guard_required", 503)
@@ -397,6 +417,14 @@ def payload(config, messages, *, stream=False, max_tokens=None, tools=None, tool
         result["reasoning_effort"] = "low"
         result["gateway"] = {"retry":{"max_attempts_per_route":1,"max_total_attempts":1},
             "routing":{"allow_fallbacks":False}}
+    if config.provider == "pro_kimi":
+        require_pro_kimi_route(config)
+        if tools and any(t.get("type") != "function" for t in tools):
+            raise QuantumError("quantum_invalid_response")
+        if tool_choice not in (None, "auto", "required"):
+            raise QuantumError("quantum_invalid_response")
+        result["max_completion_tokens"] = result.pop("max_tokens")
+        result["reasoning_effort"] = config.reasoning_effort if config.reasoning_effort in {"low", "medium", "high"} else "low"
     if config.provider == "pro_minimax":
         require_minimax_route(config)
         if tools and any(t.get("type") != "function" for t in tools):

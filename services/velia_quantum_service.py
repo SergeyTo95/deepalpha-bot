@@ -203,7 +203,8 @@ def generate(prompt, *, request_id="", on_delta=None, voice_turn=False, web_sear
         return editorial.two_pass(messages, create, on_delta=on_delta)
     free_tier = free_models.enabled()
     config = free_models.configuration(chat_mode, voice=voice_turn) if free_tier else configuration()
-    use_reserves = free_tier and (voice_turn or (chat_mode == "flash" and free_models.flash_text_reserves_enabled()))
+    paid_pro = free_tier and chat_mode == "pro" and free_models.pro_kimi_enabled()
+    use_reserves = free_tier and not paid_pro and (voice_turn or (chat_mode == "flash" and free_models.flash_text_reserves_enabled()))
     smart_flash = bool(use_reserves and chat_mode == 'flash' and free_models.flash_smart_router_enabled())
     if smart_flash and web_search and free_models.flash_skip_search(messages if messages is not None else [{'role':'user','content':prompt}]):
         web_search=False
@@ -248,6 +249,7 @@ def generate(prompt, *, request_id="", on_delta=None, voice_turn=False, web_sear
         def select_route(selected):
             nonlocal config
             config = turn.config = selected
+            turn.decoder.capture_reasoning = selected.provider == "pro_kimi" or (selected.provider == "zai" and selected.thinking_enabled)
             result["fallback_used"] = True
         parts = []
         deadline = time.monotonic() + (75 if voice_turn else 300)
@@ -255,10 +257,12 @@ def generate(prompt, *, request_id="", on_delta=None, voice_turn=False, web_sear
             while True:
                 body = turn.body()
                 with completion(client, config, body, timeout=(5, 60) if voice_turn else (10, 120),
-                        voice_turn=bool(use_reserves and turn.calls == 1),
+                        voice_turn=bool((use_reserves or (paid_pro and voice_turn)) and turn.calls == 1),
                         smart_flash=smart_flash and turn.calls==1,
                         retry_overload=turn.calls == 1,
-                        backup=groq_backup_configuration(config) if not free_tier and turn.calls == 1 else None,
+                        backup=(free_models.pro_minimax_backup_configuration(voice=voice_turn)
+                                if paid_pro and config.provider == "pro_kimi" and turn.calls == 1
+                                else groq_backup_configuration(config) if not free_tier and turn.calls == 1 else None),
                         on_route=select_route,
                         reserves=free_models.voice_reserves(chat_mode) if use_reserves and turn.calls==1 else ()) as response:
                     if headers_at is None:
@@ -448,7 +452,7 @@ def voice_budget_error(cursor,user_id):
 def dispatch_free(user_id, conversation_id, content, *, chat_mode, voice_turn=False, on_delta=None, on_reset=None, **kwargs):
     if chat_mode not in free_models.TIERS:
         return {"ok":False, "error":"invalid_chat_mode"}
-    pilot = free_models.minimax_pilot_configuration(user_id) if chat_mode == "pro" and not voice_turn else None
+    pilot = free_models.minimax_pilot_configuration(user_id) if chat_mode == "pro" and not voice_turn and not free_models.pro_kimi_enabled() else None
     config = pilot or free_models.configuration(chat_mode, voice=voice_turn)
     if config is None:
         return {"ok":False, "error":chat_mode + "_unavailable"}
