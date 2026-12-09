@@ -11,14 +11,15 @@ export function canRecord() {
 export function createVoiceCapture({ready,error,changed=()=>{},observe=()=>{},streamOpened=()=>{},streamClosed=()=>{},devices=globalThis.navigator?.mediaDevices,
  Recorder=globalThis.MediaRecorder,send=globalThis.fetch,setTimer=setTimeout,clearTimer=clearTimeout}) {
  let serial=0,stream=null,recorder=null,upload=null,timer=null,recording=false;
- function release(){clearTimer(timer);timer=null;if(stream){streamClosed();stream.getTracks().forEach(track=>track.stop());stream=null;}}
- function cancel(){serial++;upload?.abort();upload=null;const old=recorder;recorder=null;recording=false;release();if(old?.state==='recording')old.stop();changed(false);}
- async function start(language) {
-  cancel();const turn=serial;let chunks=[],size=0;
+ function release(keep=false){clearTimer(timer);timer=null;if(stream){streamClosed();const tracks=stream.getTracks();if(keep&&tracks.length&&tracks.every(track=>track.readyState!=='ended')){tracks.forEach(track=>{track.enabled=false;});}else{tracks.forEach(track=>track.stop());stream=null;}}}
+ function reset(keep=false){serial++;upload?.abort();upload=null;const old=recorder;recorder=null;recording=false;if(old?.state==='recording')old.stop();release(keep);changed(false);}
+ function cancel(){reset(false);}
+ async function start(language,{reuse=false}={}) {
+  reset(reuse);const turn=serial;let chunks=[],size=0;
   try{
-   const captured=await devices.getUserMedia({audio:{echoCancellation:true,noiseSuppression:true,autoGainControl:true},video:false});
+   const captured=stream||await devices.getUserMedia({audio:{echoCancellation:true,noiseSuppression:true,autoGainControl:true},video:false});
    if(turn!==serial){captured.getTracks().forEach(track=>track.stop());return;}
-   stream=captured;const type=recordingType(Recorder);
+   stream=captured;stream.getTracks().forEach(track=>{track.enabled=true;});const type=recordingType(Recorder);
    recorder=new Recorder(stream,{...(type?{mimeType:type}:{}),audioBitsPerSecond:64000});
    const current=recorder;
    current.ondataavailable=e=>{
@@ -30,7 +31,7 @@ export function createVoiceCapture({ready,error,changed=()=>{},observe=()=>{},st
    current.onerror=()=>{if(turn===serial){cancel();error('capture');}};
    current.onstop=async()=>{
     if(turn!==serial)return;
-    recorder=null;recording=false;release();changed(false);
+    recorder=null;recording=false;release(reuse);changed(false);
     if(!size){error('empty');return;}
     const controller=new AbortController();upload=controller;
     timer=setTimer(()=>controller.abort(),20000);
@@ -45,8 +46,9 @@ export function createVoiceCapture({ready,error,changed=()=>{},observe=()=>{},st
     }catch(e){if(turn===serial)error(controller.signal.aborted?'timeout':e.message);}
     finally{if(turn===serial){clearTimer(timer);timer=null;upload=null;}}
    };
-   current.start(1000);recording=true;changed(true);streamOpened(stream);
-    if(turn!==serial)return;
+   current.start(250);recording=true;streamOpened(stream);
+   if(turn!==serial)return;
+   changed(true);
    // Never silently submit a truncated utterance at the recording limit.
    timer=setTimer(()=>{if(turn===serial){cancel();error('too_long');}},45000);
   }catch(e){if(turn===serial){cancel();error(e.name==='NotAllowedError'?'permission':'capture');}}
