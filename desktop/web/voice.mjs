@@ -200,7 +200,7 @@ export function setupVoice({send, busy, toast, interrupt = () => {}, modelName =
   const synth = window.speechSynthesis;
   let recognition = null, active = false, pending = false, epoch = 0, timer = null, speechEpoch = 0, recognitionFailures = 0, micMuted=false;
   let speechTimer = null, currentUtterance = null, deferredAnswer = null, waitingTimer = null, cancelRecognitionTurn=()=>{}, speechPaused = false, resumeWhenVisible=false;
-  let catalogLoaded=false,catalogRequest=null,remoteVoices=[],remoteAudio=null,remoteAbort=null,remoteURL=null,remoteStream=null,releasePlaybackStatus=null;
+  let catalogLoaded=false,catalogRequest=null,signatureOnly=false,signatureReady=false,remoteVoices=[],remoteAudio=null,remoteAbort=null,remoteURL=null,remoteStream=null,releasePlaybackStatus=null;
   const audioJobs=new Set();
   const preparedPlayer=createPreparedAudioPlayer();let playbackSerial=0,channelEnabled=false,answerChannel=null,readyMs=1000,playingPart=null;
   let recordingStopAt=null,latency=null,speechFlow=null,deviceFallback=null,recordingMode=!Recognition,recordingEnabled=false,captureBusy=false;
@@ -322,17 +322,17 @@ export function setupVoice({send, busy, toast, interrupt = () => {}, modelName =
     listen();
   };
   const voiceSelectors=new Set(), speechTests=new Set();
-  const choices = () => availableVoices([...remoteVoices,...(synth?.getVoices()||[])],language);
-  const effectiveURI = () => voiceURI || automaticVoice([...remoteVoices,...(synth?.getVoices()||[])],language)?.voiceURI || '';
+  const choices = () => signatureOnly?remoteVoices.filter(v=>v.voiceURI===SIGNATURE_VOICE):availableVoices([...remoteVoices,...(synth?.getVoices()||[])],language);
+  const effectiveURI = () => signatureOnly?SIGNATURE_VOICE:voiceURI || automaticVoice([...remoteVoices,...(synth?.getVoices()||[])],language)?.voiceURI || '';
   function syncLanguage(){const next=chosenLanguage();if(next!==language){const reopen=dialog.open;stop();language=next;refreshVoices();if(reopen)begin();}else refreshVoices();}
-  const canSpeak = () => !!synth || isRemoteVoice(effectiveURI());
+  const canSpeak = () => signatureOnly?signatureReady:!!synth || isRemoteVoice(effectiveURI());
   function refreshVoices(){
     const list=choices();
-    if(voiceURI&&!list.some(v=>v.voiceURI===voiceURI)&&(!isRemoteVoice(voiceURI)||catalogLoaded))voiceURI='';
-    for(const select of voiceSelectors){if(!select.isConnected&&select.dataset.mounted){voiceSelectors.delete(select);continue;}select.replaceChildren();const def=node('option','Автоматически'+(automaticVoice(list,language)?' — '+automaticVoice(list,language).name:''));def.value='';select.append(def);for(const v of list){const o=node('option',v.name+' · '+(v.languages?'Мультиязычный':v.lang)+(isRemoteVoice(v.voiceURI)?' · Онлайн':'')+(v.gender==='female'?' · Женский':''));o.value=v.voiceURI;select.append(o);}select.value=voiceURI;select.dataset.mounted='true';}
+    if(signatureOnly){voiceURI=SIGNATURE_VOICE;rate=1;}else if(voiceURI&&!list.some(v=>v.voiceURI===voiceURI)&&(!isRemoteVoice(voiceURI)||catalogLoaded))voiceURI='';
+    for(const select of voiceSelectors){if(!select.isConnected&&select.dataset.mounted){voiceSelectors.delete(select);continue;}select.replaceChildren();if(!signatureOnly){const def=node('option','Автоматически'+(automaticVoice(list,language)?' — '+automaticVoice(list,language).name:''));def.value='';select.append(def);}for(const v of list){const o=node('option',v.name+' · '+(v.languages?'Мультиязычный':v.lang)+(isRemoteVoice(v.voiceURI)?' · Онлайн':'')+(v.gender==='female'?' · Женский':''));o.value=v.voiceURI;select.append(o);}select.value=voiceURI;select.dataset.mounted='true';}
     for(const b of speechTests) b.disabled=!canSpeak();
   }
-  async function loadCatalog(){if(catalogRequest)return catalogRequest;catalogRequest=(async()=>{try{const response=await fetch('/web-api/v1/voice/voices',{credentials:'same-origin',cache:'no-store',signal:AbortSignal.timeout(5000)});if(!response.ok)return;const data=await response.json();catalogLoaded=true;smartAllowed=data.turn_preview===true&&canRecord()&&liveTurnSupported();channelEnabled=data.channel===true;recordingEnabled=data.transcription===true&&canRecord();refreshSmartSettings();syncInputControls();if(!Recognition&&recordingEnabled&&!active)status('Нажми «Записать реплику», чтобы начать.','idle');remoteVoices=Array.isArray(data.voices)?data.voices.filter(v=>isRemoteVoice(v.voiceURI)):[];refreshVoices();}catch{}finally{catalogRequest=null;}})();return catalogRequest;}
+  async function loadCatalog(){if(catalogRequest)return catalogRequest;catalogRequest=(async()=>{try{const response=await fetch('/web-api/v1/voice/voices',{credentials:'same-origin',cache:'no-store',signal:AbortSignal.timeout(5000)});if(!response.ok)return;const data=await response.json();catalogLoaded=true;signatureOnly=data.signature_only===true;signatureReady=data.signature_ready===true;if(signatureOnly){voiceURI=SIGNATURE_VOICE;rate=1;deviceFallback=null;}smartAllowed=data.turn_preview===true&&canRecord()&&liveTurnSupported();channelEnabled=data.channel===true;recordingEnabled=data.transcription===true&&canRecord();refreshSmartSettings();syncInputControls();if(!Recognition&&recordingEnabled&&!active)status('Нажми «Записать реплику», чтобы начать.','idle');remoteVoices=Array.isArray(data.voices)?data.voices.filter(v=>isRemoteVoice(v.voiceURI)):[];refreshVoices();}catch{}finally{catalogRequest=null;}})();return catalogRequest;}
   function releasePlayback(){playbackSerial++;playingPart=null;releasePlaybackStatus?.();releasePlaybackStatus=null;remoteStream?.cancel();remoteStream=null;preparedPlayer.release();remoteAudio=null;if(remoteURL){URL.revokeObjectURL(remoteURL);remoteURL=null;}}
   let signatureContext=null;
   const signatureChannel=signaturePCMChannel();
@@ -512,11 +512,11 @@ export function setupVoice({send, busy, toast, interrupt = () => {}, modelName =
       currentUtterance=utterance;
       try{synth.speak(utterance);}catch{if(valid())fail();}
     };
-    if(deviceFallback||!isRemoteVoice(uri)){
+    if(!signatureOnly&&(deviceFallback||!isRemoteVoice(uri))){
       playDevice(deviceFallback||voiceChoice(synth?.getVoices()||[],language,uri));
       return;
     }
-    const localVoice=fastDeviceVoice(synth?.getVoices()||[],language);
+    const localVoice=signatureOnly?null:fastDeviceVoice(synth?.getVoices()||[],language);
     if(uri===SIGNATURE_VOICE)status('Велия готовит ответ…','thinking');
     const job=downloadPart(part,uri);
     remoteAbort=job.controller;currentUtterance={};playingPart={chars:part.length,started:null,generated:false};
@@ -765,7 +765,7 @@ export function setupVoice({send, busy, toast, interrupt = () => {}, modelName =
   function settings(parent){
     syncLanguage();loadCatalog();
     parent.append(node('p','Автоматическое распознавание работает через браузер. Ручная запись до 45 секунд отправляется в облачный сервис распознавания. Онлайн-озвучивание передаёт текст ответа сервису речи.','feature-notice'));
-    parent.append(node('p','В режиме «Автоматически» язык берётся из аккаунта, а локальный голос устройства выбирается первым для меньшей задержки. Если его нет, используется доступный голос для этого языка. Голос можно выбрать вручную; тембр зависит от устройства. Signature 01 — экспериментальный голос, синтез на CPU может занять десятки секунд; регулировка скорости пока не применяется. Чтобы получить ответ на другом языке, попроси об этом в разговоре.','feature-notice'));
+    parent.append(node('p','Язык разговора можно выбрать в окне голосового общения. Чтобы получить ответ на другом языке, попроси об этом в разговоре.','feature-notice'));
     const panel=node('div','','feature-form');parent.append(panel);panel.append(voiceControl());refreshVoices();
     const smartPanel=node('div','','feature-form');smartPanel.hidden=!smartAllowed;
     const smartLabel=node('label','Умные паузы (бета)');
@@ -779,7 +779,7 @@ export function setupVoice({send, busy, toast, interrupt = () => {}, modelName =
     smartLabel.append(smartCheckbox);
     smartPanel.append(smartLabel,node('p','Включены по умолчанию. Велия сама отправляет законченную реплику. Паузы определяются на устройстве, а готовая запись отправляется в облако для распознавания.','feature-notice'));
     parent.append(smartPanel);smartSettings.add({panel:smartPanel,checkbox:smartCheckbox});
-    const speed=node('label','Скорость речи'), select=node('select');select.setAttribute('aria-label','Скорость речи');for(const [value,name] of [[.8,'Медленнее'],[1,'Обычная'],[1.2,'Быстрее']]){const o=node('option',name);o.value=value;select.append(o);}select.value=String(rate);select.onchange=()=>{const reopen=dialog.open;stop();rate=Number(select.value);save();if(reopen)begin();};speed.append(select);panel.append(speed);
+    const speed=node('label','Скорость речи'), select=node('select');select.setAttribute('aria-label','Скорость речи');for(const [value,name] of [[.8,'Медленнее'],[1,'Обычная'],[1.2,'Быстрее']]){const o=node('option',name);o.value=value;select.append(o);}select.value=String(rate);select.onchange=()=>{const reopen=dialog.open;stop();rate=Number(select.value);save();if(reopen)begin();};speed.append(select);if(!signatureOnly&&!catalogLoaded){void loadCatalog().then(()=>{if(!signatureOnly)panel.append(speed);});}else if(!signatureOnly)panel.append(speed);
     const test=node('button','Послушать голос');speechTests.add(test);test.disabled=!canSpeak();test.onclick=()=>speak('Привет! Я Велия. Давай обсудим твою идею.');panel.append(test);
     const open=node('button','Открыть голосовой разговор','feature-primary');open.onclick=show;open.disabled=!Recognition&&!canRecord();panel.append(open);
     if(!Recognition)panel.append(node('p','Если встроенное распознавание недоступно, используй запись реплики или диктовку клавиатуры. Озвучивание ответов доступно отдельно.','feature-notice'));
