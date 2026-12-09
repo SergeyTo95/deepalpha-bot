@@ -13,7 +13,7 @@ LOG = logging.getLogger(__name__)
 MAX_AUDIO = 1024 * 1024
 TYPES = {"audio/webm": "webm", "audio/mp4": "mp4", "audio/ogg": "ogg"}
 WEB_VOICE_PROMPTS = {
-    "ru": "Названия: Велия, Velyon Core, Agentix, Railway, Creem, GitHub.",
+    "ru": "Русская речь. Название помощника — Велия. Передавай произнесённые слова на русском языке, без перевода.",
     "en": "Names: Velia, Velyon Core, Agentix, Railway, Creem, GitHub.",
     "tr": "İsimler: Velia, Velyon Core, Agentix, Railway, Creem, GitHub.",
 }
@@ -100,7 +100,7 @@ def setup_transcription(app, *, session_for, same_origin, json_response):
                         return json_response({"error": "request_too_large"}, 413)
                 mime = audio_type(data, request.content_type)
                 text = await transcribe(bytes(data), mime, language, prompt=WEB_VOICE_PROMPTS.get(language, ""))
-            LOG.info("VELIA_VOICE_STT provider=groq total_ms=%d", round((time.monotonic()-now)*1000))
+            LOG.info("VELIA_VOICE_STT provider=groq language=%s audio_bytes=%d text_chars=%d total_ms=%d", language, len(data), len(text), round((time.monotonic()-now)*1000))
             return json_response({"text": text})
         except AuthenticationUnavailable:
             return json_response({"error": "authentication_unavailable"}, 503)
