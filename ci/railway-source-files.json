@@ -585,6 +585,7 @@
   "services/velia_images_service.py",
   "services/velia_live_plugins_patch.py",
   "services/velia_llm_service.py",
+  "services/velia_media_gallery.py",
   "services/velia_media_prompt_cache.py",
   "services/velia_media_worker_client.py",
   "services/velia_media_worker_runtime_patch.py",

@@ -21,7 +21,7 @@ TEXT_PREFIX = "vps1:"
 MESSAGE_PREFIX = "vpsm1:"
 BYTES_PREFIX = b"VPSB1\x00"
 _CONTEXT_TOKEN = re.compile(r"(?m)^vps1:[A-Za-z0-9_-]+={0,2}$")
-_PURPOSES = {"attachment_text", "attachment_bytes", "connector_vault", "chat_message", "conversation_title", "profile_name", "profile_about", "memory_user", "memory_assistant", "background_payload", "background_result", "share_snapshot", "share_title"}
+_PURPOSES = {"attachment_text", "attachment_bytes", "connector_vault", "chat_message", "conversation_title", "profile_name", "profile_about", "memory_user", "memory_assistant", "background_payload", "background_result", "share_snapshot", "share_title", "media_image"}
 
 
 class StorageCryptoError(RuntimeError):
@@ -167,6 +167,24 @@ def open_bytes(value, user_id):
     if not value.startswith(BYTES_PREFIX):
         return value
     return _open(value[len(BYTES_PREFIX):], user_id, "attachment_bytes")
+
+
+def seal_media(value, user_id, attachment_id):
+    if not enabled():
+        raise StorageCryptoError("privacy_storage_not_enabled")
+    identity = str(attachment_id).encode("ascii")
+    return b"VPMG1\x00" + _seal(identity + b"\x00" + bytes(value), user_id, "media_image")
+
+
+def open_media(value, user_id, attachment_id):
+    raw = bytes(value)
+    if not raw.startswith(b"VPMG1\x00"):
+        raise StorageCryptoError("privacy_storage_ciphertext_invalid")
+    decoded = _open(raw[6:], user_id, "media_image")
+    identity = str(attachment_id).encode("ascii") + b"\x00"
+    if not decoded.startswith(identity):
+        raise StorageCryptoError("privacy_storage_ciphertext_invalid")
+    return decoded[len(identity):]
 
 
 def verify_configuration():
