@@ -34,9 +34,13 @@ def load():
     if MODEL is not None:return
     t=time.monotonic()
     prepare_weights()
+    # The pinned remote processor passes arbitrary kwargs to ProcessorMixin;
+    # local_files_only is not accepted there. Both paths are already local.
+    print("VELIA_LOCAL_V15_PROCESSOR_LOADING",flush=True)
     proc=AutoProcessor.from_pretrained(MODEL_DIR,trust_remote_code=True,codec_path=CODEC_DIR,
-        codec_weight_dtype="bf16",codec_compute_dtype="bf16",codec_attention_implementation="sdpa",local_files_only=True)
+        codec_weight_dtype="bf16",codec_compute_dtype="bf16",codec_attention_implementation="sdpa")
     proc.audio_tokenizer=proc.audio_tokenizer.to("cpu").eval()
+    print("VELIA_LOCAL_V15_PROCESSOR_READY",flush=True)
     model=AutoModel.from_pretrained(MODEL_DIR,trust_remote_code=True,dtype=torch.bfloat16,
         attn_implementation="eager",low_cpu_mem_usage=True,local_files_only=True).eval()
     PROCESSOR,MODEL=proc,model
