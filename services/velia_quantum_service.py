@@ -9,7 +9,7 @@ from http.cookiejar import DefaultCookiePolicy
 import requests
 import velia_free_models as free_models
 from velia_quantum_turn import Turn, source_suffix
-from velia_quantum_transport import completion
+from velia_quantum_transport import completion, _voice_failed
 from velia_quantum_search import configuration as search_configuration, search as run_web_search
 from velia_request_understanding import understanding_instruction, reply_language_instruction, normalize_reply_language
 from velia_natural_writing import original_writing_instruction
@@ -186,7 +186,7 @@ def editorial_system_instruction(messages, *, voice_turn=False):
     return original_writing_instruction(latest, voice=voice_turn)
 
 
-def generate(prompt, *, request_id="", on_delta=None, voice_turn=False, web_search=False, messages=None, account_language="", chat_mode="quantum", _editorial_internal=False):
+def generate(prompt, *, request_id="", on_delta=None, voice_turn=False, web_search=False, messages=None, account_language="", chat_mode="quantum", _editorial_internal=False, _voice_recovery=False):
     # Editorial Mode makes two calls to this SAME configured VELIA mode. The
     # private first draft is never streamed to, or saved by, the client.
     if not _editorial_internal and editorial.eligible(messages, voice=voice_turn):
@@ -295,6 +295,22 @@ def generate(prompt, *, request_id="", on_delta=None, voice_turn=False, web_sear
             "finish_reason": turn.decoder.finish_reason}
     except QuantumError as exc:
         outcome = exc.code
+        # Recover only an empty/malformed initial Flash voice response from
+        # the opted-in free Qwen route, before any text or search execution.
+        # The retry uses the existing free route policy and never replays
+        # a partial answer, a tool continuation or a paid request.
+        if (free_tier and voice_turn and chat_mode == "flash" and not _voice_recovery
+                and exc.code == "quantum_invalid_response" and first_text_at is None
+                and config.provider == "voice_groq_qwen"
+                and "turn" in locals() and turn.calls == 1 and not turn.searched):
+            _voice_failed(config, 30)
+            LOG.warning("VELIA_FLASH_VOICE_EMPTY_RESPONSE_RECOVERY")
+            recovered = generate(prompt, request_id=request_id, on_delta=on_delta,
+                voice_turn=True, web_search=web_search, messages=messages,
+                account_language=account_language, chat_mode=chat_mode,
+                _editorial_internal=True, _voice_recovery=True)
+            outcome = "recovered" if recovered.get("ok") else str(recovered.get("reason", exc.code))
+            return {**recovered, "fallback_used": True}
         return {**result, "reason": free_models.error_code(exc.code, chat_mode) if free_tier else exc.code}
     except requests.Timeout:
         outcome = "quantum_timeout"
