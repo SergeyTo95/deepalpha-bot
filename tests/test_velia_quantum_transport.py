@@ -478,3 +478,26 @@ def test_free_text_flash_reserves_only_pinned_free_zai_after_overload(setup, mon
     assert [call[1]['json']['model'] for call in client.calls]==['glm-4.5-flash','glm-4.5-flash',ZAI_FREE_MODEL]
     assert all(call[0]==ZAI_URL+'/chat/completions' for call in client.calls)
     assert all(call[1]['headers']['Authorization']=='Bearer private-test-key' for call in client.calls)
+
+
+def test_guest_flash_switches_from_overloaded_zai_to_free_groq(setup,monkeypatch):
+    import velia_free_models as free
+    monkeypatch.setenv("VELIA_FREE_API_TIERS_ENABLED","true")
+    monkeypatch.setenv("VELIA_ZAI_API_KEY","fixture-zai-key")
+    monkeypatch.setenv("GROQ_API_KEY","fixture-groq-key")
+    monkeypatch.setenv("VELIA_VOICE_RESERVES_ENABLED","true")
+    monkeypatch.setenv("VELIA_VOICE_GROQ_FREE_ACCOUNT","true")
+    monkeypatch.setenv("VELIA_GUEST_FLASH_RESERVES_ENABLED","true")
+    monkeypatch.setenv("VELIA_FLASH_QWEN_VOICE_ENABLED","false")
+    transport._VOICE_CIRCUITS.clear()
+    client=Client(Response(429),Response(body=wire("Привет!")))
+    async def run():
+        return [event async for event in stream_turn(client,free.configuration("flash"),
+            [{"role":"user","content":"Привет"}],guest_flash=True)]
+    try:
+        assert asyncio.run(run())==[{"text":"Привет!"}]
+        assert len(client.calls)==2
+        assert client.calls[0][1]["json"]["model"]=="glm-4.5-flash"
+        assert client.calls[1][1]["json"]["model"]=="openai/gpt-oss-20b"
+    finally:
+        transport._VOICE_CIRCUITS.clear()
