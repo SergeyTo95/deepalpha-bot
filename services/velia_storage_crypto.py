@@ -142,6 +142,13 @@ def verify_configuration():
         pass
     else:
         raise StorageCryptoError()
+    if os.getenv("VELIA_CONNECTOR_DERIVED_VAULT_ENABLED", "").strip().lower() in {"1", "true", "yes", "on"}:
+        from services import velia_agent_connector_crypto_service as vault
+        try:
+            if not vault.configured() or vault.decrypt_secret(vault.encrypt_secret("VELIA synthetic vault probe")) != "VELIA synthetic vault probe":
+                raise StorageCryptoError("privacy_vault_unavailable")
+        except vault.ConnectorCryptoError:
+            raise StorageCryptoError("privacy_vault_unavailable") from None
     LOG.info("VELYON_STORAGE_CRYPTO_READY algorithm=AES-256-GCM owner_binding=true")
 
 

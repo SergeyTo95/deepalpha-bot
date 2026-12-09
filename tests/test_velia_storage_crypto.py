@@ -75,3 +75,45 @@ def test_derived_connector_uses_separate_key_and_version(crypto, monkeypatch):
     monkeypatch.setenv("VELIA_CONNECTOR_FERNET_KEY", legacy_key.decode())
     assert vault.decrypt_secret(legacy) == "existing credential"
     assert vault.decrypt_secret(ciphertext) == "synthetic oauth credential"
+
+
+
+def test_upload_completion_persists_ciphertext_and_context_reads_plaintext(crypto, monkeypatch):
+    from services import velia_attachment_upload_service as upload
+    from services import velia_attachment_context_service as context
+
+    class Cursor:
+        def execute(self, query, params=None):
+            self.query, self.params = query, params
+        def fetchone(self):
+            return ("attachment-1", "conversation-1", "synthetic.txt", "text/plain",
+                    "document", 12, "digest", None, None, "ready", None)
+        def fetchall(self):
+            return [("message-1", "Summarize", "synthetic.txt", "text/plain",
+                    self.encrypted, 0, None)]
+        def close(self):
+            pass
+
+    class Connection:
+        def __init__(self, cursor):
+            self.current = cursor
+        def cursor(self):
+            return self.current
+        def commit(self):
+            pass
+        def rollback(self):
+            pass
+        def close(self):
+            pass
+
+    cursor = Cursor()
+    monkeypatch.setattr(upload, "get_connection", lambda: Connection(cursor))
+    monkeypatch.setattr(upload.attachment_service, "_serialize_attachment", lambda row: {"ok": True})
+    upload._complete_attachment(attachment_id="attachment-1", user_id=100,
+        inspected={"mime_type": "text/plain", "kind": "document", "extracted_text": "private attachment example"})
+    assert "private attachment example" not in cursor.params
+    cursor.encrypted = cursor.params[4]
+    assert crypto.open_text(cursor.encrypted, 100) == "private attachment example"
+    monkeypatch.setattr(context, "get_connection", lambda: Connection(cursor))
+    result = context.attachment_prompt_context(100, "conversation-1")
+    assert "private attachment example" in result and crypto.TEXT_PREFIX not in result
