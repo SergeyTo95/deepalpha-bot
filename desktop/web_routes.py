@@ -703,7 +703,15 @@ def setup_web_routes(app, *, origin, upstream, authenticate, allowed, valid_sess
     from desktop.meeting_routes import setup_meeting_routes
     setup_meeting_routes(app, session_for=session_for, same_origin=same_origin, json_response=json_response)
     from desktop.voice_routes import setup_voice_routes
-    setup_voice_routes(app, session_for=session_for, same_origin=same_origin, json_response=json_response, origin=origin)
+    def voice_same_origin(request):
+        # MediaRecorder sends audio, not JSON. Only this bounded route accepts
+        # the formats validated by voice_transcription; all CSRF checks remain.
+        if request.method == "POST" and request.path == "/web-api/v1/voice/transcribe" and request.content_type in {"audio/webm","audio/mp4","audio/ogg"}:
+            return (request.headers.get("Origin") == origin
+                and request.headers.get("X-Velia-Request") == "1"
+                and request.headers.get("Sec-Fetch-Site", "same-origin") == "same-origin")
+        return same_origin(request)
+    setup_voice_routes(app, session_for=session_for, same_origin=voice_same_origin, json_response=json_response, origin=origin)
     def voice_lab_same_origin(request):
         # Only the authenticated, bounded WAV upload has a binary body.
         # Keep every origin/CSRF check, and leave all other endpoints JSON-only.
