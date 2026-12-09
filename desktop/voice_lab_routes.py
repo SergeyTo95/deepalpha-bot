@@ -461,7 +461,7 @@ def setup_voice_lab_routes(app, *, session_for, same_origin, origin=None):
                     ref = await asyncio.to_thread(reference_database,user)
                     if ref is None:
                         return reply({"ok":True,"saved":False})
-                    return reply({"ok":True,"saved":True,"duration":validate_reference(ref)})
+                    return reply({"ok":True,"saved":True,"duration":validate_reference(ref),"source":"original" if hashlib.sha256(ref).hexdigest()==SIGNATURE_SHA256 else "custom"})
             if action == "restore-original" and request.method == "POST":
                 if storage.locked():
                     return reply({"ok":False,"error":"busy"},429)
@@ -600,6 +600,8 @@ def setup_voice_lab_routes(app, *, session_for, same_origin, origin=None):
                     validate_reference(reference)
                 if reference is None:return reply({"ok":False,"error":"reference_missing"},400)
                 reference_hash=hashlib.sha256(reference).hexdigest()
+                # Diagnostic only: no voice bytes, digest, prompt or account identifier in logs.
+                logging.getLogger(__name__).warning("VELIA_ZONOS_REFERENCE source=%s mode=%s quality=%s stream=%s", "original" if reference_hash==SIGNATURE_SHA256 else "custom", "live" if live else "studio", quality, streaming)
                 fingerprint=hashlib.sha256(json.dumps([p,reference_hash,streaming,url],sort_keys=True,ensure_ascii=False).encode()).hexdigest()
                 # Exact, account-scoped cache only. Never reuse another user's
                 # audio or old audio after the selected reference has changed.
