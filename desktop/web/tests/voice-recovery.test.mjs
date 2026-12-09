@@ -4,9 +4,9 @@ import {setupVoice} from '../voice.mjs';
 import {readCompletion} from '../core.mjs';
 const flush=()=>new Promise(resolve=>setImmediate(resolve));
 
-function fixture(t,{responder,speech=false,remote=false,remoteProblem=()=>null,recognition='standard',recording=false,smart=false,smartPreference=null,model='VELIA FLASH',contextualHints=false,delayMicReady=false,interrupt=()=>{},busy=()=>false}={}) {
+function fixture(t,{responder,speech=false,remote=false,signature=false,remoteProblem=()=>null,recognition='standard',recording=false,smart=false,smartPreference=null,model='VELIA FLASH',contextualHints=false,delayMicReady=false,interrupt=()=>{},busy=()=>false}={}) {
  t.mock.timers.enable({apis:['setTimeout']});
- const recognizers=[],sent=[],events=[],spoken=[],preparations=[],media=[],sockets=[],httpSpeech=[],recorders=[],tracks=[],transcriptions=[],turnWorkers=[],worklets=[];let completion;
+ const recognizers=[],sent=[],events=[],spoken=[],preparations=[],media=[],sockets=[],httpSpeech=[],recorders=[],tracks=[],transcriptions=[],turnWorkers=[],worklets=[],signatureRequests=[];let completion;
  class Element {
   constructor(tag){this.tag=tag;this.children=[];this.dataset={};this.listeners={};this.isConnected=true;}
   append(...nodes){this.children.push(...nodes);}
@@ -78,8 +78,8 @@ function fixture(t,{responder,speech=false,remote=false,remoteProblem=()=>null,r
   ...(recording?{MediaRecorder:Recorder}:{}),...(smart?{Worker:TurnWorker,AudioWorkletNode:Worklet,AudioContext:Context}:{}),
   ...(remote?{Audio,WebSocket:Socket,location:{href:'https://velia.example/'}}:{}),
   SpeechSynthesisUtterance:class {constructor(text){this.text=text;}},
-  navigator:{language:'ru-RU',...(recording?{mediaDevices:{getUserMedia:async()=>{const track={stopped:false,stop(){this.stopped=true;}};tracks.push(track);return {getTracks:()=>[track]};}}}:{})},localStorage:{getItem:key=>smart&&key==='velia-smart-pauses'?smartPreference:remote&&speech?({'velia-voice-mode':'manual','velia-voice-uri':'edge:ru-RU-SvetlanaNeural'}[key]||null):null},
-  fetch:async(url,options)=>{if(url.includes('/transcribe?')){transcriptions.push(options);return {ok:true,json:async()=>({text:'Не отправляй 125 рублей'})};}if(url.endsWith('/events'))events.push(JSON.parse(options.body));if(url.endsWith('/prepare'))preparations.push(JSON.parse(options.body));if(url.includes('/speech')){httpSpeech.push(url);throw Error('unexpected HTTP speech');}return {ok:true,json:async()=>remote?{voices:[{voiceURI:'edge:ru-RU-SvetlanaNeural',lang:'ru-RU',name:'Светлана'}],channel:true}:{voices:[],transcription:recording,turn_preview:smart}};}};
+  navigator:{language:'ru-RU',...(recording?{mediaDevices:{getUserMedia:async()=>{const track={stopped:false,stop(){this.stopped=true;}};tracks.push(track);return {getTracks:()=>[track]};}}}:{})},localStorage:{getItem:key=>smart&&key==='velia-smart-pauses'?smartPreference:signature?({'velia-voice-mode':'manual','velia-voice-uri':'voxcpm2:velia-signature-01'}[key]||null):remote&&speech?({'velia-voice-mode':'manual','velia-voice-uri':'edge:ru-RU-SvetlanaNeural'}[key]||null):null},
+  fetch:async(url,options)=>{if(signature&&url.endsWith('/voice-lab/preview')){signatureRequests.push(JSON.parse(options.body));return {ok:true,json:async()=>({id:String(signatureRequests.length),state:'done',stream_pcm:false})};}if(signature&&url.includes('/voice-lab/audio?'))return {ok:true,blob:async()=>new Blob(['audio'],{type:'audio/wav'})};if(url.includes('/transcribe?')){transcriptions.push(options);return {ok:true,json:async()=>({text:'Не отправляй 125 рублей'})};}if(url.endsWith('/events'))events.push(JSON.parse(options.body));if(url.endsWith('/prepare'))preparations.push(JSON.parse(options.body));if(url.includes('/speech')){httpSpeech.push(url);throw Error('unexpected HTTP speech');}return {ok:true,json:async()=>remote?{voices:[{voiceURI:signature?'voxcpm2:velia-signature-01':'edge:ru-RU-SvetlanaNeural',lang:'ru-RU',name:'Светлана'}],channel:true}:{voices:[],transcription:recording,turn_preview:smart}};}};
  if(contextualHints)globals.window.SpeechRecognitionPhrase=class{constructor(phrase,boost){this.phrase=phrase;this.boost=boost;}};
  const previous=new Map();
  for(const [key,value] of Object.entries(globals)){previous.set(key,Object.getOwnPropertyDescriptor(globalThis,key));Object.defineProperty(globalThis,key,{configurable:true,writable:true,value});}
@@ -87,7 +87,7 @@ function fixture(t,{responder,speech=false,remote=false,remoteProblem=()=>null,r
  t.after(()=>{voice.stop();for(const [key,descriptor] of previous){if(descriptor)Object.defineProperty(globalThis,key,descriptor);else delete globalThis[key];}});
  voice.open();
  const action=className=>body.children[0].children.find(n=>n.className==='voice-call-actions').children.find(n=>n.className===className);
- return {voice,recognizers,sent,events,spoken,preparations,media,sockets,httpSpeech,recorders,tracks,transcriptions,turnWorkers,worklets,
+ return {voice,recognizers,sent,events,spoken,preparations,media,sockets,httpSpeech,recorders,tracks,transcriptions,turnWorkers,worklets,signatureRequests,
   transcript:()=>body.children[0].children.find(n=>n.className==='voice-transcript'),
   record:()=>action('voice-record'),
   native:()=>action('voice-native'),
@@ -537,4 +537,20 @@ test('listening status waits for actual microphone capture and silence rearms wi
  const next=s.recognizers[1];next.onaudiostart();assert.equal(s.status(),'Слушаю тебя…');
  next.onresult({results:[Object.assign([{transcript:'Привет'}],{isFinal:true})]});next.onend();
  assert.deepEqual(s.sent,['Привет']);
+});
+
+
+test('signature prefetch starts next canonical fragment before current playback ends, without duplicate jobs',async t=>{
+ const first='Началась длинная история. '.repeat(8).trim();
+ const second='Потом герои добрались до леса. '.repeat(6).trim();
+ const text=first+' '+second;
+ const s=fixture(t,{remote:true,signature:true,responder:async voice=>{voice.update(text);voice.complete(text);}});
+ await flush();submit(s);await s.completion;await flush();await flush();
+ assert.equal(s.media.length,1);
+ assert.equal(s.signatureRequests.length,2);
+ assert.ok(s.signatureRequests.every(r=>r.quality===true));
+ s.media[0].ended();await flush();await flush();
+ assert.equal(s.media.length,2);
+ assert.ok(s.signatureRequests.length<=3);
+ assert.equal(new Set(s.signatureRequests.map(r=>r.text)).size,s.signatureRequests.length);
 });
