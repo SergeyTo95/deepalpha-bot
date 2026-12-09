@@ -4,7 +4,7 @@ import {setupVoice} from '../voice.mjs';
 import {readCompletion} from '../core.mjs';
 const flush=()=>new Promise(resolve=>setImmediate(resolve));
 
-function fixture(t,{responder,speech=false,remote=false,remoteProblem=()=>null,recognition='standard',recording=false,smart=false,smartPreference=null,model='VELIA FLASH',contextualHints=false,interrupt=()=>{},busy=()=>false}={}) {
+function fixture(t,{responder,speech=false,remote=false,remoteProblem=()=>null,recognition='standard',recording=false,smart=false,smartPreference=null,model='VELIA FLASH',contextualHints=false,delayMicReady=false,interrupt=()=>{},busy=()=>false}={}) {
  t.mock.timers.enable({apis:['setTimeout']});
  const recognizers=[],sent=[],events=[],spoken=[],preparations=[],media=[],sockets=[],httpSpeech=[],recorders=[],tracks=[],transcriptions=[],turnWorkers=[],worklets=[];let completion;
  class Element {
@@ -18,7 +18,7 @@ function fixture(t,{responder,speech=false,remote=false,remoteProblem=()=>null,r
  }
  class Recognition {
   constructor(){if(contextualHints)this.phrases=[];recognizers.push(this);}
-  start(){this.started=true;}
+  start(){this.started=true;if(!delayMicReady)this.onaudiostart?.();}
   abort(){this.onend?.();}
   stop(){this.onend?.();}
  }
@@ -500,11 +500,11 @@ test('smart pauses default on in the regular call, with one stream and no send d
  await flush();
  assert.equal(s.transcriptions.length,1);
  assert.deepEqual(s.sent,['Не отправляй 125 рублей']);
- assert.equal(s.tracks[0].stopped,true);assert.equal(s.recorders.length,1);
- s.spoken[0].onend();s.tick(400);await flush();
- assert.equal(s.recorders.length,2);assert.equal(s.tracks.length,2);
+ assert.equal(s.tracks[0].stopped,false);assert.equal(s.tracks[0].enabled,false);assert.equal(s.recorders.length,1);
+ s.spoken[0].onend();s.tick(1);await flush();
+ assert.equal(s.recorders.length,2);assert.equal(s.tracks.length,1);assert.equal(s.tracks[0].enabled,true);
  s.mute().onclick();
- assert.equal(s.tracks[1].stopped,true);
+ assert.equal(s.tracks[0].stopped,true);
  assert.equal(s.transcriptions.length,1);
 });
 
@@ -525,4 +525,16 @@ test('a saved opt-out keeps regular recognition on a compatible device',async t=
  assert.equal(s.turnWorkers.length,0);
  assert.equal(s.tracks.length,0);
  assert.equal(s.transcriptions.length,0);
+});
+
+test('listening status waits for actual microphone capture and silence rearms without a long gap',t=>{
+ const s=fixture(t,{delayMicReady:true});const first=s.recognizers[0];
+ assert.equal(s.status(),'Подключаю микрофон…');
+ first.onaudiostart();assert.equal(s.status(),'Слушаю тебя…');
+ first.onerror({error:'no-speech'});assert.equal(s.status(),'Подключаю микрофон…');
+ s.tick(50);assert.equal(s.recognizers.length,2);assert.equal(s.status(),'Подключаю микрофон…');
+ first.onaudiostart();assert.equal(s.status(),'Подключаю микрофон…');
+ const next=s.recognizers[1];next.onaudiostart();assert.equal(s.status(),'Слушаю тебя…');
+ next.onresult({results:[Object.assign([{transcript:'Привет'}],{isFinal:true})]});next.onend();
+ assert.deepEqual(s.sent,['Привет']);
 });
