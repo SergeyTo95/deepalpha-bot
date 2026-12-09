@@ -8,6 +8,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates
 RUN pip install --no-cache-dir huggingface-hub==1.33.0 numpy==2.1.0 langid==1.1.6
 COPY --from=build /src/build/zonos3-server /usr/local/bin/zonos3-server
 COPY --from=build /src/model/src/zonos3/registries/languages.json /opt/velia/languages.json
+COPY --from=build /src/assets/laci_heads /opt/velia/laci_heads
 COPY --from=build /src/LICENSE /opt/velia/ZONOS3-LICENSE
 COPY desktop/voice_lab_assets/velia-preview.wav /opt/velia/reference.wav
 COPY desktop/zonos3_worker.py /opt/velia/worker.py
