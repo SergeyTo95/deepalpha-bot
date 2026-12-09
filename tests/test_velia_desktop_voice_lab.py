@@ -14,11 +14,11 @@ class VoiceLabTest(unittest.TestCase):
 
     def test_profile_and_payload(self):
         p = profile({"name":"Velia","description":"Warm (natural) voice","text":"Привет","seed":42})
-        q = payload(p)
-        self.assertEqual(q["model"], "voxcpm2")
+        q = payload(p,b"reference")
+        self.assertEqual(q["model"], "zonos3")
         self.assertEqual(q["seed"], 42)
-        self.assertEqual(q["input"], "(Warm  natural  voice)Привет")
-        self.assertEqual(q["inference_timesteps"], 10)
+        self.assertEqual(q["input"], "Привет")
+        self.assertNotIn("inference_timesteps",q)
 
     def test_invalid_profile(self):
         for value in (True, -1, 3.5, 2147483648):
@@ -26,9 +26,9 @@ class VoiceLabTest(unittest.TestCase):
                 profile({"name":"Velia","description":"Warm","text":"Hi","seed":value})
 
     def test_engine_configuration(self):
-        with patch.dict(os.environ, {"VELIA_VOICE_LAB_TTS_URL":"http://voice.railway.internal:8080"}, clear=True):
+        with patch.dict(os.environ, {"VELIA_LOCAL_V15_INTERNAL_TOKEN":"test-token","VELIA_LOCAL_V15_TTS_URL":"http://voice.railway.internal:8080"}, clear=True):
             self.assertEqual(endpoint(), "http://voice.railway.internal:8080/v1/audio/speech")
-        with patch.dict(os.environ, {"VELIA_VOICE_LAB_TTS_URL":"file:///tmp/voice"}, clear=True):
+        with patch.dict(os.environ, {"VELIA_LOCAL_V15_INTERNAL_TOKEN":"test-token","VELIA_LOCAL_V15_TTS_URL":"file:///tmp/voice"}, clear=True):
             self.assertEqual(endpoint(), "")
 
 
@@ -66,7 +66,7 @@ class VoiceLabRouteTest(AioHTTPTestCase):
             headers["X-Unit-Test-Origin"]="1"
             r=await self.client.request("POST","/web-api/v1/voice-lab/preview",json={"name":"A","description":"Warm","text":"Hi"},headers=headers)
             self.assertEqual(r.status,503)
-            self.assertEqual((await r.json())["error"],"engine_not_configured")
+            self.assertEqual((await r.json())["error"],"local_v15_unavailable")
 
 if __name__ == "__main__":
     unittest.main()
@@ -101,7 +101,7 @@ class VoiceLabAsyncJobTest(VoiceLabRouteTest):
         started = asyncio.Event()
         release = asyncio.Event()
         async def health(request):
-            return web.Response(status=200)
+            return web.json_response({"ok":True,"engine":"zonos3-mini","language_tags":True,"voice_design_ready":True})
         async def speech(request):
             started.set()
             await release.wait()
@@ -110,7 +110,7 @@ class VoiceLabAsyncJobTest(VoiceLabRouteTest):
         app.router.add_get("/health",health)
         app.router.add_post("/v1/audio/speech",speech)
         async with TestServer(app) as worker:
-            with patch.dict(os.environ,{"VELIA_VOICE_LAB_TESTER_IDS":"100001,200002","VELIA_VOICE_DESIGN_TTS_URL":str(worker.make_url("/")).rstrip("/")},clear=True):
+            with patch.dict(os.environ,{"VELIA_VOICE_LAB_TESTER_IDS":"100001,200002","VELIA_LOCAL_V15_INTERNAL_TOKEN":"test-token","VELIA_LOCAL_V15_TTS_URL":str(worker.make_url("/")).rstrip("/")},clear=True):
                 h={"X-Unit-Test-User":"100001","X-Unit-Test-Origin":"1"}
                 body={"name":"A","description":"Warm","text":"Hi"}
                 resp=await self.client.post("/web-api/v1/voice-lab/preview",json=body,headers=h)
@@ -208,11 +208,11 @@ class VoiceWarmRouteTest(VoiceLabRouteTest):
         hit=asyncio.Event()
         async def health(request):
             hit.set()
-            return web.Response(status=200)
+            return web.json_response({"ok":True,"engine":"zonos3-mini","language_tags":True,"voice_design_ready":True})
         app=web.Application()
         app.router.add_get("/health",health)
         async with TestServer(app) as worker:
-            with patch.dict(os.environ,{"VELIA_VOICE_LAB_TESTER_IDS":"100001","VELIA_VOICE_LAB_TTS_URL":str(worker.make_url("/")).rstrip("/")},clear=True):
+            with patch.dict(os.environ,{"VELIA_VOICE_LAB_TESTER_IDS":"100001","VELIA_LOCAL_V15_INTERNAL_TOKEN":"test-token","VELIA_LOCAL_V15_TTS_URL":str(worker.make_url("/")).rstrip("/")},clear=True):
                 path="/web-api/v1/voice-lab/warm"
                 h={"X-Unit-Test-User":"100001","X-Unit-Test-Origin":"1"}
                 other=await self.client.post(path,json={},headers={"X-Unit-Test-User":"200002","X-Unit-Test-Origin":"1"})
@@ -231,7 +231,7 @@ class VoicePCMStreamTest(VoiceLabRouteTest):
         second=b"\x01\x00"*12000
         header=struct.pack("<4sI4s4sIHHIIHH4sI",b"RIFF",0x7fffffff,b"WAVE",b"fmt ",16,1,1,48000,96000,2,16,b"data",0x7fffffff)
         async def health(request):
-            return web.Response(status=200)
+            return web.json_response({"ok":True,"engine":"zonos3-mini","language_tags":True,"voice_design_ready":True})
         async def stream(request):
             self.assertTrue((await request.json()).get("reference_audio"))
             res=web.StreamResponse(headers={"Content-Type":"audio/wav"})
@@ -244,7 +244,7 @@ class VoicePCMStreamTest(VoiceLabRouteTest):
         app.router.add_get("/health",health)
         app.router.add_post("/v1/audio/speech/stream",stream)
         async with TestServer(app) as worker:
-            with patch.dict(os.environ,{"VELIA_VOICE_LAB_TESTER_IDS":"100001,200002","VELIA_VOICE_LAB_TTS_URL":str(worker.make_url("/")).rstrip("/")},clear=True),patch("desktop.voice_lab_routes.reference_database",return_value=b"reference"):
+            with patch.dict(os.environ,{"VELIA_VOICE_LAB_TESTER_IDS":"100001,200002","VELIA_LOCAL_V15_INTERNAL_TOKEN":"test-token","VELIA_LOCAL_V15_TTS_URL":str(worker.make_url("/")).rstrip("/")},clear=True),patch("desktop.voice_lab_routes.reference_database",return_value=b"reference"):
                 h={"X-Unit-Test-User":"100001","X-Unit-Test-Origin":"1"}
                 resp=await self.client.post("/web-api/v1/voice-lab/preview",json={"name":"A","description":"Warm","text":"Hi","use_signature":True,"stream_pcm":True},headers=h)
                 self.assertEqual(resp.status,202)
@@ -281,7 +281,7 @@ class VoiceLiveCacheTest(VoiceLabRouteTest):
             w.setnchannels(1);w.setsampwidth(2);w.setframerate(16000);w.writeframes(bytes(32000))
         calls=[]
         async def health(request):
-            return web.Response(status=200)
+            return web.json_response({"ok":True,"engine":"zonos3-mini","language_tags":True,"voice_design_ready":True})
         async def speech(request):
             calls.append(await request.json())
             return web.Response(body=audio.getvalue(),content_type="audio/wav")
@@ -290,7 +290,7 @@ class VoiceLiveCacheTest(VoiceLabRouteTest):
         worker_app.router.add_post("/v1/audio/speech",speech)
         references={100001:b"one",200002:b"one"}
         async with TestServer(worker_app) as worker:
-            with patch.dict(os.environ,{"VELIA_VOICE_LAB_TESTER_IDS":"100001,200002","VELIA_VOICE_LAB_TTS_URL":str(worker.make_url("/")).rstrip("/")},clear=True),patch("desktop.voice_lab_routes.reference_database",side_effect=lambda user:references[user]):
+            with patch.dict(os.environ,{"VELIA_VOICE_LAB_TESTER_IDS":"100001,200002","VELIA_LOCAL_V15_INTERNAL_TOKEN":"test-token","VELIA_LOCAL_V15_TTS_URL":str(worker.make_url("/")).rstrip("/")},clear=True),patch("desktop.voice_lab_routes.reference_database",side_effect=lambda user:references[user]):
                 body={"name":"A","description":"Warm","text":"Hi","use_signature":True,"live_voice":True}
                 async def send(owner):
                     h={"X-Unit-Test-User":str(owner),"X-Unit-Test-Origin":"1"}
@@ -322,22 +322,23 @@ class SignatureReferenceNegotiationTest(unittest.TestCase):
         self.assertIn("reference_audio",payload(value,b"custom",capabilities=caps))
         self.assertIn("reference_audio",payload(value,reference,capabilities={"bundled_reference_sha256":"old"}))
 
-class DualVoiceStudioTest(VoiceLabRouteTest):
-    async def test_design_does_not_use_moss_when_unconfigured(self):
+class ZonosVoiceStudioTest(VoiceLabRouteTest):
+    async def test_legacy_endpoints_are_not_used(self):
         h={"X-Unit-Test-User":"100001","X-Unit-Test-Origin":"1"}
-        with patch.dict(os.environ,{"VELIA_VOICE_LAB_TESTER_IDS":"100001","VELIA_VOICE_LAB_TTS_URL":"http://moss.invalid:8080"},clear=True):
+        with patch.dict(os.environ,{"VELIA_VOICE_LAB_TESTER_IDS":"100001","VELIA_VOICE_LAB_TTS_URL":"http://moss.invalid:8080","VELIA_VOICE_DESIGN_TTS_URL":"http://design.invalid:8080"},clear=True):
+            self.assertEqual(endpoint(),"")
             r=await self.client.post("/web-api/v1/voice-lab/preview",json={"name":"A","description":"Warm","text":"Hi"},headers=h)
             self.assertEqual(r.status,503)
-            self.assertEqual((await r.json())["error"],"design_not_configured")
+            self.assertEqual((await r.json())["error"],"local_v15_unavailable")
 
-    async def test_separate_endpoints(self):
-        with patch.dict(os.environ,{"VELIA_VOICE_LAB_TTS_URL":"http://moss.invalid:8080","VELIA_VOICE_DESIGN_TTS_URL":"http://design.invalid:8080"},clear=True):
-            self.assertEqual(endpoint(), "http://moss.invalid:8080/v1/audio/speech")
-            self.assertEqual(endpoint(design=True), "http://design.invalid:8080/v1/audio/speech")
+    async def test_one_endpoint(self):
+        with patch.dict(os.environ,{"VELIA_LOCAL_V15_TTS_URL":"http://zonos.internal:8080"},clear=True):
+            for kwargs in ({},{"design":True},{"local_v15":True}):
+                self.assertEqual(endpoint(**kwargs),"http://zonos.internal:8080/v1/audio/speech")
 
     async def test_candidate_owner_scope_and_restore(self):
         h={"X-Unit-Test-User":"100001","X-Unit-Test-Origin":"1"}
-        with patch.dict(os.environ,{"VELIA_VOICE_LAB_TESTER_IDS":"100001","VELIA_VOICE_LAB_TTS_URL":"http://moss.invalid:8080"},clear=True):
+        with patch.dict(os.environ,{"VELIA_VOICE_LAB_TESTER_IDS":"100001","VELIA_LOCAL_V15_TTS_URL":"http://zonos.invalid:8080","VELIA_LOCAL_V15_INTERNAL_TOKEN":"test-token"},clear=True):
             r=await self.client.post("/web-api/v1/voice-lab/preview",json={"name":"A","description":"Warm","text":"Hi","candidate_id":"a"*32},headers=h)
             self.assertEqual(r.status,404)
             self.assertEqual((await r.json())["error"],"candidate_not_found")
@@ -345,19 +346,19 @@ class DualVoiceStudioTest(VoiceLabRouteTest):
                 r=await self.client.post("/web-api/v1/voice-lab/restore-original",json={},headers=h)
                 self.assertEqual(r.status,404)
 
+class ZonosPayloadTest(unittest.TestCase):
+    def test_controls_and_language(self):
+        p=profile({"name":"Velia","description":"A gentle feminine voice","text":"Hello, I am Velia.","seed":42,"controls":{"texture.soft":1.0}})
+        p.update(language="en_us",quality=True)
+        q=payload(p,b"reference")
+        self.assertEqual(q["model"],"zonos3")
+        self.assertEqual(q["input"],p["text"])
+        self.assertEqual(q["language"],"en_us")
+        self.assertEqual(q["controls"],{"texture.soft":1.0})
+        self.assertTrue(q["quality"])
+        self.assertNotIn("nano_quality",q)
 
-class MossVoiceDesignPayloadTest(unittest.TestCase):
-    def test_description_is_instruction_not_spoken_text(self):
-        p=profile({"name":"Velia","description":"A gentle feminine voice","text":"Hello, I am Velia.","seed":42,"temperature":1.5})
-        p["voice_design"]=True
-        self.assertEqual(payload(p),{"model":"moss-voicegenerator","input":"Hello, I am Velia.","instruction":"A gentle feminine voice","seed":42,"audio_temperature":1.5,"response_format":"wav"})
-
-
-class NanoQualityPayloadTest(unittest.TestCase):
-    def test_quality_only_attached_to_reference_preview(self):
-        p=profile({"name":"Velia","description":"Warm","text":"Привет","seed":42})
-        quality={"temperature":0.65,"top_p":0.9,"top_k":25,"repetition_penalty":1.2}
-        self.assertNotIn("nano_quality",payload(p,b"reference"))
-        p["nano_quality"]=quality
-        self.assertEqual(payload(p,b"reference")["nano_quality"],quality)
-        self.assertNotIn("nano_quality",payload(p))
+    def test_invalid_controls(self):
+        for c in ({"identity.gender":3},{"texture.soft":-1},{"unknown":1}):
+            with self.assertRaises(ValueError):
+                profile({"name":"A","description":"Warm","text":"Hi","controls":c})
