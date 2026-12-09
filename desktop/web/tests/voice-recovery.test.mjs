@@ -493,10 +493,10 @@ test('smart pauses default on in the regular call, with one stream and no send d
  const turn=worker.sent.find(x=>x.type==='start').turn;
  port.onmessage({data:new Float32Array(512)});
  port.onmessage({data:new Float32Array(512)});
- worker.onmessage({data:{type:'endpoint',turn,seq:1,quiet_ms:480}});
+ worker.onmessage({data:{type:'endpoint',turn,seq:1,quiet_ms:800}});
  assert.equal(s.transcriptions.length,0);
- worker.onmessage({data:{type:'endpoint',turn,seq:2,quiet_ms:480}});
- worker.onmessage({data:{type:'endpoint',turn,seq:2,quiet_ms:480}});
+ worker.onmessage({data:{type:'endpoint',turn,seq:2,quiet_ms:800}});
+ worker.onmessage({data:{type:'endpoint',turn,seq:2,quiet_ms:800}});
  await flush();
  assert.equal(s.transcriptions.length,1);
  assert.deepEqual(s.sent,['Не отправляй 125 рублей']);
