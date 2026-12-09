@@ -10,7 +10,7 @@ export function createEndpointPolicy(){
      if(p>=.55){if(++streak>=3)heard=true;}else streak=0;
      if(p>=.35){quiet=0;scored=0;confirmed=false;}else if(heard)quiet++;
      if(!heard)return 'wait';
-     if(quiet>=46||(confirmed&&quiet>=15))return 'end';
+     if(quiet>=46||(confirmed&&quiet>=25))return 'end';
      if((quiet>=12&&scored===0)||(quiet>=25&&scored===1)){scored++;return 'score';}
      return 'wait';
    },
@@ -66,7 +66,7 @@ export function createLiveTurnCapture({
        // Do not submit a stale pause while newer microphone frames are queued.
        if(data.type!=='endpoint'||current.seq<1||data.seq!==current.seq)return;
        const quietMs=data.quiet_ms;
-       if(!Number.isInteger(quietMs)||quietMs<320||quietMs>1500)return;
+       if(!Number.isInteger(quietMs)||quietMs<800||quietMs>1500)return;
        detach();onEnd(quietMs);
      };
      worker.onerror=fail;
