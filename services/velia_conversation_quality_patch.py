@@ -6,6 +6,8 @@ from db.database import get_connection
 from services.velia_attachment_routing_service import request_message_has_attachments
 
 
+from services import velia_storage_crypto as storage
+
 logger = logging.getLogger(__name__)
 
 _CONVERSATION_MARKER = "\n\nConversation:\n"
@@ -150,8 +152,8 @@ def _latest_completed_user_message(user_id: int, conversation_id: str) -> str:
         if row is None:
             return ""
         if isinstance(row, dict):
-            return str(row.get("content") or "").strip()
-        return str(row[0] if row else "").strip()
+            return storage.open_message(row.get("content"), user_id).strip()
+        return storage.open_message(row[0] if row else "", user_id).strip()
     finally:
         cursor.close()
         conn.close()
@@ -206,8 +208,8 @@ def _deterministic_transcript(
         role = str(
             velia_chat_service_module._row_value(row, "role", 1, "user")
         )
-        content = str(
-            velia_chat_service_module._row_value(row, "content", 2, "")
+        content = storage.open_message(
+            velia_chat_service_module._row_value(row, "content", 2, ""), user_id
         ).strip()
         if not content:
             continue

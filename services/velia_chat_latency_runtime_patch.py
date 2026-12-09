@@ -8,6 +8,8 @@ import unicodedata
 from typing import Any, Dict, Optional, Tuple
 
 
+from services import velia_storage_crypto as storage
+
 logger = logging.getLogger(__name__)
 
 _CONTEXT = threading.local()
@@ -246,8 +248,8 @@ def _latest_request_user_message(request_id: str, user_id: Optional[int]) -> str
             if not row:
                 return ""
             if isinstance(row, dict):
-                return str(row.get("content") or "").strip()
-            return str(row[0] or "").strip()
+                return storage.open_message(row.get("content"), user_id).strip()
+            return storage.open_message(row[0], user_id).strip()
         finally:
             cursor.close()
             conn.close()

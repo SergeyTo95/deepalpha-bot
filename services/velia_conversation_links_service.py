@@ -13,6 +13,8 @@ from db.database import get_connection
 from services.velia_conversation_ux_service import ConversationUxError
 
 
+from services import velia_storage_crypto as storage
+
 logger = logging.getLogger(__name__)
 
 _SCHEMA_READY = False
@@ -288,7 +290,7 @@ def _latest_target_user_message(cursor, user_id: int, target_id: str) -> str:
         (int(user_id), target_id),
     )
     row = cursor.fetchone()
-    return str(_row_value(row, "content", 0, "") or "").strip()
+    return storage.open_message(_row_value(row, "content", 0, ""), user_id).strip()
 
 
 def _candidate_messages(cursor, user_id: int, source_id: str, source_title: str) -> List[Dict[str, Any]]:
@@ -306,7 +308,7 @@ def _candidate_messages(cursor, user_id: int, source_id: str, source_title: str)
     )
     result: List[Dict[str, Any]] = []
     for row in cursor.fetchall() or []:
-        content = str(_row_value(row, "content", 1, "") or "").strip()
+        content = storage.open_message(_row_value(row, "content", 1, ""), user_id).strip()
         if not content:
             continue
         result.append(

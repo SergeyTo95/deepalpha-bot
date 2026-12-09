@@ -11,6 +11,8 @@ from services import velia_agent_chat_presentation_service as presentation
 from services import velia_chat_streaming_runtime_patch as streaming_patch
 from services import velia_developer_coding_service as coding_service
 
+from services import velia_storage_crypto as storage
+
 logger = logging.getLogger(__name__)
 
 
@@ -35,8 +37,8 @@ def _latest_request_user_message(request_id: str, user_id: int) -> str:
         if not row:
             return ""
         if isinstance(row, dict):
-            return str(row.get("content") or "").strip()
-        return str(row[0] or "").strip()
+            return storage.open_message(row.get("content"), user_id).strip()
+        return storage.open_message(row[0], user_id).strip()
     finally:
         cursor.close()
         conn.close()

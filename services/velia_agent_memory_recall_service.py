@@ -13,6 +13,8 @@ from services import velia_memory_shadow_service as memory_transport
 from services import velia_privacy_shield as privacy
 from services.velia_agent_memory_namespace_service import resolve_memory_namespace
 
+from services import velia_storage_crypto as storage
+
 logger = logging.getLogger(__name__)
 _WS_RE = re.compile(r"\s+")
 _ALLOWED_TYPES = {"episodic", "persona", "instruction"}
@@ -69,7 +71,7 @@ def _latest_user_query(user_id: int, conversation_id: str) -> str:
             value = row.get("content")
         else:
             value = row[0] if row else None
-        text = _WS_RE.sub(" ", str(value or "").strip())
+        text = _WS_RE.sub(" ", storage.open_message(value, user_id).strip())
         return text[:2048]
     finally:
         cursor.close()

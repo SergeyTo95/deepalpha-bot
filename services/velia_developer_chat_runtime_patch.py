@@ -12,6 +12,8 @@ from services import velia_developer_project_service as project_service
 from services import velia_chat_streaming_runtime_patch as streaming_patch
 
 
+from services import velia_storage_crypto as storage
+
 logger = logging.getLogger(__name__)
 
 _SCHEMA_READY = False
@@ -122,8 +124,8 @@ def _latest_request_user_message(request_id: str, user_id: int) -> str:
         if not row:
             return ""
         if isinstance(row, dict):
-            return str(row.get("content") or "").strip()
-        return str(row[0] or "").strip()
+            return storage.open_message(row.get("content"), user_id).strip()
+        return storage.open_message(row[0], user_id).strip()
     finally:
         cursor.close()
         conn.close()
@@ -336,10 +338,10 @@ def _conversation_question(user_id: int, conversation_id: str, current_message: 
         row = rows[index]
         if isinstance(row, dict):
             role = str(row.get("role") or "")
-            content = str(row.get("content") or "").strip()
+            content = storage.open_message(row.get("content"), user_id).strip()
         else:
             role = str(row[0] or "")
-            content = str(row[1] or "").strip()
+            content = storage.open_message(row[1], user_id).strip()
         if role == "user" and content == current:
             del rows[index]
             break
@@ -348,10 +350,10 @@ def _conversation_question(user_id: int, conversation_id: str, current_message: 
     for row in rows:
         if isinstance(row, dict):
             role = str(row.get("role") or "")
-            content = str(row.get("content") or "").strip()
+            content = storage.open_message(row.get("content"), user_id).strip()
         else:
             role = str(row[0] or "")
-            content = str(row[1] or "").strip()
+            content = storage.open_message(row[1], user_id).strip()
         if not content:
             continue
         label = "USER" if role == "user" else "ASSISTANT"
