@@ -165,7 +165,10 @@ class Turn:
         self.searched, self.sources = True, result
 
 
-async def stream_turn(client, config, messages, *, search=None, max_tokens=None, voice_turn=False):
+async def stream_turn(client, config, messages, *, search=None, max_tokens=None, voice_turn=False, guest_flash=False):
+    guest_reserves = guest_flash and free_models.guest_flash_reserves_enabled()
+    if guest_reserves and free_models.fast_social_turn(messages):
+        search=None
     turn = Turn(config, messages, search_enabled=search is not None, max_tokens=max_tokens)
     while True:
         body = turn.body()
@@ -179,7 +182,7 @@ async def stream_turn(client, config, messages, *, search=None, max_tokens=None,
         async with completion_async(client, turn.config, body, retry_overload=turn.calls == 1,
                 backup=backup,
                 on_route=lambda selected: setattr(turn, "config", selected),
-                reserves=free_models.voice_reserves() if voice_turn and turn.calls==1 else ()) as response:
+                reserves=free_models.voice_reserves() if (voice_turn or guest_reserves) and turn.calls==1 else ()) as response:
             if "text/event-stream" not in response.headers.get("Content-Type", ""):
                 raise QuantumError("quantum_invalid_response")
             async for chunk in response.content.iter_chunked(8192):
