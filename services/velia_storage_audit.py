@@ -17,6 +17,12 @@ REVIEWED = frozenset({
     "services/velia_background_chat_service.py", "services/velia_conversation_ux_service.py",
     "services/velia_mobile_hardening_service.py", "services/velia_chat_topic_routes.py",
     "services/velia_storage_migration.py", "services/velia_attachment_service.py",
+    # Admin aggregates and attachment existence queries do not read content.
+    "services/velia_admin_control_service.py", "services/velia_admin_economy_service.py",
+    "services/velia_attachment_routing_service.py",
+    "services/velia_autoloop_service.py", "services/velia_code_archive_runtime_patch.py",
+    "services/velia_images_runtime_patch.py", "services/velia_live_plugins_patch.py",
+    "services/velia_videos_runtime_patch.py", "services/velia_videos_service.py",
 })
 TABLE = re.compile(r"\bvelia_messages\b", re.I)
 SQL = re.compile(r"\b(select|insert|update|delete|join|from|alter|create)\b", re.I)

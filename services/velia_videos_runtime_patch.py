@@ -2,6 +2,7 @@ import logging
 from typing import Any, Dict, Optional
 
 from db.database import get_connection
+from services import velia_storage_crypto as storage
 from services.velia_video_intent_service import (
     detect_video_intent,
     last_user_message_from_chat_prompt,
@@ -38,8 +39,8 @@ def _persisted_request_user_message(request_id: str, user_id: int) -> str:
             if not row:
                 return ""
             if isinstance(row, dict):
-                return str(row.get("content") or "").strip()
-            return str(row[0] or "").strip()
+                return storage.open_message(row.get("content"), user_id).strip()
+            return storage.open_message(row[0], user_id).strip()
         finally:
             cursor.close()
             conn.close()

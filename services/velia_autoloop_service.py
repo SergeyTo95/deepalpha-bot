@@ -6,6 +6,7 @@ import uuid
 
 from velia_autoloop import LoopStore, ID, KEY, validate_rule
 from velia_background_jobs import JobError
+from services import velia_storage_crypto as storage
 
 LOG = logging.getLogger(__name__)
 
@@ -42,7 +43,7 @@ def question(cur, job, role, text):
     cur.execute('''INSERT INTO velia_messages
         (message_id,conversation_id,user_id,role,content,status,request_id,provider,model,estimated_cost_usd,finish_reason)
         VALUES (%s,%s,%s,%s,%s,'completed',%s,%s,%s,0,'stop') ON CONFLICT(message_id) DO NOTHING''',
-        (mid, job['conversation_id'], job['user_id'], role, text, job['id'], 'velia-'+job['model'], 'velia-'+job['model']))
+        (mid, job['conversation_id'], job['user_id'], role, storage.seal_message(text, job['user_id']), job['id'], 'velia-'+job['model'], 'velia-'+job['model']))
     cur.execute('UPDATE velia_conversations SET updated_at=NOW() WHERE conversation_id=%s AND user_id=%s',
         (job['conversation_id'], job['user_id']))
 

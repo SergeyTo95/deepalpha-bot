@@ -15,6 +15,7 @@ from urllib.parse import urlparse
 import requests
 
 from db.database import get_connection
+from services import velia_storage_crypto as storage
 
 
 logger = logging.getLogger(__name__)
@@ -207,7 +208,7 @@ def _request_image_attachment(
         attachment_id, mime_type, kind, content_bytes, width, height = row
 
     normalized_mime = str(mime_type or "").lower()
-    raw = bytes(content_bytes or b"")
+    raw = storage.open_bytes(content_bytes, user_id)
     if (
         str(kind or "") != "image"
         or normalized_mime not in _ALLOWED_INPUT_MIME_TYPES

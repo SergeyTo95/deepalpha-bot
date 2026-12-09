@@ -3,6 +3,7 @@ import os
 from typing import Any
 
 from db.database import get_connection
+from services import velia_storage_crypto as storage, velia_privacy_shield as privacy
 from services.velia_conversation_quality_patch import install as install_conversation_quality
 from services.velia_plugin_router import resolve_live_plugin_context
 from services.velia_plugin_service import plugin_context_for_prompt
@@ -57,7 +58,7 @@ def _latest_user_message(user_id: int, conversation_id: str) -> str:
             (str(conversation_id), int(user_id)),
         )
         row = cursor.fetchone()
-        return str(row[0] if row else "").strip()
+        return storage.open_message(row[0] if row else "", user_id).strip()
     finally:
         cursor.close()
         conn.close()
@@ -104,7 +105,7 @@ def install(velia_chat_service_module: Any) -> None:
                 if latest_message:
                     result = resolve_live_plugin_context(
                         int(user_id),
-                        _normalized_live_query(latest_message),
+                        privacy.protect_search(_normalized_live_query(latest_message)),
                     )
                     plugin_prompt = plugin_context_for_prompt(result)
                     sources = _source_prompt(result)
