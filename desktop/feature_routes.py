@@ -11,6 +11,7 @@ ROUTES += [("GET", "pulse"), ("POST", "pulse"), ("GET", "pulse/settings"), ("PAT
 ROUTES += [("GET", "notebook"), ("PUT", "notebook")]
 ROUTES += [("GET", "economy/me"), ("GET", "economy/catalog")]
 ROUTES += [(method, "notebook/materials/{material_id}") for method in ("GET", "PUT", "DELETE")]
+ROUTES += [("GET", "nutrition/status"), ("GET", "nutrition/conversations"), ("POST", "nutrition/conversations"), ("GET", "nutrition/diary"), ("DELETE", "nutrition/diary")]
 ROUTES += [("GET", "chat-topics"), ("POST", "chat-topics"), ("GET", "conversations/{conversation_id}")]
 ROUTES += [("GET", "developer/status"), ("POST", "developer/github/disconnect"), ("POST", "developer/github/web-install-url"),
            ("GET", "developer/installations"), ("GET", "developer/repositories"), ("POST", "developer/projects")]

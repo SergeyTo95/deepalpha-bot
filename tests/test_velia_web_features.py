@@ -289,3 +289,15 @@ def test_creem_writes_require_origin_and_session_and_never_expose_webhook_relay(
                 assert (await client.post(upgrade,headers=headers,json={})).status==200
                 assert seen.pop()==('POST','/mobile-api/v1/economy/'+namespace+'/upgrade-plus',{'token':'owner-session','data':{}})
     asyncio.run(scenario())
+
+
+def test_nutrition_feature_routes_are_explicit():
+    from desktop.feature_routes import route_allowed
+    assert route_allowed("GET","nutrition/status")
+    assert route_allowed("POST","nutrition/conversations")
+    assert route_allowed("GET","nutrition/conversations")
+    assert route_allowed("DELETE","nutrition/diary")
+    assert not route_allowed("POST","nutrition/status")
+    assert not route_allowed("GET","nutrition/admin")
+    from desktop.account_routes import conversation
+    assert conversation({"id":"abc","nutrition_center":True})["nutrition_center"] is True

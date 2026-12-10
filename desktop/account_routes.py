@@ -35,7 +35,7 @@ def progress_event(stage):
 def conversation(value):
     if not isinstance(value, dict) or not ID.fullmatch(str(value.get("id", ""))):
         raise ValueError("invalid_account_response")
-    return {key: value.get(key) for key in ("id", "title", "is_pinned", "created_at", "updated_at")}
+    return {key: value.get(key) for key in ("id", "title", "is_pinned", "created_at", "updated_at")} | {"nutrition_center": value.get("nutrition_center") is True}
 
 
 def message(value):
