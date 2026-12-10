@@ -384,6 +384,19 @@ def setup_velia_mobile_attachment_routes(app: web.Application) -> None:
     from services.velia_media_gallery_routes import setup_gallery_routes
     setup_gallery_routes(app)
 
+    async def vision_warm_context(application):
+        from services import velia_shared_vision as vision
+        if not vision.enabled():
+            yield
+            return
+        task=asyncio.create_task(asyncio.to_thread(vision.warmup))
+        try:
+            yield
+        finally:
+            if not task.done():
+                task.cancel()
+    app.cleanup_ctx.append(vision_warm_context)
+
     app.router.add_post(
         "/mobile-api/v1/conversations/{conversation_id}/attachments",
         handle_attachment_create,

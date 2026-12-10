@@ -248,6 +248,9 @@ def main():
             except Exception:
                 raise StorageCryptoError("privacy_local_vision_probe_failed") from None
             print("VELYON_SHARED_VISION_PROBE_READY local_cpu=true",flush=True)
+            if os.getenv("VELIA_VISION_BENCHMARK","").strip().lower() in {"1","true","yes","on"}:
+                velia_shared_vision._stop_worker()
+                velia_shared_vision.benchmark()
         if os.getenv("VELIA_R2_GALLERY_ENABLED", "").strip().lower() in {"1","true","yes","on"}:
             from services import velia_media_gallery
             try:

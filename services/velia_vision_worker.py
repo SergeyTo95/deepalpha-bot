@@ -48,8 +48,39 @@ def receive(channel,n):
     return bytes(result)
 
 
+def benchmark(model_dir):
+    from PIL import ImageDraw
+    import json
+    image=Image.new("RGB",(768,512),"white")
+    draw=ImageDraw.Draw(image)
+    draw.rectangle((45,70,335,450),fill="red")
+    draw.ellipse((430,120,700,390),fill="blue")
+    out=io.BytesIO()
+    image.save(out,format="PNG")
+    raw=out.getvalue()
+    processor,model=load(model_dir)
+    result={}
+    def measure(label,detail):
+        start=time.monotonic()
+        text=caption(raw,processor,model,detail).decode().lower()
+        result[label+"_ms"]=int((time.monotonic()-start)*1000)
+        result[label+"_ok"]="red" in text and "blue" in text
+    measure("fast",False)
+    measure("detail",True)
+    try:
+        model=torch.ao.quantization.quantize_dynamic(model,{torch.nn.Linear},dtype=torch.qint8,inplace=True).eval()
+        measure("int8",False)
+    except Exception:
+        result["int8_ok"]=False
+        result["int8_ms"]=None
+    print(json.dumps(result),flush=True)
+    return 0
+
+
 def main():
     model_dir=sys.argv[1]
+    if len(sys.argv)==3 and sys.argv[2]=="--benchmark":
+        return benchmark(model_dir)
     if len(sys.argv)!=4 or sys.argv[2]!="--socket":
         return 2
     with socket.socket(fileno=int(sys.argv[3])) as channel:
@@ -58,9 +89,12 @@ def main():
         while True:
             try:
                 size=struct.unpack("!I",receive(channel,4))[0]
-                if not 0<size<=8*1024*1024:
+                if size>8*1024*1024:
                     return 2
                 detail=receive(channel,1)==b"\x01"
+                if size==0:
+                    channel.sendall(struct.pack("!I",5)+b"ready")
+                    continue
                 raw=receive(channel,size)
                 answer=caption(raw,processor,model,detail)
                 channel.sendall(struct.pack("!I",len(answer))+answer)

@@ -97,6 +97,39 @@ def _exchange(data, detail=False):
         raise
 
 
+def warmup():
+    """Load weights without inspecting any user data."""
+    if not enabled() or not _SLOT.acquire(blocking=False):
+        return
+    try:
+        started=time.monotonic()
+        if _exchange(b"") != b"ready":
+            raise ValueError("warmup_failed")
+        LOG.info("VELYON_SHARED_VISION_WARM duration_ms=%d",int((time.monotonic()-started)*1000))
+    except Exception:
+        LOG.warning("VELYON_SHARED_VISION_WARM_UNAVAILABLE")
+    finally:
+        _SLOT.release()
+
+
+def benchmark():
+    """Optional release-only, synthetic comparison. Never select INT8 automatically."""
+    try:
+        result=subprocess.run([_PYTHON,str(_WORKER),_MODEL,"--benchmark"],
+            stdin=subprocess.DEVNULL,stdout=subprocess.PIPE,stderr=subprocess.DEVNULL,
+            timeout=150,check=True,cwd="/tmp",env={**_worker_env(),"VELIA_VISION_INT8":"0"})
+        import json
+        values=json.loads(result.stdout)
+        for key in ("fast_ms","detail_ms","int8_ms"):
+            value=values.get(key)
+            if value is not None and (not isinstance(value,int) or not 0<=value<=150000):
+                raise ValueError("invalid_benchmark")
+        print("VELYON_VISION_BENCHMARK "+" ".join(
+            f"{k}={values.get(k)}" for k in ("fast_ms","detail_ms","int8_ms","fast_ok","detail_ok","int8_ok")),flush=True)
+    except Exception:
+        print("VELYON_VISION_BENCHMARK_UNAVAILABLE",flush=True)
+
+
 def describe(raw,mime, *, detail=False):
     """Reuse local CPU weights; idle worker expires automatically."""
     attachments._verify_image(raw,mime)

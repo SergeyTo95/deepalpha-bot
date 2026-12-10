@@ -103,3 +103,11 @@ def test_explicit_detail_and_visual_modes(monkeypatch):
     monkeypatch.setattr(ocr,"inspect_text_attachment",lambda *a:pytest.fail("OCR called"))
     out=vision.inspect_image(picture(),preflight,mode="visual",**args)
     assert "red square" in out["extracted_text"] and "hello" not in out["extracted_text"]
+
+
+def test_warmup_does_not_process_user_image(monkeypatch):
+    monkeypatch.setenv("VELIA_SHARED_VISION_ENABLED","true")
+    calls=[]
+    monkeypatch.setattr(vision,"_exchange",lambda data:calls.append(data) or b"ready")
+    vision.warmup()
+    assert calls==[b""]
