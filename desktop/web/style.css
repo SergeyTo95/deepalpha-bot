@@ -2001,3 +2001,32 @@ dialog::backdrop {
 .vgu-button:hover{background:var(--hover)}
 .vgu-canvas{width:100%;height:260px;min-width:0}
 @media(max-width:420px){.vgu-card{padding:12px}.vgu-metric strong{font-size:18px}.vgu-source-tag{font-size:10px}}
+
+
+/* VELIA navigation: compact, searchable category tree, separate chat search. */
+.feature-menu-label{font-size:10px;letter-spacing:1.1px;font-weight:650;color:var(--muted);padding:18px 8px 8px}
+.feature-menu-search{display:flex;align-items:center;gap:9px;padding:10px 11px;margin:0 0 8px;border:1px solid var(--border);border-radius:11px;background:var(--surface);color:var(--muted)}
+.feature-menu-search .icon{width:16px;height:16px}
+.feature-menu-search input{min-width:0;flex:1;border:0;outline:none;background:transparent;color:var(--text);font-size:13px}
+.feature-menu-search:focus-within{border-color:var(--soft)}
+.feature-menu-search input::placeholder{color:var(--muted)}
+.feature-search-status{font-size:11px;color:var(--muted);padding:3px 9px 7px}
+.feature-nav{gap:4px;padding:0 0 9px}
+.feature-menu-group{border:1px solid transparent;border-radius:11px;min-width:0}
+.feature-menu-group[open]{background:var(--surface);border-color:var(--border)}
+.feature-menu-summary{display:flex;align-items:center;gap:9px;list-style:none;min-height:42px;padding:10px 9px;font-size:13px;color:var(--text);font-weight:550;cursor:pointer;border-radius:10px}
+.feature-menu-summary::-webkit-details-marker{display:none}
+.feature-menu-summary:hover{background:var(--hover)}
+.feature-menu-summary:focus-visible{outline:2px solid var(--soft);outline-offset:-2px}
+.feature-menu-summary svg{width:19px;height:19px;flex-shrink:0;stroke:currentColor;fill:none;stroke-width:1.5;stroke-linecap:round;stroke-linejoin:round;color:var(--soft)}
+.feature-menu-title{flex:1;min-width:0;line-height:1.35}
+.feature-menu-chevron{font-size:20px;font-weight:400;color:var(--muted);line-height:1;transition:transform .16s}
+.feature-menu-group[open]>.feature-menu-summary .feature-menu-chevron{transform:rotate(90deg)}
+.feature-menu-subgroup{display:grid;gap:1px;padding:0 5px 6px 9px}
+.feature-menu-subheading{padding:8px 8px 3px 11px;color:var(--muted);font-size:10px;font-weight:500}
+.feature-nav .feature-menu-item{width:100%;min-height:36px;padding:8px 8px;gap:8px;border-radius:8px;line-height:1.35;font-size:12px;overflow-wrap:anywhere}
+.feature-nav .feature-menu-item .feature-nav-icon{width:17px;font-size:17px}
+.feature-nav .feature-menu-item .feature-nav-icon svg{width:17px;height:17px}
+.sidebar .search-box{margin:11px 4px 16px;border-top:1px solid var(--border);padding-top:16px}
+@media(max-width:700px){.feature-menu-summary{min-height:46px}.feature-nav .feature-menu-item{min-height:44px}}
+@media(prefers-reduced-motion:reduce){.feature-menu-chevron{transition:none}}

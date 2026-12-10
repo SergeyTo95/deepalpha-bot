@@ -65,7 +65,7 @@ const fnum=(v,lang)=>new Intl.NumberFormat(lang,{maximumFractionDigits:2}).forma
 const unitLabel=(unit,lang)=>lang==='ru'?({kcal:'ккал',g:'г',mg:'мг','µg':'мкг'}[unit]||unit):unit;
 const label=(key,lang)=>keys[key][lang==='ru'?0:1];
 let chartLibrary;
-function chartModule(){return chartLibrary??=import('/web/genui-echarts.mjs').catch(()=>null);}
+function chartModule(){return chartLibrary??=import('/web/genui-echarts.mjs').catch(()=>{chartLibrary=null;return null;});}
 function chartView(parent,labels,values,title,unit,lang,signal){
  const section=el('div','vgu-chart');
  const list=el('div','vgu-bars');

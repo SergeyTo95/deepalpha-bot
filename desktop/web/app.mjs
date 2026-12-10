@@ -1,5 +1,6 @@
 import {mountStarter} from './starter.mjs';
 import {splitGenUI,mountGenUI} from "./genui.mjs";
+import {setupFeatureMenu} from "./feature-menu.mjs";
 import {EXTERNAL_MODEL, externalModelMessages, mountExternalModelSettings} from './external-models.mjs';
 import {setupClientUpdates} from './client-updates.mjs';
 import {setupWebPush} from './web-push.mjs';
@@ -460,6 +461,7 @@ secretaryModel:(messages,signal)=>{
 },taskState:()=>profile?.background_tasks?background:null,
   prepareTask:()=>{const selected=['velia-quantum','velia-pro'].includes(model)?model:profile?.models?.find(id=>['velia-quantum','velia-pro'].includes(id));if(!selected){toast('Фоновые поручения сейчас недоступны.');return;}features.close();setAgentMode(false,true);setModel(selected);background.prepare(selected);$('prompt').focus();toast('Напиши задачу — результат появится в этом диалоге и в разделе «Задачи».');},
   onUnauthorized:()=>{lockHistory();profile=null;guest=null;notifyAuthChange('lock');render();openAuth();},signedIn:()=>!!profile,openAuth,toast,isBusy:()=>busy,voiceSettings:voice.settings,openImage:fileTools.openImage,prepareMedicalChat:async prompt=>{if(busy)throw new Error('Дождись завершения ответа.');if(!profile?.models?.includes(model))throw new Error('Выбранная модель сейчас недоступна.');setAgentMode(false);medicalDraftMode=true;$('prompt').value=prompt;resizePrompt();$('prompt').focus();toast('Прикрепи заключения и проверь текст перед отправкой.');},openTopic,openConversation:async c=>{await syncHistory();const chat=chats.find(x=>x.id===c.id);if(chat)await openChat(chat);}});
+setupFeatureMenu({nav:$('feature-nav'),search:$('feature-search'),status:$('feature-search-status'),nutrition:$('nutrition-link')});
 const background = setupBackgroundTasks({request:jsonRequest,profile:()=>profile,busy:()=>busy,currentId:()=>currentId,toast,speak:text=>voice.speak(text),
   chatWithFlash:()=>{if(busy)return;setAgentMode(false,true);setModel('velia-flash');$('prompt').focus();},
   takeover:async job=>{if(busy)return;const account=profile?.account;await syncHistory();const chat=chats.find(c=>c.id===job.conversation_id);if(!chat)return;await openChat(chat);if(profile?.account!==account)return;await openTakeover(job.user_action_required,job);},
