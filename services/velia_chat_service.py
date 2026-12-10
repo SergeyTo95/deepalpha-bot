@@ -159,6 +159,12 @@ def ensure_velia_chat_tables() -> None:
             )
             """
         )
+        cursor.execute("ALTER TABLE velia_conversations ADD COLUMN IF NOT EXISTS nutrition_center BOOLEAN NOT NULL DEFAULT FALSE")
+        cursor.execute("""CREATE TABLE IF NOT EXISTS velia_nutrition_diary (
+            entry_id TEXT PRIMARY KEY, user_id BIGINT NOT NULL,
+            conversation_id TEXT NOT NULL REFERENCES velia_conversations(conversation_id) ON DELETE CASCADE,
+            day DATE NOT NULL, encrypted TEXT NOT NULL)""")
+        cursor.execute("CREATE INDEX IF NOT EXISTS idx_velia_nutrition_diary_owner_day ON velia_nutrition_diary(user_id,day)")
         cursor.execute("ALTER TABLE velia_messages ADD COLUMN IF NOT EXISTS voice_turn BOOLEAN NOT NULL DEFAULT FALSE")
         cursor.execute("CREATE INDEX IF NOT EXISTS idx_velia_messages_voice_day ON velia_messages(voice_turn,created_at,user_id) WHERE role='assistant'")
         cursor.execute(
@@ -227,6 +233,7 @@ def _serialize_conversation(row: Any) -> Dict[str, Any]:
         "is_archived": bool(_row_value(row, "is_archived", 5, False)),
         "created_at": _iso(_row_value(row, "created_at", 6)),
         "updated_at": _iso(_row_value(row, "updated_at", 7)),
+        "nutrition_center": bool(_row_value(row, "nutrition_center", 8, False)),
     }
 
 
@@ -261,7 +268,7 @@ def _serialize_message(row: Any, *, debug_usage: bool = False) -> Dict[str, Any]
     return result
 
 
-def create_conversation(user_id: int, title: str = "") -> Dict[str, Any]:
+def create_conversation(user_id: int, title: str = "", *, nutrition_center: bool = False) -> Dict[str, Any]:
     now = _utcnow()
     conversation_id = str(uuid.uuid4())
     normalized_title = re.sub(r"\s+", " ", str(title or "").strip())[:120]
@@ -275,12 +282,12 @@ def create_conversation(user_id: int, title: str = "") -> Dict[str, Any]:
             """
             INSERT INTO velia_conversations (
                 conversation_id, user_id, title, title_source,
-                created_at, updated_at
-            ) VALUES (%s, %s, %s, %s, %s, %s)
+                created_at, updated_at, nutrition_center
+            ) VALUES (%s, %s, %s, %s, %s, %s, %s)
             RETURNING conversation_id, user_id, title, title_source,
-                      is_pinned, is_archived, created_at, updated_at
+                      is_pinned, is_archived, created_at, updated_at, nutrition_center
             """,
-            (conversation_id, int(user_id), normalized_title, title_source, now, now),
+            (conversation_id, int(user_id), normalized_title, title_source, now, now, bool(nutrition_center)),
         )
         row = cursor.fetchone()
         conn.commit()
@@ -298,16 +305,18 @@ def list_conversations(
     *,
     include_archived: bool = False,
     limit: int = 50,
+    nutrition_only: bool = False,
 ) -> List[Dict[str, Any]]:
     limit = min(100, max(1, int(limit or 50)))
     conn = get_connection()
     cursor = _dict_cursor(conn)
     try:
         archived_clause = "" if include_archived else "AND is_archived=FALSE"
+        if nutrition_only: archived_clause += " AND nutrition_center=TRUE"
         cursor.execute(
             f"""
             SELECT conversation_id, user_id, title, title_source,
-                   is_pinned, is_archived, created_at, updated_at
+                   is_pinned, is_archived, created_at, updated_at, nutrition_center
             FROM velia_conversations
             WHERE user_id=%s AND deleted_at IS NULL {archived_clause}
             ORDER BY is_pinned DESC, updated_at DESC
@@ -328,7 +337,7 @@ def get_conversation(user_id: int, conversation_id: str) -> Optional[Dict[str, A
         cursor.execute(
             """
             SELECT conversation_id, user_id, title, title_source,
-                   is_pinned, is_archived, created_at, updated_at
+                   is_pinned, is_archived, created_at, updated_at, nutrition_center
             FROM velia_conversations
             WHERE conversation_id=%s AND user_id=%s AND deleted_at IS NULL
             LIMIT 1
@@ -379,7 +388,7 @@ def update_conversation(
             SET {', '.join(fields)}
             WHERE conversation_id=%s AND user_id=%s AND deleted_at IS NULL
             RETURNING conversation_id, user_id, title, title_source,
-                      is_pinned, is_archived, created_at, updated_at
+                      is_pinned, is_archived, created_at, updated_at, nutrition_center
             """,
             tuple(values),
         )

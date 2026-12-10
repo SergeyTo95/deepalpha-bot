@@ -208,7 +208,7 @@ def install(chat_module: Any) -> None:
         try:
             cursor.execute(
                 """
-                SELECT conversation_id, title, title_source
+                SELECT conversation_id, title, title_source, nutrition_center
                 FROM velia_conversations
                 WHERE conversation_id=%s AND user_id=%s AND deleted_at IS NULL
                 FOR UPDATE
@@ -219,6 +219,14 @@ def install(chat_module: Any) -> None:
             if not conversation:
                 conn.rollback()
                 return {"ok": False, "error": "conversation_not_found"}
+
+            nutrition_center=bool(chat_module._row_value(conversation,"nutrition_center",3,False))
+            if nutrition_center:
+                from services import velia_nutrition_service as nutrition
+                if not nutrition.enabled():
+                    conn.rollback()
+                    return {"ok":False,"error":"nutrition_unavailable"}
+                web_search=False
 
             # Idempotent replays do not consume another generation and must be
             # resolved before daily message/cost limits. The attachment-aware
@@ -391,7 +399,18 @@ def install(chat_module: Any) -> None:
                             refreshed=False
                         if not refreshed:
                             image_note="\n\nLOCAL_IMAGE_ANALYSIS_STATUS: Requested new analysis of the previous photo is unavailable. Use only existing observations; do not claim a fresh analysis."
-            if free_models.enabled():
+            if nutrition_center:
+                from services import velia_nutrition_service as nutrition
+                try:
+                    evidence=nutrition.context_for_turn(user_id,conversation_id,user_message_id,normalized_content,bool(normalized_attachment_ids))
+                except Exception:
+                    evidence="NUTRITION_TOOL_DATA: unavailable. Do not claim lookup, calculation or diary write."
+                messages=quantum.conversation_messages(chat_module,user_id,conversation_id,prompt="",request_id=request_id)
+                messages.insert(max(0,len(messages)-1),{"role":"user","content":evidence+image_note})
+                generation=quantum.generate("",messages=messages,chat_mode=chat_mode,
+                    account_language=quantum.account_language(chat_module,user_id),request_id=request_id,
+                    on_delta=on_delta,voice_turn=voice_turn,web_search=False,nutrition_instruction=nutrition.INSTRUCTION)
+            elif free_models.enabled():
                 prompt = chat_module._build_prompt(user_id, conversation_id)
                 from services import velia_superagent_chat_service as superagent
                 generation = (superagent.route_free(chat_module, user_id=int(user_id), conversation_id=str(conversation_id),

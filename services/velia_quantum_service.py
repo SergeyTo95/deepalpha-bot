@@ -210,10 +210,10 @@ def editorial_system_instruction(messages, *, voice_turn=False):
 
 
 @privacy.protected_generation()
-def generate(prompt, *, request_id="", on_delta=None, voice_turn=False, web_search=False, messages=None, account_language="", chat_mode="quantum", _editorial_internal=False, _voice_recovery=0):
+def generate(prompt, *, request_id="", on_delta=None, voice_turn=False, web_search=False, messages=None, account_language="", chat_mode="quantum", _editorial_internal=False, _voice_recovery=0, nutrition_instruction=""):
     # Editorial Mode makes two calls to this SAME configured VELIA mode. The
     # private first draft is never streamed to, or saved by, the client.
-    if not _editorial_internal and editorial.eligible(messages, voice=voice_turn):
+    if not nutrition_instruction and not _editorial_internal and editorial.eligible(messages, voice=voice_turn):
         def create(candidate_messages, *, on_delta=None):
             return generate(
                 prompt, request_id=request_id, on_delta=on_delta,
@@ -258,6 +258,7 @@ def generate(prompt, *, request_id="", on_delta=None, voice_turn=False, web_sear
             "conversation or repeat an earlier greeting when the user is continuing a topic. "
             "Do not claim to have used tools without their results. "
             + ("For ordinary questions give a concise useful answer and avoid unnecessary preambles. When background task status is supplied, report only that status and discuss available results. Ordinary chat cannot change or cancel a background task: direct the user to its explicit task controls instead of claiming to have changed it. " if free_tier and chat_mode == "flash" else "")
+            + ("\n"+nutrition_instruction if nutrition_instruction else "")
             + reply_language_instruction(account_language)
             + ("This is a live voice conversation. Answer naturally in one or two complete short sentences, "
                "without Markdown, lists or emoji. Use the supplied sources for current facts. "
@@ -347,7 +348,7 @@ def generate(prompt, *, request_id="", on_delta=None, voice_turn=False, web_sear
             recovered = generate(prompt, request_id=request_id, on_delta=on_delta,
                 voice_turn=voice_turn, web_search=web_search, messages=messages,
                 account_language=account_language, chat_mode=chat_mode,
-                _editorial_internal=True, _voice_recovery=_voice_recovery+1)
+                _editorial_internal=True, _voice_recovery=_voice_recovery+1,nutrition_instruction=nutrition_instruction)
             outcome = "recovered" if recovered.get("ok") else str(recovered.get("reason", exc.code))
             return {**recovered, "fallback_used": True}
         # A completed search can be reused as untrusted evidence without
@@ -374,7 +375,7 @@ def generate(prompt, *, request_id="", on_delta=None, voice_turn=False, web_sear
                      + ("[RECOVERED_SEARCH_EVIDENCE]\n"+evidence if evidence else ""))})
                 recovered=generate(prompt,request_id=request_id,on_delta=None,voice_turn=voice_turn,
                     web_search=False,messages=recovery_messages,account_language=account_language,
-                    chat_mode=chat_mode,_editorial_internal=True,_voice_recovery=_voice_recovery+1)
+                    chat_mode=chat_mode,_editorial_internal=True,_voice_recovery=_voice_recovery+1,nutrition_instruction=nutrition_instruction)
                 replacement=recovered.get("text","")
                 if recovered.get("ok") and isinstance(replacement,str) and replacement.startswith(prefix) and replacement[len(prefix):].strip():
                     suffix=source_suffix(turn.sources) if turn.searched else ""
