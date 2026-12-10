@@ -43,7 +43,7 @@ import {setupBackgroundTasks, taskAcknowledgement} from "./background-tasks.mjs"
 import {setupAutoloop, parseAutoloop} from './autoloop.mjs';
 import {setupIncomePlanner} from './income-planner.mjs';
 import {runFigmaAgent, wantsFigma} from './figma.mjs';
-import {cloudProvider, runCloudAgent, CONNECTION_NAMES, keepBrowserIntent, keepBrowserPrompt} from './connections.mjs';
+import {cloudProvider, runCloudAgent, CONNECTION_NAMES, unsupportedGoogleKeepIntent} from './connections.mjs';
 import {documentExportControl} from "./document-exports.mjs";
 import {wantsFinance,financeFollowup,financeRangeFollowup,runFinanceAgent} from './finance.mjs';
 import {wantsCrm,crmFollowup,runCrmAgent} from './crm.mjs';
@@ -1781,27 +1781,20 @@ async function generate(retry = false, voiceTurn = false) {
   if(clientUpdates.stale()&&!voiceTurn){toast('Доступно обновление. Скопируй черновик и обнови страницу кнопкой выше.');return;}
   if (busy || !ready) return;
   const nutritionTurn=current()?.nutritionCenter===true;
-  const keepCandidate=retry?(current()?.messages?.filter(m=>m.role==='user').at(-1)?.content||''):$('prompt').value;
-  const keepTurn=!nutritionTurn&&keepBrowserIntent(keepCandidate);
-  if(keepTurn){
-    if(!profile){openAuth();return;}
-    if(retry){toast('Сначала проверь заметку в Google Keep. Повтори поиск, а не создание.');return;}
-    if(!profile.browser_agent){toast('Google Keep через Browser Agent пока недоступен.');return;}
-    if(model!=='velia-flash'){toast('Для Google Keep через браузер выбери VELIA Flash.');return;}
-    if(selectedFiles.length||keepBrowserPrompt(keepCandidate).length>8000){toast('Для Google Keep отправь короткий текст без вложений.');return;}
-    if(current()?.medicalNoSearch){toast('Для Google Keep открой новый чат.');return;}
-    if(current()&&!current().agent){currentId=null;render();save();}
-    setAgentMode(true,true);
+  const requestedText=retry?(current()?.messages?.filter(m=>m.role==='user').at(-1)?.content||''):$('prompt').value;
+  if(unsupportedGoogleKeepIntent(requestedText)){
+    toast('Интеграция Google Keep больше не поддерживается. Используй заметки VELIA или открой Google Keep самостоятельно.');
+    return;
   }
   if(nutritionTurn){if(!profile){openAuth();return;}setAgentMode(false,true);if(model===EXTERNAL_MODEL){setModel(lastVeliaModel);if(model===EXTERNAL_MODEL)return;}}
-  if(!nutritionTurn&&!keepTurn&&!retry&&!selectedFiles.length&&wantsProjectCheck($('prompt').value)){
+  if(!nutritionTurn&&!retry&&!selectedFiles.length&&wantsProjectCheck($('prompt').value)){
     if(!profile){openAuth();return;}
     $('prompt').value='';resizePrompt();
     await features.open('projects',{handoff:true});
     if(voiceTurn) voice.backgroundAccepted('Открыла проекты. Выбери, куда сохранить проверку.');
     return;
   }
-  const learn=!nutritionTurn&&!keepTurn&&!retry&&!selectedFiles.length&&tutorIntent($('prompt').value);
+  const learn=!nutritionTurn&&!retry&&!selectedFiles.length&&tutorIntent($('prompt').value);
   if(learn){
     if(!profile){openAuth();return;}
     const composer=$('prompt'),original=composer.value;
@@ -1810,7 +1803,7 @@ async function generate(retry = false, voiceTurn = false) {
     if(voiceTurn)voice.backgroundAccepted(learn.language==='ru'?'Открыла учёбу. Начнём с короткой диагностики.':'Study is open. We’ll start with a short assessment.');
     return;
   }
-  const secretary=!nutritionTurn&&!keepTurn&&!retry&&!selectedFiles.length&&secretaryCommand($('prompt').value);
+  const secretary=!nutritionTurn&&!retry&&!selectedFiles.length&&secretaryCommand($('prompt').value);
   if(secretary){
     if(!profile){openAuth();return;}
     const composer=$('prompt'),original=composer.value;
@@ -1841,7 +1834,7 @@ async function generate(retry = false, voiceTurn = false) {
   // A previous misroute can have moved the user to a local finance chat, so
   // recover an explicitly named spreadsheet from this account's chat history.
   const routingText=retry?(current()?.messages?.filter(m=>m.role==='user').at(-1)?.content||text):text;
-  const explicitCloud=nutritionTurn||keepTurn?null:cloudProvider(routingText);
+  const explicitCloud=nutritionTurn?null:cloudProvider(routingText);
   const tableAction=/таблиц|ячейк|столб|колонк|строк|spreadsheet|\bcells?\b|\brows?\b|\bcolumns?\b/iu.test(routingText)&&
     /добав|встав|запиш|измени|обнов|редактир|исправ|сохрани|прочитай|покажи|посчитай|пересчитай|найди|открой|append|insert|update|edit|write|read|show|calculate|find|open/iu.test(routingText);
   const namedTable=routingText.match(/(?:^|\s)(?:в|из)\s+таблиц[еуы]\s+(.+?)\s+(?:добав|встав|запиш|измени|обнов|редактир|исправ|сохрани|прочитай|покажи|посчитай|пересчитай|найди|открой)/iu)?.[1]?.trim().replace(/^["«“]|["»”]$/gu,'');
@@ -1866,19 +1859,19 @@ async function generate(retry = false, voiceTurn = false) {
       if(step){gameParent={id:mission.id,step:step.id};break;}
     }
   }
-  if(!nutritionTurn&&!keepTurn&&!retry&&(gameParent||wantsGame(text))){
+  if(!nutritionTurn&&!retry&&(gameParent||wantsGame(text))){
     if(!profile){toast('Войди, чтобы сохранить свою игру и получить исходники. Демо можно открыть сразу.');openAuth();return;}
     if(selectedFiles.length){toast('Опиши игру текстом; для этой версии достаточно названия, темы и сложности.');return;}
     if(!profile.models.includes(model)){toast(apiError(profile.pro_locked_reason||'pro_tokens_required'));return;}
     await runMissionChat(text,voiceTurn,{game:true,gameParent});return;
   }
-  if(!nutritionTurn&&!keepTurn&&!retry&&(wantsMiniApp(text)||wantsMiniAppEdit(text,current()?.messages.filter(m=>m.miniApp&&!m.failed).at(-1)?.miniApp)||current()?.miniAppPending&&appClarification(text))){
+  if(!nutritionTurn&&!retry&&(wantsMiniApp(text)||wantsMiniAppEdit(text,current()?.messages.filter(m=>m.miniApp&&!m.failed).at(-1)?.miniApp)||current()?.miniAppPending&&appClarification(text))){
     if(!profile){toast('Войди, чтобы сохранить свой калькулятор. Готовый пример доступен сразу.');openAuth();return;}
     if(selectedFiles.length){toast('Опиши параметры приложения текстом; небольшую таблицу можно вставить прямо в сообщение.');return;}
     if(!profile.models.includes(model)){toast(apiError(profile.pro_locked_reason||'pro_tokens_required'));return;}
     await runMiniAppChat(text,voiceTurn);return;
   }
-  if(!nutritionTurn&&!keepTurn&&shouldRouteMission(text,{provider:cloudIntent,retry,templateDraft:missionTemplateDraft,projectDraft:missionProjectDraft,agentMode,hasFiles:selectedFiles.length>0,pending:current()?.missionPending})){
+  if(!nutritionTurn&&shouldRouteMission(text,{provider:cloudIntent,retry,templateDraft:missionTemplateDraft,projectDraft:missionProjectDraft,agentMode,hasFiles:selectedFiles.length>0,pending:current()?.missionPending})){
     if(!profile){toast('Войди, чтобы сохранить поручение и вернуться к результату.');openAuth();return;}
     if(selectedFiles.length){toast('Для первой версии миссий опиши исходные данные текстом или сохрани их в заметках.');return;}
     if(!profile.models.includes(model)){toast(apiError(profile.pro_locked_reason||'pro_tokens_required'));return;}
@@ -1886,7 +1879,7 @@ async function generate(retry = false, voiceTurn = false) {
   }
   if(current())current().missionPending=null;
   if(current())current().miniAppPending=null;
-  const memory=!nutritionTurn&&!keepTurn&&!retry&&memoryCommand(text);
+  const memory=!nutritionTurn&&!retry&&memoryCommand(text);
   if(memory){
     if(!profile){openAuth();return;}
     if(selectedFiles.length){toast('Для памяти выдели нужный факт текстом или сохрани ответ кнопкой «В память».');return;}
@@ -1894,23 +1887,23 @@ async function generate(retry = false, voiceTurn = false) {
     await runMemoryChat(memory,text,voiceTurn);return;
   }
   const retriedMeeting=!nutritionTurn&&retry&&current()?.messages.filter(m=>m.role==='user').at(-1)?.meetingTurn?current().messages.filter(m=>m.role==='user').at(-1):null;
-  if(!nutritionTurn&&!keepTurn&&(retriedMeeting||!retry&&wantsMeeting(text,selectedFiles.map(item=>item.file)))){if(!profile){openAuth();return;}if(!profile.models.includes(model)){toast(apiError(profile.pro_locked_reason||'pro_tokens_required'));return;}await runMeetingChat(retriedMeeting?.content||text,voiceTurn,retriedMeeting);return;}
+  if(!nutritionTurn&&(retriedMeeting||!retry&&wantsMeeting(text,selectedFiles.map(item=>item.file)))){if(!profile){openAuth();return;}if(!profile.models.includes(model)){toast(apiError(profile.pro_locked_reason||'pro_tokens_required'));return;}await runMeetingChat(retriedMeeting?.content||text,voiceTurn,retriedMeeting);return;}
   const provider=cloudIntent,crmContinuation=current()?.messages.filter(m=>m.role==='assistant').at(-1)?.crm;
-  if(!nutritionTurn&&!keepTurn&&!retry&&!wantsFigma(text)&&!wantsMap(text,current()?.messages||[])&&(!provider||provider==='google'&&/встреч|календар|meeting|calendar|импорт|подгрузи|загрузи|import/iu.test(text))&&
+  if(!nutritionTurn&&!retry&&!wantsFigma(text)&&!wantsMap(text,current()?.messages||[])&&(!provider||provider==='google'&&/встреч|календар|meeting|calendar|импорт|подгрузи|загрузи|import/iu.test(text))&&
       (wantsCrm(text)||crmContinuation&&crmFollowup(text)||current()?.crmPending&&!wantsFinance(text)&&!wantsPulse(text)&&!/погод|weather|новост|news/iu.test(text))){
     if(!profile){openAuth();return;}if(!profile.models.includes(model)){toast(apiError(profile.pro_locked_reason||'pro_tokens_required'));return;}
     await runCrmChat(text,voiceTurn);return;
   }
   if(current())current().crmPending=false;
-  if(!nutritionTurn&&!keepTurn&&!retry&&!selectedFiles.length&&!cloudIntent&&!wantsFigma(text)&&!wantsPulse(text)&&!wantsMap(text,current()?.messages||[])&&
+  if(!nutritionTurn&&!retry&&!selectedFiles.length&&!cloudIntent&&!wantsFigma(text)&&!wantsPulse(text)&&!wantsMap(text,current()?.messages||[])&&
       (wantsFinance(text)||current()?.financePending&&financeFollowup(text)||current()?.finance&&financeRangeFollowup(text))){
     if(!profile){openAuth();return;}
     if(!profile.models.includes(model)){toast(apiError(profile.pro_locked_reason||'pro_tokens_required'));return;}
     await runFinanceChat(text,voiceTurn);return;
   }
   if(current())current().financePending=false;
-  if(!nutritionTurn&&!keepTurn&&!retry&&!selectedFiles.length&&(wantsPulse(text)||current()?.pulseDraft&&pulseDateReply(text))){if(!profile){openAuth();return;}await runPulseChat(text,voiceTurn);return;}
-  const noteCommand=!nutritionTurn&&!keepTurn&&!retry&&!selectedFiles.length&&!wantsPlaceHistory(text,current()?.messages||[])&&notebookCommand(text);
+  if(!nutritionTurn&&!retry&&!selectedFiles.length&&(wantsPulse(text)||current()?.pulseDraft&&pulseDateReply(text))){if(!profile){openAuth();return;}await runPulseChat(text,voiceTurn);return;}
+  const noteCommand=!nutritionTurn&&!retry&&!selectedFiles.length&&!wantsPlaceHistory(text,current()?.messages||[])&&notebookCommand(text);
   if(noteCommand&&(noteCommand.kind!=='map'||!noteCommand.query)){if(!profile){openAuth();return;}await runNotebookCommand(noteCommand,text,voiceTurn);return;}
   if (profile && !profile.models.includes(model)) {
     toast(apiError(profile.pro_locked_reason || "pro_tokens_required"));
@@ -1919,8 +1912,8 @@ async function generate(retry = false, voiceTurn = false) {
   // Project specification and code planning must use the normal Velia chat,
   // never a browser-only DSH execution with an isolated Chromium session.
   const candidate = retry ? current()?.messages?.filter(m=>m.role==='user').at(-1)?.content : text;
-  const explicitProvider=cloudIntent,explicitFigma=!nutritionTurn&&!keepTurn&&wantsFigma(candidate||'');
-  const mapTurn=!nutritionTurn&&!keepTurn&&!explicitFigma&&(!explicitProvider||explicitProvider==='google'&&/карт|маршрут|адрес|maps|directions/iu.test(candidate||''))&&wantsMap(candidate||'',current()?.messages||[]);
+  const explicitProvider=cloudIntent,explicitFigma=!nutritionTurn&&wantsFigma(candidate||'');
+  const mapTurn=!nutritionTurn&&!explicitFigma&&(!explicitProvider||explicitProvider==='google'&&/карт|маршрут|адрес|maps|directions/iu.test(candidate||''))&&wantsMap(candidate||'',current()?.messages||[]);
   const connectionProvider=nutritionTurn||mapTurn?null:explicitProvider || !explicitFigma && !agentMode && current()?.connectionProvider;
   const figmaTurn = !nutritionTurn&&!mapTurn&&!connectionProvider && (explicitFigma || !agentMode && current()?.figma);
   const connectedTurn=figmaTurn||connectionProvider||mapTurn;
@@ -1938,7 +1931,7 @@ async function generate(retry = false, voiceTurn = false) {
   const specialty=detected==='research' && current()?.medicalNoSearch && /(?:по этим|по этому|по моим|по приложен|на основе этих|на основе моего|based on (?:my|this|these))/i.test(text)
     ? 'medical_document' : detected;
   if(specialty && !profile){openAuth();return;}
-  if (agentMode && !keepTurn && isAgentixBusinessBrief(candidate)) {
+  if (agentMode && isAgentixBusinessBrief(candidate)) {
     setAgentMode(false,true);
     if (!retry) { currentId=null; render(); save(); }
     else if (current()) current().agent=false;
@@ -2006,7 +1999,7 @@ async function generate(retry = false, voiceTurn = false) {
   }
   const selected = agentMode&&!backgroundAgent ? "velia-flash" : model,
     user = chat.messages.at(-1),
-    payload = agentMode&&!backgroundAgent ? {prompt: keepTurn?keepBrowserPrompt(user.content):user.content, session_id: chat.id} : chat.remote ? {content: user.content, model: selected,
+    payload = agentMode&&!backgroundAgent ? {prompt: user.content, session_id: chat.id} : chat.remote ? {content: user.content, model: selected,
       idempotency_key: user.requestId || (user.requestId = crypto.randomUUID()), ...(user.attachmentIds?.length ? {attachment_ids:user.attachmentIds} : {})} : chatPayload(chat, selected,{messageContext:message=>pulseMessageContext({...message,content:mapMessageContext({...message,content:missionMessageContext({...message,content:miniAppMessageContext(message)},missions.get(message.missionId))})},pulse.state().items)}),
     answer = { role: "assistant", content: "", model: selected, pending: true, agent: agentMode, sentAt:Date.now() };
   const privateTurn=nutritionTurn || chat.medicalNoSearch || chat.miniAppPrivate || chat.missionPrivate || chat.remote && chat.topicHistoryChecked===false;
@@ -2015,7 +2008,7 @@ async function generate(retry = false, voiceTurn = false) {
   if (!agentMode && internetAvailable && !privateTurn) payload.web_search = true;
   if(backgroundAgent)payload.agent=true;
   let loopSpec;
-  try{loopSpec=nutritionTurn||keepTurn?null:parseAutoloop(user.content);}catch(error){toast(error.message);return;}
+  try{loopSpec=nutritionTurn?null:parseAutoloop(user.content);}catch(error){toast(error.message);return;}
   if(loopSpec){
     if(!chat.remote||!profile?.background_tasks||agentMode||user.attachmentIds?.length){
       toast('Для повторяющегося поручения открой обычный диалог после входа, без вложений.');return;
@@ -2157,7 +2150,7 @@ async function generate(retry = false, voiceTurn = false) {
         data = await fetchJob(job);
       }
       if (typeof data.text !== "string") throw unknown();
-      answer.content = (keepTurn?'Google Keep · проверка через браузер, не через API.\n\n':'')+(data.text || "");
+      answer.content = data.text || "";
       answer.userActionRequired = data.user_action_required || null;
       answer.finish = "stop";
       $("generation-status").textContent = "";

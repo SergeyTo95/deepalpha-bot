@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {cloudProvider,runCloudAgent,connectionRequest,directGoogleTask,keepBrowserIntent,keepBrowserPrompt} from '../connections.mjs';
+import {cloudProvider,runCloudAgent,connectionRequest,directGoogleTask,unsupportedGoogleKeepIntent} from '../connections.mjs';
 
 test('calendar-scoped CRM handoff cannot call unrelated Google tools',async()=>{
   const original=globalThis.fetch,calls=[];
@@ -407,12 +407,8 @@ test('explicit Russian Google Tasks date bypasses model planning',()=>{
   assert.equal(cloudProvider('Отметь задачу в Google Tasks выполненной'),'google');
 });
 
-test('Keep uses only explicit browser operations, not Google API claims',()=>{
-  for(const prompt of ['Создай в моём Google Keep заметку с названием «VELIA QA Keep Final»','Велия, найди заметку в Google Keep','Read my notes in Google Keep','Обнови заметку в Google Keep'])assert.equal(keepBrowserIntent(prompt),true);
-  for(const prompt of ['Что такое Google Keep?','Сравни Google Keep и Tasks','Создай задачу в Google Tasks','Создай документ в Google Docs','Как создать заметку в Google Keep?','Удали заметку Google Keep','Создай документ в Google Docs с текстом «Google Keep заметка»','Создай заметку в Google Tasks и Google Keep'])assert.equal(keepBrowserIntent(prompt),false);
-  const prompt=keepBrowserPrompt('Создай заметку Google Keep');
-  assert.match(prompt,/https:\/\/keep\.google\.com\//);
-  assert.match(prompt,/не создавай дубль/);
-  assert.match(prompt,/Не утверждай, что использован Google API/);
-  assert.ok(prompt.endsWith('Создай заметку Google Keep'));
+test('Standalone Google Keep operations are unsupported without affecting other Google services',()=>{
+  for(const prompt of ['Создай в моём Google Keep заметку с названием «VELIA QA Keep Final»','Велия, найди заметку в Google Keep','Read my notes in Google Keep','Обнови заметку в Google Keep','Удали заметку Google Keep'])assert.equal(unsupportedGoogleKeepIntent(prompt),true);
+  for(const prompt of ['Что такое Google Keep?','Сравни Google Keep и Tasks','Создай задачу в Google Tasks','Создай документ в Google Docs','Как создать заметку в Google Keep?','Создай документ в Google Docs с текстом «Google Keep заметка»','Создай заметку в Google Tasks и Google Keep'])assert.equal(unsupportedGoogleKeepIntent(prompt),false);
+  for(const prompt of ['Создай задачу в Google Tasks','Создай документ в Google Docs','Создай событие в Google Calendar','Найди файл в Google Drive','Создай таблицу в Google Sheets','Создай контакт в Google Contacts','Создай черновик Gmail'])assert.equal(cloudProvider(prompt),'google');
 });
