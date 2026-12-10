@@ -493,9 +493,12 @@ def create_attachment_idempotently(
     mime_type: str,
     content: bytes,
     chat_mode: str = "pro",
+    analysis_mode: str = "auto",
 ) -> Dict[str, Any]:
     if chat_mode not in {"pro", "flash", "quantum"}:
         raise attachment_service.AttachmentError("invalid_chat_mode")
+    if analysis_mode not in {"auto","visual","ocr","detail"}:
+        raise attachment_service.AttachmentError("invalid_image_analysis_mode")
     key = normalize_upload_idempotency_key(idempotency_key)
     max_bytes = upload_service._env_int(
         "VELIA_ATTACHMENTS_MAX_BYTES",
@@ -532,7 +535,7 @@ def create_attachment_idempotently(
         from services import velia_media_gallery as gallery
         from services import velia_shared_vision as vision
         if (gallery.enabled() or vision.enabled()) and preflight["kind"] == "image":
-            inspected = vision.inspect_image(raw, preflight, user_id=user_id, attachment_id=attachment_id)
+            inspected = vision.inspect_image(raw, preflight, user_id=user_id, attachment_id=attachment_id,mode=analysis_mode,draft=key.startswith("draft-photo-"))
         elif chat_mode in {"flash", "quantum"} or free_models.enabled():
             from services.velia_attachment_text_service import inspect_text_attachment
             inspected = inspect_text_attachment(raw, str(preflight["mime_type"]))

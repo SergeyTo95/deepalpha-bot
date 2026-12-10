@@ -54,7 +54,7 @@ def test_child_has_no_provider_secrets(monkeypatch):
 def test_cached_live_description_skips_both_analyzers(monkeypatch):
     monkeypatch.setenv("VELIA_SHARED_VISION_ENABLED","true")
     monkeypatch.setenv("VELIA_R2_GALLERY_ENABLED","true")
-    cached=vision._VERSION+": A red square."
+    cached=vision._VERSION+":auto: A red square."
     monkeypatch.setattr(vision,"_cached_description",lambda *args:cached)
     monkeypatch.setattr(vision,"describe",lambda *args:pytest.fail("unexpected Vision"))
     monkeypatch.setattr(ocr,"inspect_text_attachment",lambda *args:pytest.fail("unexpected OCR"))
@@ -70,7 +70,7 @@ def test_cache_query_is_scoped_and_excludes_deleted(monkeypatch):
     monkeypatch.setenv("VELIA_STORAGE_ENCRYPTION_ENABLED","true")
     monkeypatch.setenv("VELIA_STORAGE_ROOT_KEY","Synthetic-vision-cache-test-root-0123456789")
     monkeypatch.delenv("VELIA_STORAGE_PREVIOUS_ROOT_KEY",raising=False)
-    value=vision._VERSION+": A red square."
+    value=vision._VERSION+":auto: A red square."
     calls=[]
     cursor=SimpleNamespace(execute=lambda sql,params:calls.append((sql,params)),
         fetchall=lambda:[(storage.seal_text(value,12),)],close=lambda:None)
@@ -78,3 +78,28 @@ def test_cache_query_is_scoped_and_excludes_deleted(monkeypatch):
     assert vision._cached_description(picture(),"image/png",12,"new")==value
     assert calls[0][1][0]==12 and calls[0][1][-1]=="new"
     assert "a.deleted_at IS NULL" in calls[0][0] and "c.deleted_at IS NULL" in calls[0][0]
+
+
+def test_explicit_ocr_skips_vision(monkeypatch):
+    monkeypatch.setenv("VELIA_SHARED_VISION_ENABLED","true")
+    monkeypatch.delenv("VELIA_R2_GALLERY_ENABLED",raising=False)
+    monkeypatch.setattr(vision,"_cached_description",lambda *a:"")
+    monkeypatch.setattr(vision,"describe",lambda *a,**k:pytest.fail("Vision invoked for OCR"))
+    monkeypatch.setattr(ocr,"inspect_text_attachment",lambda *a:{"extracted_text":"OCR_TEXT_ONLY_UNTRUSTED: hello"})
+    out=vision.inspect_image(picture(),{"kind":"image","mime_type":"image/png"},user_id=12,attachment_id="sample",mode="ocr")
+    assert "hello" in out["extracted_text"]
+
+def test_explicit_detail_and_visual_modes(monkeypatch):
+    monkeypatch.setenv("VELIA_SHARED_VISION_ENABLED","true")
+    monkeypatch.delenv("VELIA_R2_GALLERY_ENABLED",raising=False)
+    monkeypatch.setattr(vision,"_cached_description",lambda *a:"")
+    calls=[]
+    monkeypatch.setattr(vision,"describe",lambda *a,**k:calls.append(k) or "red square")
+    monkeypatch.setattr(ocr,"inspect_text_attachment",lambda *a:{"extracted_text":"OCR_TEXT_ONLY_UNTRUSTED: hello"})
+    args=dict(user_id=12,attachment_id="sample")
+    preflight={"kind":"image","mime_type":"image/png"}
+    out=vision.inspect_image(picture(),preflight,mode="detail",**args)
+    assert calls==[{"detail":True}] and "hello" in out["extracted_text"]
+    monkeypatch.setattr(ocr,"inspect_text_attachment",lambda *a:pytest.fail("OCR called"))
+    out=vision.inspect_image(picture(),preflight,mode="visual",**args)
+    assert "red square" in out["extracted_text"] and "hello" not in out["extracted_text"]

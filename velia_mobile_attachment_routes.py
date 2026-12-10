@@ -202,6 +202,7 @@ async def _create_attachment_recoverably(
     mime_type: str,
     content: bytes,
     chat_mode: str = "pro",
+    analysis_mode: str = "auto",
 ) -> Dict[str, Any]:
     # The worker survives handler cancellation. A retry with the same key
     # deterministically recovers the same ready attachment, including the
@@ -216,6 +217,7 @@ async def _create_attachment_recoverably(
             mime_type=mime_type,
             content=content,
             **({"chat_mode": chat_mode} if chat_mode != "pro" else {}),
+            **({"analysis_mode":analysis_mode} if analysis_mode!="auto" else {}),
         )
     )
     try:
@@ -268,6 +270,9 @@ def setup_velia_mobile_attachment_routes(app: web.Application) -> None:
             idempotency_key = normalize_upload_idempotency_key(
                 str(request.headers.get("Idempotency-Key") or "")
             )
+            analysis_mode=request.headers.get("X-Velia-Image-Analysis","auto")
+            if analysis_mode not in {"auto","visual","ocr","detail"}:
+                raise AttachmentError("invalid_image_analysis_mode")
             filename, mime_type, content = await _read_single_upload(request)
             attachment = await _create_attachment_recoverably(
                 user_id=user_id,
@@ -277,6 +282,7 @@ def setup_velia_mobile_attachment_routes(app: web.Application) -> None:
                 mime_type=mime_type,
                 content=content,
                 **({"chat_mode": chat_mode} if chat_mode != "pro" else {}),
+                **({"analysis_mode":analysis_mode} if analysis_mode!="auto" else {}),
             )
         except AttachmentError as exc:
             return _error_response(exc)

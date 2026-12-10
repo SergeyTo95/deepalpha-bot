@@ -66,6 +66,7 @@ def ensure_schema():
                 state TEXT NOT NULL CHECK (state IN ('uploading','ready','delete_pending')),
                 created_at TIMESTAMP NOT NULL DEFAULT NOW(), updated_at TIMESTAMP NOT NULL DEFAULT NOW()
             )""")
+            cur.execute("ALTER TABLE velia_media_gallery ADD COLUMN IF NOT EXISTS draft_until TIMESTAMP NULL")
             cur.execute("CREATE INDEX IF NOT EXISTS velia_gallery_owner_idx ON velia_media_gallery(user_id, created_at DESC, attachment_id)")
             cur.execute("CREATE INDEX IF NOT EXISTS velia_gallery_cleanup_idx ON velia_media_gallery(state, updated_at)")
             conn.commit()
@@ -107,7 +108,7 @@ def _quota(user_id):
     return QUOTAS.get(str((state.get("account") or {}).get("plan_code", "free")).lower(), QUOTAS["free"])
 
 
-def store_photo(user_id, attachment_id, raw, mime, *, preserve=False):
+def store_photo(user_id, attachment_id, raw, mime, *, preserve=False,draft=False):
     if not enabled() or mime not in _IMAGE_TYPES:
         return
     ensure_schema()
@@ -130,9 +131,9 @@ def store_photo(user_id, attachment_id, raw, mime, *, preserve=False):
         cur.execute("SELECT COALESCE(SUM(stored_bytes),0) FROM velia_media_gallery WHERE user_id=%s", (int(user_id),))
         if int(cur.fetchone()[0]) + len(encrypted) > quota:
             raise AttachmentError("gallery_quota_exceeded", status=413)
-        cur.execute("""INSERT INTO velia_media_gallery(attachment_id,user_id,object_key,stored_bytes,mime_type,width,height,state)
-            VALUES (%s,%s,%s,%s,'image/webp',%s,%s,'uploading')""",
-            (attachment_id, int(user_id), key, len(encrypted), width, height))
+        cur.execute("""INSERT INTO velia_media_gallery(attachment_id,user_id,object_key,stored_bytes,mime_type,width,height,state,draft_until)
+            VALUES (%s,%s,%s,%s,'image/webp',%s,%s,'uploading',CASE WHEN %s THEN NOW()+INTERVAL '24 hours' ELSE NULL END)""",
+            (attachment_id, int(user_id), key, len(encrypted), width, height,bool(draft)))
         conn.commit()
     except Exception:
         conn.rollback()
@@ -280,6 +281,17 @@ def cleanup(limit=50):
     conn=get_connection()
     cur=conn.cursor()
     try:
+        # Expire only explicitly tagged abandoned drafts, never linked photos.
+        cur.execute("""SELECT a.attachment_id,a.user_id FROM velia_attachments a
+            JOIN velia_media_gallery g ON g.attachment_id=a.attachment_id AND g.user_id=a.user_id
+            WHERE g.draft_until < NOW() AND a.deleted_at IS NULL AND a.extraction_status='ready'
+            AND NOT EXISTS (SELECT 1 FROM velia_message_attachments ma WHERE ma.attachment_id=a.attachment_id)
+            LIMIT %s FOR UPDATE OF a SKIP LOCKED""",(max(1,min(100,int(limit))),))
+        for aid,uid in cur.fetchall():
+            cur.execute("""UPDATE velia_attachments SET content_bytes=%s,extracted_text='',sha256='',
+                original_name='deleted attachment',width=NULL,height=NULL,deleted_at=NOW()
+                WHERE attachment_id=%s AND user_id=%s AND deleted_at IS NULL
+                AND NOT EXISTS (SELECT 1 FROM velia_message_attachments WHERE attachment_id=%s)""",(b"",aid,uid,aid))
         # An upload cannot be reaped during its normal request window. Keep
         # metadata if the remote delete fails; do not silently forget objects.
         cur.execute("""SELECT g.attachment_id,g.object_key FROM velia_media_gallery g
