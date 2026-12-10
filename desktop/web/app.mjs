@@ -29,7 +29,7 @@ import {collaborationClient,pendingCollaborationInvite,clearCollaborationInvite}
 import {wantsProjectCheck} from './project-checks.mjs';
 import {setupFeatures, featureRequest, chatSpecialty} from "./features.mjs";
 import {isAgentixBusinessBrief,businessContinuationReminder} from "./agentix-business-builder.mjs";
-import {prepareFile, fileSize, shortFileName, setupFileTools} from "./files.mjs";
+import {prepareFile, fileSize, shortFileName, imageAnalysisMode, setupFileTools} from "./files.mjs";
 import {isSpreadsheet, workbookAttachment} from "./table-tools.mjs";
 import {searchHistory} from "./history-search.mjs";
 import {pdfReferences, readablePdfReferences} from "./pdf-preview.mjs";
@@ -135,7 +135,50 @@ const isDocumentTopic=kind=>kind==='medical_document' || kind==='research_docume
 const fileTools=setupFileTools({toast});
 const notebook=new Notebook(featureRequest);
 let mapViews=[];
-function clearFiles(){selectedFiles=[];$("attachment-input").value="";$("attachment-preview").replaceChildren();}
+function discardPrepared(item){
+  const prep=item.preparation;
+  item.preparation=null;
+  if(!prep||item.consumed)return;
+  // Let the recoverable upload finish, then delete only its unlinked owner row.
+  // On session loss, the server expires the abandoned draft.
+  prep.promise.then(async result=>{
+    if(result?.attachment?.id && profile?.account===prep.owner){
+      try {await featureRequest('attachments/'+encodeURIComponent(result.attachment.id),{method:'DELETE'});}catch{}
+    }
+  }).catch(()=>{});
+}
+function clearFiles(){for(const item of selectedFiles)discardPrepared(item);selectedFiles=[];$("attachment-input").value="";$("attachment-preview").replaceChildren();}
+function beginImagePreparation(item){
+  const chat=current(),owner=profile?.account,mode=model;
+  // Only ordinary, already-created remote chats. Never send a chosen image
+  // to special/private or external-model workflows speculatively.
+  if(!owner||!chat?.remote||chat.medicalNoSearch||chat.missionPrivate||chat.miniAppPrivate||chat.mapChat||chat.connectionProvider||agentMode||medicalDraftMode||legacyTopic||!item.file.type.startsWith('image/')||!profile.models.includes(mode)||!profile.selected_model_inputs||(mode==='velia-quantum'&&!profile.quantum_attachments))return;
+  if(!['velia-flash','velia-quantum','velia-pro'].includes(mode)||chatSpecialty($('prompt').value,[item.file])||wantsMap($('prompt').value,chat.messages||[]))return;
+  const analysis=imageAnalysisMode($('prompt').value);
+  const prep={owner,chatId:chat.id,mode,analysis,state:'pending',key:'draft-photo-'+crypto.randomUUID()};
+  item.preparation=prep;
+  prep.promise=featureRequest('conversations/'+chat.id+'/attachments',{method:'POST',file:item.file,key:prep.key,chatModel:mode,analysisMode:analysis})
+    .then(result=>{prep.state='ready';return result;},error=>{prep.state='failed';prep.error=error;return null;})
+    .finally(()=>{if(selectedFiles.includes(item)&&item.preparation===prep&&!busy)filePreview();});
+}
+async function preparedOrUpload(item,chat,analysis,signal){
+  const prep=item.preparation;
+  const matches=prep&&prep.owner===profile?.account&&prep.chatId===chat.id&&prep.mode===model&&
+    (prep.analysis===analysis||prep.analysis==='auto'&&analysis!=='detail');
+  if(matches){
+    let stop;
+    const cancelled=new Promise((_,reject)=>{stop=()=>reject(new DOMException('Cancelled','AbortError'));if(signal.aborted)stop();else signal.addEventListener('abort',stop,{once:true});});
+    try {
+      const ready=await Promise.race([prep.promise,cancelled]);
+      if(ready?.attachment?.id)return ready;
+    }finally{signal.removeEventListener('abort',stop);}
+    // Recover a committed upload after a dropped connection using its key.
+    return featureRequest('conversations/'+chat.id+'/attachments',{method:'POST',file:item.file,key:prep.key,chatModel:model,analysisMode:prep.analysis,signal});
+  }
+  discardPrepared(item);
+  const file=await workbookAttachment(item.file,signal);
+  return featureRequest('conversations/'+chat.id+'/attachments',{method:'POST',file,key:item.key+':'+analysis,chatModel:model,analysisMode:analysis,signal});
+}
 function filePreview(){
   const target=$("attachment-preview");target.replaceChildren();
   selectedFiles.forEach((item,i)=>{
@@ -145,11 +188,11 @@ function filePreview(){
     const icon=document.createElement('span');icon.className='file-chip-icon';icon.setAttribute('aria-hidden','true');
     icon.textContent=item.file.type.startsWith('image/')?'▧':'▤';
     const name=document.createElement('span');name.className='file-chip-name';name.textContent=shortFileName(item.file.name,22);
-    const size=document.createElement('span');size.className='file-chip-size';size.textContent=fileSize(item.file.size);
+    const size=document.createElement('span');size.className='file-chip-size';size.textContent=item.preparation?.state==='pending'?'Анализ…':item.preparation?.state==='ready'?'Готово':fileSize(item.file.size);
     view.append(icon,name,size);view.onclick=()=>fileTools.previewFile(item.file).catch(()=>toast('Не удалось открыть файл.'));
     const remove=document.createElement('button');remove.type='button';remove.className='file-chip-remove';remove.textContent='×';
     remove.setAttribute('aria-label','Удалить '+item.file.name);
-    remove.onclick=()=>{selectedFiles.splice(i,1);filePreview();resizePrompt();};
+    remove.onclick=()=>{discardPrepared(item);selectedFiles.splice(i,1);filePreview();resizePrompt();};
     chip.append(view,remove);target.append(chip);
   });
   if(!selectedFiles.length)return;
@@ -157,7 +200,7 @@ function filePreview(){
   const menu=document.createElement('details');menu.className='file-tools-menu';
   const summary=document.createElement('summary');summary.textContent='Действия';menu.append(summary);
   const bar=document.createElement('div');bar.className='file-shortcuts';
-  const actions=imagesOnly?[['Описать изображение','Что изображено на картинке?'],['Извлечь текст','Извлеки видимый текст с изображений. Отметь неразборчивые места.']]:
+  const actions=imagesOnly?[['Описать изображение','Что изображено на картинке?'],['Извлечь текст','Извлеки видимый текст с изображений. Отметь неразборчивые места.'],['Детальный анализ','Подробно опиши изображение и его детали.']]:
     [['Протокол встречи','Подготовь протокол встречи: решения, поручения и открытые вопросы.'],['Пересказать','Кратко перескажи содержание прикреплённых файлов.'],['Извлечь текст','Извлеки текст из прикреплённых файлов. Отметь неразборчивые места.'],['Проверить ошибки','Проверь прикреплённые файлы на ошибки и несоответствия.']];
   for(const [title,prompt] of actions){const button=document.createElement('button');button.type='button';button.textContent=title;
     button.onclick=()=>{$('prompt').value=prompt;menu.open=false;resizePrompt();$('prompt').focus();};bar.append(button);}
@@ -174,7 +217,9 @@ function addFiles(files) {
   try {
     const prepared = files.map(prepareFile);
     if (selectedFiles.length + prepared.length > 4) throw new Error('Можно прикрепить до 4 файлов, по 15 МБ каждый.');
-    selectedFiles.push(...prepared.map(file => ({file,key:crypto.randomUUID()})));
+    const items=prepared.map(file=>({file,key:crypto.randomUUID()}));
+    selectedFiles.push(...items);
+    if(selectedFiles.length===1)beginImagePreparation(items[0]);
     filePreview(); resizePrompt();
   } catch (error) { toast(error.message); }
 }
@@ -1893,11 +1938,12 @@ async function generate(retry = false, voiceTurn = false) {
       if (!profile || agentMode || !chat.remote) {toast("Для файлов открой обычный диалог после входа.");return;}
       abort = new AbortController();
       setBusy(true);
-      try {for(const item of filesForTurn){$("generation-status").textContent=(item.file.type.startsWith("image/")?"Анализирую фото «":"Читаю файл «")+shortFileName(item.file.name,22)+"»…";const r=await featureRequest(`conversations/${chat.id}/attachments`,{method:"POST",file:await workbookAttachment(item.file,abort.signal),key:item.key,chatModel:model,signal:abort.signal});attachments.push(r.attachment.id);fileTools.remember(r.attachment.id,item.file);}}
+      try {for(const item of filesForTurn){$("generation-status").textContent=(item.file.type.startsWith("image/")?"Анализирую фото «":"Читаю файл «")+shortFileName(item.file.name,22)+"»…";const analysis=item.file.type.startsWith("image/")?imageAnalysisMode(text):"auto";const r=await preparedOrUpload(item,chat,analysis,abort.signal);attachments.push(r.attachment.id);fileTools.remember(r.attachment.id,item.file);}}
       catch(error){toast(error.name==="AbortError"?"Отправка остановлена.":error.message);return;}finally{abort=null;setBusy(false);$("generation-status").textContent="";}
     }
     chat.messages.push({ role: "user", content: text, attachmentIds:attachments, fileNames:filesForTurn.map(x=>x.file.name), requestId: crypto.randomUUID(),
       internet: !agentMode && internetAvailable && !chat.medicalNoSearch && !chat.miniAppPrivate && !chat.missionPrivate, agent: agentMode, sentAt:Date.now(), specialty });
+    if(!mapTurn)for(const item of filesForTurn)item.consumed=true;
     clearFiles();
     $("prompt").value = "";
     resizePrompt();

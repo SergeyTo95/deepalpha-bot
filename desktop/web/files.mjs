@@ -22,6 +22,13 @@ export function shortFileName(name,max=24) {
   const tail=Math.min(6,Math.floor(room/2));
   return base.slice(0,room-tail).join('')+'…'+base.slice(-tail).join('')+ext.join('');
 }
+export function imageAnalysisMode(prompt) {
+  const text=String(prompt||'').trim().toLowerCase();
+  if(/^(?:подробно|детально|детальный анализ|describe in detail|analy[sz]e in detail)\b/iu.test(text)||/^(?:подробно|детально)\s/iu.test(text))return 'detail';
+  if(/^(?:извлеки|распознай|прочитай|перепиши)\s+(?:весь\s+|видимый\s+)?текст(?:\s|[.!?]|$)/iu.test(text)&&!/(?:опиши|объекты|предметы|сцену|и\s+расскажи)/iu.test(text))return 'ocr';
+  if(/^(?:что (?:на картинке|изображено на картинке|на фото|изображено на фото)|what (?:is|s) in (?:this|the) (?:image|photo))[\s?.!]*$/iu.test(text))return 'visual';
+  return 'auto';
+}
 export const fileSize = bytes => bytes<1024*1024 ? Math.ceil(bytes/1024)+' КБ' : (bytes/1024/1024).toFixed(1)+' МБ';
 export function setupFileTools({toast}) {
   const dialog=document.createElement('dialog');dialog.className='file-dialog';dialog.setAttribute('aria-labelledby','file-view-title');

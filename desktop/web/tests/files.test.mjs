@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {prepareFile,fileSize,shortFileName} from '../files.mjs';
+import {prepareFile,fileSize,shortFileName,imageAnalysisMode} from '../files.mjs';
 test('text formats normalize to the server-supported MIME without changing bytes',async()=>{
   for(const name of ['REPORT.CSV','note.md','data.json','note.txt']){const file=new File(['<script>example</script>'],name,{type:'application/json'}),prepared=prepareFile(file);assert.equal(prepared.type,'text/plain');assert.equal(await prepared.text(),await file.text());assert.equal(prepared.name,name);}
 });
@@ -27,4 +27,13 @@ test('file labels keep the beginning, ending and extension without changing the 
   assert.ok(Array.from(label).length<=24);
   assert.equal(shortFileName('cat.jpg'),'cat.jpg');
   assert.ok(shortFileName('очень_длинное_название_фотографии.jpeg').endsWith('.jpeg'));
+});
+
+
+test('image analysis selects explicit requests and defaults mixed requests safely',()=>{
+  assert.equal(imageAnalysisMode('Что изображено на картинке?'),'visual');
+  assert.equal(imageAnalysisMode('Извлеки видимый текст с изображений.'),'ocr');
+  assert.equal(imageAnalysisMode('Подробно опиши изображение и его детали.'),'detail');
+  assert.equal(imageAnalysisMode('Извлеки текст и опиши сцену'),'auto');
+  assert.equal(imageAnalysisMode(''),'auto');
 });

@@ -149,6 +149,10 @@ def create_app(config=None, *, check_identity=True, web_origin=None, guest_store
                 if permission:
                     return json_response({'ok': False, 'error': permission[0]}, permission[1])
                 headers['X-Velia-Chat-Mode'] = mode
+                analysis=request.headers.get('X-Velia-Image-Analysis','auto')
+                if analysis not in {'auto','visual','ocr','detail'}:
+                    return json_response({'ok':False,'error':'invalid_image_analysis_mode'},400)
+                if analysis!='auto':headers['X-Velia-Image-Analysis']=analysis
                 if mode in {'flash', 'quantum'}:
                     # A capability read and upload may hit different rolling replicas.
                     # Old backends have no such route, so they cannot run legacy vision.

@@ -42,7 +42,7 @@ export function mediaPath(value) {
     return '/web-api/v1/features/' + (match ? 'media/' + match[1] + '/' + match[2] : 'studio-assets/' + ref[1]) + '/content' + u.search;
   } catch { return null; }
 }
-export async function featureRequest(path, {method = 'GET', data, file, digest, key, signal, chatModel} = {}) {
+export async function featureRequest(path, {method = 'GET', data, file, digest, key, signal, chatModel, analysisMode} = {}) {
   const headers = method === 'GET' ? {} : {'X-Velia-Request': '1'};
   let body;
   if (file) {
@@ -54,6 +54,7 @@ export async function featureRequest(path, {method = 'GET', data, file, digest, 
     const mode = {'velia-flash':'flash','velia-quantum':'quantum','velia-pro':'pro'}[chatModel];
     if (typeof mode !== 'string') throw new Error('Выбранная модель недоступна.');
     headers['X-Velia-Chat-Mode'] = mode;
+    if(analysisMode&&analysisMode!=='auto')headers['X-Velia-Image-Analysis']=analysisMode;
   }
   const controller = new AbortController();
   const abort = () => controller.abort(signal?.reason);

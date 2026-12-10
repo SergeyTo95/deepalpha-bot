@@ -32,6 +32,7 @@ ROUTES += [
     ("POST", "developer/projects/{projectId}/test-runs"),
     ("GET", "developer/projects/{projectId}/test-runs/latest"),
 ]
+ROUTES += [("DELETE","attachments/{attachment_id}")]
 PATTERNS = [(method, re.compile(re.sub(r"\{[^}]+\}", "[A-Za-z0-9_-]{1,128}", path) + r"\Z"))
             for method, path in ROUTES]
 BINARY_ROUTES = [
