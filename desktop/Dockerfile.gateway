@@ -37,6 +37,16 @@ RUN /opt/velia-web-build/node_modules/.bin/esbuild /opt/velia-web/app.mjs \
     && node --check /opt/velia-web/dist/check-page.mjs && node --check /opt/velia-web/dist/app.mjs && node --check /opt/velia-web/dist/velia-sw.js \
     && gzip -kn9 /opt/velia-web/dist/app.mjs /opt/velia-web/dist/style.css /opt/velia-web/dist/velia-sw.js
 
+# Version-pinned, lazy same-origin ECharts distribution. Preserve Apache notices.
+RUN mkdir -p /tmp/velia-echarts \
+    && npm pack echarts@6.0.0 --ignore-scripts --pack-destination /tmp/velia-echarts --silent \
+    && tar -xzf /tmp/velia-echarts/echarts-6.0.0.tgz -C /tmp/velia-echarts \
+    && cp /tmp/velia-echarts/package/dist/echarts.esm.min.mjs /opt/velia-web/dist/genui-echarts.mjs \
+    && cat /tmp/velia-echarts/package/LICENSE /tmp/velia-echarts/package/NOTICE > /opt/velia-web/dist/genui-echarts-LICENSE.txt \
+    && node --check /opt/velia-web/dist/genui-echarts.mjs \
+    && gzip -kn9 /opt/velia-web/dist/genui-echarts.mjs \
+    && rm -rf /tmp/velia-echarts
+
 # Lazy, same-origin voice preview worker. No model is loaded in normal calls.
 COPY desktop/voice-turn-build/package*.json desktop/voice-turn-build/package-assets.py desktop/voice-turn-build/voice-turn-worker.mjs /opt/velia-voice/voice-turn-build/
 COPY desktop/web/voice-turn-dsp.mjs desktop/web/voice-turn-engine.mjs desktop/web/voice-turn-live.mjs /opt/velia-voice/web/

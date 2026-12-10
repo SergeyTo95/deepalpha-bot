@@ -1,4 +1,5 @@
 import {mountStarter} from './starter.mjs';
+import {splitGenUI,mountGenUI} from "./genui.mjs";
 import {EXTERNAL_MODEL, externalModelMessages, mountExternalModelSettings} from './external-models.mjs';
 import {setupClientUpdates} from './client-updates.mjs';
 import {setupWebPush} from './web-push.mjs';
@@ -733,11 +734,15 @@ function messageNode(message, index) {
   if (message.role === "user") content.textContent = message.content;
   else
     content.innerHTML = message.content
-      ? renderMarkdown(readablePdfReferences(mapReplyText(message.content,message.mapData)), {highlight: !message.pending})
+      ? renderMarkdown(readablePdfReferences(mapReplyText(splitGenUI(message.content,{pending:message.pending}).text,message.mapData)), {highlight: !message.pending})
       : busy && !message.failed
         ? '<div class="thinking" aria-label="Велия готовит ответ"><span></span><span></span><span></span></div>'
         : "";
   article.append(content);
+  if(message.role==="assistant"&&!message.pending){
+    const controller=new AbortController();mapViews.push(controller);
+    mountGenUI(content,message.content,{signal:controller.signal});
+  }
   if(message.role==='assistant'&&!message.pending&&!message.failed&&profile&&message.googleDrivePreview){
     const {jpeg,name}=message.googleDrivePreview;
     if(typeof jpeg==='string'&&jpeg.length<=10000&&/^[A-Za-z0-9+/]+={0,2}$/.test(jpeg)){
@@ -829,10 +834,10 @@ function messageNode(message, index) {
     if (message.content) {
       const copy = document.createElement("button");
       copy.innerHTML = icon("copy") + "Копировать";
-      copy.onclick = () => copyText(message.content);
+      copy.onclick = () => copyText(splitGenUI(message.content).text);
       actions.append(copy);
-      const speak = document.createElement("button"); speak.textContent = "Озвучить"; speak.onclick = () => voice.speak(mapReplyText(message.content,message.mapData)); actions.append(speak);
-      actions.append(documentExportControl(message.content,toast));
+      const speak = document.createElement("button"); speak.textContent = "Озвучить"; speak.onclick = () => voice.speak(mapReplyText(splitGenUI(message.content).text,message.mapData)); actions.append(speak);
+      actions.append(documentExportControl(splitGenUI(message.content).text,toast));
       if(!message.failed&&!message.stopped){
         const remember=document.createElement('button');remember.type='button';remember.textContent='В память';
         remember.onclick=async()=>{
@@ -2070,7 +2075,7 @@ async function generate(retry = false, voiceTurn = false) {
     paintFrame = null;
     const progress = flush || reducedMotion.matches || document.hidden
       ? 1 : Math.min(1, (time - revealStarted) / revealDuration);
-    const presentation=mapReplyText(answer.content,answer.mapData);
+    const presentation=mapReplyText(splitGenUI(answer.content,{pending:true}).text,answer.mapData);
     let end = Math.ceil(revealFrom + (presentation.length - revealFrom) * progress);
     // Keep UTF-16 pairs intact while revealing multilingual text and emoji.
     if (end < presentation.length && /[\uDC00-\uDFFF]/.test(presentation[end])) end++;
@@ -2082,7 +2087,7 @@ async function generate(retry = false, voiceTurn = false) {
     else finishPaint?.();
   };
   const queuePaint = () => {
-    const append = mapReplyText(answer.content,answer.mapData).startsWith(displayed);
+    const append = mapReplyText(splitGenUI(answer.content,{pending:true}).text,answer.mapData).startsWith(displayed);
     revealFrom = displayed.length;
     revealStarted = performance.now();
     if (!append || reducedMotion.matches || document.hidden) paint(revealStarted, true);

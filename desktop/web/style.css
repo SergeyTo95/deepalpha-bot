@@ -1972,3 +1972,32 @@ dialog::backdrop {
 .file-tools-menu:not([open]) .file-shortcuts { display:none; }
 .message-files { max-width:100%; min-width:0; }
 .message-files button,.message-files span { white-space:nowrap; overflow:hidden; text-overflow:ellipsis; max-width:100%; }
+
+
+/* VELIA GenUI — follows existing dark/light tokens, mobile-first. */
+.vgu-card{margin:1rem 0;padding:16px;border:1px solid var(--border);border-radius:16px;background:var(--surface);color:var(--text);min-width:0;overflow:hidden;font-size:14px;line-height:1.45}
+.vgu-kicker{font-size:10px;letter-spacing:1.4px;color:var(--muted);font-weight:700}
+.message-content .vgu-title{font-size:18px;margin:5px 0 10px;font-weight:650}
+.message-content .vgu-muted{color:var(--muted);font-size:12px;margin:6px 0;line-height:1.4}
+.vgu-between{display:flex;align-items:baseline;justify-content:space-between;gap:12px;min-width:0}
+.vgu-between strong{font-variant-numeric:tabular-nums;white-space:nowrap}
+.vgu-food{border-top:1px solid var(--border);margin-top:14px;padding-top:14px;min-width:0}
+.vgu-food-name{white-space:normal!important;overflow-wrap:anywhere}
+.vgu-source-tag{color:var(--muted);font-size:11px;flex-shrink:0}
+.vgu-metrics{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px;margin:12px 0}
+.vgu-metric{min-width:0;background:var(--bg);border:1px solid var(--border);border-radius:11px;padding:10px;display:grid;gap:4px}
+.vgu-metric strong{font-size:21px;line-height:1.2;font-variant-numeric:tabular-nums;overflow-wrap:anywhere}
+.vgu-range{width:100%;accent-color:#269b75;margin:8px 0 2px;min-height:24px}
+.vgu-details summary{cursor:pointer;color:var(--soft);padding:8px 0;font-size:13px}
+.vgu-details-grid{display:grid;gap:6px}
+.vgu-source-link{display:inline-block;font-size:12px;margin-top:10px;color:var(--soft)}
+.vgu-select{max-width:100%;width:100%;padding:9px 10px;border-radius:9px;border:1px solid var(--border);background:var(--bg);color:var(--text);font:inherit}
+.vgu-bars{display:grid;gap:12px;padding:13px 0}
+.vgu-bar-label{overflow-wrap:anywhere;min-width:0;font-size:13px}
+.vgu-track{height:8px;border-radius:8px;background:var(--hover);overflow:hidden;margin-top:6px}
+.vgu-fill{height:100%;background:#269b75;border-radius:8px}
+.vgu-negative{background:#be6f66}
+.vgu-button{border:1px solid var(--border);border-radius:8px;padding:8px 12px;font-size:12px;color:var(--soft);min-height:36px}
+.vgu-button:hover{background:var(--hover)}
+.vgu-canvas{width:100%;height:260px;min-width:0}
+@media(max-width:420px){.vgu-card{padding:12px}.vgu-metric strong{font-size:18px}.vgu-source-tag{font-size:10px}}
