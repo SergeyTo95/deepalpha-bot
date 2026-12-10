@@ -50,7 +50,15 @@ USER postgres
 ARG RAILWAY_GIT_COMMIT_SHA
 RUN /opt/tests/bin/python ci/railway-verified-ci.py flash --commit "$RAILWAY_GIT_COMMIT_SHA"
 
+FROM python:3.11-slim AS usda-local
+WORKDIR /build
+RUN pip install --no-cache-dir ijson==3.3.0
+COPY services/velia_nutrition_local.py services/velia_nutrition_local.py
+COPY ci/build-usda-index.py ci/build-usda-index.py
+RUN PYTHONPATH=/build timeout 240 python ci/build-usda-index.py /opt/velia-nutrition/usda.sqlite3
+
 ''' + production + '''
+COPY --from=usda-local /opt/velia-nutrition/usda.sqlite3 /opt/velia-nutrition/usda.sqlite3
 # These copies force every validation stage to succeed before producing an image.
 COPY --from=backend-verified /opt/velia-ci/backend.json /opt/velia-ci/backend.json
 COPY --from=flash-verified /opt/velia-ci/flash.json /opt/velia-ci/flash.json

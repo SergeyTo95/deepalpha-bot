@@ -81,7 +81,7 @@ def test_group(group, sha):
     env = clean_environment()
     Path(env['HOME']).mkdir(exist_ok=True)
     if group == 'backend':
-        run('python -m pytest -q -p no:cacheprovider tests/test_railway_verified_ci.py tests/test_velia_notebook.py tests/test_velia_notebook_materials.py tests/test_velia_pulse.py tests/test_velia_webpush.py tests/test_velia_editorial_mode.py tests/test_velia_privacy_shield.py tests/test_velia_storage_crypto.py tests/test_velia_media_gallery.py tests/test_velia_shared_vision.py tests/test_velia_nutrition_service.py', env)
+        run('python -m pytest -q -p no:cacheprovider tests/test_railway_verified_ci.py tests/test_velia_notebook.py tests/test_velia_notebook_materials.py tests/test_velia_pulse.py tests/test_velia_webpush.py tests/test_velia_editorial_mode.py tests/test_velia_privacy_shield.py tests/test_velia_storage_crypto.py tests/test_velia_media_gallery.py tests/test_velia_shared_vision.py tests/test_velia_nutrition_service.py tests/test_velia_nutrition_local.py', env)
         run('python -m services.velia_storage_audit', env)
     if os.geteuid() == 0:
         raise RuntimeError('PostgreSQL validation must run as an unprivileged build user')
