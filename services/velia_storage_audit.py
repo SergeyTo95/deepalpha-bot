@@ -9,6 +9,9 @@ import re
 
 REVIEWED = frozenset({
     "services/velia_nutrition_service.py",
+    # Vision follow-up SQL selects only owner-scoped attachment metadata and
+    # encrypted extraction; writes use an owner-scoped compare-and-swap.
+    "services/velia_shared_vision.py",
     "services/velia_chat_service.py", "services/velia_attachment_chat_runtime_patch.py",
     "services/velia_quantum_service.py", "services/velia_flash_service.py",
     "services/velia_attachment_context_service.py", "services/velia_conversation_quality_patch.py",

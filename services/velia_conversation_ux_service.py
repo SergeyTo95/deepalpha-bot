@@ -71,6 +71,7 @@ def _serialize_conversation(row: Any) -> Dict[str, Any]:
         "is_archived": bool(_row_value(row, "is_archived", 5, False)),
         "created_at": _iso(_row_value(row, "created_at", 6)),
         "updated_at": _iso(_row_value(row, "updated_at", 7)),
+        "nutrition_center": bool(_row_value(row, "nutrition_center", 9, False)),
     }
 
 

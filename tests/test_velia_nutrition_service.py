@@ -43,3 +43,21 @@ def test_no_automatic_diary(monkeypatch):
     monkeypatch.setattr(n,"research",lambda *a:[])
     monkeypatch.setattr(n,"save_entry",lambda *a:pytest.fail("not explicitly logged"))
     assert '"saved": false' in n.context_for_turn(1,"chat","msg","150 г риса")
+
+
+def test_nutrition_ordered_listing_keeps_filter_and_owner(monkeypatch):
+    from services import velia_conversation_ux_order_service as order
+    calls=[]
+    class Cursor:
+        def execute(self, sql, params): calls.append((sql,params))
+        def fetchall(self): return [{"conversation_id":"abc","nutrition_center":True}]
+        def close(self): pass
+    class Conn:
+        def close(self): pass
+    monkeypatch.setattr(order,"ensure_velia_conversation_ux_tables",lambda:None)
+    monkeypatch.setattr(order,"get_connection",lambda:Conn())
+    monkeypatch.setattr(order,"_dict_cursor",lambda conn:Cursor())
+    result=order.list_conversations_ordered_stable(42,limit=100,nutrition_only=True)
+    assert result[0]["nutrition_center"] is True
+    assert "c.nutrition_center=TRUE" in calls[0][0]
+    assert calls[0][1]==(42,100)

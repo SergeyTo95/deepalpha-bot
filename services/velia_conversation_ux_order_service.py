@@ -47,6 +47,7 @@ def list_conversations_ordered_stable(
     *,
     include_archived: bool = False,
     limit: int = 50,
+    nutrition_only: bool = False,
 ) -> List[Dict[str, Any]]:
     """Canonical mobile ordering used by both listing and drag persistence.
 
@@ -62,11 +63,13 @@ def list_conversations_ordered_stable(
     cursor = _dict_cursor(conn)
     try:
         archived_clause = "" if include_archived else "AND c.is_archived=FALSE"
+        if nutrition_only:
+            archived_clause += " AND c.nutrition_center=TRUE"
         cursor.execute(
             f"""
             SELECT c.conversation_id, c.user_id, c.title, c.title_source,
                    c.is_pinned, c.is_archived, c.created_at, c.updated_at,
-                   o.position
+                   o.position, c.nutrition_center
             FROM velia_conversations AS c
             LEFT JOIN velia_conversation_order AS o
               ON o.user_id=c.user_id AND o.conversation_id=c.conversation_id
