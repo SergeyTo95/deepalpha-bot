@@ -473,7 +473,7 @@ def setup_web_routes(app, *, origin, upstream, authenticate, allowed, valid_sess
                 poll = keys == {"session_id", "job_id"}
                 if (not (start or poll)
                         or any(not isinstance(data.get(k), str)
-                               or not re.fullmatch(r"[0-9A-Fa-f]{36}", data[k])
+                               or not re.fullmatch(r"[0-9A-Fa-f]{8}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{12}", data[k])
                                for k in ("session_id", "job_id"))
                         or (start and (not isinstance(data.get("prompt"), str)
                                       or not data["prompt"].strip() or len(data["prompt"]) > 8000))):
