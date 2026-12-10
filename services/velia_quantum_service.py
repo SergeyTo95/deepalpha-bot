@@ -242,7 +242,7 @@ def generate(prompt, *, request_id="", on_delta=None, voice_turn=False, web_sear
             return {**result, "reason": free_models.error_code("quantum_unavailable", chat_mode) if free_tier else "quantum_unavailable"}
         result["fallback_used"] = True
         LOG.info("VELIA_QUANTUM_VOICE_ROUTE provider=groq")
-    token_cap = min(config.max_tokens,256) if nutrition_extract else (1024 if voice_turn and not free_tier else config.max_tokens)
+    token_cap = min(config.max_tokens,256) if nutrition_extract else (min(config.max_tokens,1024) if nutrition_instruction and chat_mode=="flash" else (1024 if voice_turn and not free_tier else config.max_tokens))
     started = time.monotonic()
     headers_at = first_byte_at = first_text_at = None
     outcome = "quantum_provider_error"
@@ -335,6 +335,9 @@ def generate(prompt, *, request_id="", on_delta=None, voice_turn=False, web_sear
             "finish_reason": turn.decoder.finish_reason}
     except QuantumError as exc:
         outcome = exc.code
+        if nutrition_instruction and "turn" in locals() and hasattr(turn,"decoder"):
+            reason=turn.decoder.finish_reason
+            LOG.info("VELIA_NUTRITION_GENERATION_ERROR code=%s finish=%s",exc.code,reason if reason in {"stop","length","tool_calls","content_filter"} else "missing")
         if smart_flash:
             record_flash_route(config,success=False)
         # Recover only an empty/malformed initial Flash response, before
