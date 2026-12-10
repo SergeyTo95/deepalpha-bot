@@ -430,6 +430,28 @@ def setup_web_routes(app, *, origin, upstream, authenticate, allowed, valid_sess
             return await handlers["complete"](forwarded)
         except AuthenticationUnavailable:
             return error("authentication_unavailable", 503)
+    # Short polling requests avoid public edge timeouts during browser work.
+    # Jobs are process-local; a missing receipt after restart is uncertain,
+    # never a signal to dispatch the same external write again.
+    browser_jobs = {}
+    async def cleanup_browser_jobs(_app):
+        tasks = [job["task"] for job in browser_jobs.values() if not job["task"].done()]
+        for task in tasks:
+            task.cancel()
+        if tasks:
+            await asyncio.gather(*tasks, return_exceptions=True)
+        browser_jobs.clear()
+    app.on_cleanup.append(cleanup_browser_jobs)
+
+    async def run_browser_job(user_id, session_id, prompt):
+        try:
+            return await browser_agent_run(user_id, session_id, prompt)
+        except asyncio.CancelledError:
+            raise
+        except Exception:
+            logging.getLogger(__name__).warning("Browser job failed", exc_info=False)
+            return 502, {"ok": False, "error": "browser_agent_failed"}
+
     async def browser_agent(request):
         if not same_origin(request):
             return error("invalid_origin", 403)
@@ -445,6 +467,40 @@ def setup_web_routes(app, *, origin, upstream, authenticate, allowed, valid_sess
                 return error("request_too_large", 413)
             except (ValueError, UnicodeDecodeError):
                 return error("invalid_json", 400)
+            if isinstance(data, dict) and "job_id" in data:
+                keys = set(data)
+                start = keys == {"prompt", "session_id", "job_id"}
+                poll = keys == {"session_id", "job_id"}
+                if (not (start or poll)
+                        or any(not isinstance(data.get(k), str)
+                               or not re.fullmatch(r"[0-9A-Fa-f]{36}", data[k])
+                               for k in ("session_id", "job_id"))
+                        or (start and (not isinstance(data.get("prompt"), str)
+                                      or not data["prompt"].strip() or len(data["prompt"]) > 8000))):
+                    return error("invalid_browser_task", 400)
+                now = time.monotonic()
+                for key, job in list(browser_jobs.items()):
+                    if job["task"].done() and now - job["created"] > 1800:
+                        del browser_jobs[key]
+                key = (session.user_id, session.id, data["session_id"], data["job_id"])
+                job = browser_jobs.get(key)
+                if job is None:
+                    if poll:
+                        return error("browser_agent_result_unknown", 404)
+                    if len(browser_jobs) >= 128 or any(
+                            k[0] == session.user_id and not j["task"].done()
+                            for k, j in browser_jobs.items()):
+                        return error("browser_agent_busy", 429)
+                    task = asyncio.create_task(run_browser_job(
+                        session.user_id, data["session_id"], data["prompt"].strip()))
+                    job = browser_jobs[key] = {"task": task, "created": now}
+                task = job["task"]
+                if not task.done():
+                    return json_response({"ok": True, "pending": True}, 202)
+                if task.cancelled():
+                    return error("browser_agent_result_unknown", 409)
+                status, result = task.result()
+                return json_response(result, status)
             if (not isinstance(data, dict) or set(data) != {"prompt", "session_id"}
                     or not isinstance(data.get("prompt"), str)
                     or not data["prompt"].strip() or len(data["prompt"]) > 8000

@@ -2131,13 +2131,32 @@ async function generate(retry = false, voiceTurn = false) {
       if(voiceTurn)voice.update(answer.content);
       queuePaint();scheduleSave();
     } else if (agentMode) {
-      const response = await request("agent/browser", payload, abort.signal);
-      const data = await response.json();
-      if (!response.ok || data.ok !== true) {
-        const error = new Error(apiError(data.error));
-        error.status = response.status;
-        throw error;
+      const jobId = crypto.randomUUID();
+      const job = {session_id: payload.session_id, job_id: jobId};
+      const unknown = () => new Error("Результат Browser Agent не подтверждён. Действие могло сохраниться — сначала проверь страницу, не создавай повторно.");
+      const fetchJob = async (body) => {
+        let response;
+        try { response = await request("agent/browser", body, replyController.signal); }
+        catch (error) { if (error.name === "AbortError") throw error; throw unknown(); }
+        let data;
+        try { data = await response.json(); } catch { throw unknown(); }
+        if (!response.ok || data?.ok !== true) {
+          if (data?.error === "browser_agent_result_unknown" || response.status >= 500) throw unknown();
+          const error = new Error(apiError(data?.error));
+          error.status = response.status;
+          throw error;
+        }
+        return data;
+      };
+      let data = await fetchJob({...payload, job_id: jobId});
+      const deadline = performance.now() + 600000;
+      while (data.pending === true) {
+        if (performance.now() >= deadline) throw unknown();
+        await new Promise(resolve => setTimeout(resolve, 2500));
+        if (replyController.signal.aborted) throw unknown();
+        data = await fetchJob(job);
       }
+      if (typeof data.text !== "string") throw unknown();
       answer.content = (keepTurn?'Google Keep · проверка через браузер, не через API.\n\n':'')+(data.text || "");
       answer.userActionRequired = data.user_action_required || null;
       answer.finish = "stop";

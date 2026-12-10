@@ -1205,3 +1205,32 @@ def test_browser_shell_carries_a_public_client_version_without_model_calls(monke
             assert (await client.get(server.make_url('/web/client-updates.mjs'))).status==200
             assert state['payloads']==[]
     asyncio.run(scenario())
+
+
+def test_browser_agent_polling_is_owned_and_deduplicated(monkeypatch):
+    async def run():
+        async with fixture(monkeypatch) as (server, client, state):
+            cookie, _, _ = await login(server, client)
+            url = server.make_url("/web-api/v1/agent/browser")
+            job = {"session_id": "11111111-1111-4111-8111-111111111111",
+                   "job_id": "22222222-2222-4222-8222-222222222222"}
+            async with client.post(url, headers=headers(cookie), json=job) as response:
+                assert response.status == 404
+            async with client.post(url, headers=headers(cookie),
+                                   json={**job, "prompt": "Open example.com"}) as response:
+                assert response.status == 202
+                assert (await response.json())["pending"] is True
+            for _ in range(100):
+                async with client.post(url, headers=headers(cookie), json=job) as response:
+                    status, result = response.status, await response.json()
+                if status != 202:
+                    break
+                await asyncio.sleep(0.02)
+            assert status == 200 and result["ok"] is True
+            async with client.post(url, headers=headers(cookie),
+                                   json={**job, "prompt": "Open example.com"}) as response:
+                assert response.status == 200
+            async with client.post(url, headers=headers(), json=job) as response:
+                assert response.status == 401
+            assert len(state["agent_calls"]) == 1
+    asyncio.run(run())
