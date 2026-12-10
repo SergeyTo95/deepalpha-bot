@@ -308,7 +308,7 @@ def generate(prompt, *, request_id="", on_delta=None, voice_turn=False, web_sear
                             parts.append(text)
                             if on_delta:
                                 on_delta(text)
-                args = turn.finish()
+                args = turn.finish(allow_length=bool(nutrition_instruction and not nutrition_extract and not voice_turn)) if nutrition_instruction and not nutrition_extract and not voice_turn else turn.finish()
                 if args is None:
                     break
                 turn.supply(run_web_search(args["query"], scope=args["scope"]))
@@ -322,7 +322,7 @@ def generate(prompt, *, request_id="", on_delta=None, voice_turn=False, web_sear
                 if on_delta:
                     on_delta(suffix)
         text = "".join(parts).strip()
-        if not text or turn.decoder.finish_reason != "stop":
+        if not text or turn.decoder.finish_reason not in ({"stop","length"} if nutrition_instruction and not nutrition_extract and not voice_turn else {"stop"}):
             raise QuantumError("quantum_invalid_response")
         outcome = "complete"
         if smart_flash and first_text_at is not None:

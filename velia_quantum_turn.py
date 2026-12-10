@@ -174,7 +174,7 @@ class Turn:
                     raise QuantumError("quantum_invalid_response")
         return texts
 
-    def finish(self):
+    def finish(self, *, allow_length=False):
         self.decoder.finish()
         for key, value in self.decoder.usage.items():
             self.usage[key] = self.usage.get(key, 0) + value
@@ -186,7 +186,7 @@ class Turn:
                 self.decoder.usage.get("prompt_tokens"), self.decoder.usage.get("completion_tokens"),
                 self.decoder.usage.get("total_tokens"), pro_kimi_cost(self.decoder.usage))
         if self.tool is None:
-            if not self.text.strip() or self.decoder.finish_reason != "stop":
+            if not self.text.strip() or self.decoder.finish_reason not in ({"stop","length"} if allow_length else {"stop"}):
                 raise QuantumError("quantum_invalid_response")
             return None
         if (not self.search_enabled or self.searched or self.tool["name"] != "web_search"

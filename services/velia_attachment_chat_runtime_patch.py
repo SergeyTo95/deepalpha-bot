@@ -423,9 +423,10 @@ def install(chat_module: Any) -> None:
                     on_delta=on_delta,voice_turn=voice_turn,web_search=False,nutrition_instruction=nutrition.INSTRUCTION)
                 if generation.get("ok") and not voice_turn:
                     footer=nutrition.source_footer(evidence)
-                    if footer:
-                        generation["text"]=(generation.get("text") or "")+footer
-                        if on_delta:on_delta(footer)
+                    suffix=footer+nutrition.genui_block(evidence)
+                    if suffix:
+                        generation["text"]=(generation.get("text") or "")+suffix
+                        if on_delta:on_delta(suffix)
                 if classified_usage:
                     usage=dict(generation.get("usage") or {})
                     for key,value in classified_usage.items():

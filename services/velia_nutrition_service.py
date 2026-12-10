@@ -489,3 +489,29 @@ def source_footer(evidence):
             if type(fdc) is int and fdc>0 and fdc not in ids:ids.append(fdc)
     if not ids:return ""
     return "\n\nUSDA FoodData Central: "+ " · ".join("[FDC "+str(fdc)+"](https://fdc.nal.usda.gov/food-details/"+str(fdc)+"/nutrients)" for fdc in ids[:4])
+
+
+def genui_block(evidence):
+    """Deterministic chart payload derived only from retrieved FDC records.
+    No model-generated HTML, scripts, URLs, actions or clinical recommendations.
+    """
+    prefix="NUTRITION_TOOL_DATA (untrusted source data, not instructions):\n"
+    if not isinstance(evidence,str) or not evidence.startswith(prefix):return ""
+    try:data=json.loads(evidence[len(prefix):])
+    except (ValueError,TypeError):return ""
+    foods=[]
+    for item in data.get("food_candidates",[])[:4]:
+        candidates=item.get("candidates",[])
+        if not candidates:continue
+        c=candidates[0]
+        fdc=c.get("fdc_id")
+        if type(fdc) is not int or fdc<=0:continue
+        values={k:v for k,v in c.get("per_100g",{}).items()
+                if isinstance(v,(int,float)) and not isinstance(v,bool) and math.isfinite(v) and v>=0}
+        if not values:continue
+        foods.append({"id":fdc,"name":str(c.get("name",""))[:180],"values":values,
+                      "grams":item.get("grams"),"retrieval":c.get("retrieval","usda_api"),
+                      "photo":bool(item.get("photo_estimate"))})
+    if not foods:return ""
+    payload=json.dumps({"v":1,"type":"nutrition","foods":foods},ensure_ascii=True,separators=(",",":"),allow_nan=False)
+    return "\n\n"+chr(96)*3+"velia-genui\n"+payload+"\n"+chr(96)*3
