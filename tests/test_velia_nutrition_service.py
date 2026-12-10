@@ -61,3 +61,31 @@ def test_nutrition_ordered_listing_keeps_filter_and_owner(monkeypatch):
     assert result[0]["nutrition_center"] is True
     assert "c.nutrition_center=TRUE" in calls[0][0]
     assert calls[0][1]==(42,100)
+
+
+def test_public_food_lookup_requires_explicit_command(monkeypatch):
+    sent=[]
+    monkeypatch.setattr(n,"lookup_public",lambda name:sent.append(name) or [])
+    monkeypatch.setattr(n,"research",lambda *a:[])
+    n.context_for_turn(1,"chat","msg","USDA: quail eggs")
+    assert sent==["quail eggs"]
+    assert n.public_food_command("my diagnosis USDA: quail eggs") is None
+    assert n.public_food_command("USDA: quail eggs\nmy details") is None
+
+def test_research_enriches_abstract(monkeypatch):
+    n._research.cache_clear()
+    query=n._TOPICS["intestinal"][1]
+    monkeypatch.setattr(n,"_json_request",lambda url,**kw: {"esearchresult":{"idlist":["123"]}} if "esearch" in url else {"result":{"123":{"title":"Review"}}})
+    xml="<PubmedArticleSet><PubmedArticle><MedlineCitation><PMID>123</PMID><Article><Abstract><AbstractText Label='RESULTS'>Findings with limitations.</AbstractText></Abstract></Article></MedlineCitation></PubmedArticle></PubmedArticleSet>"
+    monkeypatch.setattr(n,"_xml_request",lambda *a,**kw:n.ET.fromstring(xml))
+    result=n._research(query,"test")
+    assert result[0]["evidence_status"]=="abstract"
+    assert result[0]["abstract"]=="RESULTS: Findings with limitations."
+    n._research.cache_clear()
+
+def test_full_text_requires_permissive_license(monkeypatch):
+    template="<article xmlns:xlink='http://www.w3.org/1999/xlink'><front><article-meta><permissions><license xlink:href='{}'/></permissions></article-meta></front><body><sec><title>Results</title><p>Example findings.</p></sec></body></article>"
+    monkeypatch.setattr(n,"_xml_request",lambda *a,**kw:n.ET.fromstring(template.format("https://creativecommons.org/licenses/by-nc/4.0/")))
+    assert n._oa_excerpt("PMC123")==""
+    monkeypatch.setattr(n,"_xml_request",lambda *a,**kw:n.ET.fromstring(template.format("https://creativecommons.org/licenses/by/4.0/")))
+    assert "Example findings" in n._oa_excerpt("PMC123")
