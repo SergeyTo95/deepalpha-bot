@@ -157,6 +157,8 @@ def test_conversation_delete_unlinks_and_scrubs_attachments(monkeypatch):
     assert "extracted_text=''" in queries[3]
     assert "original_name='deleted attachment'" in queries[3]
     assert queries[4].startswith("UPDATE velia_conversations")
+    assert queries[5].startswith("DELETE FROM velia_nutrition_diary")
+    assert cursor.calls[5][1] == ("conversation-1", 7)
     assert connection.commits == 1
     assert connection.rollbacks == 0
 

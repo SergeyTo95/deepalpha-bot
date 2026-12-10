@@ -123,7 +123,6 @@ def delete_conversation(user_id: int, conversation_id: str) -> bool:
                 ),
             )
 
-        cursor.execute("DELETE FROM velia_nutrition_diary WHERE conversation_id=%s AND user_id=%s",(str(conversation_id),int(user_id)))
         cursor.execute(
             """
             UPDATE velia_conversations
@@ -133,6 +132,7 @@ def delete_conversation(user_id: int, conversation_id: str) -> bool:
             (now, now, str(conversation_id), int(user_id)),
         )
         changed = bool(cursor.rowcount)
+        cursor.execute("DELETE FROM velia_nutrition_diary WHERE conversation_id=%s AND user_id=%s",(str(conversation_id),int(user_id)))
         conn.commit()
         return changed
     except Exception:

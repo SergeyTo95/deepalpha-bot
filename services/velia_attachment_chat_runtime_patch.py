@@ -220,7 +220,8 @@ def install(chat_module: Any) -> None:
                 conn.rollback()
                 return {"ok": False, "error": "conversation_not_found"}
 
-            nutrition_center=bool(chat_module._row_value(conversation,"nutrition_center",3,False))
+            from services.velia_chat_service import _row_value
+            nutrition_center = bool(_row_value(conversation, "nutrition_center", 3, False))
             if nutrition_center:
                 from services import velia_nutrition_service as nutrition
                 if not nutrition.enabled():
