@@ -111,3 +111,10 @@ def test_warmup_does_not_process_user_image(monkeypatch):
     monkeypatch.setattr(vision,"_exchange",lambda data:calls.append(data) or b"ready")
     vision.warmup()
     assert calls==[b""]
+
+
+def test_followup_requires_explicit_photo_reference():
+    assert vision.followup_mode("Подробно опиши последнее фото")=="detail"
+    assert vision.followup_mode("Извлеки текст с фотографии")=="ocr"
+    assert vision.followup_mode("Подробно объясни формулу") is None
+    assert vision.followup_mode("Как дела?") is None

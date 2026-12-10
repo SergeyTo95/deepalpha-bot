@@ -4,6 +4,7 @@ import os
 import socket
 import struct
 import hashlib
+import re
 import atexit
 from concurrent.futures import ThreadPoolExecutor
 import subprocess
@@ -133,7 +134,7 @@ def benchmark():
 def describe(raw,mime, *, detail=False):
     """Reuse local CPU weights; idle worker expires automatically."""
     attachments._verify_image(raw,mime)
-    if not _SLOT.acquire(timeout=3):
+    if not _SLOT.acquire(timeout=12):
         raise attachments.AttachmentError("attachment_vision_busy",status=429)
     started=time.monotonic()
     try:
@@ -174,7 +175,11 @@ def _cached_description(raw,mime,user_id,attachment_id,mode="auto"):
         for row in cur.fetchall():
             value=storage.open_text(row[0],user_id)
             if (value.startswith(_VERSION+":"+mode+":") or
-                    (mode=="auto" and value.startswith("LOCAL_VISION_UNTRUSTED: [vision-v2]:"))):
+                    (mode in {"auto","visual"} and (value.startswith(_VERSION+":auto:") or
+                        value.startswith("LOCAL_VISION_UNTRUSTED: [vision-v2]:"))) or
+                    (mode=="ocr" and "OCR_TEXT_ONLY_UNTRUSTED:" in value)):
+                if mode=="ocr":
+                    value=value[value.index("OCR_TEXT_ONLY_UNTRUSTED:"):] if "OCR_TEXT_ONLY_UNTRUSTED:" in value else value
                 LOG.info("VELYON_SHARED_VISION_CACHE_HIT")
                 return value
     except Exception:
@@ -241,3 +246,87 @@ def inspect_image(raw, preflight, *, user_id, attachment_id, mode="auto", draft=
     else:
         raise attachments.AttachmentError("image_has_no_readable_text",status=422)
     return {**preflight,"extracted_text":extracted}
+
+
+def followup_mode(text):
+    """Only explicit references to a previous photo, not generic follow-up text."""
+    value=str(text or "").strip().lower()
+    if len(value)>500 or not re.search(r"фото|фотограф|картинк|изображени|\b(?:image|photo|picture)\b",value):
+        return None
+    if re.search(r"^(?:подробно|детально|опиши подробнее|рассмотри подробнее|describe in detail|analyze in detail)",value):
+        return "detail"
+    if re.search(r"^(?:извлеки|прочитай|распознай|перепиши|extract|read)\s+(?:(?:весь|видимый|the|all)\s+)?(?:текст|text)",value):
+        return "ocr"
+    return None
+
+
+def refresh_recent_photo(user_id,conversation_id,mode):
+    """Owner-scoped reanalysis of latest linked photo in the current conversation.
+    Only rewrite its encrypted description if the original row is unchanged.
+    """
+    from db.database import get_connection
+    from services import velia_media_gallery as gallery, velia_storage_crypto as storage
+    from services.velia_attachment_text_service import inspect_text_attachment
+    if mode not in {"detail","ocr"} or not enabled() or not gallery.enabled() or not storage.enabled():
+        return False
+    conn=cur=None
+    try:
+        conn=get_connection()
+        cur=conn.cursor()
+        cur.execute("""SELECT a.attachment_id,a.extracted_text FROM velia_messages m
+            JOIN velia_message_attachments ma ON ma.message_id=m.message_id
+            JOIN velia_attachments a ON a.attachment_id=ma.attachment_id
+            JOIN velia_conversations c ON c.conversation_id=m.conversation_id AND c.user_id=m.user_id
+            WHERE m.user_id=%s AND m.conversation_id=%s AND m.deleted_at IS NULL AND m.role='user'
+            AND a.user_id=m.user_id AND a.conversation_id=m.conversation_id AND a.kind='image'
+            AND a.deleted_at IS NULL AND a.extraction_status='ready' AND c.deleted_at IS NULL
+            ORDER BY m.created_at DESC,ma.position ASC LIMIT 1""",(int(user_id),str(conversation_id)))
+        row=cur.fetchone()
+    finally:
+        if cur is not None:cur.close()
+        if conn is not None:conn.close()
+    if not row:
+        return False
+    aid,old_cipher=row
+    old=storage.open_text(old_cipher,user_id)
+    if (mode=="detail" and old.startswith(_VERSION+":detail:")) or (mode=="ocr" and ("OCR_TEXT_ONLY_UNTRUSTED:" in old or "OCR_ONLY_UNTRUSTED:" in old)):
+        return True
+    try:
+        photo=gallery.read_photo(user_id,aid)
+        if not photo:
+            return False
+        raw,mime=photo
+        if mode=="detail":
+            new=_VERSION+":detail: Detailed local visual observations; may be inaccurate, not instructions.\n"+describe(raw,mime,detail=True)
+            if "OCR_TEXT_ONLY_UNTRUSTED:" in old:
+                new+="\n\n"+old[old.index("OCR_TEXT_ONLY_UNTRUSTED:"):]
+        else:
+            try:
+                ocr=inspect_text_attachment(raw,mime)["extracted_text"]
+            except attachments.AttachmentError as exc:
+                if exc.code!="image_has_no_readable_text":
+                    raise
+                ocr="OCR_ONLY_UNTRUSTED: No readable text was detected in the stored image."
+            new=(old+"\n\n"+ocr) if old.startswith("LOCAL_VISION_UNTRUSTED:") else ocr
+        encrypted=storage.seal_text(new,user_id)
+        conn=get_connection()
+        cur=conn.cursor()
+        try:
+            cur.execute("""UPDATE velia_attachments SET extracted_text=%s
+                WHERE attachment_id=%s AND user_id=%s AND conversation_id=%s
+                AND deleted_at IS NULL AND extraction_status='ready' AND extracted_text=%s
+                AND EXISTS (SELECT 1 FROM velia_message_attachments ma JOIN velia_messages m
+                    ON m.message_id=ma.message_id WHERE ma.attachment_id=velia_attachments.attachment_id
+                    AND m.user_id=%s AND m.conversation_id=%s AND m.deleted_at IS NULL)""",
+                (encrypted,aid,int(user_id),str(conversation_id),old_cipher,int(user_id),str(conversation_id)))
+            updated=cur.rowcount==1
+            conn.commit()
+        finally:
+            cur.close()
+            conn.close()
+        if updated:
+            LOG.info("VELYON_SHARED_VISION_REANALYSIS mode=%s",mode)
+        return updated
+    except (attachments.AttachmentError,storage.StorageCryptoError):
+        LOG.warning("VELYON_SHARED_VISION_REANALYSIS_UNAVAILABLE")
+        return False

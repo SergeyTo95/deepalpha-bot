@@ -376,13 +376,30 @@ def install(chat_module: Any) -> None:
 
         started = time.monotonic()
         try:
+            # Explicit reanalysis of an already attached photo is local, not web search.
+            image_followup = None
+            image_note = ""
+            if not normalized_attachment_ids and not voice_turn:
+                from services import velia_shared_vision as vision
+                if vision.enabled():
+                    image_followup=vision.followup_mode(normalized_content)
+                    if image_followup:
+                        web_search=False
+                        try:
+                            refreshed=vision.refresh_recent_photo(user_id,conversation_id,image_followup)
+                        except Exception:
+                            refreshed=False
+                        if not refreshed:
+                            image_note="\n\nLOCAL_IMAGE_ANALYSIS_STATUS: Requested new analysis of the previous photo is unavailable. Use only existing observations; do not claim a fresh analysis."
             if free_models.enabled():
                 prompt = chat_module._build_prompt(user_id, conversation_id)
                 from services import velia_superagent_chat_service as superagent
                 generation = (superagent.route_free(chat_module, user_id=int(user_id), conversation_id=str(conversation_id),
-                    content=content, chat_mode=chat_mode, request_id=request_id) if not normalized_attachment_ids else None)
+                    content=content, chat_mode=chat_mode, request_id=request_id) if not normalized_attachment_ids and not image_followup else None)
                 if generation is None:
                     messages = quantum.conversation_messages(chat_module, user_id, conversation_id, prompt=prompt, request_id=request_id)
+                    if image_note:
+                        messages.insert(0,{"role":"user","content":image_note})
                     from services.velia_background_chat_service import background_context
                     task_context = background_context(user_id, str(conversation_id))
                     if task_context:
@@ -399,13 +416,15 @@ def install(chat_module: Any) -> None:
                 prompt = chat_module._build_prompt(user_id, conversation_id)
                 messages = quantum.conversation_messages(chat_module, user_id, conversation_id,
                     prompt=prompt, request_id=request_id)
+                if image_note:
+                    messages.insert(0,{"role":"user","content":image_note})
                 generation = quantum.generate(prompt, messages=messages, account_language=quantum.account_language(chat_module, user_id),
                     request_id=request_id, on_delta=on_delta, **({"voice_turn": True} if voice_turn else {}),
                     **({"web_search": True} if web_search else {}))
             else:
                 prompt = chat_module._build_prompt(user_id, conversation_id)
                 generation = chat_module.generate_velia_chat_result(
-                    prompt,
+                    prompt+image_note,
                     user_id=int(user_id),
                     conversation_id=str(conversation_id),
                     request_id=request_id,
