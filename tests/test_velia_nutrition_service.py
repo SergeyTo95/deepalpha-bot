@@ -1,0 +1,45 @@
+import pytest
+from services import velia_nutrition_service as n
+
+def test_grams_and_food():
+    text="150 г риса и 80 г курицы"
+    matches=n.matched_foods(text)
+    assert len(matches)==2
+    assert [n.explicit_grams(text,a,b) for a,b,_ in matches]==[150,80]
+    assert n.matched_foods("200 g salmon")[0][2]=="salmon, cooked"
+
+def test_unknown_grams():
+    for text in ("рис","100-150 г риса"):
+        a,b,_=n.matched_foods(text)[0]
+        assert n.explicit_grams(text,a,b) is None
+
+def test_nutrients_missing():
+    data={"foodNutrients":[{"nutrientId":1008,"unitName":"KCAL","value":130},
+        {"nutrientId":1003,"unitName":"G","value":3},{"nutrientId":1004,"unitName":"MG","value":3},
+        {"nutrientId":1005,"unitName":"G","value":120}]}
+    values=n.extract_nutrients(data)
+    assert values=={"kcal":130,"protein_g":3}
+    assert n.scale([{"grams":150,"per_100g":values}])["totals"]=={"kcal":195,"protein_g":4.5,"fat_g":None,"carbs_g":None,"fiber_g":None}
+
+def test_lookup_no_arbitrary_text(monkeypatch):
+    monkeypatch.setattr(n,"_json_request",lambda *a,**k:pytest.fail("unexpected outbound"))
+    assert n.lookup("my private address and diagnosis")==[]
+
+def test_canonical_lookup(monkeypatch):
+    n._lookup.cache_clear()
+    sent=[]
+    def mock(url,**kwargs):
+        sent.append(kwargs["body"]["query"])
+        return {"foods":[{"fdcId":123,"description":"Rice, cooked","foodNutrients":[
+            {"nutrientId":i,"unitName":unit,"value":value} for i,unit,value in [(1008,"KCAL",130),(1003,"G",3),(1004,"G",1),(1005,"G",28)]]}]}
+    monkeypatch.setattr(n,"_json_request",mock)
+    monkeypatch.setattr(n,"research",lambda *a:[])
+    text=n.context_for_turn(1,"chat","msg","150 г риса, у меня личные медицинские сведения")
+    assert sent==["rice, white, cooked"] and "food-details/123" in text and "195.0" in text
+    n._lookup.cache_clear()
+
+def test_no_automatic_diary(monkeypatch):
+    monkeypatch.setattr(n,"lookup",lambda name:[])
+    monkeypatch.setattr(n,"research",lambda *a:[])
+    monkeypatch.setattr(n,"save_entry",lambda *a:pytest.fail("not explicitly logged"))
+    assert '"saved": false' in n.context_for_turn(1,"chat","msg","150 г риса")
