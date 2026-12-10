@@ -300,4 +300,4 @@ def test_nutrition_feature_routes_are_explicit():
     assert not route_allowed("POST","nutrition/status")
     assert not route_allowed("GET","nutrition/admin")
     from desktop.account_routes import conversation
-    assert conversation({"id":"abc","nutrition_center":True})["nutrition_center"] is True
+    assert conversation({"id":"12345678-1234-4234-8234-123456789abc","nutrition_center":True})["nutrition_center"] is True
