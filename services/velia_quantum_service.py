@@ -210,7 +210,7 @@ def editorial_system_instruction(messages, *, voice_turn=False):
 
 
 @privacy.protected_generation()
-def generate(prompt, *, request_id="", on_delta=None, voice_turn=False, web_search=False, messages=None, account_language="", chat_mode="quantum", _editorial_internal=False, _voice_recovery=0, nutrition_instruction=""):
+def generate(prompt, *, request_id="", on_delta=None, voice_turn=False, web_search=False, messages=None, account_language="", chat_mode="quantum", _editorial_internal=False, _voice_recovery=0, nutrition_instruction="", nutrition_extract=False):
     # Editorial Mode makes two calls to this SAME configured VELIA mode. The
     # private first draft is never streamed to, or saved by, the client.
     if not nutrition_instruction and not _editorial_internal and editorial.eligible(messages, voice=voice_turn):
@@ -227,7 +227,7 @@ def generate(prompt, *, request_id="", on_delta=None, voice_turn=False, web_sear
     free_tier = free_models.enabled()
     config = free_models.configuration(chat_mode, voice=voice_turn) if free_tier else configuration()
     paid_pro = free_tier and chat_mode == "pro" and free_models.pro_kimi_enabled()
-    use_reserves = free_tier and not paid_pro and (voice_turn or (chat_mode == "flash" and free_models.flash_text_reserves_enabled()))
+    use_reserves = not nutrition_extract and free_tier and not paid_pro and (voice_turn or (chat_mode == "flash" and free_models.flash_text_reserves_enabled()))
     smart_flash = bool(use_reserves and chat_mode == 'flash' and free_models.flash_smart_router_enabled())
     if smart_flash and web_search and free_models.flash_skip_search(messages if messages is not None else [{'role':'user','content':prompt}]):
         web_search=False
@@ -242,6 +242,7 @@ def generate(prompt, *, request_id="", on_delta=None, voice_turn=False, web_sear
             return {**result, "reason": free_models.error_code("quantum_unavailable", chat_mode) if free_tier else "quantum_unavailable"}
         result["fallback_used"] = True
         LOG.info("VELIA_QUANTUM_VOICE_ROUTE provider=groq")
+    token_cap = min(config.max_tokens,256) if nutrition_extract else (1024 if voice_turn and not free_tier else config.max_tokens)
     started = time.monotonic()
     headers_at = first_byte_at = first_text_at = None
     outcome = "quantum_provider_error"
@@ -270,25 +271,25 @@ def generate(prompt, *, request_id="", on_delta=None, voice_turn=False, web_sear
                "неоднозначности задай один короткий вопрос, без списка уточнений. " if voice_turn else "")
             + editorial_system_instruction(messages, voice_turn=voice_turn))},
             *([{"role": "user", "content": prompt}] if messages is None else messages)],
-            stream=True, max_tokens=1024 if voice_turn and not free_tier else config.max_tokens)
+            stream=True, max_tokens=token_cap)
         turn = Turn(config, body["messages"], search_enabled=bool(web_search and search_configuration()),
-            max_tokens=1024 if voice_turn and not free_tier else config.max_tokens)
+            max_tokens=token_cap)
         def select_route(selected):
             nonlocal config
             config = turn.config = selected
             turn.decoder.capture_reasoning = selected.provider == "pro_kimi" or (selected.provider == "zai" and selected.thinking_enabled)
             result["fallback_used"] = True
         parts = []
-        deadline = time.monotonic() + (75 if voice_turn else 300)
+        deadline = time.monotonic() + (10 if nutrition_extract else 75 if voice_turn else 300)
         with _provider_client(config) as client:
             while True:
                 body = turn.body()
-                with completion(client, config, body, timeout=(5, 60) if voice_turn else (10, 120),
+                with completion(client, config, body, timeout=(3, 6) if nutrition_extract else (5, 60) if voice_turn else (10, 120),
                         voice_turn=bool((use_reserves or (paid_pro and voice_turn)) and turn.calls == 1),
                         smart_flash=smart_flash and turn.calls==1,
-                        retry_overload=turn.calls == 1,
+                        retry_overload=not nutrition_extract and turn.calls == 1,
                         backup=(free_models.pro_minimax_backup_configuration(voice=voice_turn)
-                                if paid_pro and config.provider == "pro_kimi" and turn.calls == 1
+                                if not nutrition_extract and paid_pro and config.provider == "pro_kimi" and turn.calls == 1
                                 else groq_backup_configuration(config) if not free_tier and turn.calls == 1 else None),
                         on_route=select_route,
                         reserves=free_models.voice_reserves(chat_mode) if use_reserves and turn.calls==1 else ()) as response:

@@ -402,8 +402,18 @@ def install(chat_module: Any) -> None:
                             image_note="\n\nLOCAL_IMAGE_ANALYSIS_STATUS: Requested new analysis of the previous photo is unavailable. Use only existing observations; do not claim a fresh analysis."
             if nutrition_center:
                 from services import velia_nutrition_service as nutrition
+                classified_usage={}
+                classified_cost=0.0
+                def classify_foods(value):
+                    nonlocal classified_cost
+                    result=quantum.generate("",messages=[{"role":"user","content":value}],
+                        chat_mode=chat_mode,request_id=request_id,
+                        nutrition_instruction=nutrition.FOOD_CLASSIFIER_INSTRUCTION,nutrition_extract=True)
+                    if isinstance(result.get("usage"),dict):classified_usage.update(result["usage"])
+                    classified_cost=float(result.get("estimated_cost_usd") or 0)
+                    return result.get("text","") if result.get("ok") else ""
                 try:
-                    evidence=nutrition.context_for_turn(user_id,conversation_id,user_message_id,normalized_content,bool(normalized_attachment_ids))
+                    evidence=nutrition.context_for_turn(user_id,conversation_id,user_message_id,normalized_content,bool(normalized_attachment_ids),classify=classify_foods)
                 except Exception:
                     evidence="NUTRITION_TOOL_DATA: unavailable. Do not claim lookup, calculation or diary write."
                 messages=quantum.conversation_messages(chat_module,user_id,conversation_id,prompt="",request_id=request_id)
@@ -411,6 +421,12 @@ def install(chat_module: Any) -> None:
                 generation=quantum.generate("",messages=messages,chat_mode=chat_mode,
                     account_language=quantum.account_language(chat_module,user_id),request_id=request_id,
                     on_delta=on_delta,voice_turn=voice_turn,web_search=False,nutrition_instruction=nutrition.INSTRUCTION)
+                if classified_usage:
+                    usage=dict(generation.get("usage") or {})
+                    for key,value in classified_usage.items():
+                        if isinstance(value,(int,float)) and not isinstance(value,bool):usage[key]=(usage.get(key) or 0)+value
+                    generation["usage"]=usage
+                if classified_cost:generation["estimated_cost_usd"]=float(generation.get("estimated_cost_usd") or 0)+classified_cost
             elif free_models.enabled():
                 prompt = chat_module._build_prompt(user_id, conversation_id)
                 from services import velia_superagent_chat_service as superagent

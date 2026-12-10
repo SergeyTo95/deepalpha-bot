@@ -89,3 +89,27 @@ def test_full_text_requires_permissive_license(monkeypatch):
     assert n._oa_excerpt("PMC123")==""
     monkeypatch.setattr(n,"_xml_request",lambda *a,**kw:n.ET.fromstring(template.format("https://creativecommons.org/licenses/by/4.0/")))
     assert "Example findings" in n._oa_excerpt("PMC123")
+
+
+def test_auto_food_lookup_without_prefix(monkeypatch):
+    sent=[]
+    monkeypatch.setattr(n,"lookup",lambda name:sent.append(name) or [])
+    monkeypatch.setattr(n,"research",lambda *a:[])
+    n.context_for_turn(1,"chat","msg","Какие витамины в перепелиных яйцах?",classify=lambda _:pytest.fail("fast path expected"))
+    assert sent==["quail eggs"]
+    sent.clear()
+    n.context_for_turn(1,"chat","msg","Quels nutriments dans les avocats?",classify=lambda _: '["avocado, raw","private name"]')
+    assert sent==["avocado, raw"]
+
+def test_classification_closed_catalog(monkeypatch):
+    sent=[]
+    monkeypatch.setattr(n,"lookup",lambda name:sent.append(name) or [])
+    monkeypatch.setattr(n,"research",lambda *a:[])
+    n.context_for_turn(1,"chat","msg","私の食事について",classify=lambda _: '["private address","rice, white, cooked"]')
+    assert sent==["rice, white, cooked"]
+    assert n.classified_foods('{"food":"avocado, raw"}')==[]
+    assert n.classified_foods('["avocado, raw","avocado, raw"]')==["avocado, raw"]
+    assert n.classified_foods('["x","x","x","x","x"]')==[]
+
+def test_specific_food_over_generic():
+    assert [name for _,_,name in n.matched_foods("brown rice and miso soup")]==["brown rice, cooked","miso soup"]
