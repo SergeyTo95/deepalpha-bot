@@ -10,6 +10,7 @@ on:
       - 'desktop/web/style.css'
       - 'desktop/web_routes.py'
       - 'desktop/feature_routes.py'
+      - 'desktop/gateway.py'
       - 'desktop/web/tests/cinema.test.mjs'
       - '.github/workflows/velia-cinema-web.yml'
   workflow_dispatch:
@@ -31,4 +32,4 @@ jobs:
           python-version: '3.11'
       - run: node --check desktop/web/cinema.mjs && node --check desktop/web/studio-image.mjs && node --check desktop/web/features.mjs
       - run: node --test desktop/web/tests/cinema.test.mjs desktop/web/tests/feature-menu.test.mjs
-      - run: python -m py_compile desktop/feature_routes.py desktop/web_routes.py
+      - run: python -m py_compile desktop/feature_routes.py desktop/web_routes.py desktop/gateway.py
