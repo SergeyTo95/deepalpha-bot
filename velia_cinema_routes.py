@@ -39,6 +39,10 @@ def setup_cinema_routes(app, require_auth, json_response):
         try:
             if action == "cinema_list":
                 return json_response({"ok": True, "projects": await asyncio.to_thread(cinema.list_projects, user_id)})
+            if action == "cinema_cast_preview":
+                from services.velia_cinema_cast import asset_preview
+                asset = await asyncio.to_thread(asset_preview,user_id,project_id,request.match_info["asset_id"])
+                return json_response({"ok": True, "asset": asset})
             if action == "cinema_get":
                 result = await asyncio.to_thread(cinema.refresh_project, user_id, project_id)
             else:
@@ -84,6 +88,7 @@ def setup_cinema_routes(app, require_auth, json_response):
     app.router.add_post(base + "/{project_id}/direct", dispatch, name="cinema_direct")
     app.router.add_post(base + "/{project_id}/export", dispatch, name="cinema_export")
     app.router.add_post(base + "/{project_id}/assets/{asset_id}/generate", dispatch, name="cinema_cast_asset")
+    app.router.add_get(base + "/{project_id}/assets/{asset_id}/preview", dispatch, name="cinema_cast_preview")
     app.router.add_put(base + "/{project_id}/assets/{asset_id}/voice", dispatch, name="cinema_cast_voice")
     app.router.add_post(base + "/{project_id}/shots/{shot_id}/dialogue", dispatch, name="cinema_dialogue")
     app.router.add_post(base + "/{project_id}/shots/{shot_id}/render", dispatch, name="cinema_render")
