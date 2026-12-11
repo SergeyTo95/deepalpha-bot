@@ -86,3 +86,24 @@ dialogue track, but no TTS pipeline or dialogue upload API is connected.
 The result is returned directly, not persisted as a new film artifact.
 Owner-only testing, no production flags changed. CPU timeout and resource
 acceptance must be measured; full automatic asset generation and TTS remain.
+
+## Cast and dialogue extension
+Enable VELIA_CINEMA_CAST_ENABLED only in the private owner canary.
+Canonical art generation calls the existing quota-managed image service only
+when its actual installed functions target the self-hosted media worker.
+No legacy provider fallback. A project revision uses one owned video session;
+a generated asset is saved as an owned Studio reference and automatically
+reused by shots whose first_frame_asset_id matches it. The server refuses
+a conflicting override or different session for a bound first frame.
+The claim is one per asset per revision; failed/uncertain jobs require
+operator review and a new revision, not silent retries.
+Voice assignment is metadata, with browser synthesis restricted to the
+existing authorized voice catalog; it does not change live voice policy.
+If Velvet is the only available voice, the cast is limited to that voice.
+The server accepts bounded, user-provided mono PCM16/16kHz WAV for each
+dialogue slot, verifies format and digest, and binds it to the project
+revision. It cannot independently attest which voice produced the audio.
+Export include_dialogue=true requires all speaking shots to have recordings;
+silent slots are padded and dialogue is mixed at the correct five-second
+offsets. No automatic lip sync, speaker cloning, identity verification,
+multi-character shot compositing, or cross-revision reference reuse.
