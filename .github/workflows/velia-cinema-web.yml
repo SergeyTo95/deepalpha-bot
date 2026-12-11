@@ -30,6 +30,6 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: '3.11'
-      - run: node --check desktop/web/cinema.mjs && node --check desktop/web/studio-image.mjs && node --check desktop/web/features.mjs
-      - run: node --test desktop/web/tests/cinema.test.mjs desktop/web/tests/feature-menu.test.mjs
+      - run: node --check desktop/web/cinema-voice.mjs && node --check desktop/web/cinema.mjs && node --check desktop/web/studio-image.mjs && node --check desktop/web/features.mjs
+      - run: node --test desktop/web/tests/cinema.test.mjs desktop/web/tests/cinema-voice.test.mjs desktop/web/tests/feature-menu.test.mjs
       - run: python -m py_compile desktop/feature_routes.py desktop/web_routes.py desktop/gateway.py
