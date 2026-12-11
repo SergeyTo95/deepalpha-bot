@@ -11,6 +11,13 @@ from services.velia_cinema_plan import CinemaError, identifier
 MAX_CLIPS = 12
 MAX_INPUT = 120 * 1024 * 1024
 MAX_OUTPUT = 32 * 1024 * 1024
+EXPORT_SIZES = {'480p': (864,480), '1080p': (1920,1080), '4k': (3840,2160)}
+
+
+def export_size(value):
+    if not isinstance(value,str) or value not in EXPORT_SIZES:
+        raise CinemaError('cinema_export_resolution_invalid',400)
+    return EXPORT_SIZES[value]
 
 
 def enabled():
@@ -32,18 +39,23 @@ def _probe(path):
                            "-f", "mov", "-show_streams", "-show_format", "-of", "json", str(path)], 15))
 
 
-def _ffmpeg(*args):
+def _ffmpeg(*args, timeout=60):
     return _run(["ffmpeg", "-hide_banner", "-loglevel", "error", "-nostdin", "-y",
-                 "-filter_threads", "2", "-filter_complex_threads", "2", *map(str,args)], 60)
+                 "-filter_threads", "2", "-filter_complex_threads", "2", *map(str,args)], timeout)
 
 
-def assemble(clips, target, *, music=None, dialogue=None):
+def assemble(clips, target, *, music=None, dialogue=None, resolution='480p'):
     """Local input files only. Preserve scene sound, optionally mix supplied audio.
-    All clips are normalized to 864x480, 24fps, 5 seconds, H.264/AAC.
+    All clips are normalized to 24fps, 5 seconds, H.264/AAC. Lanczos upscale is not neural restoration.
     No AI speech synthesis, external URLs or generated ffmpeg arguments.
     """
     if not 1 <= len(clips) <= MAX_CLIPS:
         raise CinemaError("cinema_export_clip_limit", 413)
+    width,height=export_size(resolution)
+    if resolution=='4k' and len(clips)>3:
+        raise CinemaError('cinema_4k_clip_limit',413)
+    if resolution=='1080p' and len(clips)>6:
+        raise CinemaError('cinema_hd_clip_limit',413)
     target = Path(target)
     files = [Path(p) for p in clips] + [Path(p) for p in (music, dialogue) if p is not None]
     if any(not p.is_file() for p in files) or sum(p.stat().st_size for p in files) > MAX_INPUT:
@@ -68,9 +80,9 @@ def assemble(clips, target, *, music=None, dialogue=None):
             extra = [] if has_audio else ["-f","lavfi","-i","anullsrc=r=48000:cl=stereo"]
             _ffmpeg("-protocol_whitelist","file,pipe","-f","mov","-i",local,*extra,
                 "-map","0:v:0","-map","0:a:0" if has_audio else "1:a:0",
-                "-vf","scale=864:480:force_original_aspect_ratio=decrease,pad=864:480:(ow-iw)/2:(oh-ih)/2,setsar=1,fps=24,tpad=stop_mode=clone:stop_duration=1",
+                "-vf",f"scale={width}:{height}:flags=lanczos:force_original_aspect_ratio=decrease,pad={width}:{height}:(ow-iw)/2:(oh-ih)/2,setsar=1,fps=24,tpad=stop_mode=clone:stop_duration=1",
                 "-af","aresample=48000,apad","-t","5","-c:v","libx264","-preset","veryfast","-crf","23",
-                "-threads","2","-pix_fmt","yuv420p","-c:a","aac","-b:a","128k","-ac","2","-ar","48000",out)
+                "-threads","2","-maxrate","3500k","-bufsize","3500k","-pix_fmt","yuv420p","-c:a","aac","-b:a","128k","-ac","2","-ar","48000",out,timeout=90)
             entries.append("file '"+out.name+"'")
         listing=root/"list.txt";listing.write_text("\n".join(entries)+"\n",encoding="utf-8")
         joined=root/"joined.mp4"
@@ -96,7 +108,10 @@ def assemble(clips, target, *, music=None, dialogue=None):
             raise CinemaError("cinema_export_invalid_output",422)
         if {s.get("codec_type") for s in result["streams"]}!={"video","audio"}:
             raise CinemaError("cinema_export_invalid_output",422)
-        _ffmpeg("-xerror","-threads","2","-i",target,"-f","null","-")
+        video=next(s for s in result["streams"] if s["codec_type"]=="video")
+        if (video.get("width"),video.get("height"))!=(width,height):
+            raise CinemaError("cinema_export_invalid_output",422)
+        _ffmpeg("-xerror","-threads","2","-i",target,"-f","null","-",timeout=90)
     return target
 
 
@@ -110,11 +125,17 @@ def export_project(user_id, project_id, payload):
         raise CinemaError("cinema_export_disabled",404)
     if payload.get("confirm") is not True:
         raise CinemaError("cinema_export_confirmation_required")
+    resolution=payload.get("resolution","480p")
+    export_size(resolution)
+    if resolution!="480p" and os.getenv("VELIA_CINEMA_HD_ENABLED","").lower() not in ("1","true","yes"):
+        raise CinemaError("cinema_hd_disabled",404)
     project=store.refresh_project(user_id,project_id)
     store._check_revision(project,payload.get("revision"))
     shots=project.get("plan",{}).get("shots",[])
     if not 1<=len(shots)<=MAX_CLIPS:
         raise CinemaError("cinema_export_clip_limit",413)
+    if resolution=="4k" and len(shots)>3 or resolution=="1080p" and len(shots)>6:
+        raise CinemaError("cinema_hd_clip_limit",413)
     with tempfile.TemporaryDirectory(prefix="velia-export-") as tmp:
         root=Path(tmp); paths=[]; size=0
         def save(content,path,mime):
@@ -143,7 +164,7 @@ def export_project(user_id, project_id, payload):
             if payload.get("include_dialogue") is True and any(s.get("dialogue") for s in shots):
                 from services.velia_cinema_cast import dialogue_track
                 dialogue=dialogue_track(user_id,project,root/"dialogue.wav")
-            target=assemble(paths,root/"film.mp4",music=music,dialogue=dialogue)
+            target=assemble(paths,root/"film.mp4",music=music,dialogue=dialogue,resolution=resolution)
             store._check_revision(store.get_project(user_id,project_id),project["revision"])
             return target.read_bytes()
         finally:
