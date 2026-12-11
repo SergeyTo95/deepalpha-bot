@@ -30,3 +30,17 @@ not a finished assembled film.
 * Automatic PenShot invocation, visual asset generation, reordering persisted
   scenes, multitrack editing, sound mixing and final MP4 export are not part
   of this canary. No paid resources were provisioned.
+
+## Automation extension
+Director uses the explicitly enabled backend /direct endpoint and returns a
+validated screenplay/storyboard. The browser supports 15/30/45/60 seconds.
+Batch submits at most 12 eligible planned scenes after confirmation and stops
+on error; it does not generate missing reference images.
+If Music Studio is enabled, the owner can submit a single instrumental track
+for the project revision and chosen music session. Recovery retrieves the
+owned media ID; no automatic music submission.
+Export uses an explicit POST binary relay, limited to 4 KiB request and
+32 MiB MP4 response. The existing same-origin, session and backend owner
+checks apply. No generated result is stored by the web client.
+Dialogue is still text-only in Cinema. Automatic voice casting, TTS and
+lip sync are not connected. No production deployment or feature flags changed.
