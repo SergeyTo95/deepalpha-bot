@@ -60,7 +60,7 @@ export async function featureRequest(path, {method = 'GET', data, file, digest, 
   const abort = () => controller.abort(signal?.reason);
   if (signal?.aborted) abort(); else signal?.addEventListener('abort', abort, {once:true});
   let timedOut = false;
-  const timer = setTimeout(() => {timedOut = true; controller.abort();}, file ? 180000 : 60000);
+  const timer = setTimeout(() => {timedOut = true; controller.abort();}, file ? 180000 : /^studio\/cinema\/projects\/[A-Za-z0-9_-]+\/direct$/.test(path) ? 330000 : 60000);
   try {
     const response = await fetch('/web-api/v1/features/' + path, {method, headers, body, credentials:'same-origin', signal:controller.signal});
     let result;
