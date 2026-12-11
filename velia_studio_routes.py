@@ -80,6 +80,8 @@ def setup_velia_studio_routes(app: web.Application) -> None:
         from services.velia_cinema_director import enabled as director_enabled
         from services.velia_cinema_export import enabled as export_enabled
         from services.velia_cinema_cast import enabled as cast_enabled
+        from services.velia_cinema_scene import enabled as scene_frames_enabled
+        import os
         return _json_response({
             "ok": True,
             "enabled": studio_enabled(),
@@ -87,6 +89,8 @@ def setup_velia_studio_routes(app: web.Application) -> None:
                        "director_enabled": cinema_authorized(int(auth["user_id"])) and director_enabled(),
                        "export_enabled": cinema_authorized(int(auth["user_id"])) and export_enabled(),
                        "cast_enabled": cinema_authorized(int(auth["user_id"])) and cast_enabled(),
+                       "scene_frames_enabled": cinema_authorized(int(auth["user_id"])) and cast_enabled() and scene_frames_enabled(),
+                       "hd_enabled": cinema_authorized(int(auth["user_id"])) and export_enabled() and os.getenv("VELIA_CINEMA_HD_ENABLED","").lower() in ("1","true","yes"),
                        "max_director_shots": 12},
             "modes": ["image", "video", "music"],
             "image": {
