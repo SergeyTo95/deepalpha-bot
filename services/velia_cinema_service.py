@@ -181,12 +181,14 @@ def record_generation(user_id, project_id, revision, shot_id, key, generation):
 
 
 def render_shot(user_id, project_id, shot_id, payload):
-    from services.velia_studio_video_worker_service import generate_self_hosted_studio_video_turn
+    from services.velia_studio_generation_service import generate_studio_turn
+    from services.velia_studio_video_worker_service import self_hosted_media_active
     revision, key, spec = prepare_render(user_id, project_id, shot_id, payload)
-    result = generate_self_hosted_studio_video_turn(
-        user_id=int(user_id), session_id=payload["session_id"], client_request_id=key,
-        prompt=spec["prompt"], reference_ids=spec["reference_asset_ids"], duration_seconds=5,
-    )
+    if not self_hosted_media_active():
+        raise CinemaError("cinema_self_hosted_worker_required", 503)
+    # Reuse the ordinary Studio idempotency check and quota/ownership validation.
+    result = generate_studio_turn(user_id=int(user_id), session_id=payload["session_id"],
+                                  client_request_id=key, **spec)
     attached = record_generation(user_id, project_id, revision, shot_id, key, result.get("generation"))
     return {"generation": result.get("generation"), "duplicate": bool(result.get("duplicate")), "attached": attached}
 
