@@ -2076,3 +2076,5 @@ dialog::backdrop {
 .cinema-shot-detail video{width:100%;max-height:420px;display:block;background:#080808;border-radius:10px}
 @media(max-width:780px){.cinema-layout{grid-template-columns:minmax(0,1fr)}.cinema-layout>section:first-child{display:flex;flex-wrap:wrap;align-items:center}.cinema-layout>section:first-child h3{width:100%}.cinema-project{flex:1;min-width:120px}.cinema-stages{grid-template-columns:repeat(2,minmax(0,1fr))}.cinema-hero{padding:16px}.cinema-card{padding:13px}.cinema-root button{min-height:44px}}
 @media(max-width:420px){.studio-tabs{flex-wrap:wrap}.studio-tabs button{flex:1 1 42%;min-width:0}.cinema-timeline li{flex-basis:145px}.cinema-field input,.cinema-field textarea,.cinema-field select{font-size:16px}}
+
+.cinema-reference-preview{display:block;width:100%;max-height:260px;object-fit:contain;border-radius:9px;background:var(--bg)}
