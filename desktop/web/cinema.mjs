@@ -229,8 +229,13 @@ export async function mountCinema(parent,{request,mediaPath,signal}){
         const state=el('p',binding?.status==='ready'?'Референс сохранён · '+binding.session_id:binding?.status==='running'?'Генерация запрошена':binding?.status==='error'?'Ошибка генерации':'Референс не создан','cinema-muted');
         item.append(state);
         if(binding?.status==='ready'){
-          // Asset preview URLs are not exposed by the Cinema project API.
-          item.append(el('p','ID: '+binding.reference_id,'cinema-muted'));
+          const preview=button('Показать референс',()=>run(async()=>{
+            const r=await call(cinemaPath(project.id,'/assets/'+encodeURIComponent(asset.id)+'/preview'));
+            const url=mediaPath(r.asset?.content_url);
+            if(!url||!url.startsWith('/web-api/v1/features/studio-assets/'))throw Error('Референс недоступен.');
+            const image=el('img');image.src=url;image.alt=asset.id;image.loading='lazy';image.className='cinema-reference-preview';item.append(image);preview.disabled=true;
+          },{drawAfter:false}));
+          item.append(preview);
         }else{
           const generate=button('Создать постоянный референс',()=>run(async()=>{
             if(!session||dirty())throw Error('Сохрани сценарий и выбери видеосессию.');
