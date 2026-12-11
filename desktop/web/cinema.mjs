@@ -34,7 +34,7 @@ export async function mountCinema(parent,{request,mediaPath,signal}){
     notice.textContent='Скоро · доступ пока закрыт.';
     root.prepend(intro);return;
   }
-  let projects=[],project=null,sessions=[],session='',selected='',scriptDraft='',newTitle='',newScript='',creating=false,busy=false;
+  let projects=[],project=null,sessions=[],session='',musicSessions=[],musicSession='',musicId='',selected='',scriptDraft='',newTitle='',newScript='',creating=false,busy=false;
   const refs=new Map(),previews=new Map();
   const workspace=el('div',null,'cinema-workspace');
   root.append(workspace);
@@ -65,12 +65,17 @@ export async function mountCinema(parent,{request,mediaPath,signal}){
     const result=await call('studio/sessions?mode=video');
     if(!live())return;sessions=(result.sessions||[]).filter(s=>s.mode==='video');
     if(!sessions.some(s=>s.id===session))session=sessions[0]?.id||'';
+    if(access.music?.enabled===true){
+      const m=await call('studio/sessions?mode=music');if(!live())return;
+      musicSessions=(m.sessions||[]).filter(s=>s.mode==='music');
+      if(!musicSessions.some(s=>s.id===musicSession))musicSession=musicSessions[0]?.id||'';
+    }
   }
   function acceptProject(value,{preserveDraft=false}={}){
     if(!live()||!value)return;
     const changed=!project||project.id!==value.id||project.revision!==value.revision;
     if(preserveDraft&&changed&&project&&scriptDraft!==project.script)throw Error('На сервере новая версия сценария. Скопируй черновик и открой проект заново.');
-    if(changed){refs.clear();previews.clear();}
+    if(changed){refs.clear();previews.clear();musicId='';}
     project=value;creating=false;
     if(!preserveDraft||changed)scriptDraft=value.script;
     if(!(value.plan?.shots||[]).some(s=>s.id===selected))selected=value.plan?.shots?.[0]?.id||'';
@@ -134,8 +139,40 @@ export async function mountCinema(parent,{request,mediaPath,signal}){
     const box=card('Финальный монтаж');
     const shots=timeline(project);
     const allReady=shots.length>0&&shots.length<=12&&shots.every(s=>s.status==='completed');
-    const music=el('input');music.maxLength=100;music.placeholder='ID готового трека Studio (необязательно)';
-    if(project.plan?.music_prompt)box.append(el('p','Музыкальное задание: '+project.plan.music_prompt,'cinema-muted'));
+    const music=el('input');music.maxLength=100;music.value=musicId;music.oninput=()=>{musicId=music.value.trim();};music.placeholder='ID готового трека Studio (необязательно)';
+    if(project.plan?.music_prompt){
+      box.append(el('p','Музыкальное задание: '+project.plan.music_prompt,'cinema-muted'));
+      if(access.music?.enabled===true){
+        const select=el('select'),empty=el('option','Выбери музыкальную сессию');empty.value='';select.append(empty);
+        for(const s of musicSessions){const opt=el('option',s.title||s.id);opt.value=s.id;select.append(opt);}
+        select.value=musicSession;select.onchange=()=>{musicSession=select.value;draw();};
+        const key=()=>('cinema-music-'+project.id+'-'+project.revision+'-'+musicSession);
+        const recover=async()=>{
+          const r=await call('studio/sessions/'+encodeURIComponent(musicSession)+'/recover?client_request_id='+encodeURIComponent(key()));
+          const g=r.generation;if(g?.status==='completed'&&g.media?.id){musicId=g.media.id;return;}
+          throw Error(g?.status==='error'?'Музыкальная генерация завершилась ошибкой.':'Трек пока не готов. Проверь статус позже.');
+        };
+        const newMusic=button('Новая музыкальная сессия',()=>run(async()=>{
+          const r=await call('studio/sessions',{method:'POST',data:{mode:'music',title:project.title.slice(0,90)}});
+          await loadSessions();musicSession=r.session?.id||musicSession;
+        }));
+        const generateMusic=button('Создать инструментальный саундтрек',()=>run(async()=>{
+          if(dirty()||!musicSession)throw Error('Сохрани сценарий и выбери музыкальную сессию.');
+          const seconds=shots.length*5;
+          const supported=(access.music.duration_options_seconds||[]).filter(n=>Number.isInteger(n)&&n>=seconds&&n<=60).sort((a,b)=>a-b);
+          if(!supported.length)throw Error('Нет подходящей длительности музыкального движка.');
+          if(!window.confirm('Создать один инструментальный трек? Действуют лимиты Studio.'))return;
+          const r=await call('studio/sessions/'+encodeURIComponent(musicSession)+'/generate',{method:'POST',key:key(),data:{
+            prompt:project.plan.music_prompt,duration_seconds:supported[0],lyrics_mode:'instrumental',lyrics:''
+          }});
+          if(r.generation?.status==='completed'&&r.generation.media?.id)musicId=r.generation.media.id;
+          else if(r.generation?.status==='error')throw Error('Музыкальная генерация завершилась ошибкой.');
+        }));
+        markRequiresSaved(generateMusic,!musicSession||!shots.length||shots.length>12);
+        const check=button('Проверить саундтрек',()=>run(recover));check.disabled=!musicSession;
+        box.append(field('Музыкальная сессия',select),newMusic,generateMusic,check);
+      }
+    }
     const start=button('Собрать и скачать MP4',()=>run(async()=>{
       if(dirty()||!allReady)throw Error('Сначала сохрани сценарий и дождись всех клипов.');
       if(!window.confirm('Собрать готовые клипы в один MP4? Будет использован CPU, новая генерация не запускается.'))return;
