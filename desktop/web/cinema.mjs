@@ -94,6 +94,57 @@ export async function mountCinema(parent,{request,mediaPath,signal}){
     });};
     box.append(form);return box;
   }
+  function directorPanel(){
+    const box=card('ИИ-режиссёр');
+    if(access.cinema?.director_enabled!==true){box.append(el('p','Автоматическая режиссура пока закрыта.','cinema-muted'));return box;}
+    const idea=el('textarea');idea.rows=4;idea.maxLength=6000;idea.value=project.script.slice(0,6000);
+    const style=el('input');style.maxLength=300;style.placeholder='Кинематографичный, научная фантастика…';
+    const duration=el('select');
+    for(const seconds of [15,30,45,60]){const opt=el('option',seconds+' секунд');opt.value=String(seconds/5);duration.append(opt);}
+    duration.value='6';
+    const start=button('Подготовить сценарий и сцены',()=>run(async()=>{
+      if(dirty())throw Error('Сначала сохрани текущий сценарий.');
+      if(!idea.value.trim())throw Error('Опиши идею фильма.');
+      if(!window.confirm('Запустить один запрос к ИИ-режиссёру? Он использует текстовую модель и заменит текущий сценарий и план. Клипы в Studio сохранятся.'))return;
+      const r=await call(cinemaPath(project.id,'/direct'),{method:'POST',data:{revision:project.revision,confirm:true,idea:idea.value.trim(),style:style.value.trim(),shots:Number(duration.value),language:'ru'}});
+      acceptProject(r.project);await loadList();
+    }),true);
+    markRequiresSaved(start);
+    box.append(el('p','ИИ создаёт сценарий, описания персонажей, сцены, диалоги и задание для музыки. Медиа не генерируются автоматически.','cinema-muted'),field('Идея фильма',idea),field('Стиль',style),field('Длительность',duration),start);
+    return box;
+  }
+  async function downloadFilm(musicId){
+    const response=await fetch('/web-api/v1/features/'+cinemaPath(project.id,'/export'),{
+      method:'POST',credentials:'same-origin',cache:'no-store',
+      headers:{'Content-Type':'application/json','X-Velia-Request':'1'},
+      body:JSON.stringify({revision:project.revision,confirm:true,music_id:musicId||null}),
+      signal:AbortSignal.any([signal,AbortSignal.timeout(350000)])
+    });
+    if(!response.ok||response.headers.get('content-type')?.split(';')[0]!=='video/mp4'){
+      throw Error('Не удалось собрать MP4. Проверь готовность клипов и доступность экспорта.');
+    }
+    const blob=await response.blob();
+    if(!live())return;
+    if(blob.size===0||blob.size>32*1024*1024)throw Error('Некорректный размер фильма.');
+    const url=URL.createObjectURL(blob),link=el('a');
+    link.href=url;link.download='VELIA-film.mp4';document.body.append(link);link.click();link.remove();
+    setTimeout(()=>URL.revokeObjectURL(url),30000);
+  }
+  function exportPanel(){
+    const box=card('Финальный монтаж');
+    const shots=timeline(project);
+    const allReady=shots.length>0&&shots.length<=12&&shots.every(s=>s.status==='completed');
+    const music=el('input');music.maxLength=100;music.placeholder='ID готового трека Studio (необязательно)';
+    if(project.plan?.music_prompt)box.append(el('p','Музыкальное задание: '+project.plan.music_prompt,'cinema-muted'));
+    const start=button('Собрать и скачать MP4',()=>run(async()=>{
+      if(dirty()||!allReady)throw Error('Сначала сохрани сценарий и дождись всех клипов.');
+      if(!window.confirm('Собрать готовые клипы в один MP4? Будет использован CPU, новая генерация не запускается.'))return;
+      await downloadFilm(music.value.trim());
+    }),true);
+    markRequiresSaved(start,!allReady||access.cinema?.export_enabled!==true);
+    box.append(el('p',access.cinema?.export_enabled===true?'До 12 клипов (60 секунд). Сохраняется звук сцен; готовый трек можно добавить фоном.':'Экспорт пока отключён сервером.','cinema-muted'),field('Музыкальная дорожка',music),start);
+    return box;
+  }
   function scriptPanel(){
     const box=card('Сценарий'),form=el('form',null,'cinema-form'),input=el('textarea');
     input.rows=8;input.maxLength=24000;input.required=true;input.value=scriptDraft;
@@ -147,6 +198,7 @@ export async function mountCinema(parent,{request,mediaPath,signal}){
     const shot=shots.find(s=>s.id===selected)||shots[0];selected=shot.id;
     const detail=el('div',null,'cinema-shot-detail');
     detail.append(el('h4','Сцена '+shot.index+' · '+shot.duration+' сек'),el('p',shot.prompt),el('p','Длительность в исходном плане: '+shot.source_duration_seconds+' сек.','cinema-muted'));
+    if(shot.dialogue)detail.append(el('p','Диалог (текст): '+shot.dialogue,'cinema-muted'));
     if(shot.audio_prompt)detail.append(el('p','Звук (заметка режиссёра): '+shot.audio_prompt,'cinema-muted'));
     if(shot.asset_ids?.length)detail.append(el('p','Референсы: '+shot.asset_ids.join(', '),'cinema-muted'));
     const render=project.renders?.[shot.id];
@@ -198,7 +250,29 @@ export async function mountCinema(parent,{request,mediaPath,signal}){
     ref.oninput=()=>{refs.set(key,ref.value.trim());sync();};sync();
     controls.append(renderButton);
     if(!access.enabled)controls.append(el('p','GPU-генерация пока выключена на сервере.','cinema-muted'));
-    detail.append(controls);box.append(detail,el('p','Монтажная шкала показывает порядок сцен. Финальная склейка и экспорт MP4 пока не подключены.','cinema-muted'));
+    detail.append(controls);
+    const batch=button('Запустить готовые к генерации сцены',()=>run(async()=>{
+      if(dirty()||!session)throw Error('Сохрани сценарий и выбери видеосессию.');
+      const candidates=timeline(project).filter(s=>s.status==='planned'&&canRender({
+        project,shot:s,session,reference:refs.get(referenceKey(project,session,s))||'',
+        studioReady:access.enabled,dirty:false
+      })).slice(0,12);
+      if(!candidates.length)throw Error('Нет сцен, готовых к генерации. Добавь необходимые референсы.');
+      if(!window.confirm('Отправить '+candidates.length+' сцен в Studio? Действуют обычные лимиты генерации.'))return;
+      try{
+        for(const s of candidates){
+          if(!live())break;
+          const r=await call(cinemaPath(project.id,'/shots/'+encodeURIComponent(s.id)+'/render'),{
+            method:'POST',data:{revision:project.revision,session_id:session,reference_asset_id:refs.get(referenceKey(project,session,s))||null}
+          });
+          if(r.attached!==true||r.generation?.status==='error')throw Error('Пакет остановлен: одна из сцен не принята.');
+        }
+      }finally{
+        if(live()){const r=await call(cinemaPath(project.id));acceptProject(r.project,{preserveDraft:true});draw();}
+      }
+    }));
+    markRequiresSaved(batch,!session||!access.enabled);
+    box.append(detail,batch,el('p','Пакет отправляет до 12 подготовленных сцен. Сцены без обязательного кадра пропускаются.','cinema-muted'));
     return box;
   }
   function draw(){
@@ -221,7 +295,7 @@ export async function mountCinema(parent,{request,mediaPath,signal}){
         const item=el('div',null,'cinema-stage');item.append(el('strong',label),el('span',({ready:'Готово',planned:'План',clips_ready:'Клипы готовы',empty:'Ожидает'})[stage]||'Ожидает'));bar.append(item);
       }
       const refresh=button('Обновить статус',()=>run(async()=>{const r=await call(cinemaPath(project.id));acceptProject(r.project,{preserveDraft:true});await loadList();}));
-      content.append(bar,refresh,scriptPanel(),assetPanel(),storyboard());
+      content.append(bar,refresh,directorPanel(),scriptPanel(),assetPanel(),storyboard(),exportPanel());
     }
     layout.append(aside,content);workspace.replaceChildren(hero,layout);
   }
