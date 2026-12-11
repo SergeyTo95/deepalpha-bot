@@ -193,8 +193,13 @@ def render_shot(user_id, project_id, shot_id, payload):
     from services.velia_studio_video_worker_service import generate_self_hosted_studio_video_turn
     lock_conn = get_connection()
     lock_cur = lock_conn.cursor()
+    locked = False
     try:
-        lock_cur.execute("SELECT pg_advisory_lock(hashtext(%s))", (key,))
+        lock_cur.execute("SELECT pg_try_advisory_lock(hashtext(%s)) AS acquired", (key,))
+        row = lock_cur.fetchone()
+        locked = bool(row["acquired"] if isinstance(row, dict) else row[0])
+        if not locked:
+            raise CinemaError("cinema_render_busy", 409)
         existing = generation_for_client_request(int(user_id), payload["session_id"], key)
         if existing:
             result = {"generation": existing, "duplicate": True}
@@ -204,8 +209,14 @@ def render_shot(user_id, project_id, shot_id, payload):
                 user_id=int(user_id), session_id=payload["session_id"], client_request_id=key,
                 prompt=spec["prompt"], reference_ids=spec["reference_asset_ids"], duration_seconds=5)
     finally:
-        lock_cur.close()
-        lock_conn.close()
+        try:
+            if locked:
+                lock_conn.rollback()
+                lock_cur.execute("SELECT pg_advisory_unlock(hashtext(%s))", (key,))
+                lock_conn.commit()
+        finally:
+            lock_cur.close()
+            lock_conn.close()
     attached = record_generation(user_id, project_id, revision, shot_id, key, result.get("generation"))
     return {"generation": result.get("generation"), "duplicate": bool(result.get("duplicate")), "attached": attached}
 
