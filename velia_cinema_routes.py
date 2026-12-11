@@ -49,6 +49,15 @@ def setup_cinema_routes(app, require_auth, json_response):
                     result = await asyncio.to_thread(cinema.replace_script, user_id, project_id, data)
                 elif action == "cinema_import":
                     result = await asyncio.to_thread(cinema.import_plan, user_id, project_id, data)
+                elif action == "cinema_direct":
+                    from services.velia_cinema_director import direct_project
+                    result = await asyncio.to_thread(direct_project, user_id, project_id, data)
+                elif action == "cinema_export":
+                    from services.velia_cinema_export import export_project
+                    content = await asyncio.to_thread(export_project, user_id, project_id, data)
+                    return web.Response(body=content, content_type="video/mp4", headers={
+                        "Content-Disposition": 'attachment; filename="VELIA-film.mp4"',
+                        "Cache-Control": "no-store", "X-Content-Type-Options": "nosniff"})
                 elif action == "cinema_render":
                     result = await asyncio.to_thread(cinema.render_shot, user_id, project_id, request.match_info["shot_id"], data)
                     return json_response({"ok": True, **result})
@@ -64,4 +73,6 @@ def setup_cinema_routes(app, require_auth, json_response):
     app.router.add_get(base + "/{project_id}", dispatch, name="cinema_get")
     app.router.add_put(base + "/{project_id}/script", dispatch, name="cinema_script")
     app.router.add_post(base + "/{project_id}/penshot", dispatch, name="cinema_import")
+    app.router.add_post(base + "/{project_id}/direct", dispatch, name="cinema_direct")
+    app.router.add_post(base + "/{project_id}/export", dispatch, name="cinema_export")
     app.router.add_post(base + "/{project_id}/shots/{shot_id}/render", dispatch, name="cinema_render")
