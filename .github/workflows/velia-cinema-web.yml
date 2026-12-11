@@ -1,0 +1,34 @@
+name: VELIA Cinema web
+on:
+  pull_request:
+    branches: [feat/velia-web-signin]
+    paths:
+      - 'desktop/web/cinema*.mjs'
+      - 'desktop/web/studio-image.mjs'
+      - 'desktop/web/features.mjs'
+      - 'desktop/web/feature-menu.mjs'
+      - 'desktop/web/style.css'
+      - 'desktop/web_routes.py'
+      - 'desktop/feature_routes.py'
+      - 'desktop/web/tests/cinema.test.mjs'
+      - '.github/workflows/velia-cinema-web.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - run: node --check desktop/web/cinema.mjs && node --check desktop/web/studio-image.mjs && node --check desktop/web/features.mjs
+      - run: node --test desktop/web/tests/cinema.test.mjs desktop/web/tests/feature-menu.test.mjs
+      - run: python -m py_compile desktop/feature_routes.py desktop/web_routes.py
