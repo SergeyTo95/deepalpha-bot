@@ -80,6 +80,8 @@ export async function mountCinema(parent,{request,mediaPath,signal}){
     if(changed){refs.clear();previews.clear();musicId='';}
     project=value;creating=false;
     if(!preserveDraft||changed)scriptDraft=value.script;
+    const boundSessions=[...new Set(Object.values(value.plan?.casting||{}).filter(x=>x.status==='ready').map(x=>x.session_id))];
+    if(boundSessions.length===1&&sessions.some(s=>s.id===boundSessions[0]))session=boundSessions[0];
     if(!(value.plan?.shots||[]).some(s=>s.id===selected))selected=value.plan?.shots?.[0]?.id||'';
   }
   const dirty=()=>!!project&&scriptDraft!==project.script;
@@ -250,6 +252,19 @@ export async function mountCinema(parent,{request,mediaPath,signal}){
       }
       grid.append(item);
     }
+    if(access.cinema?.cast_enabled===true){
+      const batch=button('Создать все недостающие референсы',()=>run(async()=>{
+        if(dirty()||!session)throw Error('Сохрани сценарий и выбери видеосессию.');
+        const ids=assets.filter(a=>!project.plan.casting?.[a.id]).slice(0,16).map(a=>a.id);
+        if(!ids.length)throw Error('Нет новых референсов для создания.');
+        if(!window.confirm('Создать '+ids.length+' изображений на нашем GPU? Действуют лимиты Studio.'))return;
+        for(const id of ids){if(!live())break;
+          const r=await call(cinemaPath(project.id,'/assets/'+encodeURIComponent(id)+'/generate'),{method:'POST',data:{revision:project.revision,confirm:true,session_id:session}});
+          acceptProject(r.project,{preserveDraft:true});
+        }
+      }));
+      markRequiresSaved(batch,!session||!access.enabled||!assets.some(a=>!project.plan.casting?.[a.id]));box.append(batch);
+    }
     box.append(grid);return box;
   }
   function markRequiresSaved(b,ineligible=false){b.dataset.requiresSaved='1';b.dataset.ineligible=String(ineligible);b.disabled=dirty()||ineligible;return b;}
@@ -390,7 +405,10 @@ export async function mountCinema(parent,{request,mediaPath,signal}){
     await loadList();if(!live())return;
     if(projects.length)await openProject(projects[0].id);else creating=true;
     if(access.enabled){try{await loadSessions();}catch(error){if(live())tell('Видеосессии недоступны: '+error.message);}}
-    if(access.cinema?.cast_enabled===true){try{voiceCatalog=await cinemaVoices(signal);}catch{voiceCatalog=[];}}
+    if(access.cinema?.cast_enabled===true){try{voiceCatalog=await cinemaVoices(signal);}catch{voiceCatalog=[];}
+      const bound=[...new Set(Object.values(project?.plan?.casting||{}).filter(x=>x.status==='ready').map(x=>x.session_id))];
+      if(bound.length===1&&sessions.some(s=>s.id===bound[0]))session=bound[0];
+    }
     if(live()){if(notice.textContent==='Проверяю доступ…')tell('');draw();}
   }catch(error){if(live())tell(error.message||'Не удалось открыть кинопроекты.');}
 }
