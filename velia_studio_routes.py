@@ -69,13 +69,29 @@ def setup_velia_studio_routes(app: web.Application) -> None:
             await asyncio.to_thread(_ensure_schema)
 
     app.on_startup.append(resume_pending_video_jobs)
+    from velia_cinema_routes import setup_cinema_routes
+    setup_cinema_routes(app, _require_auth, _json_response)
 
     async def status(request: web.Request) -> web.Response:
-        if not _require_auth(request):
+        auth = _require_auth(request)
+        if not auth:
             return _json_response({"ok": False, "error": "unauthorized"}, status=401)
+        from services.velia_cinema_service import authorized as cinema_authorized
+        from services.velia_cinema_director import enabled as director_enabled
+        from services.velia_cinema_export import enabled as export_enabled
+        from services.velia_cinema_cast import enabled as cast_enabled
+        from services.velia_cinema_scene import enabled as scene_frames_enabled
+        import os
         return _json_response({
             "ok": True,
             "enabled": studio_enabled(),
+            "cinema": {"enabled": cinema_authorized(int(auth["user_id"])), "profile": "director_canary",
+                       "director_enabled": cinema_authorized(int(auth["user_id"])) and director_enabled(),
+                       "export_enabled": cinema_authorized(int(auth["user_id"])) and export_enabled(),
+                       "cast_enabled": cinema_authorized(int(auth["user_id"])) and cast_enabled(),
+                       "scene_frames_enabled": cinema_authorized(int(auth["user_id"])) and cast_enabled() and scene_frames_enabled(),
+                       "hd_enabled": cinema_authorized(int(auth["user_id"])) and export_enabled() and os.getenv("VELIA_CINEMA_HD_ENABLED","").lower() in ("1","true","yes"),
+                       "max_director_shots": 12},
             "modes": ["image", "video", "music"],
             "image": {
                 "max_references": 4,

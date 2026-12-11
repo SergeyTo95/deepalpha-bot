@@ -360,16 +360,27 @@ def artifact_from_job(
     )
 
 
-def generate_image(*, prompt: str, request_id: str) -> Dict[str, Any]:
+def generate_image(*, prompt: str, request_id: str, references=None, size=None) -> Dict[str, Any]:
     width = _env_int("VELIA_MEDIA_WORKER_IMAGE_WIDTH", 1024, 256, 1536)
     height = _env_int("VELIA_MEDIA_WORKER_IMAGE_HEIGHT", 1024, 256, 1536)
     width -= width % 16
     height -= height % 16
+    if size is not None:
+        if size != (864,480):
+            raise MediaWorkerError("media_worker_image_size_invalid")
+        width,height=size
+    encoded=[]
+    for ref in references or []:
+        raw=bytes(ref.get("content_bytes") or b"")
+        mime=ref.get("mime_type")
+        if mime not in {"image/jpeg","image/png","image/webp"} or not 0<len(raw)<=5*1024*1024 or len(encoded)>=3:
+            raise MediaWorkerError("media_worker_image_reference_invalid")
+        encoded.append({"media_type":mime,"content_base64":base64.b64encode(raw).decode("ascii")})
     payload = {
         "prompt": str(prompt or "").strip(),
         "width": width,
         "height": height,
-        "references": [],
+        "references": encoded,
     }
     if not payload["prompt"]:
         raise MediaWorkerError("media_worker_image_prompt_missing")
