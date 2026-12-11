@@ -69,13 +69,18 @@ def setup_velia_studio_routes(app: web.Application) -> None:
             await asyncio.to_thread(_ensure_schema)
 
     app.on_startup.append(resume_pending_video_jobs)
+    from velia_cinema_routes import setup_cinema_routes
+    setup_cinema_routes(app, _require_auth, _json_response)
 
     async def status(request: web.Request) -> web.Response:
-        if not _require_auth(request):
+        auth = _require_auth(request)
+        if not auth:
             return _json_response({"ok": False, "error": "unauthorized"}, status=401)
+        from services.velia_cinema_service import authorized as cinema_authorized
         return _json_response({
             "ok": True,
             "enabled": studio_enabled(),
+            "cinema": {"enabled": cinema_authorized(int(auth["user_id"])), "profile": "director_canary"},
             "modes": ["image", "video", "music"],
             "image": {
                 "max_references": 4,
