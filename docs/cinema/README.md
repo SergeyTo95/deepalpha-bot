@@ -107,3 +107,18 @@ Export include_dialogue=true requires all speaking shots to have recordings;
 silent slots are padded and dialogue is mixed at the correct five-second
 offsets. No automatic lip sync, speaker cloning, identity verification,
 multi-character shot compositing, or cross-revision reference reuse.
+
+## Scene-specific references and HD export
+With VELIA_CINEMA_SCENE_FRAMES_ENABLED and CAST_ENABLED, the owner can
+explicitly generate a separate 864x480 shot frame with 1..3 ready cast
+references, via the self-hosted image worker. Its saved reference takes
+precedence over the generic cast image. The image quota is reserved and
+the result counted in existing generated image storage. No identity
+guarantee or automatic retry. Requires target worker reference support.
+VELIA_CINEMA_HD_ENABLED enables Lanczos CPU resizing to 1920x1080 (6
+clips) or 3840x2160 (3 clips). Not neural super-resolution. Output cap
+32 MiB; encoding is bounded and may time out on small CPU instances.
+GPU-host MuseTalk evaluation script is in media-worker PR #41.
+It is an offline adapter, not an integrated web/API operation. Install
+and verify pinned models and dependencies and resolve HDTF licensing
+before running. No public feature activation.
