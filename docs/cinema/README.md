@@ -1,0 +1,67 @@
+# VELIA Cinema — director canary
+
+This branch adds the first authenticated Cinema backend, not a released film editor.
+It does not start services, allocate GPU resources, enable production flags or
+automatically bill users. Existing Studio APIs remain unchanged.
+
+## Integration scope
+
+* Wind Comic (MIT): adapted its four-stage dependency concept to revisioned
+  VELIA projects (script, assets, storyboard, final). License preserved in
+  WIND_COMIC_LICENSE; the Next.js application itself is not installed.
+* PenShot (Apache-2.0, upstream version 0.4.9): actual SDK command in
+  scripts/velia_cinema_penshot.py and validated asset_plan/route_plan importer.
+  Install in a separate CPU virtual environment, with approved LLM/embedding
+  credentials, storage and Redis as required by upstream. Do not add its large
+  dependency tree to the main Railway backend. Pin and audit all dependencies
+  before deployment. The SDK command is run manually, not from public HTTP.
+* Existing VELIA Studio: a user-approved shot can be submitted directly to the
+  existing self-hosted video worker via the normal quota/session/reference
+  checks. No paid legacy-provider fallback. Idempotency includes revision,
+  shot, session and reference. The first-frame reference must be an owned
+  asset in the selected video Studio session; import does not fetch remote URLs.
+* PostgreSQL stores owner-scoped project, script, storyboard and render links.
+  Replacing script/importing plan requires the current revision; older renders
+  remain in Studio but no longer belong to the new storyboard.
+* Current render profile: 5 seconds per shot, up to 60 shots and 120 planned
+  assets. Original PenShot durations remain visible. Negative/audio prompts are
+  retained as metadata, not yet independently routed to generation.
+* No automated generation of reference assets, final film assembly, sound mix,
+  multi-agent automatic workflow, or frontend editor is claimed in this PR.
+
+## Local PenShot adapter
+
+Use an isolated, access-restricted working directory (one project per run).
+Install the reviewed PenShot 0.4.9 release and configure the documented
+PENSHOT_LLM__DEFAULT__ and PENSHOT_EMBED__DEFAULT__ settings. Then run:
+
+    python scripts/velia_cinema_penshot.py screenplay.txt plan.json
+
+The output can be imported into a Cinema project. No LLM provider credentials
+are passed to the Cinema REST API. Never expose PenShot directly to the public.
+
+## Canary API
+
+Set VELIA_CINEMA_ENABLED=true only in a test environment with a valid ADMIN_ID.
+Every route requires the existing mobile bearer authentication and matching owner.
+Base: /mobile-api/v1/studio/cinema/projects
+
+* GET base: list owner projects
+* POST base: {"title":"Film","script":"Screenplay"}
+* GET /{project_id}: current plan and linked generation status
+* PUT /{project_id}/script: {"revision":1,"script":"New screenplay"}
+* POST /{project_id}/penshot: {"revision":1,"result":<SDK result envelope>}
+* POST /{project_id}/shots/{shot_id}/render:
+  {"revision":2,"session_id":"existing-owned-video-session",
+   "reference_asset_id":"owned-reference-if-required"}
+
+Do not enable in production until a real PostgreSQL integration run, quota and
+concurrency checks, end-to-end PenShot (including Russian/multilingual quality),
+and GPU worker acceptance are complete. Verify code and dependency licenses.
+The current owner-only design must be extended with per-user limits and a
+durable job orchestrator before a public release.
+
+Upstream:
+https://github.com/ChrisChen667788/wind-comic/blob/main/lib/pipeline-stages.ts
+https://github.com/neopen/story-shot-agent/blob/main/examples/sdk/01_sync_breakdown.py
+https://github.com/neopen/story-shot-agent/blob/main/examples/sdk/08_asset_handoff.py
