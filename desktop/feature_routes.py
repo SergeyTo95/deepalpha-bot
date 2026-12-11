@@ -43,6 +43,7 @@ ROUTES += [
     ("POST", "studio/cinema/projects/{projectId}/penshot"),
     ("POST", "studio/cinema/projects/{projectId}/direct"),
     ("POST", "studio/cinema/projects/{projectId}/assets/{assetId}/generate"),
+    ("GET", "studio/cinema/projects/{projectId}/assets/{assetId}/preview"),
     ("PUT", "studio/cinema/projects/{projectId}/assets/{assetId}/voice"),
     ("POST", "studio/cinema/projects/{projectId}/shots/{shotId}/dialogue"),
     ("POST", "studio/cinema/projects/{projectId}/shots/{shotId}/render"),
