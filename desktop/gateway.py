@@ -116,7 +116,7 @@ def create_app(config=None, *, check_identity=True, web_origin=None, guest_store
         try:
             async with app[CLIENT].request(method, config.auth_origin + path, headers=headers,
                     json=data, allow_redirects=False,
-                    timeout=ClientTimeout(total=360, sock_read=300) if any(x in path for x in ('/generate', '/literature', '/synthesize', '/runs', '/research')) else ClientTimeout(total=120 if game_export else 90 if path.startswith('/mobile-api/v1/economy/creem-test/') or path=='/mobile-api/v1/economy/creem/upgrade-plus' else 45 if path=='/mobile-api/v1/economy/creem/checkout' else 25)) as response:
+                    timeout=ClientTimeout(total=360, sock_read=300) if any(x in path for x in ('/generate', '/literature', '/synthesize', '/runs', '/research', '/direct')) else ClientTimeout(total=120 if game_export else 90 if path.startswith('/mobile-api/v1/economy/creem-test/') or path=='/mobile-api/v1/economy/creem/upgrade-plus' else 45 if path=='/mobile-api/v1/economy/creem/checkout' else 25)) as response:
                 body = bytearray()
                 async for chunk in response.content.iter_chunked(8192):
                     body.extend(chunk)
@@ -137,6 +137,7 @@ def create_app(config=None, *, check_identity=True, web_origin=None, guest_store
             raise AuthenticationUnavailable() from exc
 
     async def binary_upstream(request, path, token):
+        cinema_export = request.method == "POST" and bool(re.fullmatch(r"/mobile-api/v1/studio/cinema/projects/[A-Za-z0-9_-]{1,100}/export", path))
         headers = {'Authorization': 'Bearer ' + token}
         if re.fullmatch(r'/mobile-api/v1/conversations/[A-Za-z0-9_-]{1,128}/attachments', path):
             mode = request.headers.get('X-Velia-Chat-Mode')
@@ -167,6 +168,8 @@ def create_app(config=None, *, check_identity=True, web_origin=None, guest_store
             body = bytearray()
             async for chunk in request.content.iter_chunked(65536):
                 body.extend(chunk)
+                if cinema_export and len(body) > 4096:
+                    raise web.HTTPRequestEntityTooLarge(max_size=4096, actual_size=len(body))
                 if len(body) > 16 * 1024 * 1024:
                     raise web.HTTPRequestEntityTooLarge(max_size=16 * 1024 * 1024, actual_size=len(body))
             headers['Content-Type'] = request.headers.get('Content-Type', 'application/octet-stream')
@@ -178,10 +181,10 @@ def create_app(config=None, *, check_identity=True, web_origin=None, guest_store
         try:
             async with app[CLIENT].request(request.method, config.auth_origin + path,
                     headers=headers, data=body, allow_redirects=False,
-                    timeout=ClientTimeout(total=180, sock_read=120)) as response:
+                    timeout=ClientTimeout(total=360, sock_read=350) if cinema_export else ClientTimeout(total=180, sock_read=120)) as response:
                 if path.endswith('/attachments/selected') and response.status == 404:
                     return json_response({'ok': False, 'error': 'selected_model_files_unavailable'}, 503)
-                if request.method != 'GET' or response.status != 200:
+                if (request.method != 'GET' and not cinema_export) or response.status != 200:
                     raw = await response.content.read(65537)
                     if len(raw) > 65536 or response.status not in {200, 201, 202, 400, 401, 403, 404, 409, 411, 413, 415, 422, 429, 500, 502, 503}:
                         raise AuthenticationUnavailable()
@@ -190,12 +193,14 @@ def create_app(config=None, *, check_identity=True, web_origin=None, guest_store
                 mime = response.headers.get('Content-Type', '').split(';')[0]
                 if mime not in {'image/jpeg', 'image/png', 'image/webp', 'video/mp4', 'audio/wav', 'audio/mpeg', 'audio/ogg', 'audio/x-wav'}:
                     raise AuthenticationUnavailable()
-                output = web.StreamResponse(headers={'Content-Type': mime, 'Cache-Control': 'private, no-store', 'X-Content-Type-Options': 'nosniff'})
+                if cinema_export and mime != 'video/mp4':
+                    raise AuthenticationUnavailable()
+                output = web.StreamResponse(headers={'Content-Type': mime, 'Cache-Control': 'private, no-store', 'X-Content-Type-Options': 'nosniff', **({'Content-Disposition': 'attachment; filename="VELIA-film.mp4"'} if cinema_export else {})})
                 await output.prepare(request)
                 total = 0
                 async for chunk in response.content.iter_chunked(65536):
                     total += len(chunk)
-                    if total > 128 * 1024 * 1024:
+                    if total > (32 if cinema_export else 128) * 1024 * 1024:
                         raise AuthenticationUnavailable()
                     await output.write(chunk)
                 await output.write_eof()

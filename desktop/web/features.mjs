@@ -60,7 +60,7 @@ export async function featureRequest(path, {method = 'GET', data, file, digest, 
   const abort = () => controller.abort(signal?.reason);
   if (signal?.aborted) abort(); else signal?.addEventListener('abort', abort, {once:true});
   let timedOut = false;
-  const timer = setTimeout(() => {timedOut = true; controller.abort();}, file ? 180000 : 60000);
+  const timer = setTimeout(() => {timedOut = true; controller.abort();}, file ? 180000 : /^studio\/cinema\/projects\/[A-Za-z0-9_-]+\/(?:direct|assets\/[A-Za-z0-9_-]+\/generate)$/.test(path) ? 330000 : 60000);
   try {
     const response = await fetch('/web-api/v1/features/' + path, {method, headers, body, credentials:'same-origin', signal:controller.signal});
     let result;
@@ -459,7 +459,7 @@ export function setupFeatures({notebook,pulse,webPush,openPulseResource=()=>{},o
           onRefresh:()=>{if(ticket===epoch && section==='balance')open('balance');},
           request:call,isCurrent:()=>ticket===epoch && section==='balance' && signedIn(),
         });
-      } else if (name === 'studio') await mountStudio(body,controller.signal);
+      } else if (name === 'studio') await mountStudio(body,controller.signal,{request:featureRequest,mediaPath});
       else if (name === 'research' || name === 'medical') {
         await topicHistory(name, body, ticket);
       } else if (name === 'projects') {

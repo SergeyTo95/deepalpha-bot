@@ -1,6 +1,6 @@
 const copy={
   ru:{
-    modes:'Режимы Студии', image:'Картинки', video:'Видео', music:'Музыка', soon:'Скоро', loadingImages:'Загружаю изображения…',
+    modes:'Режимы Студии', image:'Картинки', video:'Видео', music:'Музыка', cinema:'Cinema', soon:'Скоро', loadingImages:'Загружаю изображения…',
     videoSoon:'Генерация видео скоро появится в Студии.', musicSoon:'Генерация музыки скоро появится в Студии.',
     title:'Изображения по описанию', prompt:'Опиши изображение', example:'Предметная фотография. Керамическая чашка на светлом камне, мягкий утренний свет.',
     create:'Создать изображение', loading:'Создаю изображение…', recent:'Недавние изображения', open:'Открыть оригинал', download:'Скачать изображение',
@@ -8,7 +8,7 @@ const copy={
     busy:'Высокая нагрузка. Попробуйте позже.', personal:'Твой дневной лимит исчерпан.', maintenance:'Генерация картинок на техобслуживании.',
   },
   en:{
-    modes:'Studio modes', image:'Images', video:'Video', music:'Music', soon:'Coming soon', loadingImages:'Loading images…',
+    modes:'Studio modes', image:'Images', video:'Video', music:'Music', cinema:'Cinema', soon:'Coming soon', loadingImages:'Loading images…',
     videoSoon:'Video generation is coming to Studio.', musicSoon:'Music generation is coming to Studio.',
     title:'Images from a description', prompt:'Describe the image', example:'Product photography. A ceramic cup on light stone, soft morning light.',
     create:'Create image', loading:'Creating image…', recent:'Recent images', open:'Open original', download:'Download image',
@@ -31,13 +31,14 @@ function studioLocale(){
   return /^ru(?:-|$)/i.test(navigator.language)?'ru':'en';
 }
 
-export function mountStudio(parent,signal){
+export function mountStudio(parent,signal,{request,mediaPath}={}){
   const lang=studioLocale(),words=copy[lang];
   const tablist=element('div',null,'studio-tabs');
   tablist.lang=lang;
   tablist.setAttribute('role','tablist');
   tablist.setAttribute('aria-label',words.modes);
-  const tabs=['image','video','music'].map(mode=>{
+  let cinemaMounted=false;
+  const tabs=['image','video','music','cinema'].map(mode=>{
     const tab=element('button',words[mode]);
     tab.type='button';
     tab.id=`studio-tab-${mode}`;
@@ -49,12 +50,12 @@ export function mountStudio(parent,signal){
     panel.setAttribute('aria-labelledby',tab.id);
     panel.tabIndex=0;
     tab.setAttribute('aria-controls',panel.id);
-    if(mode!=='image'){
+    if(mode==='video'||mode==='music'){
       tab.append(element('span',words.soon,'studio-tab-status'));
       panel.append(element('p',words[`${mode}Soon`],'feature-empty'));
     }
     tablist.append(tab);
-    return {tab,panel};
+    return {tab,panel,mode};
   });
   function select(index){
     tabs.forEach(({tab,panel},i)=>{
@@ -63,6 +64,11 @@ export function mountStudio(parent,signal){
       tab.tabIndex=selected?0:-1;
       panel.hidden=!selected;
     });
+    if(tabs[index]?.mode==='cinema'&&!cinemaMounted&&!signal.aborted){
+      cinemaMounted=true;const panel=tabs[index].panel;
+      panel.append(element('p',words.loadingImages,'feature-empty'));
+      import('./cinema.mjs').then(({mountCinema})=>{if(!signal.aborted)return mountCinema(panel,{request,mediaPath,signal});}).catch(()=>{if(!signal.aborted){cinemaMounted=false;panel.replaceChildren(element('p',words.unavailable,'feature-notice'));}});
+    }
   }
   tabs.forEach(({tab},index)=>{
     tab.onclick=()=>select(index);

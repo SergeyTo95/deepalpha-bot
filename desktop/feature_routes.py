@@ -34,9 +34,26 @@ ROUTES += [
     ("GET", "developer/projects/{projectId}/test-runs/latest"),
 ]
 ROUTES += [("DELETE","attachments/{attachment_id}")]
+# Cinema uses the existing encrypted browser session and backend owner gate.
+ROUTES += [
+    ("GET", "studio/cinema/projects"),
+    ("POST", "studio/cinema/projects"),
+    ("GET", "studio/cinema/projects/{projectId}"),
+    ("PUT", "studio/cinema/projects/{projectId}/script"),
+    ("POST", "studio/cinema/projects/{projectId}/penshot"),
+    ("POST", "studio/cinema/projects/{projectId}/direct"),
+    ("POST", "studio/cinema/projects/{projectId}/shots/{shotId}/frame/generate"),
+    ("POST", "studio/cinema/projects/{projectId}/assets/{assetId}/generate"),
+    ("GET", "studio/cinema/projects/{projectId}/assets/{assetId}/preview"),
+    ("PUT", "studio/cinema/projects/{projectId}/assets/{assetId}/voice"),
+    ("POST", "studio/cinema/projects/{projectId}/shots/{shotId}/dialogue"),
+    ("POST", "studio/cinema/projects/{projectId}/shots/{shotId}/render"),
+    ("GET", "studio/sessions/{sessionId}/recover"),
+]
 PATTERNS = [(method, re.compile(re.sub(r"\{[^}]+\}", "[A-Za-z0-9_-]{1,128}", path) + r"\Z"))
             for method, path in ROUTES]
 BINARY_ROUTES = [
+    ("POST", re.compile(r"studio/cinema/projects/[A-Za-z0-9_-]{1,100}/export\Z")),
     ("POST", re.compile(r"conversations/[A-Za-z0-9_-]{1,128}/attachments\Z")),
     ("POST", re.compile(r"studio/sessions/[A-Za-z0-9_-]{1,128}/assets\Z")),
     ("PUT", re.compile(r"medical/cases/[A-Za-z0-9_-]{1,128}/study/chunks/[0-9]{1,6}\Z")),
@@ -161,8 +178,8 @@ def setup_feature_routes(app, *, session_for, same_origin, upstream, json_respon
                 return await binary_upstream(request, target, session.access)
             data = None
             if request.method != "GET":
-                if path == 'notebook' or path.startswith('notebook/materials/'):
-                    limit = 7 * 1024 * 1024 + 4096 if path.startswith('notebook/materials/') else 710000
+                if path.startswith('studio/cinema/') or path == 'notebook' or path.startswith('notebook/materials/'):
+                    limit = 1100000 if path.startswith('studio/cinema/') else (7 * 1024 * 1024 + 4096 if path.startswith('notebook/materials/') else 710000)
                     body = bytearray()
                     async for chunk in request.content.iter_chunked(16384):
                         body.extend(chunk)
