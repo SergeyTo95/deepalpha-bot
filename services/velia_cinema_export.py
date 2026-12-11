@@ -139,7 +139,11 @@ def export_project(user_id, project_id, payload):
         if not _EXPORT_LOCK.acquire(blocking=False):
             raise CinemaError("cinema_export_busy",429)
         try:
-            target=assemble(paths,root/"film.mp4",music=music)
+            dialogue=None
+            if payload.get("include_dialogue") is True and any(s.get("dialogue") for s in shots):
+                from services.velia_cinema_cast import dialogue_track
+                dialogue=dialogue_track(user_id,project,root/"dialogue.wav")
+            target=assemble(paths,root/"film.mp4",music=music,dialogue=dialogue)
             store._check_revision(store.get_project(user_id,project_id),project["revision"])
             return target.read_bytes()
         finally:
