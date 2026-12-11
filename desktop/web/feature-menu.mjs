@@ -7,7 +7,7 @@ export const MENU_GROUPS = [
   {title:'Здоровье',items:[['medical','медицинский врач симптомы анализы обследование health medical'],['nutrition','нутрициологический питание продукты калории витамины рацион usda food nutrition']]},
   {title:'Знания',items:[['research','исследования наука статьи pubmed research science'],['tutor','учёба обучение преподаватель уроки языки education tutor study']]}]},
  {id:'creation',title:'Творчество и агенты',icon:'spark',keywords:'creative studio ai agent',sections:[
-  {title:'Создание',items:[['studio','студия изображения картинки фото генерация image art media studio']]},
+  {title:'Создание',items:[['studio','студия изображения картинки фото генерация кино фильм сценарий раскадровка монтаж cinema image art media studio']]},
   {title:'Автоматизация',items:[['agents','агенты browser agent браузер инструменты'],['agentix','agentix saas бизнес приложения создание сервисов builder']]}]},
  {id:'personal',title:'Личные инструменты',icon:'bookmark',keywords:'personal life',sections:[
   {title:'Ежедневные',items:[['pulse','пульс напоминания уведомления расписание календарь pulse reminder notifications'],['notes','заметки блокнот списки избранное notes notebook'],['map','места карта маршруты адрес map places location']]},
