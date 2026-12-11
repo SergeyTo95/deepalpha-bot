@@ -21,7 +21,7 @@ export function timeline(project){
 export function canRender({project,shot,session,reference,studioReady,dirty}){
   return !!(studioReady&&!dirty&&project&&shot&&shot.duration===5&&ID.test(session||'')&&
     (!reference||ID.test(reference))&&(!shot.first_frame_asset_id||reference)&&
-    !['completed','pending'].includes(shot.status));
+    !['completed','pending','error'].includes(shot.status));
 }
 export function referenceKey(project,session,shot){
   return JSON.stringify([project.id,project.revision,session,shot.first_frame_asset_id||shot.id]);
