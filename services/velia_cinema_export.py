@@ -29,7 +29,7 @@ def _run(args, timeout=45):
 
 def _probe(path):
     return json.loads(_run(["ffprobe", "-v", "error", "-protocol_whitelist", "file,pipe",
-                           "-show_streams", "-show_format", "-of", "json", str(path)], 15))
+                           "-f", "mov", "-show_streams", "-show_format", "-of", "json", str(path)], 15))
 
 
 def _ffmpeg(*args):
@@ -58,7 +58,7 @@ def assemble(clips, target, *, music=None, dialogue=None):
             info = _probe(local)
             streams = info.get("streams", [])
             video = next((s for s in streams if s.get("codec_type") == "video"), None)
-            if not video or int(video.get("width",0)) > 4096 or int(video.get("height",0)) > 4096:
+            if not video or not 1 <= int(video.get("width",0)) <= 4096 or not 1 <= int(video.get("height",0)) <= 4096:
                 raise CinemaError("cinema_export_invalid_clip")
             duration = float(info.get("format",{}).get("duration",0))
             if not 4.5 <= duration <= 5.5:
@@ -96,7 +96,7 @@ def assemble(clips, target, *, music=None, dialogue=None):
             raise CinemaError("cinema_export_invalid_output",422)
         if {s.get("codec_type") for s in result["streams"]}!={"video","audio"}:
             raise CinemaError("cinema_export_invalid_output",422)
-        _ffmpeg("-xerror","-i",target,"-f","null","-")
+        _ffmpeg("-xerror","-threads","2","-i",target,"-f","null","-")
     return target
 
 
