@@ -33,10 +33,10 @@ def prompt_for(spec):
         "English visual prompts. Each clip lasts exactly five seconds. Preserve character "
         "appearance and costume across scenes; no continuity claims without a reference. "
         "Choose reusable fictional character/location assets and scene-specific first frames. "
-        "Include dialogue as a separate text field and an instrumental soundtrack prompt. "
+         "Include at most one short spoken line per shot (fits five seconds), identify the speaking character by asset ID, and include an instrumental soundtrack prompt. "
         "No URLs, tools, external IDs or executable code. Exact schema: "
         '{"script":"...", "assets":[{"id":"a1","prompt":"...","view":"front"}],'
-        '"shots":[{"id":"s1","prompt":"...","audio":"...","dialogue":"...",'
+        '"shots":[{"id":"s1","prompt":"...","audio":"...","dialogue":"...","speaker_id":"a1",'
         '"asset_ids":["a1"],"first_frame_asset_id":"a1"}], "music_prompt":"..."}. '
         "Use null for optional first frame and empty arrays where appropriate. "
         "Return exactly the requested number of shots. "
@@ -74,7 +74,16 @@ def parse_director(raw, expected_shots):
     plan = normalize_penshot({"success": True, "data": {"asset_plan": {"assets": asset_rows},
               "instructions": {"fragments": fragments, "route_plan": {"adapted_packages": packages}}}})
     for s, normalized in zip(shots, plan["shots"]):
-        normalized["dialogue"] = text(s.get("dialogue", ""), 1000)
+        normalized["dialogue"] = text(s.get("dialogue", ""), 400)
+        speaker = s.get("speaker_id")
+        if speaker is not None and not any(a["id"] == speaker for a in plan["assets"]):
+            raise CinemaError("cinema_director_invalid_speaker", 502)
+        if normalized["dialogue"] and speaker is None:
+            # Compatibility for earlier single-character plans only.
+            if len(normalized["asset_ids"]) != 1:
+                raise CinemaError("cinema_director_invalid_speaker", 502)
+            speaker = normalized["asset_ids"][0]
+        normalized["speaker_id"] = speaker
     plan["music_prompt"] = text(data.get("music_prompt", ""), 2000)
     plan["source"] = "velia_director"
     return script, plan
