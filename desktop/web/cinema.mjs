@@ -1,3 +1,4 @@
+import {cinemaVoices,synthesizeCinemaLine} from './cinema-voice.mjs';
 import {cinemaEnabled,cinemaPath,timecode,timeline,canRender,referenceKey,videoPreviewPath} from './cinema-core.mjs';
 
 const BASE='studio/cinema/projects';
@@ -34,6 +35,7 @@ export async function mountCinema(parent,{request,mediaPath,signal}){
     notice.textContent='Скоро · доступ пока закрыт.';
     root.prepend(intro);return;
   }
+  let voiceCatalog=[];
   let projects=[],project=null,sessions=[],session='',musicSessions=[],musicSession='',musicId='',selected='',scriptDraft='',newTitle='',newScript='',creating=false,busy=false;
   const refs=new Map(),previews=new Map();
   const workspace=el('div',null,'cinema-workspace');
@@ -118,11 +120,11 @@ export async function mountCinema(parent,{request,mediaPath,signal}){
     box.append(el('p','ИИ создаёт сценарий, описания персонажей, сцены, диалоги и задание для музыки. Медиа не генерируются автоматически.','cinema-muted'),field('Идея фильма',idea),field('Стиль',style),field('Длительность',duration),start);
     return box;
   }
-  async function downloadFilm(musicId){
+  async function downloadFilm(musicId,includeDialogue){
     const response=await fetch('/web-api/v1/features/'+cinemaPath(project.id,'/export'),{
       method:'POST',credentials:'same-origin',cache:'no-store',
       headers:{'Content-Type':'application/json','X-Velia-Request':'1'},
-      body:JSON.stringify({revision:project.revision,confirm:true,music_id:musicId||null}),
+      body:JSON.stringify({revision:project.revision,confirm:true,music_id:musicId||null,include_dialogue:includeDialogue}),
       signal:AbortSignal.any([signal,AbortSignal.timeout(350000)])
     });
     if(!response.ok||response.headers.get('content-type')?.split(';')[0]!=='video/mp4'){
@@ -173,13 +175,14 @@ export async function mountCinema(parent,{request,mediaPath,signal}){
         box.append(field('Музыкальная сессия',select),newMusic,generateMusic,check);
       }
     }
+    const dialogueToggle=el('input');dialogueToggle.type='checkbox';dialogueToggle.checked=shots.some(s=>s.dialogue)&&shots.filter(s=>s.dialogue).every(s=>project.plan.dialogue_audio?.[s.id]);
     const start=button('Собрать и скачать MP4',()=>run(async()=>{
       if(dirty()||!allReady)throw Error('Сначала сохрани сценарий и дождись всех клипов.');
       if(!window.confirm('Собрать готовые клипы в один MP4? Будет использован CPU, новая генерация не запускается.'))return;
-      await downloadFilm(music.value.trim());
+      await downloadFilm(music.value.trim(),dialogueToggle.checked);
     }),true);
     markRequiresSaved(start,!allReady||access.cinema?.export_enabled!==true);
-    box.append(el('p',access.cinema?.export_enabled===true?'До 12 клипов (60 секунд). Сохраняется звук сцен; готовый трек можно добавить фоном.':'Экспорт пока отключён сервером.','cinema-muted'),field('Музыкальная дорожка',music),start);
+    box.append(el('p',access.cinema?.export_enabled===true?'До 12 клипов (60 секунд). Сохраняется звук сцен; готовый трек можно добавить фоном.':'Экспорт пока отключён сервером.','cinema-muted'),field('Музыкальная дорожка',music),field('Добавить записанные диалоги (все реплики должны быть готовы)',dialogueToggle),start);
     return box;
   }
   function scriptPanel(){
@@ -207,13 +210,45 @@ export async function mountCinema(parent,{request,mediaPath,signal}){
     imp.append(el('h4','Раскадровка PenShot'),el('p','Импорт готового результата SDK. Автоматический вызов режиссёра пока не подключён.','cinema-muted'),field('Файл JSON',file),load);
     box.append(imp);return box;
   }
+  function canonicalRef(shot){
+    const binding=project?.plan?.casting?.[shot.first_frame_asset_id];
+    return binding?.status==='ready'&&binding.session_id===session?binding.reference_id:'';
+  }
+  function effectiveRef(shot){return canonicalRef(shot)||refs.get(referenceKey(project,session,shot))||'';}
   function assetPanel(){
     const box=card('Персонажи и референсы'),assets=project.plan?.assets||[];
     if(!assets.length){box.append(el('p','После импорта здесь появятся визуальные задания для персонажей и локаций.','cinema-muted'));return box;}
     const grid=el('div',null,'cinema-assets');
     for(const asset of assets){
       const item=el('article',null,'cinema-asset');
-      item.append(el('span',asset.view||'Референс','cinema-kicker'),el('strong',asset.id),el('p',asset.prompt));grid.append(item);
+      item.append(el('span',asset.view||'Референс','cinema-kicker'),el('strong',asset.id),el('p',asset.prompt));
+      if(access.cinema?.cast_enabled===true){
+        const binding=project.plan.casting?.[asset.id];
+        const state=el('p',binding?.status==='ready'?'Референс сохранён · '+binding.session_id:binding?.status==='running'?'Генерация запрошена':binding?.status==='error'?'Ошибка генерации':'Референс не создан','cinema-muted');
+        item.append(state);
+        if(binding?.status==='ready'){
+          // Asset preview URLs are not exposed by the Cinema project API.
+          item.append(el('p','ID: '+binding.reference_id,'cinema-muted'));
+        }else{
+          const generate=button('Создать постоянный референс',()=>run(async()=>{
+            if(!session||dirty())throw Error('Сохрани сценарий и выбери видеосессию.');
+            if(!window.confirm('Создать одно изображение на собственном GPU? Действуют лимиты Studio.'))return;
+            const r=await call(cinemaPath(project.id,'/assets/'+encodeURIComponent(asset.id)+'/generate'),{method:'POST',data:{revision:project.revision,confirm:true,session_id:session}});
+            acceptProject(r.project,{preserveDraft:true});
+          }));
+          markRequiresSaved(generate,!session||!access.enabled||!!binding);item.append(generate);
+        }
+        const voice=el('select'),empty=el('option','Выбери голос');empty.value='';voice.append(empty);
+        for(const v of voiceCatalog){const o=el('option',v.name||v.voiceURI);o.value=v.voiceURI;voice.append(o);}
+        voice.value=project.plan.voices?.[asset.id]||'';
+        const assign=button('Закрепить голос',()=>run(async()=>{
+          if(!voice.value)throw Error('Выбери доступный голос.');
+          const r=await call(cinemaPath(project.id,'/assets/'+encodeURIComponent(asset.id)+'/voice'),{method:'PUT',data:{revision:project.revision,voice:voice.value}});
+          acceptProject(r.project,{preserveDraft:true});
+        }));
+        markRequiresSaved(assign,!voiceCatalog.length);item.append(field('Голос персонажа',voice),assign);
+      }
+      grid.append(item);
     }
     box.append(grid);return box;
   }
@@ -235,7 +270,22 @@ export async function mountCinema(parent,{request,mediaPath,signal}){
     const shot=shots.find(s=>s.id===selected)||shots[0];selected=shot.id;
     const detail=el('div',null,'cinema-shot-detail');
     detail.append(el('h4','Сцена '+shot.index+' · '+shot.duration+' сек'),el('p',shot.prompt),el('p','Длительность в исходном плане: '+shot.source_duration_seconds+' сек.','cinema-muted'));
-    if(shot.dialogue)detail.append(el('p','Диалог (текст): '+shot.dialogue,'cinema-muted'));
+    if(shot.dialogue){
+      detail.append(el('p','Диалог: '+shot.dialogue,'cinema-muted'));
+      if(access.cinema?.cast_enabled===true){
+        const voice=project.plan.voices?.[shot.speaker_id],recorded=project.plan.dialogue_audio?.[shot.id];
+        detail.append(el('p',recorded?'Озвучено · '+recorded.seconds.toFixed(1)+' сек':voice?'Голос закреплён: '+voice:'Назначь голос говорящему персонажу.','cinema-muted'));
+        const speak=button('Озвучить реплику',()=>run(async()=>{
+          if(!voice||dirty())throw Error('Сохрани сценарий и закрепи голос.');
+          if(!window.confirm('Озвучить одну реплику выбранным голосом?'))return;
+          const wav=await synthesizeCinemaLine(shot.dialogue,voice,AbortSignal.any([signal,AbortSignal.timeout(100000)]));
+          if(!live())return;
+          const r=await call(cinemaPath(project.id,'/shots/'+encodeURIComponent(shot.id)+'/dialogue'),{method:'POST',data:{revision:project.revision,voice,wav_base64:wav}});
+          acceptProject(r.project,{preserveDraft:true});
+        }));
+        markRequiresSaved(speak,!!recorded||!voiceCatalog.some(v=>v.voiceURI===voice));detail.append(speak);
+      }
+    }
     if(shot.audio_prompt)detail.append(el('p','Звук (заметка режиссёра): '+shot.audio_prompt,'cinema-muted'));
     if(shot.asset_ids?.length)detail.append(el('p','Референсы: '+shot.asset_ids.join(', '),'cinema-muted'));
     const render=project.renders?.[shot.id];
@@ -263,7 +313,7 @@ export async function mountCinema(parent,{request,mediaPath,signal}){
     }));
     newSession.disabled=!access.enabled;
     controls.append(field('Видеосессия Studio',sessionSelect),newSession);
-    const key=referenceKey(project,session,shot),ref=el('input');ref.maxLength=128;ref.value=refs.get(key)||'';ref.placeholder='ID загруженного референса';
+    const key=referenceKey(project,session,shot),ref=el('input');ref.maxLength=128;ref.value=effectiveRef(shot);ref.readOnly=!!canonicalRef(shot);ref.placeholder='ID загруженного референса';
     const reference=el('input');reference.type='file';reference.accept='image/png,image/jpeg,image/webp';
     const upload=button('Загрузить первый кадр',()=>run(async()=>{
       if(!session)throw Error('Выбери видеосессию.');
@@ -272,7 +322,7 @@ export async function mountCinema(parent,{request,mediaPath,signal}){
       if(!r.asset?.id)throw Error('Не удалось получить ID референса.');
       refs.set(key,r.asset.id);
     }));
-    upload.disabled=!session||!access.enabled;
+    upload.disabled=!session||!access.enabled||!!canonicalRef(shot);
     controls.append(el('p',shot.first_frame_asset_id?'Обязательный первый кадр: '+shot.first_frame_asset_id:'Первый кадр необязателен.','cinema-muted'),field('Файл референса',reference),upload,field('Референс в текущей видеосессии',ref));
     const renderButton=button('Сгенерировать сцену · 5 сек',()=>run(async()=>{
       if(!canRender({project,shot,session,reference:ref.value.trim(),studioReady:access.enabled,dirty:dirty()}))throw Error('Сначала сохрани сценарий, выбери сессию и добавь обязательный кадр.');
@@ -291,7 +341,7 @@ export async function mountCinema(parent,{request,mediaPath,signal}){
     const batch=button('Запустить готовые к генерации сцены',()=>run(async()=>{
       if(dirty()||!session)throw Error('Сохрани сценарий и выбери видеосессию.');
       const candidates=timeline(project).filter(s=>s.status==='planned'&&canRender({
-        project,shot:s,session,reference:refs.get(referenceKey(project,session,s))||'',
+        project,shot:s,session,reference:effectiveRef(s),
         studioReady:access.enabled,dirty:false
       })).slice(0,12);
       if(!candidates.length)throw Error('Нет сцен, готовых к генерации. Добавь необходимые референсы.');
@@ -300,7 +350,7 @@ export async function mountCinema(parent,{request,mediaPath,signal}){
         for(const s of candidates){
           if(!live())break;
           const r=await call(cinemaPath(project.id,'/shots/'+encodeURIComponent(s.id)+'/render'),{
-            method:'POST',data:{revision:project.revision,session_id:session,reference_asset_id:refs.get(referenceKey(project,session,s))||null}
+            method:'POST',data:{revision:project.revision,session_id:session,reference_asset_id:effectiveRef(s)||null}
           });
           if(r.attached!==true||r.generation?.status==='error')throw Error('Пакет остановлен: одна из сцен не принята.');
         }
@@ -340,6 +390,7 @@ export async function mountCinema(parent,{request,mediaPath,signal}){
     await loadList();if(!live())return;
     if(projects.length)await openProject(projects[0].id);else creating=true;
     if(access.enabled){try{await loadSessions();}catch(error){if(live())tell('Видеосессии недоступны: '+error.message);}}
+    if(access.cinema?.cast_enabled===true){try{voiceCatalog=await cinemaVoices(signal);}catch{voiceCatalog=[];}}
     if(live()){if(notice.textContent==='Проверяю доступ…')tell('');draw();}
   }catch(error){if(live())tell(error.message||'Не удалось открыть кинопроекты.');}
 }
