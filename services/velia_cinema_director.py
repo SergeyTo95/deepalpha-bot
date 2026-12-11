@@ -135,8 +135,10 @@ def direct_project(user_id, project_id, payload, *, generate=None):
         if project is None:
             raise CinemaError("cinema_revision_conflict", 409)
         return project
-    except Exception:
+    except Exception as exc:
         def fail(cur):
             cur.execute("UPDATE velia_cinema_director_runs SET status='error' WHERE request_id=%s AND user_id=%s AND status='running'", (key, int(user_id)))
         store._operation(fail)
-        raise
+        if isinstance(exc, CinemaError):
+            raise
+        raise CinemaError("cinema_director_generation_failed", 502) from exc
