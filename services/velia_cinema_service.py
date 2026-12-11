@@ -153,8 +153,16 @@ def prepare_render(user_id, project_id, shot_id, payload):
     def run(cur):
         project = _select(cur, user_id, project_id, True)
         _check_revision(project, payload.get("revision"))
-        spec = shot_spec(project["plan"], identifier(shot_id), ref)
-        key = render_key(project_id, project["revision"], shot_id, session_id, ref)
+        from services.velia_cinema_cast import bound_reference
+        canonical = bound_reference(project["plan"], identifier(shot_id), session_id)
+        if canonical and ref and canonical != ref:
+            raise CinemaError("cinema_cast_reference_conflict", 409)
+        resolved = canonical or ref
+        if resolved:
+            from services.velia_studio_service import _load_refs
+            _load_refs(int(user_id), session_id, [resolved])
+        spec = shot_spec(project["plan"], identifier(shot_id), resolved)
+        key = render_key(project_id, project["revision"], shot_id, session_id, resolved)
         old = project["renders"].get(shot_id)
         if old and old["request_id"] != key:
             raise CinemaError("cinema_render_request_conflict", 409)
