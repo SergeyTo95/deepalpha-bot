@@ -69,6 +69,7 @@ export async function mountCinema(parent,{request,mediaPath,signal}){
   function acceptProject(value,{preserveDraft=false}={}){
     if(!live()||!value)return;
     const changed=!project||project.id!==value.id||project.revision!==value.revision;
+    if(preserveDraft&&changed&&project&&scriptDraft!==project.script)throw Error('На сервере новая версия сценария. Скопируй черновик и открой проект заново.');
     if(changed){refs.clear();previews.clear();}
     project=value;creating=false;
     if(!preserveDraft||changed)scriptDraft=value.script;
@@ -155,7 +156,7 @@ export async function mountCinema(parent,{request,mediaPath,signal}){
         const url=videoPreviewPath(g.generation?.media?.content_url,mediaPath);
         if(url)previews.set(shot.id,url);
         const r=await call(cinemaPath(project.id));acceptProject(r.project,{preserveDraft:true});
-        if(!url)throw Error('Готовый видеофайл пока недоступен. Статус проверен.');
+        if(!url){draw();throw Error('Готовый видеофайл пока недоступен. Статус проверен.');}
       }));
       detail.append(load);
     }
