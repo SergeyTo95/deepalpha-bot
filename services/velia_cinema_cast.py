@@ -40,6 +40,9 @@ def _find(items, ident):
 
 def bound_reference(plan, shot_id, session_id):
     shot=_find(plan.get("shots",[]),shot_id)
+    frame=plan.get("scene_frames",{}).get(shot_id,{})
+    if frame.get("status")=="ready" and frame.get("session_id")==session_id:
+        return identifier(frame.get("reference_id"))
     asset=shot.get("first_frame_asset_id")
     entry=plan.get("casting",{}).get(asset,{})
     if entry.get("status")=="ready" and entry.get("session_id")==session_id:
