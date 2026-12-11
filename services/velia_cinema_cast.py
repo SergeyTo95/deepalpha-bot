@@ -74,6 +74,8 @@ def generate_asset(user_id, project_id, asset_id, payload):
         casting=p["plan"].setdefault("casting",{})
         if asset_id in casting:
             raise CinemaError("cinema_cast_already_requested",409)
+        if any(entry.get("session_id") != session_id for entry in casting.values()):
+            raise CinemaError("cinema_cast_session_conflict",409)
         casting[asset_id]={"status":"running","session_id":session_id,"request_id":request_id}
         _write(cur,p,user_id)
         return asset["prompt"]
@@ -193,3 +195,14 @@ def dialogue_track(user_id,project,target):
         w.setnchannels(1);w.setsampwidth(2);w.setframerate(RATE)
         w.writeframes(b"".join(slots))
     return target
+
+def asset_preview(user_id,project_id,asset_id):
+    store=_gate(user_id)
+    p=store.get_project(user_id,project_id)
+    entry=p["plan"].get("casting",{}).get(identifier(asset_id),{})
+    if entry.get("status")!="ready":
+        raise CinemaError("cinema_cast_item_not_found",404)
+    from services.velia_studio_service import reference_asset_metadata
+    meta=reference_asset_metadata(identifier(entry.get("reference_id")),int(user_id))
+    if not meta:raise CinemaError("cinema_cast_item_not_found",404)
+    return meta
