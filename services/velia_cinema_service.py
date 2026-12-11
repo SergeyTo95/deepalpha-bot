@@ -155,6 +155,10 @@ def prepare_render(user_id, project_id, shot_id, payload):
         _check_revision(project, payload.get("revision"))
         from services.velia_cinema_cast import bound_reference
         canonical = bound_reference(project["plan"], identifier(shot_id), session_id)
+        shot = next(s for s in project["plan"]["shots"] if s["id"] == shot_id)
+        binding = project["plan"].get("casting", {}).get(shot.get("first_frame_asset_id"), {})
+        if binding.get("status") == "ready" and not canonical:
+            raise CinemaError("cinema_cast_session_conflict", 409)
         if canonical and ref and canonical != ref:
             raise CinemaError("cinema_cast_reference_conflict", 409)
         resolved = canonical or ref
