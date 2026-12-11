@@ -65,3 +65,24 @@ Upstream:
 https://github.com/ChrisChen667788/wind-comic/blob/main/lib/pipeline-stages.ts
 https://github.com/neopen/story-shot-agent/blob/main/examples/sdk/01_sync_breakdown.py
 https://github.com/neopen/story-shot-agent/blob/main/examples/sdk/08_asset_handoff.py
+
+## Automation extension
+The owner-only director endpoint POST /{project_id}/direct requires
+VELIA_CINEMA_DIRECTOR_ENABLED=true, revision, confirm=true, idea, style,
+language and shots (1..12). Uses the configured VELIA text provider with
+the existing provider budget/logging path. One claim per project revision;
+failed/uncertain requests are not automatically repeated. To retry, create a
+new revision after checking the previous result. It generates a screenplay
+and validated storyboard, not a PenShot SDK call. PenShot manual import remains.
+No automatic GPU submission. The browser offers a confirmed batch of at most
+12 prepared shots using the existing video jobs, and an explicit instrumental
+music request using the existing Music Studio.
+POST /{project_id}/export requires VELIA_CINEMA_EXPORT_ENABLED=true, installed
+FFmpeg/ffprobe, revision and confirm=true, optional owned music_id. It returns
+MP4 only if all current clips are completed; 12 clips/120 MiB input/32 MiB
+output, 864x480, 24fps, normalized 5s each, original sound plus optional music.
+No external URLs. The local assembly helper accepts an optional local WAV
+dialogue track, but no TTS pipeline or dialogue upload API is connected.
+The result is returned directly, not persisted as a new film artifact.
+Owner-only testing, no production flags changed. CPU timeout and resource
+acceptance must be measured; full automatic asset generation and TTS remain.
