@@ -77,10 +77,15 @@ def setup_velia_studio_routes(app: web.Application) -> None:
         if not auth:
             return _json_response({"ok": False, "error": "unauthorized"}, status=401)
         from services.velia_cinema_service import authorized as cinema_authorized
+        from services.velia_cinema_director import enabled as director_enabled
+        from services.velia_cinema_export import enabled as export_enabled
         return _json_response({
             "ok": True,
             "enabled": studio_enabled(),
-            "cinema": {"enabled": cinema_authorized(int(auth["user_id"])), "profile": "director_canary"},
+            "cinema": {"enabled": cinema_authorized(int(auth["user_id"])), "profile": "director_canary",
+                       "director_enabled": cinema_authorized(int(auth["user_id"])) and director_enabled(),
+                       "export_enabled": cinema_authorized(int(auth["user_id"])) and export_enabled(),
+                       "max_director_shots": 12},
             "modes": ["image", "video", "music"],
             "image": {
                 "max_references": 4,
