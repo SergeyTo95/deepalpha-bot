@@ -459,7 +459,7 @@ export function setupFeatures({notebook,pulse,webPush,openPulseResource=()=>{},o
           onRefresh:()=>{if(ticket===epoch && section==='balance')open('balance');},
           request:call,isCurrent:()=>ticket===epoch && section==='balance' && signedIn(),
         });
-      } else if (name === 'studio') await mountStudio(body,controller.signal);
+      } else if (name === 'studio') await mountStudio(body,controller.signal,{request:featureRequest,mediaPath});
       else if (name === 'research' || name === 'medical') {
         await topicHistory(name, body, ticket);
       } else if (name === 'projects') {
