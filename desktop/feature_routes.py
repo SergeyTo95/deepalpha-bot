@@ -41,12 +41,14 @@ ROUTES += [
     ("GET", "studio/cinema/projects/{projectId}"),
     ("PUT", "studio/cinema/projects/{projectId}/script"),
     ("POST", "studio/cinema/projects/{projectId}/penshot"),
+    ("POST", "studio/cinema/projects/{projectId}/direct"),
     ("POST", "studio/cinema/projects/{projectId}/shots/{shotId}/render"),
     ("GET", "studio/sessions/{sessionId}/recover"),
 ]
 PATTERNS = [(method, re.compile(re.sub(r"\{[^}]+\}", "[A-Za-z0-9_-]{1,128}", path) + r"\Z"))
             for method, path in ROUTES]
 BINARY_ROUTES = [
+    ("POST", re.compile(r"studio/cinema/projects/[A-Za-z0-9_-]{1,100}/export\Z")),
     ("POST", re.compile(r"conversations/[A-Za-z0-9_-]{1,128}/attachments\Z")),
     ("POST", re.compile(r"studio/sessions/[A-Za-z0-9_-]{1,128}/assets\Z")),
     ("PUT", re.compile(r"medical/cases/[A-Za-z0-9_-]{1,128}/study/chunks/[0-9]{1,6}\Z")),
