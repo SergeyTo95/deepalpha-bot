@@ -157,6 +157,11 @@ def prepare_render(user_id, project_id, shot_id, payload):
         canonical = bound_reference(project["plan"], identifier(shot_id), session_id)
         shot = next(s for s in project["plan"]["shots"] if s["id"] == shot_id)
         binding = project["plan"].get("casting", {}).get(shot.get("first_frame_asset_id"), {})
+        frame = project["plan"].get("scene_frames", {}).get(shot_id, {})
+        if frame.get("status") == "running":
+            raise CinemaError("cinema_scene_frame_pending",409)
+        if frame.get("status") == "ready" and frame.get("session_id") != session_id:
+            raise CinemaError("cinema_cast_session_conflict",409)
         if binding.get("status") == "ready" and not canonical:
             raise CinemaError("cinema_cast_session_conflict", 409)
         if canonical and ref and canonical != ref:
