@@ -122,11 +122,11 @@ export async function mountCinema(parent,{request,mediaPath,signal}){
     box.append(el('p','ИИ создаёт сценарий, описания персонажей, сцены, диалоги и задание для музыки. Медиа не генерируются автоматически.','cinema-muted'),field('Идея фильма',idea),field('Стиль',style),field('Длительность',duration),start);
     return box;
   }
-  async function downloadFilm(musicId,includeDialogue){
+  async function downloadFilm(musicId,includeDialogue,resolution){
     const response=await fetch('/web-api/v1/features/'+cinemaPath(project.id,'/export'),{
       method:'POST',credentials:'same-origin',cache:'no-store',
       headers:{'Content-Type':'application/json','X-Velia-Request':'1'},
-      body:JSON.stringify({revision:project.revision,confirm:true,music_id:musicId||null,include_dialogue:includeDialogue}),
+      body:JSON.stringify({revision:project.revision,confirm:true,music_id:musicId||null,include_dialogue:includeDialogue,resolution}),
       signal:AbortSignal.any([signal,AbortSignal.timeout(350000)])
     });
     if(!response.ok||response.headers.get('content-type')?.split(';')[0]!=='video/mp4'){
@@ -177,14 +177,19 @@ export async function mountCinema(parent,{request,mediaPath,signal}){
         box.append(field('Музыкальная сессия',select),newMusic,generateMusic,check);
       }
     }
+    const resolution=el('select');
+    for(const [id,label] of [['480p','Standard · 864×480'],['1080p','Full HD · 1920×1080 (30 сек)'],['4k','4K · 3840×2160 (15 сек)']]){
+      if(id!=='480p'&&access.cinema?.hd_enabled!==true)continue;
+      const option=el('option',label);option.value=id;option.disabled=id==='4k'?shots.length>3:id==='1080p'?shots.length>6:false;resolution.append(option);
+    }
     const dialogueToggle=el('input');dialogueToggle.type='checkbox';dialogueToggle.checked=shots.some(s=>s.dialogue)&&shots.filter(s=>s.dialogue).every(s=>project.plan.dialogue_audio?.[s.id]);
     const start=button('Собрать и скачать MP4',()=>run(async()=>{
       if(dirty()||!allReady)throw Error('Сначала сохрани сценарий и дождись всех клипов.');
       if(!window.confirm('Собрать готовые клипы в один MP4? Будет использован CPU, новая генерация не запускается.'))return;
-      await downloadFilm(music.value.trim(),dialogueToggle.checked);
+      await downloadFilm(music.value.trim(),dialogueToggle.checked,resolution.value);
     }),true);
     markRequiresSaved(start,!allReady||access.cinema?.export_enabled!==true);
-    box.append(el('p',access.cinema?.export_enabled===true?'До 12 клипов (60 секунд). Сохраняется звук сцен; готовый трек можно добавить фоном.':'Экспорт пока отключён сервером.','cinema-muted'),field('Музыкальная дорожка',music),field('Добавить записанные диалоги (все реплики должны быть готовы)',dialogueToggle),start);
+    box.append(el('p',access.cinema?.export_enabled===true?'До 12 клипов (60 секунд). Сохраняется звук сцен; готовый трек можно добавить фоном.':'Экспорт пока отключён сервером.','cinema-muted'),field('Разрешение (масштабирование, не AI-апскейл)',resolution),field('Музыкальная дорожка',music),field('Добавить записанные диалоги (все реплики должны быть готовы)',dialogueToggle),start);
     return box;
   }
   function scriptPanel(){
@@ -213,6 +218,8 @@ export async function mountCinema(parent,{request,mediaPath,signal}){
     box.append(imp);return box;
   }
   function canonicalRef(shot){
+    const frame=project?.plan?.scene_frames?.[shot.id];
+    if(frame?.status==='ready'&&frame.session_id===session)return frame.reference_id;
     const binding=project?.plan?.casting?.[shot.first_frame_asset_id];
     return binding?.status==='ready'&&binding.session_id===session?binding.reference_id:'';
   }
@@ -308,6 +315,21 @@ export async function mountCinema(parent,{request,mediaPath,signal}){
     }
     if(shot.audio_prompt)detail.append(el('p','Звук (заметка режиссёра): '+shot.audio_prompt,'cinema-muted'));
     if(shot.asset_ids?.length)detail.append(el('p','Референсы: '+shot.asset_ids.join(', '),'cinema-muted'));
+    if(access.cinema?.scene_frames_enabled===true){
+      const frame=project.plan.scene_frames?.[shot.id];
+      const ids=shot.asset_ids||[];
+      const eligible=ids.length>=1&&ids.length<=3&&ids.every(id=>{
+        const a=project.plan.casting?.[id];return a?.status==='ready'&&a.session_id===session;
+      });
+      const make=button('Создать отдельный кадр сцены',()=>run(async()=>{
+        if(dirty()||!eligible)throw Error('Подготовь все референсы сцены в одной видеосессии.');
+        if(!window.confirm('Создать один кадр на собственном GPU? Действуют лимиты изображений.'))return;
+        const r=await call(cinemaPath(project.id,'/shots/'+encodeURIComponent(shot.id)+'/frame/generate'),{method:'POST',data:{revision:project.revision,session_id:session,confirm:true}});
+        acceptProject(r.project,{preserveDraft:true});
+      }));
+      markRequiresSaved(make,!eligible||!!frame||!!project.renders?.[shot.id]||!access.enabled);
+      detail.append(el('p',frame?.status==='ready'?'Индивидуальный кадр сцены сохранён.':frame?.status==='running'?'Кадр создаётся.':frame?.status==='error'?'Ошибка создания кадра.':'Можно создать новый кадр с сохранёнными персонажами.','cinema-muted'),make);
+    }
     const render=project.renders?.[shot.id];
     if(render?.request_id&&render?.session_id){
       const load=button('Проверить клип',()=>run(async()=>{
@@ -351,7 +373,7 @@ export async function mountCinema(parent,{request,mediaPath,signal}){
       const r=await call(cinemaPath(project.id));acceptProject(r.project,{preserveDraft:true});await loadList();
     }),true);
     const sync=()=>{
-      const allowed=canRender({project,shot,session,reference:ref.value.trim(),studioReady:access.enabled,dirty:false});
+      const allowed=canRender({project,shot,session,reference:ref.value.trim(),studioReady:access.enabled&&project.plan.scene_frames?.[shot.id]?.status!=='running',dirty:false});
       markRequiresSaved(renderButton,!allowed);
     };
     ref.oninput=()=>{refs.set(key,ref.value.trim());sync();};sync();
@@ -360,7 +382,7 @@ export async function mountCinema(parent,{request,mediaPath,signal}){
     detail.append(controls);
     const batch=button('Запустить готовые к генерации сцены',()=>run(async()=>{
       if(dirty()||!session)throw Error('Сохрани сценарий и выбери видеосессию.');
-      const candidates=timeline(project).filter(s=>s.status==='planned'&&canRender({
+      const candidates=timeline(project).filter(s=>s.status==='planned'&&project.plan.scene_frames?.[s.id]?.status!=='running'&&canRender({
         project,shot:s,session,reference:effectiveRef(s),
         studioReady:access.enabled,dirty:false
       })).slice(0,12);
