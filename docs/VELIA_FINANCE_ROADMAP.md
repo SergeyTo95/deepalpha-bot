@@ -108,3 +108,16 @@ Actual Budget reference: https://actualbudget.org/docs/api/ (official Node
 client @actual-app/api). Envelope concept implemented independently; no
 Actual code, server, direct file import or sync installed. Dedicated adapter
 requires version-specific test and currency minor-unit validation.
+
+## Increment 7 — Financial Autopilot attention
+Read-only attention report computed automatically on opening Finance and manually
+refreshed. Fourteen-day deadline horizon includes next-month recurring dates.
+Overdue invoices/goals, recorded budget excess and linear projection (at least
+7 days and 3 records, recorded coverage only). Unusual expense heuristic uses
+8+ prior positive expenses in exact project/currency/category over 60 days,
+3x median and 6 MAD threshold. Never labels fraud or verifies settlement.
+Pulse handoff opens existing editor with generic title, proposed 09:00 and
+one-time or weekly schedule; user reviews and saves. No sensitive financial
+amounts/merchant names in notifications. No scheduled report generation or
+delivery, no background scanner, no automated money movement. Test full
+authenticated interaction and Pulse delivery before release.
