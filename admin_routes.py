@@ -48,6 +48,7 @@ SECTIONS = [
     ("Memory", "/admin/memory"),
     ("Deployments", "/admin/deployments"),
     ("Audit", "/admin/audit"),
+    ("Guardian", "/admin/guardian"),
 ]
 
 
@@ -548,6 +549,8 @@ def setup_admin_routes(app: web.Application) -> None:
     app.router.add_get("/admin/memory", admin_memory)
     app.router.add_get("/admin/deployments", admin_deployments)
     app.router.add_get("/admin/audit", admin_audit)
+    from services.velia_guardian_admin_routes import setup_guardian_admin_routes
+    setup_guardian_admin_routes(app)
     from services.velia_model_lab_routes import setup_model_lab_routes
     setup_model_lab_routes(app)
     app["velia_control_center_routes_installed"] = True

@@ -1,6 +1,7 @@
 """Metadata-only security triage. No chat, request bodies, external API or LLM.
 Reports are process-local and observational; existing security policy is unchanged.
 """
+from collections import deque
 import logging
 import os
 import threading
@@ -22,6 +23,8 @@ _WINDOW = 60
 _bucket = None
 _counts = {}
 _alerted = set()
+_incidents = deque(maxlen=128)
+_RETENTION_SECONDS = 24 * 60 * 60
 
 
 def enabled():
@@ -45,9 +48,10 @@ def observe(event, *, timestamp=None):
         if count < _THRESHOLDS[event] or event in _alerted:
             return None
         _alerted.add(event)
-    result = {"event": event, "count": count, "window_seconds": _WINDOW,
-              "severity": "high" if event in {"refresh_replay", "secret_scan_alert"} else "warning",
-              "recommendation": _ACTIONS[event]}
+        result = {"event": event, "count": count, "window_seconds": _WINDOW,
+                  "severity": "high" if event in {"refresh_replay", "secret_scan_alert"} else "warning",
+                  "recommendation": _ACTIONS[event]}
+        _incidents.append((now, dict(result)))
     logger.warning("VELIA_GUARDIAN_SOC event=%s count=%d window_seconds=%d severity=%s recommendation=%s",
                    result["event"], count, _WINDOW, result["severity"], result["recommendation"])
     return result
@@ -59,3 +63,17 @@ def observe_safely(event):
     except Exception:
         # Observability must not interrupt security enforcement or login.
         return None
+
+
+def snapshot(*, timestamp=None):
+    """Owner-only caller. No individual request data; this replica only."""
+    now = time.monotonic() if timestamp is None else float(timestamp)
+    active = enabled()
+    with _LOCK:
+        while _incidents and now - _incidents[0][0] >= _RETENTION_SECONDS:
+            _incidents.popleft()
+        incidents = [{"age_seconds": max(0, int(now - when)), **event}
+                     for when, event in reversed(_incidents)] if active else []
+        counts = dict(_counts) if active and _bucket == int(now // _WINDOW) else {}
+    return {"enabled": active, "scope": "current_process", "window_seconds": _WINDOW,
+            "counts": counts, "incidents": incidents, "automatic_remediation": False}

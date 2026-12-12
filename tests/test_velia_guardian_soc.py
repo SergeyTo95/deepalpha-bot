@@ -10,6 +10,7 @@ class GuardianSOC(unittest.TestCase):
             soc._bucket = None
             soc._counts.clear()
             soc._alerted.clear()
+            soc._incidents.clear()
 
     def test_disabled(self):
         with patch.dict("os.environ", {"VELIA_GUARDIAN_SOC_ENABLED": "false"}):
@@ -40,6 +41,26 @@ class GuardianSOC(unittest.TestCase):
     def test_safety(self):
         with patch.object(soc, "observe", side_effect=RuntimeError):
             self.assertIsNone(soc.observe_safely("probe_blocked"))
+
+    def test_snapshot_is_bounded_and_expires(self):
+        with patch.dict("os.environ", {"VELIA_GUARDIAN_SOC_ENABLED": "true"}):
+            with patch.object(soc.logger, "warning"):
+                for i in range(140):
+                    soc.observe("refresh_replay", timestamp=i * 60)
+            data = soc.snapshot(timestamp=140 * 60)
+            self.assertEqual(len(data["incidents"]), 128)
+            self.assertEqual(data["scope"], "current_process")
+            self.assertFalse(data["automatic_remediation"])
+            data["incidents"][0]["event"] = "changed"
+            self.assertEqual(soc.snapshot(timestamp=140*60)["incidents"][0]["event"], "refresh_replay")
+            self.assertEqual(soc.snapshot(timestamp=140*60 + 86400)["incidents"], [])
+
+    def test_disabled_snapshot_does_not_reveal_history(self):
+        with patch.dict("os.environ", {"VELIA_GUARDIAN_SOC_ENABLED": "true"}):
+            with patch.object(soc.logger, "warning"):
+                soc.observe("refresh_replay", timestamp=0)
+        with patch.dict("os.environ", {"VELIA_GUARDIAN_SOC_ENABLED": "false"}):
+            self.assertEqual(soc.snapshot(timestamp=1)["incidents"], [])
 
 
 if __name__ == "__main__":

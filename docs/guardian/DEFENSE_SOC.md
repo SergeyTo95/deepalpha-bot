@@ -41,3 +41,20 @@ Before enablement, test login flows, synthetic incident counts, no cross-user
 data, CPU and false positives. Future work: integrate verified tool-policy
 hooks, owner incident dashboard, optional LLM advisory with structured metadata,
 WAF telemetry, approved response actions. Never attach to ordinary chat/voice.
+
+## Owner console and manual CI
+
+Read-only /admin/guardian and /admin/guardian/status are protected by the
+existing admin guard plus owner verification. Runtime retains no more than
+128 fixed-code incidents per process, visible for up to 24h, no user data.
+The optional manual workflow guardian-manual-security.yml runs standalone
+unit tests and downloads Gitleaks 8.30.1 for Linux x64 with a hardcoded
+SHA-256 cross-checked against Microsoft hve-core's published tool manifest:
+https://github.com/microsoft/hve-core/blob/main/scripts/security/tool-checksums.json
+Release: https://github.com/gitleaks/gitleaks/releases/tag/v8.30.1
+No secret findings printed. The scan respects the checkout's Gitleaks config
+and ignore files; a clean report is not proof of zero exposed secrets. This
+workflow is manual only, may incur GitHub Actions minutes, and needs to be
+registered on the default branch before dispatch. Not executed here.
+ATR and OpenSOC remain unqualified. Browser agent policy belongs to a
+different branch; no fake tool hook is added to this identity authority.

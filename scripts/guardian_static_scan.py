@@ -15,7 +15,10 @@ def scan(scanner, root):
         print(f"{scanner}: unavailable")
         return 2
     if scanner == "gitleaks":
-        commands = [[exe, "git", "--redact=100", "--no-banner", "--exit-code", "23", str(root)]]
+        commands = [
+            [exe, "git", "--redact=100", "--no-banner", "--exit-code", "23", "--log-opts=--all", str(root)],
+            [exe, "dir", "--redact=100", "--no-banner", "--exit-code", "23", str(root)],
+        ]
     elif scanner == "atr":
         # Scan source-controlled agent definitions only, never conversations or logs.
         candidates = [root / "agent_core", root / "skills"]
@@ -29,6 +32,8 @@ def scan(scanner, root):
     env = {k: v for k, v in os.environ.items() if k in
            {"PATH", "HOME", "LANG", "LC_ALL", "SYSTEMROOT", "TMPDIR"}}
     env["GIT_TERMINAL_PROMPT"] = "0"
+    env["GIT_CONFIG_NOSYSTEM"] = "1"
+    env["GIT_CONFIG_GLOBAL"] = os.devnull
     status = 0
     for command in commands:
         try:
