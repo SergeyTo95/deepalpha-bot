@@ -2,6 +2,7 @@
 from datetime import date,timedelta
 from decimal import Decimal,localcontext
 from statistics import median
+from collections import defaultdict
 from desktop.finance import amount,day,number,validate_snapshot
 from desktop.finance_plans import month,report,validate_plans
 
@@ -25,7 +26,7 @@ def build_attention(plans,snapshot,current):
         for b in overview["budgets"]:
             spent=b["recorded_spend"]
             if spent is None: continue
-            used,limit=amount(spent),amount(b["data"]["limit"])
+            used,limit=D(spent),amount(b["data"]["limit"])
             elapsed=(current-first).days+1
             projected=None
             if b["date_range_covered"] and elapsed>=7 and b["transaction_count"]>=3:
@@ -59,24 +60,37 @@ def build_attention(plans,snapshot,current):
             accounts={a["id"]:a for a in snapshot["accounts"]}
             # Only prior recorded expenses in the exact project/currency/category group.
             rows=[]
+            grouped=defaultdict(list)
             for t in snapshot["transactions"]:
                 if t["kind"]!="expense" or not t.get("category"): continue
                 a=accounts[t["account_id"]]
                 when=day(t["date"])
                 if when>current or when<current-timedelta(days=67): continue
-                rows.append((when,(a["project"],a["currency"],t["category"]),amount(t["amount"]),t["id"]))
+                group=(a["project"],a["currency"],t["category"])
+                value=amount(t["amount"])
+                rows.append((when,group,value,t["id"]))
+                if value>0: grouped[group].append((when,value))
+            baselines={}
             for when,group,value,ident in rows:
                 if when<current-timedelta(days=6): continue
                 start=when-timedelta(days=60)
                 if day(snapshot["period_start"])>start or day(snapshot["period_end"])<when: continue
-                history=[v for d,g,v,_ in rows if g==group and start<=d<when and v>0]
-                if len(history)<8: continue
-                baseline=median(history)
-                mad=median([abs(v-baseline) for v in history])
+                cache_key=(group,when)
+                if cache_key not in baselines:
+                    history=[v for d,v in grouped[group] if start<=d<when]
+                    if len(history)<8:
+                        baselines[cache_key]=None
+                    else:
+                        baseline=median(history)
+                        mad=median([abs(v-baseline) for v in history])
+                        baselines[cache_key]=(baseline,mad,len(history))
+                cached=baselines[cache_key]
+                if cached is None: continue
+                baseline,mad,count=cached
                 if value>max(baseline*3,baseline+6*mad):
                     anomalies.append({"transaction_id":ident,"date":when.isoformat(),"project":group[0],
                                       "currency":group[1],"category":group[2],"amount":number(value),
-                                      "historical_median":number(baseline),"history_count":len(history),
+                                      "historical_median":number(baseline),"history_count":count,
                                       "status":"review_only"})
         anomalies.sort(key=lambda r:(r["date"],r["transaction_id"]),reverse=True)
     alerts.sort(key=lambda a:(a["due"] is None,a["due"] or "",a["code"],a["id"]))

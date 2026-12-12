@@ -6,18 +6,27 @@ export async function mountFinanceAutopilot(root,{request,signal,toast,open}){
  const box=el('section');box.className='feature-card';box.append(el('h3','Financial Autopilot'),el('p','Контроль сроков, сценарный прогноз и необычные расходы. Данные не сверены с банком.'));
  const output=el('div'),tz=Intl.DateTimeFormat().resolvedOptions().timeZone||'UTC';
  const weekly=button('Напоминать проверять финансы каждую неделю',()=>open('pulse',{title:'Проверить финансовый отчёт в VELIA',timezone:tz,schedule:{kind:'weekly',weekdays:[0],time:'09:00'}}));
+ let latest=null;
+ const download=button('Скачать сводку JSON',()=>{
+   if(!latest||signal?.aborted)return;
+   const url=URL.createObjectURL(new Blob([JSON.stringify(latest,null,2)],{type:'application/json'}));
+   const link=el('a');link.href=url;link.download='velia-finance-'+latest.as_of+'.json';
+   box.append(link);link.click();link.remove();setTimeout(()=>URL.revokeObjectURL(url),1000);
+ });
+ download.disabled=true;
  const refresh=button('Обновить финансовую сводку',()=>load());
  async function load(){
-   refresh.disabled=true;
+   refresh.disabled=true;download.disabled=true;latest=null;
    try{
      const r=await request('attention',{time_zone:tz},signal);signal?.throwIfAborted();
      if(!box.isConnected)return;
+     latest=r;download.disabled=false;
      output.replaceChildren(el('p','Состояние на '+r.as_of+'; ближайшие '+r.horizon_days+' дней.'));
      if(!r.ledger_available)output.append(el('p','Журнал не заполнен: анализ расходов недоступен.'));
      if(!r.alert_count)output.append(el('p','По доступным планам предупреждений нет.'));
      for(const a of r.alerts){
        const row=el('div');row.append(el('p',labels[a.code]+': '+a.name+(a.due?' · '+a.due:'')+' · '+a.currency));
-       if(a.due&&a.due>=r.as_of)row.append(button('Напомнить в Pulse',()=>open('pulse',{title:'Проверить финансовое обязательство в VELIA',timezone:tz,schedule:{kind:'once',date:a.due,time:'09:00'}})));
+       if(a.due&&a.due>=r.as_of)row.append(button('Напомнить в Pulse',()=>open('pulse',{title:'Проверить финансовое обязательство в VELIA',timezone:tz,schedule:{kind:'once',date:a.due,time:a.due===r.as_of?'':'09:00'}})));
        output.append(row);
      }
      if(r.alert_count>r.alerts.length)output.append(el('p','Показано '+r.alerts.length+' из '+r.alert_count+' предупреждений.'));
@@ -29,6 +38,6 @@ export async function mountFinanceAutopilot(root,{request,signal,toast,open}){
    }catch(e){if(!signal?.aborted&&e.name!=='AbortError')toast(e.message);}
    finally{if(!signal?.aborted)refresh.disabled=false;}
  }
- box.append(refresh,weekly,el('p','Pulse открывает форму напоминания: время и сохранение подтверждает пользователь. Суммы и названия счетов не передаются в уведомление. Автоматическая рассылка отчётов не включена.'),output);
+ box.append(refresh,download,weekly,el('p','Pulse открывает форму напоминания: время и сохранение подтверждает пользователь. Суммы и названия счетов не передаются в уведомление. Автоматическая рассылка отчётов не включена.'),output);
  root.append(box);await load();
 }

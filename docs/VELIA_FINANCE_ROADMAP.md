@@ -121,3 +121,7 @@ one-time or weekly schedule; user reviews and saves. No sensitive financial
 amounts/merchant names in notifications. No scheduled report generation or
 delivery, no background scanner, no automated money movement. Test full
 authenticated interaction and Pulse delivery before release.
+
+Attention baselines are cached per exact group and candidate date to avoid
+recomputing median/MAD for every transaction. JSON export is local and
+explicit; no external delivery. Same-day reminder leaves time for user input.
