@@ -110,3 +110,6 @@ LogFormer needs training data and verified redistribution rights; no code/weight
 integrated. SecureBERT2.0-NER Apache-2.0 (not MIT), candidate for public advisory
 entity extraction only, no raw chats or logs; separate approval for non-MIT and
 offline resource qualification before loading weights.
+
+## Training runbook (RU)
+See [TRAINING_RUNBOOK_RU.md](TRAINING_RUNBOOK_RU.md). Training is deferred until representative traffic and verified data coverage. The offline reviewed-data contract checks chronology, coverage and labels; no collector, scheduled training, artifact persistence or live inference has been enabled.
