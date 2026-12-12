@@ -88,3 +88,25 @@ All infrastructure changes require separate owner approval. The assessment
 uses the same process-local bounded SOC history; no persistence or new service.
 Six standalone unit tests cover the advisory engine. Admin route acceptance,
 full CI, upstream AI agents and live integrations remain separate gates.
+
+## Specialized ML qualification
+KitNET upstream MIT code is vendored under third_party/guardian_kitnet at a
+fixed revision with attribution and compatibility fixes. Run in an isolated
+Python 3.11/3.12 CPU environment:
+  python -m pip install -r requirements-guardian-ml.txt
+  python -m unittest discover -s tests -p test_velia_guardian_anomaly.py
+  python -m scripts.guardian_kitnet_qualify --synthetic
+For operator-reviewed data, use --reviewed-data with JSON containing separate
+training, calibration and evaluation arrays of complete fixed eight-counter
+one-minute observations. All rows must have the same feature keys, normal
+training and calibration independently reviewed, including known idle windows;
+do not infer zero counters from missing telemetry. No automatic online training
+from untrusted traffic, no data upload, no checkpoint loading, no production
+threshold or automated blocking. Synthetic results are not real attack accuracy.
+A representative baseline and independent incident-labelled evaluation, false
+positive rate, drift and CPU/RAM acceptance are required before any live hook.
+Kitsune requires packet-level access and is intentionally not installed here.
+LogFormer needs training data and verified redistribution rights; no code/weights
+integrated. SecureBERT2.0-NER Apache-2.0 (not MIT), candidate for public advisory
+entity extraction only, no raw chats or logs; separate approval for non-MIT and
+offline resource qualification before loading weights.

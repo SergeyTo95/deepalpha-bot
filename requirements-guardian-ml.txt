@@ -1,0 +1,3 @@
+# Optional isolated CPU qualification only. Not part of production requirements.
+numpy==2.2.6
+scipy==1.15.3
