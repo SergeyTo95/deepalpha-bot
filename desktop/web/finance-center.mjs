@@ -53,6 +53,23 @@ export async function mountFinanceCenter(root,{signal,toast,open}){
   const market=card('Справочные валютные курсы ЕЦБ'),[label,code]=field('Валюта к EUR','USD'),quote=el('p');
   const get=btn('Получить курс',()=>run(get,async()=>{const r=await request('ecb',{currency:code.value.trim().toUpperCase()},signal);guard();quote.textContent='1 '+r.base+' = '+r.rate+' '+r.quote+' · '+r.date+' · '+r.source+'. Справочный, не цена сделки.';}));
   market.append(label,get,quote,el('p','Требуется разрешение администратора на внешний источник. Автообновление не включено.'));root.append(market);
+  const advanced=card('Расширенная аналитика: проверяемые исходные данные');
+  const advancedType=el('select'),advancedInput=el('textarea'),advancedResult=el('pre');
+  advancedInput.maxLength=52000;advancedInput.rows=12;advancedResult.style.whiteSpace='pre-wrap';
+  const examples={
+    returns:['Доходность с учётом вводов и выводов', {currency:'USD',observations:[{date:'2020-01-01',value:'100',external_flow:'0'},{date:'2020-01-02',value:'120',external_flow:'10'},{date:'2020-01-03',value:'130',external_flow:'0'}]}],
+    fifo:['Сделки: себестоимость FIFO',{currency:'USD',instrument:'Пример',trades:[{id:'1',date:'2020-01-01',side:'buy',quantity:'10',price:'10',fee:'1'},{id:'2',date:'2020-01-02',side:'sell',quantity:'5',price:'12',fee:'1'}]}],
+    trial_balance:['Оборотно-сальдовая сверка',{currency:'USD',entries:[{id:'1',date:'2020-01-01',lines:[{account:'Cash',debit:'100',credit:'0'},{account:'Capital',debit:'0',credit:'100'}]}]}],
+    aging:['Сроки задолженности',{currency:'USD',as_of:'2020-04-01',invoices:[{id:'1',kind:'receivable',due_date:'2020-03-01',outstanding:'150'},{id:'2',kind:'payable',due_date:'2020-05-01',outstanding:'50'}]}]
+  };
+  for(const [k,[title]] of Object.entries(examples)){const o=el('option',title);o.value=k;advancedType.append(o);}
+  const resetExample=()=>{advancedInput.value=JSON.stringify(examples[advancedType.value][1],null,2);advancedResult.textContent='';};
+  advancedType.addEventListener('change',resetExample);resetExample();
+  const evaluate=btn('Рассчитать расширенный отчёт',()=>run(evaluate,async()=>{const kind=advancedType.value;const r=await request('advanced',{tool:kind,inputs:JSON.parse(advancedInput.value)},signal);guard();if(advancedType.value===kind)advancedResult.textContent=JSON.stringify(r,null,2);}));
+  advanced.append(el('p','Показан пример формата JSON. Замени исходные данные; расчёт не изменяет журнал и не создаёт сделки.'),advancedType,advancedInput,evaluate,advancedResult);root.append(advanced);
+  const sec=card('Отчётность компаний SEC'),[secLabel,cik]=field('CIK компании',''),filings=el('div');
+  const find=btn('Найти отчёты',()=>run(find,async()=>{const r=await request('sec',{cik:cik.value.trim()},signal);guard();filings.replaceChildren(el('h4',r.name));for(const f of r.filings){const a=el('a',f.form+' · '+f.filing_date);if(f.url.startsWith('https://www.sec.gov/Archives/edgar/data/')){a.href=f.url;a.target='_blank';a.rel='noopener noreferrer';const p=el('p');p.append(a);filings.append(p);}}}));
+  sec.append(secLabel,find,filings,el('p','Официальные ссылки на документы SEC. Извлечение показателей отчётности пока не подключено.'));root.append(sec);
   const roles=card('Финансовые помощники — шаблоны поручений');
   roles.append(el('p','Скопируй инструкцию для существующего чата. Это шаблоны ролей, а не отдельные обученные модели.'));
   for(const role of meta.roles){const p=el('p',role.name+': '+role.task_template);const copy=btn('Скопировать',()=>run(copy,async()=>{await navigator.clipboard.writeText(role.task_template);toast('Инструкция скопирована.');}));roles.append(p,copy);}

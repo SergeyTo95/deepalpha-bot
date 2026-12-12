@@ -40,3 +40,49 @@ def ecb_rate(code, *, opener=None):
     return {"base": "EUR", "quote": code, "rate": row["OBS_VALUE"], "date": row["TIME_PERIOD"],
             "source": "ECB reference rate", "source_url": "https://data.ecb.europa.eu/",
             "indicative": True, "tradable_quote": False, "saved": False}
+
+
+# SEC submissions endpoint supplies source-backed filing metadata, not valuations.
+# Only public CIK leaves the application; explicit operator contact is mandatory.
+def sec_filings(cik, *, opener=None):
+    import json
+    if not isinstance(cik,str) or not re.fullmatch(r"[0-9]{1,10}",cik) or int(cik)==0:
+        fail("finance_market_invalid_cik")
+    if not enabled():
+        fail("finance_market_disabled")
+    contact = os.getenv("VELIA_FINANCE_SEC_USER_AGENT","")
+    if not re.fullmatch(r"[ -~]{10,160}",contact) or "@" not in contact:
+        fail("finance_market_sec_contact_required")
+    padded = cik.zfill(10)
+    req = Request("https://data.sec.gov/submissions/CIK"+padded+".json",
+                  headers={"Accept":"application/json","User-Agent":contact})
+    with (opener or build_opener(NoRedirect())).open(req,timeout=10) as res:
+        raw = res.read(8*1024*1024+1)
+    if len(raw)>8*1024*1024:
+        fail("finance_market_response_limit")
+    doc = json.loads(raw)
+    if str(doc.get("cik","")).lstrip("0") != padded.lstrip("0"):
+        fail("finance_market_invalid_data")
+    name = doc.get("name")
+    if not isinstance(name,str) or not name or len(name)>300:
+        fail("finance_market_invalid_data")
+    recent = doc["filings"]["recent"]
+    keys = ("form","filingDate","accessionNumber","primaryDocument")
+    if any(not isinstance(recent.get(k),list) for k in keys) or len({len(recent[k]) for k in keys})!=1:
+        fail("finance_market_invalid_data")
+    results=[]
+    for form,date,accession,document in zip(*(recent[k] for k in keys)):
+        if form not in ("10-K","10-Q","8-K","20-F","6-K","10-K/A","10-Q/A"):
+            continue
+        if not isinstance(accession,str) or not re.fullmatch(r"\d{10}-\d{2}-\d{6}",accession):
+            continue
+        if not isinstance(document,str) or not re.fullmatch(r"[A-Za-z0-9_.-]{1,150}",document) or document in (".",".."):
+            continue
+        if day(date)>today():
+            continue
+        results.append({"form":form,"filing_date":date,"accession":accession,
+            "url":"https://www.sec.gov/Archives/edgar/data/"+str(int(cik))+"/"+accession.replace("-","")+"/"+document})
+        if len(results)>=25:
+            break
+    return {"cik":padded,"name":name,"filings":results,"source":"SEC EDGAR",
+            "saved":False,"financial_metrics_extracted":False}

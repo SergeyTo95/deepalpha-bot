@@ -30,3 +30,17 @@ CSV, reference FX adapter and role instruction catalog. Remaining stages:
 9. Bank/broker connections and tax/regulatory review are separate release gates.
 No new Railway services, paid API, model weights or credentials in this phase.
 No live SEC/CCXT/OpenBB/FinRobot/FinGPT integration claimed.
+
+## Increment 2
+Added input-only time-weighted returns with end-period external flows, observed
+drawdown, daily sample volatility for consecutive dates, FIFO realized gain
+including fees, single-currency double-entry trial balance and receivable/payable
+aging. These do not change the accounting ledger. Advanced UI currently uses
+editable JSON samples; guided rows and saved inputs remain future work.
+SEC submissions reader returns filing metadata and official document links
+only; does not extract XBRL numbers. Requires the existing public-data flag
+and VELIA_FINANCE_SEC_USER_AGENT with operator contact. See
+https://www.sec.gov/search-filings/edgar-application-programming-interfaces
+and https://www.sec.gov/search-filings/edgar-search-assistance/accessing-edgar-data.
+Validate live provider response, fair-access and shared rate limits before
+activation. No automatic background market data fetch.

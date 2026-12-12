@@ -7,7 +7,8 @@ from desktop.finance import FinanceError, analyze, fields, today, zone
 from desktop.finance_store import FinanceStore
 from desktop.finance_center import calculate, catalog
 from desktop.finance_import import preview_csv
-from desktop.finance_market import ecb_rate
+from desktop.finance_market import ecb_rate, sec_filings
+from desktop.finance_advanced import advanced
 from velia_desktop_routes import AuthenticationUnavailable
 
 logger = logging.getLogger(__name__)
@@ -126,6 +127,15 @@ def setup_finance_routes(app, *, session_for, same_origin, json_response, store=
             elif action == 'import-preview':
                 fields(data, ('csv',))
                 report = preview_csv(data['csv'])
+            elif action == 'advanced':
+                fields(data, ('tool', 'inputs'))
+                report = await asyncio.to_thread(advanced, data['tool'], data['inputs'])
+            elif action == 'sec':
+                fields(data, ('cik',))
+                if market_slots.locked():
+                    return json_response({'ok': False, 'error': 'finance_market_busy'}, 429)
+                async with market_slots:
+                    report = await asyncio.to_thread(sec_filings, data['cik'])
             elif action == 'ecb':
                 fields(data, ('currency',))
                 if market_slots.locked():
@@ -146,4 +156,4 @@ def setup_finance_routes(app, *, session_for, same_origin, json_response, store=
         except Exception:
             logger.warning('VELIA_FINANCE_CENTER_REQUEST_FAILED')
             return json_response({'ok': False, 'error': 'finance_center_unavailable'}, 503)
-    app.router.add_post('/web-api/v1/finance/center/{action:catalog|calculate|import-preview|ecb}', center)
+    app.router.add_post('/web-api/v1/finance/center/{action:catalog|calculate|import-preview|ecb|advanced|sec}', center)

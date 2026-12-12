@@ -4,7 +4,7 @@ import io
 from desktop.finance import amount, currency, day, text, fail, today
 
 HEADER = ["date", "kind", "amount", "currency", "account_id", "category"]
-KINDS = {"revenue", "expense", "transfer", "financing", "investment"}
+KINDS = {"revenue", "expense", "transfer_in", "transfer_out", "financing_in", "financing_out", "investment_in", "investment_out"}
 
 
 def preview_csv(source):
