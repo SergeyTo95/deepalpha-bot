@@ -3,6 +3,7 @@ import {financeMission} from './finance-missions.mjs';
 import {mountFinancePlans} from './finance-plans.mjs';
 import {mountFinanceAutopilot} from './finance-autopilot.mjs';
 import {mountFinanceResearch} from './finance-research.mjs';
+import {mountFinanceTerminal} from './finance-terminal.mjs';
 const el=(tag,txt)=>{const x=document.createElement(tag);if(txt!==undefined)x.textContent=txt;return x;};
 const card=(title)=>{const x=el('section');x.className='feature-card';x.append(el('h3',title));return x;};
 const btn=(title,fn)=>{const b=el('button',title);b.type='button';b.addEventListener('click',fn);return b;};
@@ -98,6 +99,7 @@ export async function mountFinanceCenter(root,{signal,toast,open,missionClient})
   const find=btn('Найти отчёты',()=>run(find,async()=>{const r=await request('sec',{cik:cik.value.trim()},signal);guard();filings.replaceChildren(el('h4',r.name));for(const f of r.filings){const a=el('a',f.form+' · '+f.filing_date);if(f.url.startsWith('https://www.sec.gov/Archives/edgar/data/')){a.href=f.url;a.target='_blank';a.rel='noopener noreferrer';const p=el('p');p.append(a);filings.append(p);}}}));
   sec.append(secLabel,find,filings,el('p','Официальные ссылки на документы SEC. Для извлечения годовых показателей используй Financial Research ниже.'));root.append(sec);
   mountFinanceResearch(root,{request,signal,toast});
+  mountFinanceTerminal(root,{request,signal,toast});
   const roles=card('Финансовые помощники — шаблоны поручений');
   roles.append(el('p','Скопируй инструкцию для существующего чата. Это шаблоны ролей, а не отдельные обученные модели.'));
   for(const role of meta.roles){const p=el('p',role.name+': '+role.task_template);const copy=btn('Скопировать',()=>run(copy,async()=>{await navigator.clipboard.writeText(role.task_template);toast('Инструкция скопирована.');}));roles.append(p,copy);}

@@ -153,3 +153,16 @@ missing years as null. Ten annual indicators (all in percent or percent of GDP).
 Exact count and live provider availability depend on the catalog, not a hardcoded
 number. Data may be missing for individual countries. Provider flag still off.
 Source: https://datahelpdesk.worldbank.org/knowledgebase/articles/898590-country-api-queries
+
+## Increment 10 — Financial Terminal
+Native SVG closed-candle chart and manual indicator engine (SMA20, EMA12/26,
+Wilder RSI14, MACD 12/26/9, Bollinger 20/2), resets indicator history on gaps,
+does not extrapolate missing bars. Up to 720 validated bars, last 120 rendered.
+Kraken public OHLC adapter: five fixed spot pairs, four intervals, drops
+uncommitted candle, bounded response, no keys or order methods. Requires both
+VELIA_FINANCE_PUBLIC_DATA_ENABLED and VELIA_FINANCE_KRAKEN_ENABLED=true;
+remain disabled pending source rights review and live acceptance. Source:
+https://support.kraken.com/articles/advanced-api-faq
+Watchlist currently in-memory for open section, not persistent or scheduled.
+No stock screener, economic calendar, financial news or price-trigger monitoring
+yet. Manual candle data stays in authenticated VELIA routes. No new packages.

@@ -12,6 +12,7 @@ from desktop.finance_advanced import advanced
 from desktop.finance_plans import edit_plans, report as plans_report
 from desktop.finance_autopilot import build_attention
 from desktop.finance_research import sec_annual, peer_comparison, macro_history, country_catalog
+from desktop.finance_terminal import indicators, public_candles
 from velia_desktop_routes import AuthenticationUnavailable
 
 logger = logging.getLogger(__name__)
@@ -185,6 +186,17 @@ def setup_finance_routes(app, *, session_for, same_origin, json_response, store=
             elif action == 'advanced':
                 fields(data, ('tool', 'inputs'))
                 report = await asyncio.to_thread(advanced, data['tool'], data['inputs'])
+            elif action == 'terminal-analyze':
+                fields(data,('candles','interval'))
+                from datetime import datetime, timezone
+                report=await asyncio.to_thread(indicators,data['candles'],data['interval'],int(datetime.now(timezone.utc).timestamp()))
+                report.update(source='User-supplied candles',production_qualified=False)
+            elif action == 'terminal-market':
+                fields(data,('pair','interval'))
+                if market_slots.locked():
+                    return json_response({'ok':False,'error':'finance_market_busy'},429)
+                async with market_slots:
+                    report=await asyncio.to_thread(public_candles,data['pair'],data['interval'])
             elif action == 'research-peers':
                 fields(data,('companies',))
                 report=peer_comparison(data)
@@ -230,4 +242,4 @@ def setup_finance_routes(app, *, session_for, same_origin, json_response, store=
         except Exception:
             logger.warning('VELIA_FINANCE_CENTER_REQUEST_FAILED')
             return json_response({'ok': False, 'error': 'finance_center_unavailable'}, 503)
-    app.router.add_post('/web-api/v1/finance/center/{action:catalog|calculate|import-preview|import-stage|import-commit|ecb|advanced|sec|plans-load|plans-preview|plans-commit|plans-report|attention|research-annual|research-peers|research-macro|research-countries}', center)
+    app.router.add_post('/web-api/v1/finance/center/{action:catalog|calculate|import-preview|import-stage|import-commit|ecb|advanced|sec|plans-load|plans-preview|plans-commit|plans-report|attention|research-annual|research-peers|research-macro|research-countries|terminal-analyze|terminal-market}', center)
