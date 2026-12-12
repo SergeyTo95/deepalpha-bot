@@ -1,5 +1,6 @@
 import {financeRequest, financeReport} from './finance.mjs';
 import {financeMission} from './finance-missions.mjs';
+import {mountFinancePlans} from './finance-plans.mjs';
 const el=(tag,txt)=>{const x=document.createElement(tag);if(txt!==undefined)x.textContent=txt;return x;};
 const card=(title)=>{const x=el('section');x.className='feature-card';x.append(el('h3',title));return x;};
 const btn=(title,fn)=>{const b=el('button',title);b.type='button';b.addEventListener('click',fn);return b;};
@@ -39,6 +40,8 @@ export async function mountFinanceCenter(root,{signal,toast,open,missionClient})
     if(period.value==='month'){query.preset='month';}
     const r=await financeRequest('analyze',{time_zone:tz,query},signal);guard();summary.textContent=financeReport(r.report);
   }));ledger.append(period,load,summary,el('p','Для записи и изменения операций используй существующий финансовый чат.'));root.append(ledger);
+  try{await mountFinancePlans(root,{signal,request,toast});guard();}
+  catch(e){guard();root.append(el('p','Планы пока недоступны. Другие финансовые инструменты можно использовать.'));}
   const calc=card('Финансовые калькуляторы'),select=el('select'),inputs=el('div'),result=el('div');
   for(const t of meta.tools){const o=el('option',t.title);o.value=t.id;select.append(o);}
   const [currencyLabel,currencyInput]=field('Валюта','USD');

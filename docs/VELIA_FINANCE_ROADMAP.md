@@ -92,3 +92,19 @@ baseline, no price downloads, no brokerage, no portfolio writes. FinGPT
 candidate evaluation contract compares sentiment labels to an existing model;
 no model weights, inference, training or live connection. See
 [FINANCE_MODEL_QUALIFICATION_RU.md](FINANCE_MODEL_QUALIFICATION_RU.md).
+
+## Increment 6 — native planning
+Monthly category envelopes (project/currency scoped), goals with manual saved
+amount, monthly recurring income/expense schedule, internal invoice and payable/
+receivable register. Existing ledger supplies recorded expense totals, not
+verified bank balances. Plans use a separate encrypted owner-bound table in the
+same database, revision compare-and-swap, reviewed individual edit/delete.
+Report is calculated on demand from saved plans and ledger. No scheduled
+delivery, auto-posting, bank synchronization, payment, tax invoice generation,
+or automatic matching. User manually records invoice settlement. Currency
+totals never combined. Full account deletion and export integration for the
+new table must be checked before public release.
+Actual Budget reference: https://actualbudget.org/docs/api/ (official Node
+client @actual-app/api). Envelope concept implemented independently; no
+Actual code, server, direct file import or sync installed. Dedicated adapter
+requires version-specific test and currency minor-unit validation.

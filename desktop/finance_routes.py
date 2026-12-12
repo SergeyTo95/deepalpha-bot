@@ -9,6 +9,7 @@ from desktop.finance_center import calculate, catalog
 from desktop.finance_import import preview_csv, prepare_import
 from desktop.finance_market import ecb_rate, sec_filings
 from desktop.finance_advanced import advanced
+from desktop.finance_plans import edit_plans, report as plans_report
 from velia_desktop_routes import AuthenticationUnavailable
 
 logger = logging.getLogger(__name__)
@@ -144,6 +145,34 @@ def setup_finance_routes(app, *, session_for, same_origin, json_response, store=
                         raise FinanceError('finance_confirmation_required',409)
                     result=await asyncio.to_thread(store.save,session.user_id,candidate,saved['revision'])
                     report={**result,'count':report['count'],'saved':True,'reconciled':False}
+            elif action in ('plans-load','plans-preview','plans-commit','plans-report'):
+                if store is None:
+                    raise FinanceError('finance_storage_unavailable',503)
+                saved=await asyncio.to_thread(store.load_plans,session.user_id)
+                if action=='plans-load':
+                    fields(data,())
+                    report=saved
+                elif action=='plans-report':
+                    fields(data,('month',),('time_zone',))
+                    snapshot=await asyncio.to_thread(store.load,session.user_id)
+                    report=await asyncio.to_thread(plans_report,saved['plans'],snapshot['snapshot'],
+                                                   data['month'],today(data.get('time_zone','UTC')))
+                else:
+                    fields(data,('edit','revision') if action=='plans-preview'
+                           else ('edit','revision','preview_hash','confirmed'))
+                    if saved['revision']!=data['revision']:
+                        raise FinanceError('finance_revision_conflict',409)
+                    import hashlib, hmac, json
+                    candidate,change=edit_plans(saved['plans'],data['edit'])
+                    digest=hashlib.sha256(json.dumps({'revision':saved['revision'],'change':change},
+                                    ensure_ascii=False,sort_keys=True,separators=(',',':')).encode()).hexdigest()
+                    report={'change':change,'preview_hash':digest,'revision':saved['revision'],'saved':False}
+                    if action=='plans-commit':
+                        if (data['confirmed'] is not True or not isinstance(data['preview_hash'],str)
+                                or not hmac.compare_digest(digest,data['preview_hash'])):
+                            raise FinanceError('finance_confirmation_required',409)
+                        result=await asyncio.to_thread(store.save_plans,session.user_id,candidate,saved['revision'])
+                        report={**result,'saved':True}
             elif action == 'advanced':
                 fields(data, ('tool', 'inputs'))
                 report = await asyncio.to_thread(advanced, data['tool'], data['inputs'])
@@ -173,4 +202,4 @@ def setup_finance_routes(app, *, session_for, same_origin, json_response, store=
         except Exception:
             logger.warning('VELIA_FINANCE_CENTER_REQUEST_FAILED')
             return json_response({'ok': False, 'error': 'finance_center_unavailable'}, 503)
-    app.router.add_post('/web-api/v1/finance/center/{action:catalog|calculate|import-preview|import-stage|import-commit|ecb|advanced|sec}', center)
+    app.router.add_post('/web-api/v1/finance/center/{action:catalog|calculate|import-preview|import-stage|import-commit|ecb|advanced|sec|plans-load|plans-preview|plans-commit|plans-report}', center)
