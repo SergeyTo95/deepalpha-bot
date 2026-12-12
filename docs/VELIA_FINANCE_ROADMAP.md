@@ -175,3 +175,6 @@ No new backend route, dependency, polling or background task. Overview makes
 one monthly analysis request and one attention request; user can refresh them.
 Tab state is in memory for the open section. Existing financial permissions and
 confirmations remain. No synthetic balances or cross-currency sums.
+
+## Cross-section usability
+Finance assigned to searchable workspace menu. Clearer labels, collapsible project/agent creation and project settings, work settings and search, Agentix architecture, Pulse device settings, and external model settings. Existing actions retained. Shared scoped mobile-friendly CSS; no new requests or services. Studio remains intentionally paused. Full browser acceptance required.

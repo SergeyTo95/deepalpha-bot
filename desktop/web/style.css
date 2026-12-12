@@ -2030,3 +2030,28 @@ dialog::backdrop {
 .sidebar .search-box{margin:11px 4px 16px;border-top:1px solid var(--border);padding-top:16px}
 @media(max-width:700px){.feature-menu-summary{min-height:46px}.feature-nav .feature-menu-item{min-height:44px}}
 @media(prefers-reduced-motion:reduce){.feature-menu-chevron{transition:none}}
+
+/* Shared usability layer. Scoped to standalone feature pages, not chat or embedded apps. */
+.velia-section:not(.fin-center){min-width:0;max-width:1040px}
+.velia-section:not(.fin-center)>h2{font-size:clamp(18px,3vw,22px);letter-spacing:-.35px;margin:24px 0 10px}
+.velia-section:not(.fin-center)>.feature-card{background:var(--surface);border-radius:18px;margin:12px 0}
+.velia-section:not(.fin-center)>.feature-card>h3{font-size:17px;letter-spacing:-.2px}
+.velia-section .ux-intro{padding:20px;background:var(--surface);border:1px solid var(--border);border-radius:18px}
+.velia-section .ux-intro p{color:var(--soft);max-width:60ch;margin:8px 0 14px}
+.velia-section .feature-advanced{border:1px solid var(--border);border-radius:14px;background:var(--surface);padding:0 15px;margin:12px 0;overflow-wrap:anywhere}
+.velia-section .feature-advanced>summary{cursor:pointer;font-weight:600;padding:15px 0;line-height:1.5;color:var(--text)}
+.velia-section .feature-advanced[open]{padding-bottom:14px}
+.velia-section .feature-advanced[open]>summary{border-bottom:1px solid var(--border);margin-bottom:12px}
+.velia-section .ux-create>summary{font-size:15px}
+.velia-section .feature-advanced>.feature-form{margin:0;max-width:none;border:0;background:transparent;padding:10px 0}
+.velia-section:not(.fin-center) .feature-form{gap:14px;border-radius:16px;max-width:100%}
+.velia-section .feature-actions{align-items:center;gap:8px}
+.velia-section .feature-actions select{width:auto;min-width:0;max-width:100%}
+.velia-section button:focus-visible,.velia-section summary:focus-visible{outline:2px solid var(--strong);outline-offset:2px}
+.velia-section .feature-card pre{white-space:pre-wrap;overflow-wrap:anywhere;max-width:100%;overflow:auto}
+.velia-section .feature-card textarea{max-width:100%;box-sizing:border-box}
+.velia-section .feature-empty{border:1px dashed var(--border);border-radius:14px;padding:18px;color:var(--soft)}
+.velia-section .task-tabs{display:flex;flex-wrap:wrap;gap:5px;border:1px solid var(--border);padding:4px;border-radius:14px;background:var(--surface)}
+.velia-section .task-tabs button{flex:1 1 auto;border:0;background:transparent}
+.velia-section .task-tabs button[aria-pressed=true]{background:var(--hover);box-shadow:inset 0 -2px var(--strong)}
+@media(max-width:640px){.velia-section:not(.fin-center) .feature-form,.velia-section:not(.fin-center)>.feature-card{padding:15px}.velia-section .feature-advanced{padding-inline:12px}.velia-section .feature-advanced>.feature-form{padding:8px 0}.velia-section .feature-actions>button{min-height:44px;max-width:100%}.velia-section .task-tabs button{font-size:12px;padding:8px}.velia-section .feature-actions select{flex:1 1 120px}.feature-header{gap:10px;margin-bottom:16px;padding-bottom:16px}.feature-header h1{margin:5px 0 7px}.feature-header p{font-size:13px}}

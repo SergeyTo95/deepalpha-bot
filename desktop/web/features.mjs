@@ -314,13 +314,14 @@ export function setupFeatures({notebook,pulse,webPush,openPulseResource=()=>{},o
     document.getElementById('sidebar').classList.remove('open'); document.getElementById('scrim').hidden = true; document.getElementById('menu').setAttribute('aria-expanded','false'); nav.querySelectorAll('button').forEach(b=>{if(b.dataset.section===name)b.setAttribute('aria-current','page');});
     const head = node('div', undefined, 'feature-header'), heading=node('div');
     const study = name==='tutor'?tutorCopy(tutorLocale()):null;
-    if(!study)heading.append(node('span','ВОЗМОЖНОСТИ VELIA','feature-eyebrow'));
-    heading.append(node('h1',study?.title||SECTIONS.find(s=>s[0]===name)?.[1]||'VELIA'),
+    if(!study)heading.append(node('span','VELIA','feature-eyebrow'));
+    const friendlyTitles={shared:'Совместная работа',autopilot:'Задачи и поручения',medical:'Здоровье',agents:'ИИ-помощники',agentix:'Создание приложений',pulse:'Напоминания',map:'Места и маршруты',profile:'Мой профиль',plugins:'Подключения',balance:'Тариф и токены'};
+    heading.append(node('h1',study?.title||friendlyTitles[name]||SECTIONS.find(s=>s[0]===name)?.[1]||'VELIA'),
       node('p',study?.description||descriptions[name]));
     head.append(heading,button(study?.back||'К диалогу',close));
     if(study)head.lang=tutorLocale();
     const title=heading.querySelector('h1');title.tabIndex=-1;root.append(head);title.focus({preventScroll:true});
-    const body = node('div',undefined,'feature-body'); root.append(body); const loading=node('p','Загрузка…','feature-empty'); loading.setAttribute('role','status'); body.append(loading);
+    const body = node('div',undefined,'feature-body');body.dataset.feature=name;body.classList.add('velia-section'); root.append(body); const loading=node('p','Загрузка…','feature-empty'); loading.setAttribute('role','status'); body.append(loading);
     try {
       if(name==='finance'){body.replaceChildren();await mountFinanceCenter(body,{signal:controller.signal,toast,open,missionClient,backToChat:close});return;}
       if(name==='tutor'){
@@ -415,7 +416,8 @@ export function setupFeatures({notebook,pulse,webPush,openPulseResource=()=>{},o
         body.replaceChildren();
         const preferences = node('div');
         body.append(preferences);
-        void externalModelSettings(body, controller.signal);
+        const advanced=node('details',undefined,'feature-advanced');advanced.append(node('summary','Дополнительные модели ИИ'));const models=node('div');advanced.append(models);body.append(advanced);
+        let modelsLoaded=false;advanced.ontoggle=()=>{if(advanced.open&&!modelsLoaded){modelsLoaded=true;void externalModelSettings(models,controller.signal);}};
         const r = await call('profile');
         if (ticket !== epoch) return;
         preferences.replaceChildren(form([['preferred_name','Как обращаться'],['about_me','О себе','textarea']],
@@ -474,11 +476,11 @@ export function setupFeatures({notebook,pulse,webPush,openPulseResource=()=>{},o
           return;
         }
         const fields=['title','goal','audience','style','constraints'].map(k=>[k,labels[k],k==='title'?'text':'textarea']);
-        body.replaceChildren(form(fields,'Создать проект',async d=>{await call('projects',{method:'POST',data:{passport:d},key:crypto.randomUUID()});await refresh();}));
+        const createProject=node('details',undefined,'feature-advanced ux-create');createProject.append(node('summary','＋ Создать проект'),form(fields,'Создать проект',async d=>{await call('projects',{method:'POST',data:{passport:d},key:crypto.randomUUID()});createProject.open=false;await refresh();}));body.replaceChildren(createProject,node('h2','Мои проекты'));
         const list=node('div');body.append(list);
         const detail=async(p,card)=>{
           const r=await call('projects/'+p.id);if(ticket!==epoch)return;
-          card.replaceChildren(node('h3',r.project.passport.title),form(fields,'Сохранить изменения',async d=>{await call('projects/'+p.id,{method:'PATCH',data:{passport:d,expected_revision:r.project.revision}});await detail(p,card);},r.project.passport));
+          const editProject=node('details',undefined,'feature-advanced');editProject.append(node('summary','Настройки проекта'),form(fields,'Сохранить изменения',async d=>{await call('projects/'+p.id,{method:'PATCH',data:{passport:d,expected_revision:r.project.revision}});await detail(p,card);},r.project.passport));card.replaceChildren(node('h3',r.project.passport.title),editProject);
           const work=node('section',undefined,'feature-card'),resources=node('div'),resourcePath='project-resources?project_id='+encodeURIComponent(p.id);
           card.append(work,form([['kind','Тип','select',[['chat','Диалог'],['deepalpha','DeepAlpha'],['image','Изображения'],['video','Видео'],['music','Музыка']]],['title','Название'],['query','Запрос','textarea']],'Добавить ресурс',async d=>{await call('project-resources',{method:'POST',data:{...d,project_id:p.id},key:crypto.randomUUID()});await detail(p,card);}),resources);
           const materialsRequest=call(resourcePath);
@@ -595,18 +597,18 @@ export function setupFeatures({notebook,pulse,webPush,openPulseResource=()=>{},o
       } else if (name === 'agents') {
         const capabilities = await call('agents/capabilities'); if(ticket!==epoch)return;
         const agentFields=[['name','Название'],['description','Описание','textarea'],['instructions','Инструкции','textarea'],['capability_ids','Возможности агента','multi',(capabilities.capabilities||[]).map(c=>[c.id,c.name])],['spec_mode_enabled','Работать по плану','checkbox']];
-        body.replaceChildren(form(agentFields, 'Создать агента',async d=>{await call('agents',{method:'POST',data:{...d,can_create_chats:true}});await refresh();}));
+        const createAgent=node('details',undefined,'feature-advanced ux-create');createAgent.append(node('summary','＋ Создать помощника'),form(agentFields, 'Создать агента',async d=>{await call('agents',{method:'POST',data:{...d,can_create_chats:true}});createAgent.open=false;await refresh();}));body.replaceChildren(createAgent,node('h2','Мои помощники'));
         const list=node('div');body.append(list);
         const refresh=()=>collection('agents','agents',list,async(a,card)=>{card.append(display(a));actions(card,[['Настроить',async()=>{const r=await call('agents/'+a.id);if(ticket!==epoch)return;const current=r.agent;card.replaceChildren(node('h3',current.name),form(agentFields,'Сохранить агента',async d=>{await call('agents/'+a.id,{method:'PATCH',data:d});await refresh();},{...current,capability_ids:(current.capabilities||[]).map(c=>c.id)}),button('Отмена',()=>refresh()));}],['Новый диалог',async()=>{const r=await call(`agents/${a.id}/conversations`,{method:'POST',data:{title:a.name}});close();await openConversation(r.conversation);}],['Удалить',async()=>{if(!confirm('Удалить этого агента?'))return;await call('agents/'+a.id,{method:'DELETE'});await refresh();}]]);});await refresh();
       } else if (name === 'autopilot') {
         await taskHub(body,draft);
       }
-    } catch(e) {if(e.name!=='AbortError'&&ticket===epoch){const message=node('p',e.message,'feature-notice');message.setAttribute('role','alert');body.replaceChildren(message,button('Повторить',()=>open(name)));}}
+    } catch(e) {if(e.name!=='AbortError'&&ticket===epoch){const message=node('p',e.message,'feature-notice');message.setAttribute('role','alert');body.replaceChildren(message,button('Повторить',()=>open(name,draft)));}}
   }
   async function topicHistory(name,body,ticket) {
     const list=node('div',undefined,'research-list');
     const archive=node('div');
-    body.replaceChildren(list,archive);
+    const intro=node('section',undefined,'feature-card ux-intro');intro.append(node('h3',name==='research'?'Начать исследование':'Задать вопрос о здоровье'),node('p',name==='research'?'Опиши вопрос в общем чате. Здесь будут сохранённые исследования.':'Опиши вопрос или прикрепи медицинский документ в общем чате. ИИ может ошибаться и не заменяет врача.'));const go=button('Перейти в чат',close);go.classList.add('feature-primary');intro.append(go);body.replaceChildren(intro,node('h2','Мои материалы'),list,archive);
     const linked=new Set();
     async function page(offset=0) {
       const data=await call(`chat-topics?kind=${name}&offset=${offset}`);
@@ -891,7 +893,7 @@ export function setupFeatures({notebook,pulse,webPush,openPulseResource=()=>{},o
       // Reuse the chat's existing owner-scoped poller; no second polling loop.
       await state.poll();
     }
-    for(const [key,title] of [['missions','Миссии'],['active','Выполняются'],['schedules','Запланировано'],['finished','Завершены']]){
+    for(const [key,title] of [['missions','Мои поручения'],['active','В работе'],['schedules','По расписанию'],['finished','Готовые']]){
       const b=button(title,()=>select(key));b.dataset.tab=key;tabs.append(b);
     }
     await select(draft.instruction?'schedules':draft.tab||'missions');

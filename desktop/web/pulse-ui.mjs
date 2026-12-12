@@ -31,12 +31,12 @@ export function reminderForm(parent,{pulse,toast,signal,draft={},onSaved=()=>{}}
 }
 export async function mountPulse(parent,{pulse,webPush,notebook,toast,signal,draft={},missions,productEvent=()=>{},openResource=()=>{},openVisits=()=>{}}){
   const toolbar=node('div',null,'feature-actions'),editor=node('div'),cards=node('div',null,'pulse-cards'),overview=node('section',null,'pulse-overview'),inbox=node('div'),settingsBox=node('details');
-  const deviceBox=node('section',null,'feature-card');mountWebPush(deviceBox,{webPush,signal});
+  const deviceBox=node('details',null,'feature-advanced');deviceBox.append(node('summary','Уведомления на этом устройстве'));const devicePanel=node('section',null,'feature-card');deviceBox.append(devicePanel);mountWebPush(devicePanel,{webPush,signal});
   const settingsTitle=node('summary','Сводки, доставка и тихие часы');settingsBox.append(settingsTitle);
   let period='today',selectedNotice=null;
   const attention=node('section',null,'pulse-attention');
   const filter=node('select');filter.setAttribute('aria-label','Показать напоминания');for(const [v,t] of [['active','Предстоящие и незавершённые'],['done','Выполненные'],['cancelled','Отменённые']]){const o=node('option',t);o.value=v;filter.append(o);}
-  toolbar.append(button('Добавить напоминание',()=>edit()),button('Обновить',()=>load()),filter);parent.append(attention,overview,toolbar,editor,node('h2','Напоминания'),cards,inbox,deviceBox,settingsBox);let editing=false,settingsDrawn=false;
+  const add=button('＋ Напоминание',()=>edit());add.classList.add('feature-primary');toolbar.append(add,button('Обновить',()=>load()),filter);settingsBox.classList.add('feature-advanced');parent.append(toolbar,editor,attention,overview,node('h2','Напоминания'),cards,inbox,deviceBox,settingsBox);let editing=false,settingsDrawn=false;
   function edit(value={}){editing=true;editor.replaceChildren();reminderForm(editor,{pulse,toast,signal,draft:value,onSaved:()=>{editing=false;editor.replaceChildren();load();}});editor.append(button('Закрыть форму',()=>{editing=false;editor.replaceChildren();}));}
   async function operation(fn){try{await fn();if(!signal.aborted)await load();}catch(error){if(!signal.aborted)toast(error.message);}}
   function draw(){if(signal.aborted||parent.contains(document.activeElement)&&['INPUT','TEXTAREA','SELECT'].includes(document.activeElement.tagName))return;const data=pulse.state(),items=data.items||[],notifications=data.notifications||[];

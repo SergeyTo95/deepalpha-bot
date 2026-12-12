@@ -50,19 +50,20 @@ export function mountAgentix(root,{onHandoff,onSave,onList,onStatus,isAuthentica
   hero.append(state);root.append(hero);
   mountBusinessBuilder(root,{onHandoff,onSave,onList,onStatus,isAuthenticated});
 
+  const architectureInfo=el('details',null,'feature-advanced');architectureInfo.append(el('summary','Подробнее об Agentix и архитектуре'));root.append(architectureInfo);
   const intro=el('section',null,'agentix-block');
   intro.append(el('h2','Что такое Agentix'),el('p','Agentix превращает Velyon Core в технологический слой для разработчиков и компаний. Пользователи получают интеллектуального помощника непосредственно в привычном продукте, а его владелец управляет доступом, функциональностью, данными и расходами.'));
   const metrics=el('div',null,'agentix-benefits');
   for(const [title,body] of [['Для SaaS','Встраиваемый интеллект с доступом к разрешённым функциям продукта.'],['Для бизнеса','Агенты, которые помогают сотрудникам и выполняют согласованные процессы.'],['Для разработчиков','Версионированные API, SDK и предсказуемые контракты.']]){
     metrics.append(card(title,body));
   }
-  intro.append(metrics);root.append(intro);
+  intro.append(metrics);architectureInfo.append(intro);
 
   const modes=el('section',null,'agentix-block');
   modes.append(el('h2','Три способа подключения'),el('p','Выберите формат интеграции под архитектуру вашего продукта.','agentix-muted'));
   const modeGrid=el('div',null,'agentix-grid');
   for(const mode of AGENTIX_MODES)modeGrid.append(card(mode.title,mode.summary+' '+mode.detail,mode.points,mode.tag));
-  modes.append(modeGrid);root.append(modes);
+  modes.append(modeGrid);architectureInfo.append(modes);
 
   const architecture=el('section',null,'agentix-block');
   architecture.append(el('h2','Архитектура платформы'),el('p','Шесть логических слоёв отделяют пользовательские продукты от выполнения задач и управления инфраструктурой.','agentix-muted'));
@@ -72,7 +73,7 @@ export function mountAgentix(root,{onHandoff,onSave,onList,onStatus,isAuthentica
     row.append(el('span',num,'agentix-layer-index'));
     const copy=el('div');copy.append(el('strong',title),el('span',details));row.append(copy);layers.append(row);
   }
-  architecture.append(layers);root.append(architecture);
+  architecture.append(layers);architectureInfo.append(architecture);
 
   const useCases=el('section',null,'agentix-block');
   useCases.append(el('h2','Где используется Agentix'));
@@ -85,7 +86,7 @@ export function mountAgentix(root,{onHandoff,onSave,onList,onStatus,isAuthentica
     ['Сервисы разработчиков','Помощник в интерфейсе продукта, интеграции с репозиториями, документацией и задачами.'],
     ['Устройства и робототехника','Интерфейсы взаимодействия и управляющие сценарии с независимыми ограничителями безопасности.']
   ])cases.append(card(title,body));
-  useCases.append(cases);root.append(useCases);
+  useCases.append(cases);architectureInfo.append(useCases);
 
   const safeguards=el('section',null,'agentix-block');
   safeguards.append(el('h2','Контроль, доверие, безопасность'));
@@ -96,7 +97,7 @@ export function mountAgentix(root,{onHandoff,onSave,onList,onStatus,isAuthentica
     'Раздельный учёт запросов, квот, стоимости и аудита',
     'Политики хранения данных и настройки конфиденциальности'
   ]));
-  root.append(safeguards);
+  architectureInfo.append(safeguards);
 
   const roadmap=el('section',null,'agentix-block');
   roadmap.append(el('h2','Этапы развития'));
@@ -105,7 +106,7 @@ export function mountAgentix(root,{onHandoff,onSave,onList,onStatus,isAuthentica
     const item=el('li');item.append(el('span',num,'agentix-layer-index'));
     const copy=el('div');copy.append(el('strong',title),el('p',description));item.append(copy);timeline.append(item);
   }
-  roadmap.append(timeline);root.append(roadmap);
+  roadmap.append(timeline);architectureInfo.append(roadmap);
 
   const note=el('section',null,'agentix-note');
   note.append(el('strong','Информационный раздел'),el('p','Сейчас представлен проект архитектуры Agentix. Выдача ключей, регистрация интеграций, выполнение агентских операций и коммерческие подключения пока не открыты. Раздел не отправляет внешние запросы и не списывает средства.'));

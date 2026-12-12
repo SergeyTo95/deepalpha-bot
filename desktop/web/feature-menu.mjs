@@ -2,14 +2,14 @@
 export const MENU_GROUPS = [
  {id:'workspace',title:'Рабочее пространство',icon:'folder',keywords:'работа workspace business',sections:[
   {title:'Организация',items:[['projects','проекты project files материалы'],['shared','совместные team collaboration команда'],['autopilot','задачи миссии фоновые поручения automation tasks missions'],['secretary','секретарь встречи письма календарь assistant secretary meeting']]},
-  {title:'Работа',items:[['work','заработок работа вакансии доход freelance income jobs']]}]},
+  {title:'Деньги и работа',items:[['finance','финансы бюджет инвестиции расходы доход financial finance portfolio'],['work','заработок работа вакансии доход freelance income jobs']]}]},
  {id:'knowledge',title:'Здоровье и обучение',icon:'heart',keywords:'health education knowledge',sections:[
   {title:'Здоровье',items:[['medical','медицинский врач симптомы анализы обследование health medical'],['nutrition','нутрициологический питание продукты калории витамины рацион usda food nutrition']]},
   {title:'Знания',items:[['research','исследования наука статьи pubmed research science'],['tutor','учёба обучение преподаватель уроки языки education tutor study']]}]},
- {id:'creation',title:'Творчество и агенты',icon:'spark',keywords:'creative studio ai agent',sections:[
+ {id:'creation',title:'ИИ и автоматизация',icon:'spark',keywords:'creative studio ai agent',sections:[
   {title:'Создание',items:[['studio','студия изображения картинки фото генерация image art media studio']]},
   {title:'Автоматизация',items:[['agents','агенты browser agent браузер инструменты'],['agentix','agentix saas бизнес приложения создание сервисов builder']]}]},
- {id:'personal',title:'Личные инструменты',icon:'bookmark',keywords:'personal life',sections:[
+ {id:'personal',title:'Личное',icon:'bookmark',keywords:'personal life',sections:[
   {title:'Ежедневные',items:[['pulse','пульс напоминания уведомления расписание календарь pulse reminder notifications'],['notes','заметки блокнот списки избранное notes notebook'],['map','места карта маршруты адрес map places location']]},
   {title:'Контекст',items:[['memory','память контекст запомнить memory']]}]},
  {id:'settings',title:'Настройки',icon:'settings',keywords:'settings preferences account',sections:[
@@ -33,6 +33,8 @@ export function setupFeatureMenu({nav,search,status,nutrition}){
  const buttons=new Map(Array.from(nav.querySelectorAll('button[data-section]'),b=>[b.dataset.section,b]));
  if(nutrition){nutrition.dataset.section='nutrition';nutrition.classList.remove('new-chat');buttons.set('nutrition',nutrition);}
  const known=new Set(menuIds());
+ const friendly={shared:'Совместная работа',autopilot:'Задачи и поручения',medical:'Здоровье',nutrition:'Питание',agents:'ИИ-помощники',agentix:'Создать приложение',pulse:'Напоминания',map:'Места и маршруты',profile:'Мой профиль',plugins:'Подключить сервисы',balance:'Тариф и токены'};
+ for(const [id,button] of buttons){if(!friendly[id])continue;const label=Array.from(button.childNodes).find(n=>n.nodeType===3&&n.textContent.trim());if(label)label.textContent=friendly[id];else{const span=button.querySelector('.feature-menu-text');if(span)span.textContent=friendly[id];}}
  // Preserve existing node identity, listeners, auth checks, badges and section actions.
  nav.replaceChildren();
  let saved={};try{const v=JSON.parse(localStorage.getItem('velia-menu-expanded-v1')||'{}');if(v&&typeof v==='object')saved=v;}catch{}
