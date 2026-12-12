@@ -1,4 +1,5 @@
 import {financeRequest, financeReport} from './finance.mjs';
+import {financeMission} from './finance-missions.mjs';
 const el=(tag,txt)=>{const x=document.createElement(tag);if(txt!==undefined)x.textContent=txt;return x;};
 const card=(title)=>{const x=el('section');x.className='feature-card';x.append(el('h3',title));return x;};
 const btn=(title,fn)=>{const b=el('button',title);b.type='button';b.addEventListener('click',fn);return b;};
@@ -23,7 +24,7 @@ function reportView(target,r){
     for(const s of r.series)details.append(el('p',s.period+': '+(s.balance??s.fcff)));target.append(details);}
   for(const n of r.assumptions||[])target.append(el('p',n));
 }
-export async function mountFinanceCenter(root,{signal,toast,open}){
+export async function mountFinanceCenter(root,{signal,toast,open,missionClient}){
   const guard=()=>{signal?.throwIfAborted();if(!root.isConnected)throw new DOMException('Cancelled','AbortError');};
   const run=async(b,fn)=>{b.disabled=true;try{await fn();}catch(e){if(e.name!=='AbortError'&&!signal?.aborted)toast(e.message);}finally{if(!signal?.aborted)b.disabled=false;}};
   const meta=await request('catalog',{},signal);guard();
@@ -73,5 +74,18 @@ export async function mountFinanceCenter(root,{signal,toast,open}){
   const roles=card('Финансовые помощники — шаблоны поручений');
   roles.append(el('p','Скопируй инструкцию для существующего чата. Это шаблоны ролей, а не отдельные обученные модели.'));
   for(const role of meta.roles){const p=el('p',role.name+': '+role.task_template);const copy=btn('Скопировать',()=>run(copy,async()=>{await navigator.clipboard.writeText(role.task_template);toast('Инструкция скопирована.');}));roles.append(p,copy);}
+  if(missionClient){
+    const team=card('Финансовая команда — аналитик и рецензент'),roleSelect=el('select'),modelSelect=el('select'),goal=el('textarea');
+    for(const r of meta.roles){const o=el('option',r.name);o.value=r.id;roleSelect.append(o);}
+    for(const [v,l] of [['velia-flash','Flash'],['velia-quantum','Quantum'],['velia-pro','PRO']]){const o=el('option',l);o.value=v;modelSelect.append(o);}
+    goal.maxLength=3000;goal.placeholder='Опиши задачу финансовой команде';
+    const ledgerLabel=el('label','Включить личную финансовую сводку за текущий месяц в контекст выбранной модели'),useLedger=el('input');useLedger.type='checkbox';ledgerLabel.prepend(useLedger);
+    const note=el('p','Создаётся черновик миссии. Аналитик и рецензент используют выбранную модель, её обычные лимиты и токены. Если включена сводка, финансовые данные попадут в контекст модели. Отчёт требует проверки владельцем до экспорта.');
+    const create=btn('Создать финансовую миссию',()=>run(create,async()=>{
+      const data=financeMission({role:roleSelect.value,goal:goal.value,model:modelSelect.value,includeLedger:useLedger.checked,timeZone:Intl.DateTimeFormat().resolvedOptions().timeZone||'UTC',requestId:crypto.randomUUID()});
+      const m=await missionClient.create(data,signal);guard();toast('Миссия создана. Проверь план и запусти вручную.');open('autopilot',{tab:'missions',missionId:m.id});
+    }));
+    team.append(note,roleSelect,modelSelect,goal,ledgerLabel,create);root.append(team);
+  }
   roles.append(btn('Работа и заработок',()=>open('work')),btn('Поручения',()=>open('autopilot')));root.append(roles);
 }

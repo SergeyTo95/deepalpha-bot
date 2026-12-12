@@ -44,3 +44,30 @@ https://www.sec.gov/search-filings/edgar-application-programming-interfaces
 and https://www.sec.gov/search-filings/edgar-search-assistance/accessing-edgar-data.
 Validate live provider response, fair-access and shared rate limits before
 activation. No automatic background market data fetch.
+
+## Increment 3 — provider qualification and native analyst/reviewer missions
+- Optional manual CCXT 4.5.97 (MIT) public Kraken spot ticker, five allowed pairs,
+  no API keys, no private or trading API, bounded request timeout. OpenBB V5
+  openbb-core 2.0.1 + openbb-cboe 2.0.0 (Apache-2.0), provider-scoped historical
+  command, 90-day bound. Both return unqualified reports; data rights, freshness,
+  corporate action adjustments, currency and live performance must be checked.
+  Isolated environment only: no dependencies added to gateway, no live routes.
+  `python -m pip install -r requirements-finance-ccxt.txt`
+  `python -m scripts.finance_market_qualify ccxt --symbol BTC/USD`
+  `python -m pip install -r requirements-finance-openbb.txt`
+  `python -m scripts.finance_market_qualify openbb --symbol AAPL --start 2026-11-01 --end 2026-11-30`
+  Audit dependency lock, licenses and source redistribution rights before use.
+- Finance UI creates a native saved Mission with explicit model selection,
+  optional opt-in ledger summary, analyst draft, model-based reviewer draft,
+  owner review and export. No automatic run, no web calls or money actions in
+  the template. This is an independently implemented FinRobot-style pattern,
+  not FinRobot source or an independent audited financial model. Actual model
+  calls remain subject to existing quotas and authorization; no new provider.
+- Tests for provider adapters use mocked responses; no real network call yet.
+  Browser mission plan tests are added; native mission validation and full
+  authenticated acceptance remain required before release.
+References:
+https://docs.openbb.co/odp/python/migration-from-v4
+https://docs.openbb.co/odp/python/reference/cboe/equity/historical
+https://github.com/ccxt/ccxt/wiki/manual
+https://github.com/AI4Finance-Foundation/FinRobot/blob/master/NOTICE
