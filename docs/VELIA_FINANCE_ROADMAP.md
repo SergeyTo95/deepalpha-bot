@@ -71,3 +71,15 @@ https://docs.openbb.co/odp/python/migration-from-v4
 https://docs.openbb.co/odp/python/reference/cboe/equity/historical
 https://github.com/ccxt/ccxt/wiki/manual
 https://github.com/AI4Finance-Foundation/FinRobot/blob/master/NOTICE
+
+## Increment 4 — safer imports and portfolio concentration
+Added exact revision-bound batch append to the existing encrypted ledger.
+No implicit account/period creation; unknown account, currency mismatch or
+potential duplicate rejects the entire batch. Preview digest binds normalized
+rows, revision and operation ID; compare-and-swap protects commit. Existing
+observed balances remain unchanged. Confirmation is a UI and API boundary,
+not a separate server-issued one-time authorization; authentication and origin
+checks still apply. A bank reconciliation is not performed. Identical real
+transactions may require individual review through existing chat.
+Added concentration (HHI, effective number of positions, top weights) and
+simultaneous per-position stress scenario without external dependencies.

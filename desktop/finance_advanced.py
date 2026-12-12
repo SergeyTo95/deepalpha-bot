@@ -162,7 +162,8 @@ def aging(raw):
 
 
 def advanced(tool, raw):
-    handlers = {"returns":series,"fifo":fifo,"trial_balance":trial_balance,"aging":aging}
+    from desktop.finance_risk import concentration
+    handlers = {"returns":series,"fifo":fifo,"trial_balance":trial_balance,"aging":aging,"concentration":concentration}
     if not isinstance(tool,str) or tool not in handlers:
         fail("finance_unknown_calculator")
     return handlers[tool](raw)

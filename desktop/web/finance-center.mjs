@@ -50,7 +50,26 @@ export async function mountFinanceCenter(root,{signal,toast,open,missionClient})
   const imports=card('Импорт CSV — предварительная проверка'),area=el('textarea'),preview=el('pre');
   area.placeholder='date,kind,amount,currency,account_id,category';area.maxLength=48000;preview.style.whiteSpace='pre-wrap';
   const parse=btn('Проверить CSV',()=>run(parse,async()=>{const r=await request('import-preview',{csv:area.value},signal);guard();preview.textContent='Строк: '+r.rows.length+'; возможные дубли: '+r.possible_duplicates+'. Не сохранено.\n'+r.rows.map(x=>[x.date,x.kind,x.amount,x.currency,x.account_id,x.category,x.possible_duplicate?'дубль?':''].join(' | ')).join('\n');}));
-  imports.append(el('p','Только проверка явно заданных колонок; данные не сохраняются и не передаются модели.'),area,parse,preview);root.append(imports);
+  let staged=null;
+  const commit=btn('Подтвердить добавление в журнал',()=>run(commit,async()=>{
+    const selected=staged;
+    if(!selected||selected.csv!==area.value)throw Error('Сначала заново проверь изменённый CSV.');
+    if(!window.confirm('Добавить '+selected.count+' записей в существующий журнал? Остатки счетов не изменятся.'))return;
+    const r=await request('import-commit',{csv:selected.csv,revision:selected.revision,operation_id:selected.operation_id,preview_hash:selected.preview_hash,confirmed:true},signal);
+    guard();staged=null;preview.textContent='Сохранено операций: '+r.count+'. Банковская сверка не выполнена.';
+  }));
+  commit.disabled=true;
+  area.addEventListener('input',()=>{staged=null;commit.disabled=true;});
+  const stage=btn('Проверить для добавления в журнал',()=>run(stage,async()=>{
+    staged=null;commit.disabled=true;
+    const csv=area.value, tz=Intl.DateTimeFormat().resolvedOptions().timeZone||'UTC';
+    const context=await financeRequest('context',{time_zone:tz},signal);guard();
+    const r=await request('import-stage',{csv,revision:context.revision,operation_id:crypto.randomUUID()},signal);guard();
+    if(csv!==area.value)return;
+    staged={...r,csv};commit.disabled=false;
+    preview.textContent='К добавлению: '+r.count+'; проверь каждую строку.\n'+r.rows.map(x=>[x.date,x.kind,x.amount,x.account_id,x.category].join(' | ')).join('\n');
+  }));
+  imports.append(el('p','Предварительная проверка и отдельное подтверждение импорта. Только существующие счета, валюты и период. Возможные дубли блокируют весь пакет.'),area,parse,stage,commit,preview);root.append(imports);
   const market=card('Справочные валютные курсы ЕЦБ'),[label,code]=field('Валюта к EUR','USD'),quote=el('p');
   const get=btn('Получить курс',()=>run(get,async()=>{const r=await request('ecb',{currency:code.value.trim().toUpperCase()},signal);guard();quote.textContent='1 '+r.base+' = '+r.rate+' '+r.quote+' · '+r.date+' · '+r.source+'. Справочный, не цена сделки.';}));
   market.append(label,get,quote,el('p','Требуется разрешение администратора на внешний источник. Автообновление не включено.'));root.append(market);
@@ -61,6 +80,7 @@ export async function mountFinanceCenter(root,{signal,toast,open,missionClient})
     returns:['Доходность с учётом вводов и выводов', {currency:'USD',observations:[{date:'2020-01-01',value:'100',external_flow:'0'},{date:'2020-01-02',value:'120',external_flow:'10'},{date:'2020-01-03',value:'130',external_flow:'0'}]}],
     fifo:['Сделки: себестоимость FIFO',{currency:'USD',instrument:'Пример',trades:[{id:'1',date:'2020-01-01',side:'buy',quantity:'10',price:'10',fee:'1'},{id:'2',date:'2020-01-02',side:'sell',quantity:'5',price:'12',fee:'1'}]}],
     trial_balance:['Оборотно-сальдовая сверка',{currency:'USD',entries:[{id:'1',date:'2020-01-01',lines:[{account:'Cash',debit:'100',credit:'0'},{account:'Capital',debit:'0',credit:'100'}]}]}],
+    concentration:['Концентрация и стресс-сценарий',{currency:'USD',positions:[{id:'Asset A',value:'600',shock_percent:'-20'},{id:'Asset B',value:'400',shock_percent:'-10'}]}],
     aging:['Сроки задолженности',{currency:'USD',as_of:'2020-04-01',invoices:[{id:'1',kind:'receivable',due_date:'2020-03-01',outstanding:'150'},{id:'2',kind:'payable',due_date:'2020-05-01',outstanding:'50'}]}]
   };
   for(const [k,[title]] of Object.entries(examples)){const o=el('option',title);o.value=k;advancedType.append(o);}

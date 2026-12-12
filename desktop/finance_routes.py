@@ -6,7 +6,7 @@ from aiohttp import web
 from desktop.finance import FinanceError, analyze, fields, today, zone
 from desktop.finance_store import FinanceStore
 from desktop.finance_center import calculate, catalog
-from desktop.finance_import import preview_csv
+from desktop.finance_import import preview_csv, prepare_import
 from desktop.finance_market import ecb_rate, sec_filings
 from desktop.finance_advanced import advanced
 from velia_desktop_routes import AuthenticationUnavailable
@@ -127,6 +127,23 @@ def setup_finance_routes(app, *, session_for, same_origin, json_response, store=
             elif action == 'import-preview':
                 fields(data, ('csv',))
                 report = preview_csv(data['csv'])
+            elif action in ('import-stage','import-commit'):
+                fields(data, ('csv','revision','operation_id') if action=='import-stage'
+                       else ('csv','revision','operation_id','preview_hash','confirmed'))
+                if store is None:
+                    raise FinanceError('finance_storage_unavailable',503)
+                saved = await asyncio.to_thread(store.load, session.user_id)
+                if saved['revision'] != data['revision']:
+                    raise FinanceError('finance_revision_conflict',409)
+                candidate, report = await asyncio.to_thread(prepare_import,saved['snapshot'],data['csv'],
+                                                            data['revision'],data['operation_id'])
+                if action=='import-commit':
+                    import hmac
+                    if (data['confirmed'] is not True or not isinstance(data['preview_hash'],str)
+                            or not hmac.compare_digest(report['preview_hash'],data['preview_hash'])):
+                        raise FinanceError('finance_confirmation_required',409)
+                    result=await asyncio.to_thread(store.save,session.user_id,candidate,saved['revision'])
+                    report={**result,'count':report['count'],'saved':True,'reconciled':False}
             elif action == 'advanced':
                 fields(data, ('tool', 'inputs'))
                 report = await asyncio.to_thread(advanced, data['tool'], data['inputs'])
@@ -156,4 +173,4 @@ def setup_finance_routes(app, *, session_for, same_origin, json_response, store=
         except Exception:
             logger.warning('VELIA_FINANCE_CENTER_REQUEST_FAILED')
             return json_response({'ok': False, 'error': 'finance_center_unavailable'}, 503)
-    app.router.add_post('/web-api/v1/finance/center/{action:catalog|calculate|import-preview|ecb|advanced|sec}', center)
+    app.router.add_post('/web-api/v1/finance/center/{action:catalog|calculate|import-preview|import-stage|import-commit|ecb|advanced|sec}', center)
