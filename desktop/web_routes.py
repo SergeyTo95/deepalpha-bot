@@ -709,7 +709,7 @@ def setup_web_routes(app, *, origin, upstream, authenticate, allowed, valid_sess
 
     studio_image = setup_studio_image(app, store=StudioImageStore(workspace) if workspace else None,
                                     session_for=session_for, same_origin=same_origin, json_response=json_response,
-                                    plan_for=studio_plan)
+                                    plan_for=studio_plan, allow_generation=False)
     project_checks = ProjectChecks(workspace, origin) if workspace else None
     setup_tutor(app, store=TutorStore(workspace, origin) if workspace else None,
                 session_for=session_for, same_origin=same_origin, json_response=json_response)

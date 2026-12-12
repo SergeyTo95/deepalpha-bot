@@ -6,7 +6,6 @@ import {mountProjectChecks} from './project-checks.mjs';
 import {mountAttachChat,mountProjectChatLinks,mountSharedRooms} from './collaboration.mjs';
 import {mountTutor} from './tutor.mjs';
 import {tutorCopy,tutorLocale} from './tutor-copy.mjs';
-import {mountStudio} from './studio-image.mjs';
 import {MISSION_LABELS} from './missions.mjs';
 import {mountPulse} from './pulse-ui.mjs';
 import {mountPlaceCard} from './place-card.mjs';
@@ -306,6 +305,7 @@ export function setupFeatures({notebook,pulse,webPush,openPulseResource=()=>{},o
   let symptomEntries=[];const visitNotes={goal:'',medications:'',questions:''};
   window.addEventListener('beforeunload',event=>{if(symptomEntries.length || Object.values(visitNotes).some(Boolean)){event.preventDefault();event.returnValue='';}});
   async function open(name, draft = {}) {
+    if(name==='studio'){toast('Studio временно закрыта на техническое обслуживание.');return;}
     if (isBusy()) {toast('Дождись завершения ответа.'); return;}
     if (!signedIn() && name === 'work' && openIncomePlanner) {openIncomePlanner(); return;}
     if (!signedIn() && name !== 'voice' && name !== 'agentix') {openAuth(); return;}
@@ -431,7 +431,7 @@ export function setupFeatures({notebook,pulse,webPush,openPulseResource=()=>{},o
         if(Object.keys(r.plugins || {}).length)body.append(node('h2','Инструменты чата'));
         const names = {weather:'Погода',web_search:'Поиск в интернете',research:'Исследования',image_generation:'Изображения',file_analyst:'Анализ файлов',deepalpha_markets:'DeepAlpha'};
         for (const [key,v] of Object.entries(r.plugins || {})) {const l=node('label',names[key] || key,'feature-toggle'), c=node('input'); c.type='checkbox'; c.checked=v.enabled; c.disabled=!v.available; c.onchange=()=>run(c,async()=>{try{await call('plugins',{method:'PATCH',data:{plugins:{[key]:c.checked}}});}catch(e){c.checked=!c.checked;throw e;}}); l.append(c); if(!v.available) l.append(node('small','Сейчас недоступно')); body.append(l);
-          if(!v.available && ['research','image_generation'].includes(key)){
+          if(!v.available && key==='research'){
             const destination=key==='research'?'research':'studio';
             const ru=(document.documentElement.lang || navigator.language || '').startsWith('ru');
             body.append(node('small',ru?'Этот переключатель относится к плагину чата. Доступность отдельного раздела проверяется отдельно.':'This switch controls a chat plugin. The dedicated section has separate availability.'));
@@ -461,7 +461,7 @@ export function setupFeatures({notebook,pulse,webPush,openPulseResource=()=>{},o
           onRefresh:()=>{if(ticket===epoch && section==='balance')open('balance');},
           request:call,isCurrent:()=>ticket===epoch && section==='balance' && signedIn(),
         });
-      } else if (name === 'studio') await mountStudio(body,controller.signal);
+      }
       else if (name === 'research' || name === 'medical') {
         await topicHistory(name, body, ticket);
       } else if (name === 'projects') {
@@ -937,7 +937,7 @@ export function setupFeatures({notebook,pulse,webPush,openPulseResource=()=>{},o
     await refresh();
   }
   const symbols=['<path d="m12 3 9 9-9 9-9-9z"/>','<rect x="3" y="5" width="18" height="15" rx="2"/><path d="M3 10h18M8 5V3"/>','<circle cx="10" cy="10" r="6"/><path d="m15 15 6 6"/>','<path d="M12 4v16M4 12h16"/>','<rect x="4" y="7" width="16" height="14" rx="4"/><path d="M12 3v4M8 12h1m6 0h1M8 17h8"/>','<path d="m12 3 8 4v6c0 4-8 8-8 8s-8-4-8-8V7zM9 12l2 2 4-4"/>','<path d="M12 3v3M12 18v3M3 12h3M18 12h3"/><circle cx="12" cy="12" r="6"/><path d="M12 9v3l2 2"/>','<circle cx="12" cy="8" r="4"/><path d="M4 21v-2a8 8 0 0 1 16 0v2"/>','<rect x="4" y="4" width="16" height="16" rx="3"/><path d="M8 12h8m-4-4v8"/>','<circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/>','<rect x="9" y="3" width="6" height="12" rx="3"/><path d="M5 11v1a7 7 0 0 0 14 0v-1M12 19v3"/>'];
-  for (const [index,[key,title]] of SECTIONS.entries()) {if(index===0||key==='profile')nav.append(node('span',index===0?'РАБОЧЕЕ ПРОСТРАНСТВО':'НАСТРОЙКИ','feature-nav-heading')); const b=button(key==='tutor'?tutorCopy(tutorLocale()).title:title,()=>open(key)); b.dataset.section=key;const originalIndex=SECTIONS.filter(([id])=>!['notes','map','pulse','memory','guardian','secretary','shared','tutor','finance'].includes(id)).findIndex(([id])=>id===key);const icon=node('span',undefined,'feature-nav-icon');icon.innerHTML='<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round">'+(key==='finance' ? '<rect x="3" y="5" width="18" height="14" rx="2"/><path d="M3 10h18M15 15h3"/>' : key==='tutor' ? '<path d="M3 5h6a3 3 0 0 1 3 3v13a3 3 0 0 0-3-3H3zM21 5h-6a3 3 0 0 0-3 3v13a3 3 0 0 1 3-3h6z"/>' : key==='shared' ? '<circle cx="9" cy="7" r="3"/><path d="M3 19v-2a4 4 0 0 1 4-4h4a4 4 0 0 1 4 4v2M17 4a3 3 0 0 1 0 6m1 3a4 4 0 0 1 3 4v2"/>' : key==='secretary' ? '<rect x="3" y="5" width="18" height="15" rx="2"/><path d="M8 3v4M16 3v4M8 12h8M8 16h5"/>' : key==='memory' ? '<circle cx="6" cy="6" r="3"/><circle cx="18" cy="6" r="3"/><circle cx="12" cy="18" r="3"/><path d="M9 6h6M7 9l4 6m6-6-4 6"/>' : key==='pulse' ? '<path d="M18 8a6 6 0 0 0-12 0c0 7-3 7-3 9h18c0-2-3-2-3-9M10 21h4"/>' : key==='notes' ? '<rect x="5" y="3" width="14" height="18" rx="2"/><path d="M9 8h6M9 12h6M9 16h4"/>' : key==='map' ? '<path d="m3 5 6-2 6 2 6-2v16l-6 2-6-2-6 2zM9 3v16M15 5v16"/>' : key==='guardian' ? '<path d="M12 2l9 4v6c0 6-4 9-9 11-5-2-9-5-9-11V6zM8 12l3 3 5-6"/>' : key==='agentix' ? '<rect x="3" y="3" width="7" height="7" rx="1"/><rect x="14" y="3" width="7" height="7" rx="1"/><rect x="3" y="14" width="7" height="7" rx="1"/><rect x="14" y="14" width="7" height="7" rx="1"/>' : symbols[originalIndex>5?originalIndex-1:originalIndex] || '<path d="M9 3h6v10a3 3 0 0 1-6 0zM5 11v2a7 7 0 0 0 14 0M12 20v2"/>')+'</svg>';icon.setAttribute('aria-hidden','true');b.prepend(icon);nav.append(b);}
+  for (const [index,[key,title]] of SECTIONS.entries()) {if(key==='studio')continue;if(index===1||key==='profile')nav.append(node('span',index===1?'РАБОЧЕЕ ПРОСТРАНСТВО':'НАСТРОЙКИ','feature-nav-heading')); const b=button(key==='tutor'?tutorCopy(tutorLocale()).title:title,()=>open(key)); b.dataset.section=key;const originalIndex=SECTIONS.filter(([id])=>!['notes','map','pulse','memory','guardian','secretary','shared','tutor','finance'].includes(id)).findIndex(([id])=>id===key);const icon=node('span',undefined,'feature-nav-icon');icon.innerHTML='<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round">'+(key==='finance' ? '<rect x="3" y="5" width="18" height="14" rx="2"/><path d="M3 10h18M15 15h3"/>' : key==='tutor' ? '<path d="M3 5h6a3 3 0 0 1 3 3v13a3 3 0 0 0-3-3H3zM21 5h-6a3 3 0 0 0-3 3v13a3 3 0 0 1 3-3h6z"/>' : key==='shared' ? '<circle cx="9" cy="7" r="3"/><path d="M3 19v-2a4 4 0 0 1 4-4h4a4 4 0 0 1 4 4v2M17 4a3 3 0 0 1 0 6m1 3a4 4 0 0 1 3 4v2"/>' : key==='secretary' ? '<rect x="3" y="5" width="18" height="15" rx="2"/><path d="M8 3v4M16 3v4M8 12h8M8 16h5"/>' : key==='memory' ? '<circle cx="6" cy="6" r="3"/><circle cx="18" cy="6" r="3"/><circle cx="12" cy="18" r="3"/><path d="M9 6h6M7 9l4 6m6-6-4 6"/>' : key==='pulse' ? '<path d="M18 8a6 6 0 0 0-12 0c0 7-3 7-3 9h18c0-2-3-2-3-9M10 21h4"/>' : key==='notes' ? '<rect x="5" y="3" width="14" height="18" rx="2"/><path d="M9 8h6M9 12h6M9 16h4"/>' : key==='map' ? '<path d="m3 5 6-2 6 2 6-2v16l-6 2-6-2-6 2zM9 3v16M15 5v16"/>' : key==='guardian' ? '<path d="M12 2l9 4v6c0 6-4 9-9 11-5-2-9-5-9-11V6zM8 12l3 3 5-6"/>' : key==='agentix' ? '<rect x="3" y="3" width="7" height="7" rx="1"/><rect x="14" y="3" width="7" height="7" rx="1"/><rect x="3" y="14" width="7" height="7" rx="1"/><rect x="14" y="14" width="7" height="7" rx="1"/>' : symbols[originalIndex>5?originalIndex-1:originalIndex] || '<path d="M9 3h6v10a3 3 0 0 1-6 0zM5 11v2a7 7 0 0 0 14 0M12 20v2"/>')+'</svg>';icon.setAttribute('aria-hidden','true');b.prepend(icon);nav.append(b);}
   const clearMedicalData=()=>{symptomEntries=[];for(const key of Object.keys(visitNotes))visitNotes[key]='';};
   return {mountTopic,close,open,clearMedicalData};
 }

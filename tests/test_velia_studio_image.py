@@ -252,3 +252,39 @@ def test_download_serves_existing_original_only_to_owner(tmp_path, monkeypatch):
             assert requests[1:] == ["/redirect.png", "/html.png"]
 
     asyncio.run(run())
+
+
+def test_explicit_studio_shutdown_preserves_history_and_blocks_generation(tmp_path):
+    async def run():
+        db = MissionStore(sqlite_path=tmp_path / "studio-disabled.db", session_key="fixture")
+        store = studio_image.StudioImageStore(db)
+        calls = []
+
+        async def generate(prompt):
+            calls.append(prompt)
+            return IMAGE_URL
+
+        async def available():
+            calls.append("promotion")
+            return True
+
+        async def session_for(_request):
+            return SimpleNamespace(user_id=11)
+
+        app = web.Application()
+        studio_image.setup_studio_image(app, store=store, session_for=session_for,
+            same_origin=lambda _: True, json_response=lambda data, status=200: web.json_response(data,status=status),
+            provider=SimpleNamespace(generate=generate), promotion=SimpleNamespace(available=available),
+            allow_generation=False)
+        async with TestClient(TestServer(app)) as client:
+            prior = str(uuid4())
+            assert store.reserve_for_plan(11, prior, "Earlier result", "free")
+            store.update(11, prior, "submitting", {"status":"ready","url":IMAGE_URL})
+            data = await (await client.get(PATH)).json()
+            assert data["maintenance"] is True
+            assert any(job["id"]==prior for job in data["jobs"])
+            response = await client.post(PATH,json={"id":str(uuid4()),"prompt":"New landscape"})
+            assert response.status == 503
+            assert (await response.json())["error"]=="image_maintenance"
+            assert calls==[]
+    asyncio.run(run())

@@ -179,7 +179,7 @@ class AgnesImage:
 
 
 def setup_studio_image(app, *, store, session_for, same_origin, json_response, plan_for=None,
-                       provider=None, promotion=None):
+                       provider=None, promotion=None, allow_generation=True):
     key = (os.getenv("VELIA_AGNES_IMAGE_API_KEY") or os.getenv("VELIA_AGNES_VIDEO_API_KEY", "")).strip()
     pending = set()
     download_client = None
@@ -188,7 +188,7 @@ def setup_studio_image(app, *, store, session_for, same_origin, json_response, p
         nonlocal provider, promotion, download_client
         await asyncio.to_thread(store.initialize)
         async with ClientSession(timeout=ClientTimeout(total=75, connect=6), cookie_jar=DummyCookieJar()) as client:
-            if provider is None and key:
+            if allow_generation and provider is None and key:
                 provider = AgnesImage(client, key)
                 promotion = AgnesImagePromotion(client)
             download_client = client
@@ -202,7 +202,7 @@ def setup_studio_image(app, *, store, session_for, same_origin, json_response, p
         app.cleanup_ctx.append(lifecycle)
 
     async def generation_available():
-        return provider is not None and (promotion is None or await promotion.available())
+        return allow_generation and provider is not None and (promotion is None or await promotion.available())
 
     async def generate(user, id, prompt):
         try:
