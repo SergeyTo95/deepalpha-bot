@@ -125,3 +125,21 @@ authenticated interaction and Pulse delivery before release.
 Attention baselines are cached per exact group and candidate date to avoid
 recomputing median/MAD for every transaction. JSON export is local and
 explicit; no external delivery. Same-day reminder leaves time for user input.
+
+## Increment 8 — Financial Research
+SEC Company Facts adapter extracts ten standard US GAAP USD concepts, with
+exact accession, annual period, as-of filing cutoff and source provenance.
+Conflicting or missing figures are not guessed. Only 10-K/10-K/A, 330–400 day
+years; no IFRS, quarterly/TTM or automatic restatement selection. SEC response
+cap 16 MiB, no redirects, existing opt-in flag and operator contact.
+Peer comparison is explicit-input, 2–8 companies, identical fiscal dates and
+market observation date, USD only; computes P/E, P/S, P/B, simplified EV/EBITDA
+and margins; no recommendation or live market-cap data. World Bank WDI annual
+history for 16 allowed countries and four indicators; nulls preserved, no
+current rate or economic-calendar claims. Existing authenticated routes and
+market semaphore, no new dependencies or services.
+Sources: https://www.sec.gov/search-filings/edgar-application-programming-interfaces
+and https://datahelpdesk.worldbank.org/knowledgebase/articles/898581.
+Live provider validation, shared rate limits/cache, data rights and full
+authenticated tests are release gates. Research UI does not automatically feed
+results to model or persist reports. Peer form currently uses sample JSON.
