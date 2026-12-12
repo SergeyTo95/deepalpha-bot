@@ -58,3 +58,20 @@ workflow is manual only, may incur GitHub Actions minutes, and needs to be
 registered on the default branch before dispatch. Not executed here.
 ATR and OpenSOC remain unqualified. Browser agent policy belongs to a
 different branch; no fake tool hook is added to this identity authority.
+
+## Agent execution and Cloudflare
+The actual Agent Core runtime now rechecks stored action risk against the
+current tool registry and checks current mode and approval before invoking
+a handler. It reports only the fixed tool_policy_denied code to SOC. Missing
+or stale metadata fails closed. This does not cover independent desktop MCP,
+browser runners, or direct connector paths; audit those separately.
+Manual read-only edge summary: scripts/guardian_cloudflare_summary.py.
+Configure VELIA_GUARDIAN_CF_ZONE_ID and a zone-scoped Analytics Read API token
+in a trusted operator environment, never in source or chat. The script queries
+only aggregate action counts from a fixed 15-minute WAF window; no IPs, paths,
+headers, or user-agent strings are requested. Counts can be sampled estimates.
+No scheduled polling, dashboard ingestion, WAF changes or live test yet.
+Official reference: https://developers.cloudflare.com/analytics/graphql-api/tutorials/querying-firewall-events/
+Bot identity cannot be inferred reliably from User-Agent; use verified edge
+signals and validate trusted-proxy configuration before applying bot rules.
+No automatic block of AI crawlers or new Cloudflare plan is enabled.

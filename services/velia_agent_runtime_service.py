@@ -8,6 +8,7 @@ from typing import Any, Dict, List, Mapping
 from services import velia_agent_job_service as jobs
 from services import velia_agent_permission_service as permissions
 from services import velia_agent_tool_registry_service as tools
+from services.velia_guardian_soc import observe_safely
 from services.velia_agent_protocol_service import ActionRisk, ActionStatus, AgentProtocolError, JobStatus, build_action_request
 
 logger = logging.getLogger(__name__)
@@ -105,9 +106,10 @@ def plan_job(user_id: int, goal: str, raw_actions: Any, *, mode: str = "interact
     for raw in raw_actions:
         if not isinstance(raw, dict):
             raise AgentRuntimeError("velia_agent_action_invalid")
-        definition = tools.get_tool(str(raw.get("tool_name") or ""))
+        definition = _registered_tool(str(raw.get("tool_name") or ""))
         decision = permissions.evaluate_action(definition.risk, mode=permission_mode)
         if decision.decision is permissions.PermissionDecisionType.DENY:
+            observe_safely("tool_policy_denied")
             raise AgentRuntimeError("velia_agent_action_denied", status=403, detail=decision.reason)
         actions.append(
             build_action_request(
@@ -142,6 +144,37 @@ def _safe_audit(user_id: int, event_type: str, *, job_id: str, action_id: str = 
         )
 
 
+def _registered_tool(name):
+    try:
+        return tools.get_tool(name)
+    except AgentProtocolError:
+        observe_safely("tool_policy_denied")
+        raise
+
+
+def _check_execution_permission(job, action, definition):
+    # Re-evaluate trusted current registry risk at execution, not just planning.
+    # An approval recorded for another risk must never authorize a changed tool.
+    try:
+        mode = permissions.PermissionMode(job["mode"])
+        saved_risk = ActionRisk(action["risk"])
+        decision = permissions.evaluate_action(definition.risk, mode=mode)
+        valid = (
+            saved_risk is definition.risk
+            and decision.decision is not permissions.PermissionDecisionType.DENY
+            and (not decision.requires_approval or (
+                action.get("requires_approval") is True
+                and action.get("status") == ActionStatus.APPROVED.value
+            ))
+        )
+    except (KeyError, ValueError, TypeError):
+        valid = False
+    if not valid:
+        observe_safely("tool_policy_denied")
+        raise AgentRuntimeError("velia_agent_action_denied", status=403,
+                                detail="execution_policy_changed_or_approval_missing")
+
+
 def execute_job(user_id: int, job_id: str) -> Dict[str, Any]:
     ensure_builtin_tools()
     normalized_user_id = int(user_id)
@@ -156,8 +189,9 @@ def execute_job(user_id: int, job_id: str) -> Dict[str, Any]:
             if status not in {ActionStatus.PROPOSED.value, ActionStatus.APPROVED.value}:
                 raise AgentRuntimeError("velia_agent_action_not_executable", status=409, detail=status)
             active_action_id = str(action["action_id"])
+            definition = _registered_tool(str(action["tool_name"]))
+            _check_execution_permission(job, action, definition)
             jobs.update_action(normalized_user_id, job_id, active_action_id, ActionStatus.RUNNING)
-            definition = tools.get_tool(str(action["tool_name"]))
             handler_arguments = dict(action.get("arguments") or {})
             handler_arguments.update(
                 {

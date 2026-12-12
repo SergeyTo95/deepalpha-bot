@@ -31,9 +31,10 @@ def test_execute_claims_job_then_runs_actions_in_order(monkeypatch):
     _reset_registry()
     job = {
         "job_id": "job-1",
+        "mode": "interactive",
         "actions": [
-            {"action_id": "a1", "tool_name": "velia.echo", "arguments": {"text": "hi"}, "status": "proposed"},
-            {"action_id": "a2", "tool_name": "velia.tasks.create_draft", "arguments": {"title": "Ship"}, "status": "approved"},
+            {"action_id": "a1", "tool_name": "velia.echo", "risk": "read", "requires_approval": False, "arguments": {"text": "hi"}, "status": "proposed"},
+            {"action_id": "a2", "tool_name": "velia.tasks.create_draft", "risk": "write_reversible", "requires_approval": True, "arguments": {"title": "Ship"}, "status": "approved"},
         ],
     }
     claims = []
@@ -75,8 +76,9 @@ def test_execution_failure_persists_failed_action_and_job(monkeypatch):
     _reset_registry()
     job = {
         "job_id": "job-1",
+        "mode": "interactive",
         "actions": [
-            {"action_id": "a1", "tool_name": "velia.tasks.create_draft", "arguments": {"title": "Ship"}, "status": "approved"},
+            {"action_id": "a1", "tool_name": "velia.tasks.create_draft", "risk": "write_reversible", "requires_approval": True, "arguments": {"title": "Ship"}, "status": "approved"},
         ],
     }
     monkeypatch.setattr(jobs, "claim_job_for_execution", lambda *args, **kwargs: None)
@@ -92,3 +94,40 @@ def test_execution_failure_persists_failed_action_and_job(monkeypatch):
         runtime.execute_job(7, "job-1")
     assert updates[-1] == ("failed", "draft_failed")
     assert statuses[-1] == "failed"
+
+
+@pytest.mark.parametrize("mode,risk,approved,requires_approval", [
+    ("plan", "write_reversible", "approved", True),
+    ("interactive", "read", "approved", True),
+    ("interactive", "write_reversible", "proposed", True),
+    ("interactive", "write_reversible", "approved", False),
+    ("invalid", "write_reversible", "approved", True),
+])
+def test_execution_policy_blocks_stale_or_unapproved_actions(monkeypatch, mode, risk, approved, requires_approval):
+    _reset_registry()
+    calls = []
+    monkeypatch.setattr(runtime, "observe_safely", calls.append)
+    action = {"action_id": "a1", "tool_name": "velia.tasks.create_draft",
+              "risk": risk, "requires_approval": requires_approval,
+              "status": approved, "arguments": {"title": "private"}}
+    job = {"mode": mode, "actions": [action]}
+    monkeypatch.setattr(jobs, "claim_job_for_execution", lambda *a: None)
+    monkeypatch.setattr(jobs, "get_job", lambda *a: job)
+    monkeypatch.setattr(jobs, "update_action", lambda *a, **kw: None)
+    monkeypatch.setattr(jobs, "set_job_status", lambda *a: None)
+    monkeypatch.setattr(jobs, "audit", lambda *a, **kw: None)
+    monkeypatch.setattr(jobs, "create_task_draft", lambda *a, **kw: pytest.fail("handler must not run"))
+    with pytest.raises(runtime.AgentRuntimeError) as exc:
+        runtime.execute_job(7, "job-1")
+    assert exc.value.status == 403
+    assert calls == ["tool_policy_denied"]
+
+
+def test_planning_denial_emits_only_fixed_code(monkeypatch):
+    _reset_registry()
+    calls = []
+    monkeypatch.setattr(runtime, "observe_safely", calls.append)
+    with pytest.raises(runtime.AgentRuntimeError):
+        runtime.plan_job(7, "private goal", [{"tool_name": "velia.tasks.create_draft",
+                         "arguments": {"title": "private input"}}], mode="plan")
+    assert calls == ["tool_policy_denied"]
