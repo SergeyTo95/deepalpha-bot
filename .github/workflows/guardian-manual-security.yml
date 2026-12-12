@@ -16,6 +16,8 @@ jobs:
         run: |
           python -m unittest discover -s tests -p test_velia_guardian_soc.py
           python -m unittest discover -s tests -p test_velia_guardian_scanners.py
+          python -m unittest discover -s tests -p test_velia_guardian_cloudflare.py
+          python -m unittest discover -s tests -p test_velia_guardian_playbooks.py
       - name: Install pinned MIT Gitleaks CLI
         run: |
           set -eu

@@ -75,3 +75,16 @@ Official reference: https://developers.cloudflare.com/analytics/graphql-api/tuto
 Bot identity cannot be inferred reliably from User-Agent; use verified edge
 signals and validate trusted-proxy configuration before applying bot rules.
 No automatic block of AI crawlers or new Cloudflare plan is enabled.
+
+## Intelligence, Response and Recovery v1
+Local rule-based triage groups fixed-code alerts over the most recent 15
+minutes into edge, identity, agent and credentials domains. Deduplicate
+signal types, prioritize possible replay/exposure, and present static manual
+response and verification checklists in the existing owner-only dashboard and
+status API. No LLM, forecasting, automated execution, credential rotation,
+backup restoration or network actions. Alert groups are not verified attacks
+or proof of a common attacker. Absence of an alert is not proof of safety.
+All infrastructure changes require separate owner approval. The assessment
+uses the same process-local bounded SOC history; no persistence or new service.
+Six standalone unit tests cover the advisory engine. Admin route acceptance,
+full CI, upstream AI agents and live integrations remain separate gates.
