@@ -16,7 +16,7 @@ export async function mountFinanceAutopilot(root,{request,signal,toast,open,onRe
  download.disabled=true;
  const refresh=button('Обновить финансовую сводку',()=>load());
  async function load(){
-   refresh.disabled=true;download.disabled=true;latest=null;
+   refresh.disabled=true;download.disabled=true;latest=null;output.replaceChildren(el('p','Проверяем финансовые события…'));
    try{
      const r=await request('attention',{time_zone:tz},signal);signal?.throwIfAborted();
      if(!box.isConnected)return;
@@ -35,7 +35,7 @@ export async function mountFinanceAutopilot(root,{request,signal,toast,open,onRe
      if(!r.unusual_expense_count)output.append(el('p','Нет обнаруженных отклонений по заданным правилам; это не подтверждает отсутствие проблем.'));
      for(const a of r.unusual_expenses)output.append(el('p',a.date+' · '+a.project+' / '+a.category+': '+a.amount+' '+a.currency+'; медиана предыдущих '+a.history_count+' расходов: '+a.historical_median+'; проверить вручную.'));
      const methodology=el('details');methodology.className='fin-fold';methodology.append(el('summary','Методика расчётов'),el('p','Прогноз: линейное продолжение записанных расходов. Отклонение: выше 3× медианы и медианы + 6 MAD, минимум 8 прошлых записей. Это не доказательство мошенничества.'));output.append(methodology);
-   }catch(e){if(!signal?.aborted&&e.name!=='AbortError')toast(e.message);}
+   }catch(e){if(!signal?.aborted&&e.name!=='AbortError'){output.replaceChildren(el('p','Предупреждения пока недоступны.'));onReport(null);toast(e.message);}}
    finally{if(!signal?.aborted)refresh.disabled=false;}
  }
  const actions=el('div');actions.className='fin-actions';actions.append(refresh,weekly);const extra=el('details');extra.className='fin-fold';extra.append(el('summary','Экспорт и уведомления'),download);box.append(actions,extra,el('p','Pulse открывает форму напоминания: время и сохранение подтверждает пользователь. Суммы и названия счетов не передаются в уведомление. Автоматическая рассылка отчётов не включена.'),output);

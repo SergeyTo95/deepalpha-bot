@@ -83,7 +83,9 @@ export async function mountFinanceCenter(root,{signal,toast,open,missionClient,b
         mountAdvanced(folded(target,'Бухгалтерская аналитика','Сверка и сроки задолженности.'),['trial_balance','aging']);
       }else if(id==='planning'){
         group(target,'Финансовое планирование','Управляй бюджетом и будущими обязательствами.');
-        await mountFinancePlans(target,{signal,request,toast});guard();
+        const plansHost=el('div');target.append(plansHost);
+        try{await mountFinancePlans(plansHost,{signal,request,toast});guard();}
+        catch(e){guard();plansHost.replaceChildren(el('p','Сохранённые планы пока недоступны.'));}
         await mountCalculators(folded(target,'Калькуляторы для жизни и бизнеса','Кредиты, накопления, денежный поток и бизнес-модели.'),['business','break_even','saas','loan','compound','net_worth','income','pnl']);
       }else if(id==='investment'){
         group(target,'Инвестиции','Оценки активов, доходность и исторические рыночные данные.');
@@ -129,11 +131,13 @@ export async function mountFinanceCenter(root,{signal,toast,open,missionClient,b
     ledger.append(actions,summary,el('p','Данные не сверены с банком; валюты не суммируются.'));root.append(ledger);
   }
   async function mountCalculators(root,allowed){
-    const meta=await getCatalog();guard();meta.tools=meta.tools||[];
+    const meta=await getCatalog();guard();
+    if(!Array.isArray(meta.tools)||!meta.tools.some(t=>allowed.includes(t.id))){root.append(el('p','Калькуляторы пока недоступны.'));return;}
   const calc=card('Финансовые калькуляторы'),select=el('select'),inputs=el('div'),result=el('div');
   for(const t of meta.tools.filter(t=>allowed.includes(t.id))){const o=el('option',t.title);o.value=t.id;select.append(o);}
   const [currencyLabel,currencyInput]=field('Валюта','USD');
   let controls={};
+  inputs.className='fin-fields';
   const render=()=>{inputs.replaceChildren();result.replaceChildren();controls={};const t=meta.tools.find(x=>x.id===select.value);for(const f of t.fields){const [l,i]=field(f.label,f.default);controls[f.key]=i;inputs.append(l);}};
   select.addEventListener('change',render);render();
   const compute=btn('Рассчитать',()=>run(compute,async()=>{const id=select.value;const values=Object.fromEntries(Object.entries(controls).map(([k,i])=>[k,i.value.trim()]));const r=await request('calculate',{tool:id,inputs:values,currency:currencyInput.value.trim().toUpperCase()},signal);guard();if(select.value===id)reportView(result,r);}));
@@ -151,7 +155,8 @@ export async function mountFinanceCenter(root,{signal,toast,open,missionClient,b
     if(!window.confirm('Добавить '+selected.count+' записей в существующий журнал? Остатки счетов не изменятся.'))return;
     const r=await request('import-commit',{csv:selected.csv,revision:selected.revision,operation_id:selected.operation_id,preview_hash:selected.preview_hash,confirmed:true},signal);
     guard();staged=null;preview.textContent='Сохранено операций: '+r.count+'. Банковская сверка не выполнена.';
-  }));
+
+  }).finally(()=>{if(!signal?.aborted)commit.disabled=!staged;}));
   commit.disabled=true;
   area.addEventListener('input',()=>{staged=null;commit.disabled=true;});
   const stage=btn('Проверить для добавления в журнал',()=>run(stage,async()=>{

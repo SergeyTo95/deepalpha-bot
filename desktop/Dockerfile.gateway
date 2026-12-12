@@ -8,7 +8,8 @@ RUN npm ci --prefix /opt/velia-qualification/harness --ignore-scripts --no-audit
     && node /opt/velia-qualification/harness/node_modules/@deepseek-ai/dsh/lib/bin.js --version
 COPY desktop/web/*.mjs desktop/web/velia-sw.js desktop/web/style.css /opt/velia-web/
 COPY desktop/web/tests /opt/velia-web/tests
-RUN node --check /opt/velia-web/app.mjs && node --check /opt/velia-web/velia-sw.js
+RUN node --check /opt/velia-web/app.mjs && node --check /opt/velia-web/velia-sw.js \
+    && for f in /opt/velia-web/finance*.mjs; do node --check "$f" || exit 1; done
 RUN node --test /opt/velia-web/tests/*.test.mjs
 COPY desktop/web-build/package.json desktop/web-build/package-lock.json /opt/velia-web-build/
 RUN npm ci --prefix /opt/velia-web-build --ignore-scripts --no-audit --no-fund

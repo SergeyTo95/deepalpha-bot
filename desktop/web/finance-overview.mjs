@@ -53,9 +53,8 @@ export async function mountFinanceOverview(root,{signal,request,toast,open,activ
      if(signal?.aborted)return;rows=[];currencyList.hidden=true;currencyList.replaceChildren();draw();status.textContent=e.message||'Сводка недоступна.';
    }finally{if(!signal?.aborted)refresh.disabled=false;}
  }
- await load();
- if(signal?.aborted)return;
- await mountFinanceAutopilot(root,{request,signal,toast,open,onReport:r=>{
-   set('alerts',String(r.alert_count+r.unusual_expense_count),r.ledger_available?'По доступным данным':'Только по доступным планам');
+ const attention=mountFinanceAutopilot(root,{request,signal,toast,open,onReport:r=>{
+   set('alerts',r?String(r.alert_count+r.unusual_expense_count):null,r?(r.ledger_available?'По доступным данным':'Только по доступным планам'):'Проверка недоступна');
  }});
+ await Promise.all([load(),attention]);
 }
