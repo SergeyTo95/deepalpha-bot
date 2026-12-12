@@ -70,12 +70,36 @@ def test_macro_null_and_negative(monkeypatch):
     rows=[{"countryiso3code":"TUR","indicator":{"id":"NY.GDP.MKTP.KD.ZG"},"date":str(y-1),"value":-1.5},
           {"countryiso3code":"TUR","indicator":{"id":"NY.GDP.MKTP.KD.ZG"},"date":str(y),"value":None}]
     opener=Mock();opener.open.return_value=io.BytesIO(json.dumps([{"pages":1},rows]).encode())
-    r=macro_history("TUR","gdp_growth",opener=opener)
-    assert r["observations"][0]["value"]=="-1.5"
-    assert r["observations"][1]["value"] is None
+    r=macro_history("TUR","gdp_growth",opener=opener,catalog={"countries":[{"code":"TUR"}]})
+    assert r["observations"][-2]["value"]=="-1.5"
+    assert r["observations"][-1]["value"] is None
+    assert len(r["observations"])==10
     assert "api.worldbank.org" in opener.open.call_args.args[0].full_url
 
 
 def test_macro_rejects_arbitrary_host():
     with pytest.raises(FinanceError):
         macro_history("https://example.org","gdp_growth")
+
+
+def test_country_catalog_pagination_and_aggregate_filter(monkeypatch):
+    from desktop.finance_research import country_catalog
+    monkeypatch.setenv("VELIA_FINANCE_PUBLIC_DATA_ENABLED","true")
+    def row(code,name,region="Europe & Central Asia",region_id="ECS"):
+        return {"id":code,"name":name,"region":{"id":region_id,"value":region}}
+    pages=[
+        [{"page":1,"pages":2,"total":3},[row("ISL","Iceland"),row("WLD","World","Aggregates","NA")]],
+        [{"page":2,"pages":2,"total":3},[row("GRL","Greenland")]]]
+    opener=Mock()
+    opener.open.side_effect=[io.BytesIO(json.dumps(x).encode()) for x in pages]
+    r=country_catalog(opener=opener)
+    assert [c["code"] for c in r["countries"]]==["GRL","ISL"]
+    assert r["count"]==2
+
+
+def test_country_not_in_catalog_rejected(monkeypatch):
+    monkeypatch.setenv("VELIA_FINANCE_PUBLIC_DATA_ENABLED","true")
+    opener=Mock()
+    with pytest.raises(FinanceError):
+        macro_history("WLD","gdp_growth",opener=opener,catalog={"countries":[{"code":"ISL"}]})
+    opener.open.assert_not_called()

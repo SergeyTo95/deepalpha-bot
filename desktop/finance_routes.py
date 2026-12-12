@@ -11,7 +11,7 @@ from desktop.finance_market import ecb_rate, sec_filings
 from desktop.finance_advanced import advanced
 from desktop.finance_plans import edit_plans, report as plans_report
 from desktop.finance_autopilot import build_attention
-from desktop.finance_research import sec_annual, peer_comparison, macro_history
+from desktop.finance_research import sec_annual, peer_comparison, macro_history, country_catalog
 from velia_desktop_routes import AuthenticationUnavailable
 
 logger = logging.getLogger(__name__)
@@ -188,6 +188,12 @@ def setup_finance_routes(app, *, session_for, same_origin, json_response, store=
             elif action == 'research-peers':
                 fields(data,('companies',))
                 report=peer_comparison(data)
+            elif action == 'research-countries':
+                fields(data,())
+                if market_slots.locked():
+                    return json_response({'ok':False,'error':'finance_market_busy'},429)
+                async with market_slots:
+                    report=await asyncio.to_thread(country_catalog)
             elif action in ('research-annual','research-macro'):
                 fields(data,('cik','accession','start','end','as_of') if action=='research-annual'
                        else ('country','indicator'))
@@ -224,4 +230,4 @@ def setup_finance_routes(app, *, session_for, same_origin, json_response, store=
         except Exception:
             logger.warning('VELIA_FINANCE_CENTER_REQUEST_FAILED')
             return json_response({'ok': False, 'error': 'finance_center_unavailable'}, 503)
-    app.router.add_post('/web-api/v1/finance/center/{action:catalog|calculate|import-preview|import-stage|import-commit|ecb|advanced|sec|plans-load|plans-preview|plans-commit|plans-report|attention|research-annual|research-peers|research-macro}', center)
+    app.router.add_post('/web-api/v1/finance/center/{action:catalog|calculate|import-preview|import-stage|import-commit|ecb|advanced|sec|plans-load|plans-preview|plans-commit|plans-report|attention|research-annual|research-peers|research-macro|research-countries}', center)

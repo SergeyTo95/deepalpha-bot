@@ -28,13 +28,32 @@ export function mountFinanceResearch(root,{request,signal,toast}){
  }));
  peers.append(el('h4','Сравнение компаний: P/E, P/S, P/B, EV/EBITDA, маржа'),el('p','Демонстрационный JSON. Замени значения на проверенные показатели за одинаковый год и рыночную дату. Неизвестное указывай null. Автоматической рыночной оценки пока нет.'),peerInput,compare,peerResult);section.append(peers);
  const macro=el('div'),country=el('select'),indicator=el('select'),macroResult=el('div');
- for(const [v,l] of [['USA','США'],['CHN','Китай'],['DEU','Германия'],['GBR','Великобритания'],['FRA','Франция'],['JPN','Япония'],['TUR','Турция'],['BLR','Беларусь'],['POL','Польша'],['IND','Индия'],['BRA','Бразилия'],['CAN','Канада'],['AUS','Австралия'],['KOR','Южная Корея'],['ITA','Италия'],['ESP','Испания']]){const o=el('option',l);o.value=v;country.append(o);}
- for(const [v,l] of [['gdp_growth','Рост реального ВВП'],['inflation','Инфляция CPI'],['unemployment','Безработица'],['public_debt','Долг центрального правительства / ВВП']]){const o=el('option',l);o.value=v;indicator.append(o);}
+ const countrySearch=el('input'),catalogStatus=el('p','Загрузи официальный каталог стран и территорий.');
+ countrySearch.placeholder='Поиск страны или кода';country.disabled=true;
+ let countries=[];
+ function renderCountries(){
+   const old=country.value,term=countrySearch.value.trim().toLocaleLowerCase();
+   country.replaceChildren();
+   for(const item of countries){
+     const label=item.name+' ('+item.code+')';
+     if(term&&!label.toLocaleLowerCase().includes(term))continue;
+     const o=el('option',label);o.value=item.code;country.append(o);
+   }
+   if(Array.from(country.options).some(o=>o.value===old))country.value=old;
+   country.disabled=!country.options.length;
+ }
+ countrySearch.addEventListener('input',renderCountries);
+ const loadCountries=btn('Загрузить все страны и территории',()=>run(loadCountries,async()=>{
+   const r=await request('research-countries',{},signal);guard();
+   countries=r.countries;renderCountries();catalogStatus.textContent='Доступно в каталоге: '+r.count+' стран и территорий. Не все показатели есть для каждой экономики.';
+ }));
+ for(const [v,l] of [['gdp_growth','Рост реального ВВП'],['inflation','Инфляция CPI'],['unemployment','Безработица'],['public_debt','Долг центрального правительства / ВВП'],['gdp_per_capita_growth','Рост реального ВВП на душу'],['current_account','Текущий счёт / ВВП'],['investment','Валовое накопление / ВВП'],['exports','Экспорт / ВВП'],['imports','Импорт / ВВП'],['real_interest_rate','Реальная процентная ставка']]){const o=el('option',l);o.value=v;indicator.append(o);}
  const loadMacro=btn('Получить годовую историю',()=>run(loadMacro,async()=>{
+   if(!country.value)throw Error('Сначала загрузи каталог и выбери страну.');
    const r=await request('research-macro',{country:country.value,indicator:indicator.value},signal);guard();
    macroResult.replaceChildren(el('p',r.country+' · '+r.indicator_code+' · годовые показатели, %'));
    const a=el('a','Источник: World Bank WDI');a.href=r.source_url;a.target='_blank';a.rel='noopener noreferrer';macroResult.append(a);
    for(const p of r.observations)macroResult.append(el('p',p.year+': '+(p.value===null?'нет данных':p.value+'%')));
  }));
- macro.append(el('h4','Макроэкономика'),country,indicator,loadMacro,macroResult,el('p','Годовые данные могут запаздывать и пересматриваться. Это не текущие ставки или оперативные новости.'));section.append(macro);root.append(section);
+ macro.append(el('h4','Макроэкономика — все экономики Всемирного банка'),loadCountries,catalogStatus,countrySearch,country,indicator,loadMacro,macroResult,el('p','Годовые данные могут запаздывать и пересматриваться. Это не текущие ставки или оперативные новости.'));section.append(macro);root.append(section);
 }

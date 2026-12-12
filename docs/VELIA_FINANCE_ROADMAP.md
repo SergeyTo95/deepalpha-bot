@@ -143,3 +143,13 @@ and https://datahelpdesk.worldbank.org/knowledgebase/articles/898581.
 Live provider validation, shared rate limits/cache, data rights and full
 authenticated tests are release gates. Research UI does not automatically feed
 results to model or persist reports. Peer form currently uses sample JSON.
+
+## Increment 9 — global macro coverage
+Replaces the 16-code allowlist with the paginated official country catalog,
+including economies/territories, excluding aggregate groups. Cached in memory
+for 24 hours, no disk, bounded pages/response sizes, no arbitrary URL input.
+Catalog loaded only on user request; macro query verifies membership and preserves
+missing years as null. Ten annual indicators (all in percent or percent of GDP).
+Exact count and live provider availability depend on the catalog, not a hardcoded
+number. Data may be missing for individual countries. Provider flag still off.
+Source: https://datahelpdesk.worldbank.org/knowledgebase/articles/898590-country-api-queries

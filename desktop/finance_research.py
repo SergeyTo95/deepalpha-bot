@@ -5,6 +5,9 @@ No model calls, trading, personal records or invented missing facts.
 import json
 import os
 import re
+import time
+import threading
+from copy import deepcopy
 from decimal import Decimal, InvalidOperation, localcontext
 from datetime import datetime, timezone
 from urllib.request import Request, build_opener
@@ -30,8 +33,14 @@ INDICATORS={
     "inflation":"FP.CPI.TOTL.ZG",
     "unemployment":"SL.UEM.TOTL.ZS",
     "public_debt":"GC.DOD.TOTL.GD.ZS",
+    "gdp_per_capita_growth":"NY.GDP.PCAP.KD.ZG",
+    "current_account":"BN.CAB.XOKA.GD.ZS",
+    "investment":"NE.GDI.TOTL.ZS",
+    "exports":"NE.EXP.GNFS.ZS",
+    "imports":"NE.IMP.GNFS.ZS",
+    "real_interest_rate":"FR.INR.RINR",
 }
-COUNTRIES=frozenset(("USA","CHN","DEU","GBR","FRA","JPN","TUR","BLR","POL","IND","BRA","CAN","AUS","KOR","ITA","ESP"))
+
 
 
 def read_json(url,agent,limit,opener=None):
@@ -155,18 +164,71 @@ def peer_comparison(raw):
                            "EBITDA provided explicitly, not inferred. No ranking, trade instruction or valuation target."]}
 
 
-def macro_history(country,indicator,*,opener=None):
-    if not isinstance(country,str) or country not in COUNTRIES or not isinstance(indicator,str) or indicator not in INDICATORS:
+_catalog_lock=threading.Lock()
+_catalog_cache=None
+_catalog_expires=0.0
+
+
+def country_catalog(*,opener=None):
+    """All economies in provider catalog; exclude aggregate groups, not territories."""
+    global _catalog_cache,_catalog_expires
+    if not enabled():fail("finance_market_disabled")
+    with _catalog_lock:
+        now=time.monotonic()
+        if opener is None and _catalog_cache is not None and now<_catalog_expires:
+            return deepcopy(_catalog_cache)
+        rows=[]; seen=set(); expected_pages=None; expected_total=None
+        for page in range(1,11):
+            url="https://api.worldbank.org/v2/country?format=json&per_page=100&page="+str(page)
+            doc=read_json(url,"VELIA-Finance/1.0",512*1024,opener)
+            if not isinstance(doc,list) or len(doc)!=2 or not isinstance(doc[0],dict) or not isinstance(doc[1],list) or len(doc[1])>100:
+                fail("finance_market_invalid_data")
+            meta=doc[0]
+            pages=int(meta["pages"]); total=int(meta["total"])
+            if not 1<=pages<=10 or not 1<=total<=1000 or int(meta["page"])!=page:
+                fail("finance_market_invalid_data")
+            if expected_pages is None: expected_pages,expected_total=pages,total
+            if (pages,total)!=(expected_pages,expected_total):fail("finance_market_invalid_data")
+            for row in doc[1]:
+                code=row.get("id")
+                if not isinstance(code,str) or not re.fullmatch("[A-Z]{3}",code) or code in seen:
+                    fail("finance_market_invalid_data")
+                seen.add(code)
+                region=row.get("region",{})
+                if region.get("value")=="Aggregates" or region.get("id")=="NA":
+                    continue
+                rows.append({"code":code,"name":text(row.get("name"),200),
+                             "region":text(region.get("value"),120)})
+            if page==pages:break
+        if len(seen)!=expected_total or not rows:fail("finance_market_invalid_data")
+        rows.sort(key=lambda r:(r["name"].casefold(),r["code"]))
+        result={"countries":rows,"count":len(rows),"source":"World Bank country catalog",
+                "includes_territories":True,"aggregates_excluded":True,
+                "retrieved_at":datetime.now(timezone.utc).isoformat()}
+        if opener is None:
+            _catalog_cache=deepcopy(result);_catalog_expires=time.monotonic()+86400
+        return result
+
+
+def macro_history(country,indicator,*,opener=None,catalog=None):
+    if not isinstance(country,str) or not re.fullmatch("[A-Z]{3}",country) or not isinstance(indicator,str) or indicator not in INDICATORS:
         fail("finance_research_invalid_indicator")
     if not enabled():fail("finance_market_disabled")
+    catalog=country_catalog(opener=opener) if catalog is None else catalog
+    if country not in {row["code"] for row in catalog["countries"]}:
+        fail("finance_research_invalid_country")
     code=INDICATORS[indicator]; year=today().year
     url="https://api.worldbank.org/v2/country/"+country+"/indicator/"+code+"?format=json&source=2&date="+str(year-9)+":"+str(year)+"&per_page=20"
     doc=read_json(url,"VELIA-Finance/1.0",256*1024,opener)
-    if not isinstance(doc,list) or len(doc)!=2 or not isinstance(doc[1],list) or len(doc[1])>20:
+    if not isinstance(doc,list) or len(doc)!=2 or not isinstance(doc[0],dict):
         fail("finance_market_invalid_data")
-    if str(doc[0].get("pages"))!="1":fail("finance_market_invalid_data")
+    if doc[1] is None and str(doc[0].get("total"))=="0":
+        records=[]
+    elif isinstance(doc[1],list) and len(doc[1])<=20 and str(doc[0].get("pages"))=="1":
+        records=doc[1]
+    else:fail("finance_market_invalid_data")
     points=[]; years=set()
-    for r in doc[1]:
+    for r in records:
         if r.get("countryiso3code")!=country or r.get("indicator",{}).get("id")!=code:
             fail("finance_market_invalid_data")
         stamp=r.get("date")
@@ -174,7 +236,8 @@ def macro_history(country,indicator,*,opener=None):
             fail("finance_market_invalid_data")
         years.add(stamp)
         points.append({"year":stamp,"value":None if r.get("value") is None else number(numeric(r["value"]))})
-    points.sort(key=lambda p:p["year"])
+    observed={p["year"]:p["value"] for p in points}
+    points=[{"year":str(y),"value":observed.get(str(y))} for y in range(year-9,year+1)]
     return {"country":country,"indicator":indicator,"indicator_code":code,"source":"World Bank WDI",
             "source_url":"https://data.worldbank.org/indicator/"+code,"frequency":"annual","unit":"percent",
             "retrieved_at":datetime.now(timezone.utc).isoformat(),"observations":points,"saved":False,
