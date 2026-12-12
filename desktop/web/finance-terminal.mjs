@@ -39,5 +39,5 @@ export function mountFinanceTerminal(root,{request,signal,toast}){
  const load=btn('Загрузить историю Kraken',()=>run(load,'terminal-market',{pair:pair.value,interval:Number(interval.value)}));
  manual.maxLength=52000;manual.rows=5;manual.placeholder='JSON: [{"time":unixSeconds,"open":"100","high":"110","low":"90","close":"105","volume":"10"}]';
  const calculate=btn('Рассчитать по своим свечам',()=>{try{const candles=JSON.parse(manual.value);run(calculate,'terminal-analyze',{candles,interval:Number(interval.value)});}catch(e){toast('Проверь формат JSON.');}});
- box.append(pair,interval,add,el('p','Список наблюдения действует только до закрытия раздела; не сохраняется.'),watch,load,el('p','Kraken: требуется активация источника администратором. Не текущая цена исполнения.'),manual,calculate,chart);root.append(box);
+ const controls=el('div');controls.className='fin-actions';controls.append(pair,interval,add,load);const advanced=el('details');advanced.className='fin-fold';advanced.append(el('summary','Собственные свечи (JSON)'),manual,calculate);box.append(controls,el('p','Список наблюдения действует только до закрытия раздела; не сохраняется.'),watch,el('p','Kraken: требуется активация источника администратором. Не текущая цена исполнения.'),chart,advanced);root.append(box);
 }

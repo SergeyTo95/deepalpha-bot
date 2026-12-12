@@ -10,10 +10,11 @@ const specs={
 const localMonth=()=>{const d=new Date();return d.getFullYear()+'-'+String(d.getMonth()+1).padStart(2,'0');};
 export async function mountFinancePlans(root,{signal,request,toast}){
  const guard=()=>{signal?.throwIfAborted();if(!root.isConnected)throw new DOMException('Cancelled','AbortError');};
- const section=el('section');section.className='feature-card';
+ const section=el('section');section.className='feature-card';const editor=el('details');editor.className='fin-fold';editor.append(el('summary','Создать или изменить план'));
  section.append(el('h3','Бюджеты, цели, платежи и счета'),el('p','Планы не изменяют остатки и не создают платежи. Счета — внутренний реестр, не юридически оформленные документы.'));
  root.append(section);
  const list=el('div'),form=el('div'),kind=el('select'),name=el('input'),code=el('input'),inputs=el('div'),month=el('input'),result=el('pre');
+ list.className='fin-plan-list';form.className='fin-form';inputs.className='fin-fields';
  result.style.whiteSpace='pre-wrap';month.type='month';month.value=localMonth();code.value='USD';
  let state={revision:'',plans:{records:[]}},current=null,controls={},busy=false;
  for(const [k,[label]] of Object.entries(specs)){const o=el('option',label);o.value=k;kind.append(o);}
@@ -34,8 +35,8 @@ export async function mountFinancePlans(root,{signal,request,toast}){
    list.replaceChildren();
    if(!state.plans.records.length)list.append(el('p','Пока нет сохранённых планов.'));
    for(const r of state.plans.records){
-     const row=el('div');row.append(el('p',specs[r.kind][0]+': '+r.name+' · '+r.currency));
-     row.append(button('Изменить',()=>{if(busy)return;current=r.id;kind.value=r.kind;kind.disabled=true;name.value=r.name;code.value=r.currency;renderFields(r.data);}));
+     const row=el('div');row.className='fin-plan-row';row.append(el('p',specs[r.kind][0]+': '+r.name+' · '+r.currency));
+     row.append(button('Изменить',()=>{if(busy)return;editor.open=true;current=r.id;kind.value=r.kind;kind.disabled=true;name.value=r.name;code.value=r.currency;renderFields(r.data);}));
      row.append(button('Удалить',()=>run(async()=>{await change({action:'delete',id:r.id});})));list.append(row);
    }
  }
@@ -64,6 +65,6 @@ export async function mountFinancePlans(root,{signal,request,toast}){
    result.textContent=lines.join('\n');
  }));
  form.append(label('Тип',kind),label('Название',name),label('Валюта',code),inputs,save,button('Новая запись',reset));
- section.append(list,form,label('Месяц отчёта',month),show,result);
+ editor.append(form);section.append(list,editor,label('Месяц отчёта',month),show,result);
  renderFields();await refresh();
 }

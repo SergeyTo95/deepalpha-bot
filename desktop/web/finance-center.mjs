@@ -28,32 +28,119 @@ function reportView(target,r){
     for(const s of r.series)details.append(el('p',s.period+': '+(s.balance??s.fcff)));target.append(details);}
   for(const n of r.assumptions||[])target.append(el('p',n));
 }
-export async function mountFinanceCenter(root,{signal,toast,open,missionClient}){
+import {mountFinanceOverview} from './finance-overview.mjs';
+
+const tabs=[
+ ['overview','Обзор','Финансовая картина и важные события'],
+ ['ledger','Учёт','Счета, операции и импорт'],
+ ['planning','Планирование','Бюджеты, цели и обязательства'],
+ ['investment','Инвестиции','Портфель, риски и рынок'],
+ ['research','Исследования','Компании и мировая экономика']
+];
+function folded(root,title,description){
+  const d=el('details');d.className='fin-fold';const h=el('summary',title);
+  d.append(h,el('p',description));const body=el('div');body.className='fin-fold-body';d.append(body);root.append(d);return body;
+}
+function group(root,title,description){
+  const h=el('div');h.className='fin-section-heading';h.append(el('h2',title),el('p',description));root.append(h);
+}
+export async function mountFinanceCenter(root,{signal,toast,open,missionClient,backToChat}){
+  root.classList.add('fin-center');
   const guard=()=>{signal?.throwIfAborted();if(!root.isConnected)throw new DOMException('Cancelled','AbortError');};
   const run=async(b,fn)=>{b.disabled=true;try{await fn();}catch(e){if(e.name!=='AbortError'&&!signal?.aborted)toast(e.message);}finally{if(!signal?.aborted)b.disabled=false;}};
-  const meta=await request('catalog',{},signal);guard();
-  root.append(el('p','Финансовые данные и расчёты. Все сценарии являются оценками; никакие платежи и сделки не выполняются.'));
-  const ledger=card('Мои финансы и портфель'),period=el('select');
-  for(const [v,l] of [['all','Вся история'],['today','Сегодня'],['month','Месяц']]){const o=el('option',l);o.value=v;period.append(o);}
-  const summary=el('pre');summary.style.whiteSpace='pre-wrap';
-  const load=btn('Показать финансовую сводку',()=>run(load,async()=>{
-    const tz=Intl.DateTimeFormat().resolvedOptions().timeZone||'UTC';
-    const query={time_zone:tz};
-    if(period.value==='today'){query.preset='today';}
-    if(period.value==='month'){query.preset='month';}
-    const r=await financeRequest('analyze',{time_zone:tz,query},signal);guard();summary.textContent=financeReport(r.report);
-  }));ledger.append(period,load,summary,el('p','Для записи и изменения операций используй существующий финансовый чат.'));root.append(ledger);
-  await mountFinanceAutopilot(root,{request,signal,toast,open});guard();
-  try{await mountFinancePlans(root,{signal,request,toast});guard();}
-  catch(e){guard();root.append(el('p','Планы пока недоступны. Другие финансовые инструменты можно использовать.'));}
+  let catalogPromise=null;
+  const getCatalog=()=>catalogPromise||(catalogPromise=request('catalog',{},signal).catch(e=>{catalogPromise=null;throw e;}));
+  const nav=el('nav');nav.className='fin-tabs';nav.setAttribute('aria-label','Разделы финансов');nav.setAttribute('role','tablist');
+  const panelHost=el('div');panelHost.className='fin-panels';
+  const navButtons=new Map(),panels=new Map(),mounted=new Map();
+  const uid='finance-'+crypto.randomUUID();
+  for(const [id,title] of tabs){
+    const b=btn(title,()=>activate(id));b.id=uid+'-tab-'+id;b.setAttribute('role','tab');b.setAttribute('aria-controls',uid+'-'+id);navButtons.set(id,b);nav.append(b);
+    const panel=el('section');panel.className='fin-panel';panel.id=uid+'-'+id;panel.setAttribute('role','tabpanel');panel.setAttribute('aria-labelledby',b.id);panel.hidden=true;panels.set(id,panel);panelHost.append(panel);
+  }
+  let active='overview';
+  nav.addEventListener('keydown',e=>{
+    const ids=tabs.map(t=>t[0]);let i=ids.indexOf(active);
+    if(e.key==='ArrowRight')i=(i+1)%ids.length;else if(e.key==='ArrowLeft')i=(i+ids.length-1)%ids.length;else if(e.key==='Home')i=0;else if(e.key==='End')i=ids.length-1;else return;
+    e.preventDefault();activate(ids[i]);navButtons.get(ids[i]).focus();
+  });
+  root.append(nav,panelHost);
+  async function activate(id){
+    if(signal?.aborted||!panels.has(id))return;
+    active=id;
+    for(const [key,b] of navButtons){const selected=key===id;b.setAttribute('aria-selected',String(selected));b.tabIndex=selected?0:-1;panels.get(key).hidden=!selected;}
+    const target=panels.get(id);
+    if(mounted.has(id))return mounted.get(id);
+    const status=el('p','Загрузка раздела…');status.setAttribute('role','status');status.className='fin-status';target.append(status);
+    const task=Promise.resolve().then(async()=>{
+      guard();status.remove();
+      if(id==='overview'){
+        await mountFinanceOverview(target,{signal,request,toast,open,activate,backToChat,mountFinanceAutopilot});
+      }else if(id==='ledger'){
+        group(target,'Учёт и отчётность','Записи, остатки, выписки и бухгалтерские расчёты.');
+        mountLedger(target);
+        mountImports(folded(target,'Импорт CSV','Проверка, подтверждение и добавление в журнал.'));
+        mountAdvanced(folded(target,'Бухгалтерская аналитика','Сверка и сроки задолженности.'),['trial_balance','aging']);
+      }else if(id==='planning'){
+        group(target,'Финансовое планирование','Управляй бюджетом и будущими обязательствами.');
+        await mountFinancePlans(target,{signal,request,toast});guard();
+        await mountCalculators(folded(target,'Калькуляторы для жизни и бизнеса','Кредиты, накопления, денежный поток и бизнес-модели.'),['business','break_even','saas','loan','compound','net_worth','income','pnl']);
+      }else if(id==='investment'){
+        group(target,'Инвестиции','Оценки активов, доходность и исторические рыночные данные.');
+        mountLedger(target,true);
+        mountFinanceTerminal(target,{request,signal,toast});
+        await mountCalculators(folded(target,'Оценка и стресс-тесты','DCF и сценарное изменение портфеля.'),['dcf','stress']);
+        mountAdvanced(folded(target,'Расширенная аналитика портфеля','Доходность, FIFO, концентрация и риск.'),['returns','fifo','concentration']);
+        mountMarket(folded(target,'Валютные курсы','Справочные данные ЕЦБ.'));
+      }else{
+        group(target,'Финансовые исследования','Первичные источники, компании и экономика.');
+        mountResearch(target);
+        await mountRoles(folded(target,'Финансовая ИИ-команда','Аналитик, рецензент и девять специализаций.'));
+      }
+    }).catch(e=>{
+      if(signal?.aborted||e.name==='AbortError')return;
+      target.replaceChildren(el('p','Не удалось открыть раздел.'),btn('Повторить',()=>{mounted.delete(id);target.replaceChildren();activate(id);}));
+      mounted.delete(id);
+    });
+    mounted.set(id,task);return task;
+  }
+  function mountLedger(root,portfolioOnly=false){
+    const ledger=card(portfolioOnly?'Мой портфель':'Финансовый журнал'),period=el('select'),summary=el('div');
+    period.setAttribute('aria-label','Период отчёта');
+    for(const [v,l] of [['all','Вся история'],['today','Сегодня'],['month','Этот месяц']]){const o=el('option',l);o.value=v;period.append(o);}
+    const load=btn('Показать отчёт',()=>run(load,async()=>{
+      const tz=Intl.DateTimeFormat().resolvedOptions().timeZone||'UTC';
+      const r=await financeRequest('analyze',{time_zone:tz,query:{time_zone:tz,preset:period.value}},signal);guard();
+      const report=r.report;summary.replaceChildren();
+      const table=(headers,rows)=>{const wrap=el('div');wrap.className='fin-table-wrap';const t=el('table'),thead=el('thead'),tr=el('tr');for(const h of headers)tr.append(el('th',h));thead.append(tr);t.append(thead);const body=el('tbody');for(const row of rows){const r=el('tr');for(const v of row)r.append(el('td',String(v??'—')));body.append(r);}t.append(body);wrap.append(t);return wrap;};
+      summary.append(el('p',report.period_start+' — '+report.period_end+' · данные пользователя'));
+      if(portfolioOnly){
+        const positions=report.portfolio?.positions||[];
+        if(positions.length)summary.append(table(['Актив','Количество','Оценка','Дата'],positions.map(x=>[x.name,x.quantity+' '+x.unit,x.market_value==null?'—':x.market_value+' '+x.currency,x.as_of])));
+        else summary.append(el('p','Нет зарегистрированных активов за выбранный период.'));
+      }else{
+        summary.append(table(['Проект','Валюта','Доходы','Расходы','Доступно'],report.rows.map(x=>[x.project??'Все проекты',x.currency,x.result==='no_data'?null:x.revenue,x.result==='no_data'?null:x.expense,x.available])));
+        if(report.transactions?.length)summary.append(el('h4','Последние операции'),table(['Дата','Категория','Тип','Сумма'],report.transactions.map(t=>[t.date,t.category||'—',({revenue:'Доход',expense:'Расход',transfer_in:'Входящий перевод',transfer_out:'Исходящий перевод',investment_in:'Входящие инвестиции',investment_out:'Исходящие инвестиции',financing_in:'Финансирование +',financing_out:'Финансирование −'})[t.kind]||t.kind,t.amount+' '+(report.accounts.find(a=>a.id===t.account_id)?.currency||'')])));
+      }
+      const details=el('details');details.className='fin-fold';const pre=el('pre',financeReport(report));details.append(el('summary','Полный отчёт и допущения'),pre);summary.append(details);
+    }));
+    const actions=el('div');actions.className='fin-actions';actions.append(period,load);
+    if(backToChat)actions.append(btn(portfolioOnly?'Добавить актив через чат':'Добавить операцию через чат',()=>backToChat()));
+    ledger.append(actions,summary,el('p','Данные не сверены с банком; валюты не суммируются.'));root.append(ledger);
+  }
+  async function mountCalculators(root,allowed){
+    const meta=await getCatalog();guard();meta.tools=meta.tools||[];
   const calc=card('Финансовые калькуляторы'),select=el('select'),inputs=el('div'),result=el('div');
-  for(const t of meta.tools){const o=el('option',t.title);o.value=t.id;select.append(o);}
+  for(const t of meta.tools.filter(t=>allowed.includes(t.id))){const o=el('option',t.title);o.value=t.id;select.append(o);}
   const [currencyLabel,currencyInput]=field('Валюта','USD');
   let controls={};
   const render=()=>{inputs.replaceChildren();result.replaceChildren();controls={};const t=meta.tools.find(x=>x.id===select.value);for(const f of t.fields){const [l,i]=field(f.label,f.default);controls[f.key]=i;inputs.append(l);}};
   select.addEventListener('change',render);render();
   const compute=btn('Рассчитать',()=>run(compute,async()=>{const id=select.value;const values=Object.fromEntries(Object.entries(controls).map(([k,i])=>[k,i.value.trim()]));const r=await request('calculate',{tool:id,inputs:values,currency:currencyInput.value.trim().toUpperCase()},signal);guard();if(select.value===id)reportView(result,r);}));
   calc.append(select,currencyLabel,inputs,compute,result);root.append(calc);
+
+  }
+  function mountImports(root){
   const imports=card('Импорт CSV — предварительная проверка'),area=el('textarea'),preview=el('pre');
   area.placeholder='date,kind,amount,currency,account_id,category';area.maxLength=48000;preview.style.whiteSpace='pre-wrap';
   const parse=btn('Проверить CSV',()=>run(parse,async()=>{const r=await request('import-preview',{csv:area.value},signal);guard();preview.textContent='Строк: '+r.rows.length+'; возможные дубли: '+r.possible_duplicates+'. Не сохранено.\n'+r.rows.map(x=>[x.date,x.kind,x.amount,x.currency,x.account_id,x.category,x.possible_duplicate?'дубль?':''].join(' | ')).join('\n');}));
@@ -77,9 +164,15 @@ export async function mountFinanceCenter(root,{signal,toast,open,missionClient})
     preview.textContent='К добавлению: '+r.count+'; проверь каждую строку.\n'+r.rows.map(x=>[x.date,x.kind,x.amount,x.account_id,x.category].join(' | ')).join('\n');
   }));
   imports.append(el('p','Предварительная проверка и отдельное подтверждение импорта. Только существующие счета, валюты и период. Возможные дубли блокируют весь пакет.'),area,parse,stage,commit,preview);root.append(imports);
+
+  }
+  function mountMarket(root){
   const market=card('Справочные валютные курсы ЕЦБ'),[label,code]=field('Валюта к EUR','USD'),quote=el('p');
   const get=btn('Получить курс',()=>run(get,async()=>{const r=await request('ecb',{currency:code.value.trim().toUpperCase()},signal);guard();quote.textContent='1 '+r.base+' = '+r.rate+' '+r.quote+' · '+r.date+' · '+r.source+'. Справочный, не цена сделки.';}));
   market.append(label,get,quote,el('p','Требуется разрешение администратора на внешний источник. Автообновление не включено.'));root.append(market);
+
+  }
+  function mountAdvanced(root,allowed){
   const advanced=card('Расширенная аналитика: проверяемые исходные данные');
   const advancedType=el('select'),advancedInput=el('textarea'),advancedResult=el('pre');
   advancedInput.maxLength=52000;advancedInput.rows=12;advancedResult.style.whiteSpace='pre-wrap';
@@ -90,16 +183,22 @@ export async function mountFinanceCenter(root,{signal,toast,open,missionClient})
     concentration:['Концентрация и стресс-сценарий',{currency:'USD',positions:[{id:'Asset A',value:'600',shock_percent:'-20'},{id:'Asset B',value:'400',shock_percent:'-10'}]}],
     aging:['Сроки задолженности',{currency:'USD',as_of:'2020-04-01',invoices:[{id:'1',kind:'receivable',due_date:'2020-03-01',outstanding:'150'},{id:'2',kind:'payable',due_date:'2020-05-01',outstanding:'50'}]}]
   };
-  for(const [k,[title]] of Object.entries(examples)){const o=el('option',title);o.value=k;advancedType.append(o);}
+  for(const [k,[title]] of Object.entries(examples).filter(([k])=>allowed.includes(k))){const o=el('option',title);o.value=k;advancedType.append(o);}
   const resetExample=()=>{advancedInput.value=JSON.stringify(examples[advancedType.value][1],null,2);advancedResult.textContent='';};
   advancedType.addEventListener('change',resetExample);resetExample();
   const evaluate=btn('Рассчитать расширенный отчёт',()=>run(evaluate,async()=>{const kind=advancedType.value;const r=await request('advanced',{tool:kind,inputs:JSON.parse(advancedInput.value)},signal);guard();if(advancedType.value===kind)advancedResult.textContent=JSON.stringify(r,null,2);}));
   advanced.append(el('p','Показан пример формата JSON. Замени исходные данные; расчёт не изменяет журнал и не создаёт сделки.'),advancedType,advancedInput,evaluate,advancedResult);root.append(advanced);
+
+  }
+  function mountResearch(root){
   const sec=card('Отчётность компаний SEC'),[secLabel,cik]=field('CIK компании',''),filings=el('div');
   const find=btn('Найти отчёты',()=>run(find,async()=>{const r=await request('sec',{cik:cik.value.trim()},signal);guard();filings.replaceChildren(el('h4',r.name));for(const f of r.filings){const a=el('a',f.form+' · '+f.filing_date);if(f.url.startsWith('https://www.sec.gov/Archives/edgar/data/')){a.href=f.url;a.target='_blank';a.rel='noopener noreferrer';const p=el('p');p.append(a);filings.append(p);}}}));
   sec.append(secLabel,find,filings,el('p','Официальные ссылки на документы SEC. Для извлечения годовых показателей используй Financial Research ниже.'));root.append(sec);
   mountFinanceResearch(root,{request,signal,toast});
-  mountFinanceTerminal(root,{request,signal,toast});
+
+  }
+  async function mountRoles(root){
+    const meta=await getCatalog();guard();
   const roles=card('Финансовые помощники — шаблоны поручений');
   roles.append(el('p','Скопируй инструкцию для существующего чата. Это шаблоны ролей, а не отдельные обученные модели.'));
   for(const role of meta.roles){const p=el('p',role.name+': '+role.task_template);const copy=btn('Скопировать',()=>run(copy,async()=>{await navigator.clipboard.writeText(role.task_template);toast('Инструкция скопирована.');}));roles.append(p,copy);}
@@ -117,4 +216,6 @@ export async function mountFinanceCenter(root,{signal,toast,open,missionClient})
     team.append(note,roleSelect,modelSelect,goal,ledgerLabel,create);root.append(team);
   }
   roles.append(btn('Работа и заработок',()=>open('work')),btn('Поручения',()=>open('autopilot')));root.append(roles);
+  }
+  await activate('overview');
 }

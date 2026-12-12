@@ -322,7 +322,7 @@ export function setupFeatures({notebook,pulse,webPush,openPulseResource=()=>{},o
     const title=heading.querySelector('h1');title.tabIndex=-1;root.append(head);title.focus({preventScroll:true});
     const body = node('div',undefined,'feature-body'); root.append(body); const loading=node('p','Загрузка…','feature-empty'); loading.setAttribute('role','status'); body.append(loading);
     try {
-      if(name==='finance'){body.replaceChildren();await mountFinanceCenter(body,{signal:controller.signal,toast,open,missionClient});return;}
+      if(name==='finance'){body.replaceChildren();await mountFinanceCenter(body,{signal:controller.signal,toast,open,missionClient,backToChat:close});return;}
       if(name==='tutor'){
         body.replaceChildren();
         await mountTutor(body,{account:secretaryAccount(),currentAccount:secretaryAccount,modelRequest:secretaryModel,

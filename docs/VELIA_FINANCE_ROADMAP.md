@@ -166,3 +166,12 @@ https://support.kraken.com/articles/advanced-api-faq
 Watchlist currently in-memory for open section, not persistent or scheduled.
 No stock screener, economic calendar, financial news or price-trigger monitoring
 yet. Manual candle data stays in authenticated VELIA routes. No new packages.
+
+## Increment 11 — Finance UI
+Five accessible tabs, first-open lazy section mounting, real per-currency
+overview KPI values from ledger analysis, alert counts from attention report,
+native CSS responsive cards, collapsible advanced tools and clear empty states.
+No new backend route, dependency, polling or background task. Overview makes
+one monthly analysis request and one attention request; user can refresh them.
+Tab state is in memory for the open section. Existing financial permissions and
+confirmations remain. No synthetic balances or cross-currency sums.

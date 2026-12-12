@@ -7,12 +7,12 @@ export function mountFinanceResearch(root,{request,signal,toast}){
  const section=el('section');section.className='feature-card';section.append(el('h3','Financial Research'),el('p','Исследование публичных компаний и экономики. Не индивидуальная инвестиционная рекомендация. Внешние источники требуют активации администратором.'));
  const guard=()=>{signal?.throwIfAborted();if(!section.isConnected)throw new DOMException('Cancelled','AbortError');};
  const run=async(b,fn)=>{b.disabled=true;try{await fn();}catch(e){if(!signal?.aborted&&e.name!=='AbortError')toast(e.message);}finally{if(!signal?.aborted)b.disabled=false;}};
- const annual=el('div'),annualResult=el('div');
+ const annual=el('details'),annualResult=el('div');annual.className='fin-fold';
  const inputs={};
  for(const [key,label,type] of [['cik','CIK компании','text'],['accession','Номер годового отчёта (accession)','text'],['start','Начало финансового года','date'],['end','Конец финансового года','date'],['as_of','Дата доступности отчёта','date']]){
    const [l,i]=field(label,type);inputs[key]=i;annual.append(l);
  }
- annual.prepend(el('h4','Годовая отчётность SEC — US GAAP / USD'),el('p','Номер отчёта возьми из списка SEC выше. Указывай точный финансовый год, а не календарный по умолчанию.'));
+ annual.prepend(el('summary','Годовая отчётность SEC — US GAAP / USD'),el('p','Номер отчёта возьми из списка SEC выше. Указывай точный финансовый год, а не календарный по умолчанию.'));
  const fetchAnnual=btn('Извлечь показатели',()=>run(fetchAnnual,async()=>{
    const data=Object.fromEntries(Object.entries(inputs).map(([k,v])=>[k,v.value.trim()]));
    const r=await request('research-annual',data,signal);guard();annualResult.replaceChildren(el('h4',r.name+' · '+r.period_end));
@@ -20,14 +20,14 @@ export function mountFinanceResearch(root,{request,signal,toast}){
    for(const [k,m] of Object.entries(r.metrics))annualResult.append(el('p',(names[k]||k)+': '+(m.value===null?(m.status==='conflict'?'противоречивые данные':'нет данных'):m.value+' USD · '+m.tag+' · опубликовано '+m.filed)));
  }));
  annual.append(fetchAnnual,annualResult);section.append(annual);
- const peers=el('div'),peerInput=el('textarea'),peerResult=el('pre');peerInput.rows=10;peerInput.maxLength=30000;peerResult.style.whiteSpace='pre-wrap';
+ const peers=el('details'),peerInput=el('textarea'),peerResult=el('pre');peerInput.rows=10;peerInput.maxLength=30000;peerResult.style.whiteSpace='pre-wrap';
  const sample={currency:'USD',period_start:'2020-01-01',period_end:'2020-12-31',market_date:'2021-03-01',source:'Пример: замените на источник',market_source:'Пример: замените на источник',revenue:'1000',net_income:'100',operating_income:'150',equity:'500',market_cap:'2000',debt:'100',cash:'200',ebitda:'180'};
  peerInput.value=JSON.stringify({companies:[{name:'Пример A',...sample},{name:'Пример B',...sample,market_cap:'2500'}]},null,2);
  const compare=btn('Сравнить компании',()=>run(compare,async()=>{
    const r=await request('research-peers',JSON.parse(peerInput.value),signal);guard();peerResult.textContent=JSON.stringify(r,null,2);
  }));
- peers.append(el('h4','Сравнение компаний: P/E, P/S, P/B, EV/EBITDA, маржа'),el('p','Демонстрационный JSON. Замени значения на проверенные показатели за одинаковый год и рыночную дату. Неизвестное указывай null. Автоматической рыночной оценки пока нет.'),peerInput,compare,peerResult);section.append(peers);
- const macro=el('div'),country=el('select'),indicator=el('select'),macroResult=el('div');
+ peers.className='fin-fold';peers.append(el('summary','Сравнение компаний и мультипликаторы'),el('p','Демонстрационный JSON. Замени значения на проверенные показатели за одинаковый год и рыночную дату. Неизвестное указывай null. Автоматической рыночной оценки пока нет.'),peerInput,compare,peerResult);section.append(peers);
+ const macro=el('details'),country=el('select'),indicator=el('select'),macroResult=el('div');
  const countrySearch=el('input'),catalogStatus=el('p','Загрузи официальный каталог стран и территорий.');
  countrySearch.placeholder='Поиск страны или кода';country.disabled=true;
  let countries=[];
@@ -55,5 +55,5 @@ export function mountFinanceResearch(root,{request,signal,toast}){
    const a=el('a','Источник: World Bank WDI');a.href=r.source_url;a.target='_blank';a.rel='noopener noreferrer';macroResult.append(a);
    for(const p of r.observations)macroResult.append(el('p',p.year+': '+(p.value===null?'нет данных':p.value+'%')));
  }));
- macro.append(el('h4','Макроэкономика — все экономики Всемирного банка'),loadCountries,catalogStatus,countrySearch,country,indicator,loadMacro,macroResult,el('p','Годовые данные могут запаздывать и пересматриваться. Это не текущие ставки или оперативные новости.'));section.append(macro);root.append(section);
+ macro.className='fin-fold';macro.open=true;macro.append(el('summary','Макроэкономика — все экономики Всемирного банка'),loadCountries,catalogStatus,countrySearch,country,indicator,loadMacro,macroResult,el('p','Годовые данные могут запаздывать и пересматриваться. Это не текущие ставки или оперативные новости.'));section.append(macro);root.append(section);
 }
