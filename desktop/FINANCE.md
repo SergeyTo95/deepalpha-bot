@@ -153,3 +153,18 @@ Portfolio capacity is 200 instruments / 5,000 observations / 2,000 FX observatio
 request-size and per-instrument limits also apply. The source prompt is chosen for
 cash versus asset tasks, keeping the existing cash path free of the larger asset
 schema. Inference quality still needs live synthetic acceptance before release.
+
+## Finance Center
+Separate signed-in sidebar Finance view reuses the current ledger, not a second
+database. Ten deterministic Decimal calculators: cash scenarios, break-even,
+SaaS, loans, savings, DCF, net worth, project income/hour, input-based P&L, and
+portfolio shock. Input assumptions remain explicit. CSV preview checks a strict
+six-column schema, flags exact possible duplicates, never persists or reconciles.
+Nine role templates can be copied to existing chat; not nine running agents.
+Optional ECB reference rates use a fixed read-only host and explicit
+VELIA_FINANCE_PUBLIC_DATA_ENABLED=true (default false). No trade quotes, no
+automatic portfolio marks or broker connections. Source and date displayed.
+https://data.ecb.europa.eu/help/api/data-examples
+External requests are bounded per process but production cache/rate controls and
+live provider acceptance remain gates. The user enters only a public currency.
+No additional runtime dependencies or services. No payment or trade actions.

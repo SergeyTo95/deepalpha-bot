@@ -5,6 +5,9 @@ import os
 from aiohttp import web
 from desktop.finance import FinanceError, analyze, fields, today, zone
 from desktop.finance_store import FinanceStore
+from desktop.finance_center import calculate, catalog
+from desktop.finance_import import preview_csv
+from desktop.finance_market import ecb_rate
 from velia_desktop_routes import AuthenticationUnavailable
 
 logger = logging.getLogger(__name__)
@@ -102,3 +105,45 @@ def setup_finance_routes(app, *, session_for, same_origin, json_response, store=
             logger.error('VELIA_FINANCE_STORAGE_FAILED')
             return json_response({'ok': False, 'error': 'finance_storage_unavailable'}, 503)
     app.router.add_post('/web-api/v1/finance/{action:context|load|analyze|preview|mutate|save|delete}', handle)
+
+    market_slots = asyncio.Semaphore(2)
+
+    async def center(request):
+        if not same_origin(request):
+            return json_response({'ok': False, 'error': 'invalid_origin'}, 403)
+        try:
+            session = await session_for(request)
+            if not session:
+                return json_response({'ok': False, 'error': 'unauthorized'}, 401)
+            data = await request.clone(client_max_size=64*1024).json()
+            action = request.match_info['action']
+            if action == 'catalog':
+                fields(data, ())
+                report = catalog()
+            elif action == 'calculate':
+                fields(data, ('tool', 'inputs', 'currency'))
+                report = calculate(data['tool'], data['inputs'], data['currency'])
+            elif action == 'import-preview':
+                fields(data, ('csv',))
+                report = preview_csv(data['csv'])
+            elif action == 'ecb':
+                fields(data, ('currency',))
+                if market_slots.locked():
+                    return json_response({'ok': False, 'error': 'finance_market_busy'}, 429)
+                async with market_slots:
+                    report = await asyncio.to_thread(ecb_rate, data['currency'])
+            else:
+                return json_response({'ok': False, 'error': 'unknown_action'}, 404)
+            response = json_response({'ok': True, 'result': report})
+            response.headers['Cache-Control'] = 'no-store'
+            return response
+        except FinanceError as exc:
+            return json_response({'ok': False, 'error': exc.code}, exc.status)
+        except web.HTTPRequestEntityTooLarge:
+            return json_response({'ok': False, 'error': 'finance_request_too_large'}, 413)
+        except AuthenticationUnavailable:
+            return json_response({'ok': False, 'error': 'authentication_unavailable'}, 503)
+        except Exception:
+            logger.warning('VELIA_FINANCE_CENTER_REQUEST_FAILED')
+            return json_response({'ok': False, 'error': 'finance_center_unavailable'}, 503)
+    app.router.add_post('/web-api/v1/finance/center/{action:catalog|calculate|import-preview|ecb}', center)
