@@ -11,6 +11,7 @@ from aiohttp import web
 
 from db.database import get_user_by_session
 from services.velia_guardian_service import incoming_decision
+from services.velia_guardian_soc import observe_safely as observe_guardian_soc
 from services.velia_admin_economy_bootstrap_service import setup_velia_admin_economy
 from services.velia_admin_user_display_service import apply_admin_users_display_fallback
 
@@ -160,6 +161,10 @@ async def _record_generic_admin_mutation(request: web.Request, response: web.Str
 async def deepalpha_security_middleware(request: web.Request, handler):
     guardian_denial = incoming_decision(request)
     if guardian_denial is not None:
+        if guardian_denial.get("status") == 429:
+            observe_guardian_soc("auth_rate_limited")
+        elif guardian_denial.get("status") == 404:
+            observe_guardian_soc("probe_blocked")
         response = _json_response({"ok": False, "error": guardian_denial["error"]}, guardian_denial["status"])
         response.headers["Retry-After"] = str(guardian_denial["retry_after"])
         response.headers["X-Content-Type-Options"] = "nosniff"

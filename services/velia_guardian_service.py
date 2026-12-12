@@ -14,6 +14,7 @@ import time
 import uuid
 
 from db.database import get_connection
+from services.velia_guardian_soc import observe_safely as observe_guardian_soc
 
 logger = logging.getLogger(__name__)
 
@@ -114,6 +115,8 @@ def record(user_id, kind, *, source="web", detail="", severity="info"):
             str(source or "web")[:30], _safe_detail(detail),
         ))
         conn.commit()
+        if kind in {"refresh_replay", "device_mismatch", "session_revoked", "agent_access_warning"}:
+            observe_guardian_soc(kind)
         return True
     except Exception:
         if conn is not None:
