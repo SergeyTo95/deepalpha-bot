@@ -83,3 +83,12 @@ checks still apply. A bank reconciliation is not performed. Identical real
 transactions may require individual review through existing chat.
 Added concentration (HHI, effective number of positions, top weights) and
 simultaneous per-position stress scenario without external dependencies.
+
+## Increment 5 — isolated model and quant qualification
+PyPortfolioOpt and QuantStats have optional offline adapter and fixed direct
+versions; actual package installation/solver execution remain unverified.
+Historical holdout with frozen minimum-variance weights and equal-weight
+baseline, no price downloads, no brokerage, no portfolio writes. FinGPT
+candidate evaluation contract compares sentiment labels to an existing model;
+no model weights, inference, training or live connection. See
+[FINANCE_MODEL_QUALIFICATION_RU.md](FINANCE_MODEL_QUALIFICATION_RU.md).
