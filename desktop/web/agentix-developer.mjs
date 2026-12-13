@@ -4,6 +4,14 @@ export function releaseManifest(agent,version){
  if(!agent?.entry?.id||!agent.versions?.includes(version))throw Error('Выбери сохранённую версию.');
  return {agent_id:agent.entry.id,version:version.number,title:version.title,description:version.description,instruction:version.instruction,source:version.source??null,author:version.source?version.author:null,license:version.license??null};
 }
+// Stable retry ID for this owner and immutable manifest; no new random ID on refresh.
+export async function submissionId(receipt,cryptoAPI=globalThis.crypto){
+ const p=receipt?.payload;
+ if(!/^[a-f0-9]{64}$/.test(p?.owner||'')||!/^[a-f0-9]{64}$/.test(p?.manifest_sha256||''))throw Error('Некорректный подписанный пакет.');
+ const digest=new Uint8Array(await cryptoAPI.subtle.digest('SHA-256',new TextEncoder().encode('agentix-review-v1:'+p.owner+':'+p.manifest_sha256)));
+ const bytes=digest.slice(0,16);bytes[6]=(bytes[6]&15)|128;bytes[8]=(bytes[8]&63)|128;
+ const s=Array.from(bytes,x=>x.toString(16).padStart(2,'0')).join('');return [s.slice(0,8),s.slice(8,12),s.slice(12,16),s.slice(16,20),s.slice(20)].join('-');
+}
 const TAG='Agentix · заявка';
 const PREFIX='agentix-release:';
 const el=(tag,text,cls)=>{const n=document.createElement(tag);if(text!==undefined)n.textContent=text;if(cls)n.className=cls;return n;};
@@ -75,7 +83,7 @@ export function mountAgentixDeveloper(root,{notebook,currentAccount=()=>null,sig
        let receipt;try{receipt=JSON.parse(entry.content);if(receipt?.payload?.status!=='private_candidate'||!receipt.payload.manifest)continue;}catch{continue;}
        const card=el('section',undefined,'feature-card'),result=el('p','Подпись не проверялась в этой сессии.','field-hint'),m=receipt.payload.manifest;
        const verify=btn('Проверить подпись',async()=>{if(working||!valid())return;verify.disabled=true;try{const v=await request('verify',{receipt},signal);if(valid())result.textContent=v.valid?'Подпись и владелец подтверждены. Не опубликован.':'Пакет не подтверждён.';}catch(e){if(valid())result.textContent=e.message;}finally{if(valid())verify.disabled=false;}});
-       card.append(el('strong',String(m.title).slice(0,100)+' · v'+m.version+'.0.0'),el('p','Приватная заявка · не опубликовано'),result,verify,btn('Скачать JSON',()=>download(receipt)),btn('Удалить заявку',async()=>{if(working||!valid()||!confirm('Удалить эту приватную заявку?'))return;working=true;try{await notebook.mutate(values=>{const i=values.findIndex(e=>e.id===entry.id);if(i<0||values[i].updated!==entry.updated)throw Error('Заявка изменилась. Обнови список.');values.splice(i,1);});if(valid())await load();}catch(e){if(valid())toast(e.message);}finally{working=false;if(valid())update();}}));if(queueEnabled){const id=crypto.randomUUID(),send=btn('Передать модератору',async()=>{if(!valid()||!confirm('Подтверждаю права на материал и согласен передать выбранную инструкцию модератору. В тексте нет секретов и частных данных.'))return;send.disabled=true;try{await reviewRequest('submit',{id,receipt,confirmed:true},signal);if(valid()){toast('Заявка передана. Не опубликована.');await loadQueue();}}catch(e){if(valid())toast(e.message);}finally{if(valid())send.disabled=false;}});card.append(send);}list.append(card);
+       card.append(el('strong',String(m.title).slice(0,100)+' · v'+m.version+'.0.0'),el('p','Приватная заявка · не опубликовано'),result,verify,btn('Скачать JSON',()=>download(receipt)),btn('Удалить заявку',async()=>{if(working||!valid()||!confirm('Удалить эту приватную заявку?'))return;working=true;try{await notebook.mutate(values=>{const i=values.findIndex(e=>e.id===entry.id);if(i<0||values[i].updated!==entry.updated)throw Error('Заявка изменилась. Обнови список.');values.splice(i,1);});if(valid())await load();}catch(e){if(valid())toast(e.message);}finally{working=false;if(valid())update();}}));if(queueEnabled){const send=btn('Передать модератору',async()=>{if(!valid()||!confirm('Подтверждаю права на материал и согласен передать выбранную инструкцию модератору. В тексте нет секретов и частных данных.'))return;send.disabled=true;try{const id=await submissionId(receipt);if(!valid())return;await reviewRequest('submit',{id,receipt,confirmed:true},signal);if(valid()){toast('Заявка передана. Не опубликована.');await loadQueue();}}catch(e){if(valid())toast(e.message);}finally{if(valid())send.disabled=false;}});card.append(send);}list.append(card);
      }
      if(!list.childElementCount)list.append(el('p','Заявок пока нет.'));
      status.textContent='Личные заявки: '+packages.length+' / 20';

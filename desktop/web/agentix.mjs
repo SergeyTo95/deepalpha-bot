@@ -1,6 +1,7 @@
 import {mountBusinessBuilder} from './agentix-business-builder.mjs';
 import {mountAgentixCatalog} from './agentix-catalog.mjs';
 import {mountAgentixDeveloper} from './agentix-developer.mjs';
+import {mountAgentixTeams} from './agentix-teams.mjs';
 /**
  * Agentix: informational preview only. No project provisioning, API tokens,
  * remote calls, billable operations or integration activation are exposed here.
@@ -50,6 +51,8 @@ export function mountAgentix(root,{onHandoff,onSave,onList,onStatus,isAuthentica
   hero.append(el('span','VELIA PLATFORM · VELYON CORE','agentix-overline'),el('h2','Agentix · Marketplace & Builder'),el('p','Готовые ИИ-помощники и создание собственных продуктов на базе Velyon Core.'));
   const state=el('span','Каталог · первая версия','agentix-status');
   hero.append(state);root.append(hero);
+  const teams=el('details',null,'feature-advanced');root.append(teams);
+  mountAgentixTeams(teams,{client,models,currentAccount,isAuthenticated,signal,open,openAuth,toast});
   const catalog=el('section',null,'agentix-block');root.append(catalog);
   mountAgentixCatalog(catalog,{client,models,isAuthenticated,signal,open,openAuth,toast,notebook,currentAccount});
   const developer=el('details',null,'feature-advanced');root.append(developer);

@@ -2078,3 +2078,5 @@ dialog::backdrop {
 .agentix-page .agentix-block>details{margin-bottom:16px}.agentix-page .agentix-catalog-grid>.feature-actions{grid-column:1/-1;justify-content:center;align-items:center}.agentix-page .feature-card select{max-width:100%}
 
 .agentix-page .workbench-form>pre{max-height:240px;overflow:auto}.agentix-page .workbench-form>label:has(input[type=checkbox]){align-items:flex-start;line-height:1.5}.agentix-page .workbench-form>select{min-height:42px}
+
+.agentix-page>.feature-advanced>.workbench-form{margin-top:12px}.agentix-page>.feature-advanced .workbench-form ol{padding-left:24px}
