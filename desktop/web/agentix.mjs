@@ -1,5 +1,6 @@
 import {mountBusinessBuilder} from './agentix-business-builder.mjs';
 import {mountAgentixCatalog} from './agentix-catalog.mjs';
+import {mountAgentixDeveloper} from './agentix-developer.mjs';
 /**
  * Agentix: informational preview only. No project provisioning, API tokens,
  * remote calls, billable operations or integration activation are exposed here.
@@ -51,6 +52,8 @@ export function mountAgentix(root,{onHandoff,onSave,onList,onStatus,isAuthentica
   hero.append(state);root.append(hero);
   const catalog=el('section',null,'agentix-block');root.append(catalog);
   mountAgentixCatalog(catalog,{client,models,isAuthenticated,signal,open,openAuth,toast,notebook,currentAccount});
+  const developer=el('details',null,'feature-advanced');root.append(developer);
+  mountAgentixDeveloper(developer,{notebook,currentAccount,signal,openAuth,toast});
   const builder=el('details',null,'feature-advanced');builder.append(el('summary','Создать собственное приложение'));root.append(builder);
   mountBusinessBuilder(builder,{onHandoff,onSave,onList,onStatus,isAuthenticated});
 
@@ -113,6 +116,6 @@ export function mountAgentix(root,{onHandoff,onSave,onList,onStatus,isAuthentica
   roadmap.append(timeline);architectureInfo.append(roadmap);
 
   const note=el('section',null,'agentix-note');
-  note.append(el('strong','Границы текущей версии'),el('p','Каталог сохраняет черновики поручений, которые пользователь запускает сам. API-ключи Agentix, сторонняя публикация, установка исполняемых плагинов, продажи и выплаты пока не открыты.'));
+  note.append(el('strong','Границы текущей версии'),el('p','Каталог сохраняет черновики поручений. Кабинет разработчика готовит подписанные приватные заявки. API-ключи, публичная публикация, исполняемые плагины, продажи и выплаты пока не открыты.'));
   root.append(note);
 }
