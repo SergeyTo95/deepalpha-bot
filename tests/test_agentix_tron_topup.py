@@ -6,7 +6,19 @@ from pathlib import Path
 
 from agentix.economy_draft import EconomyError, TRANSFER_TOPIC, USDT_MAINNET, address_payload
 from agentix.tron_topup import Pack, TopupStore, TopupService, TopupError, TronGrid, MAINNET_RECEIPT_URL
-from tests.test_agentix_economy_draft import make_address
+import hashlib
+from agentix.economy_draft import ALPHABET
+
+
+def make_address(byte):
+    raw = b"\x41" + bytes([byte])*20
+    raw += hashlib.sha256(hashlib.sha256(raw).digest()).digest()[:4]
+    n = int.from_bytes(raw, "big")
+    out = ""
+    while n:
+        n, rem = divmod(n, 58)
+        out = ALPHABET[rem] + out
+    return out
 
 
 class RPC:
