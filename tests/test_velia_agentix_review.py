@@ -13,6 +13,8 @@ def test_signed_queue_isolation(tmp_path):
     signer=ReleaseSigner("x"*32);r=signer.issue("a",BASE)
     first=s.submit("a",ID,r,signer)
     assert first==s.submit("a",ID,r,signer) and not first["published"]
+    assert first==s.submit("a","00000000-0000-4000-8000-000000000009",r,signer)
+    with pytest.raises(ReleaseError):s.decide(ID,first["revision"],"reviewed","a")
     assert s.list("b")==[] and len(s.list())==1
     with pytest.raises(ReleaseError):s.submit("b",ID,r,signer)
     bad=deepcopy(r);bad["payload"]["manifest"]["instruction"]="changed"
@@ -25,8 +27,8 @@ def test_signed_queue_isolation(tmp_path):
 def test_limit(tmp_path):
     s=ReviewStore(sqlite_path=str(tmp_path/"review.db"),session_key="x"*32);s.initialize()
     signer=ReleaseSigner("x"*32);r=signer.issue("a",BASE)
-    for i in range(10):s.submit("a",f"00000000-0000-4000-8000-{i:012x}",r,signer)
-    with pytest.raises(ReleaseError):s.submit("a","00000000-0000-4000-8000-000000000010",r,signer)
+    for i in range(10):s.submit("a",f"00000000-0000-4000-8000-{i:012x}",signer.issue("a",{**BASE,"version":i+1}),signer)
+    with pytest.raises(ReleaseError):s.submit("a","00000000-0000-4000-8000-000000000010",signer.issue("a",{**BASE,"version":11}),signer)
 def test_routes_require_moderator_and_confirmation(tmp_path):
     async def run():
         async def session(r):return SimpleNamespace(user_id=r.headers["X-Owner"]) if "X-Owner" in r.headers else None

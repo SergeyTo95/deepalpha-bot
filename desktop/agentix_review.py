@@ -57,8 +57,15 @@ class ReviewStore(GuestStore):
                     value=self.unpack(row);require(value["sha256"]==expected,"agentix_manifest_changed",409)
                     return value
             if self.sqlite_path is not None:cur.execute("BEGIN IMMEDIATE")
+            else:
+                # Serialize submissions for one owner across gateway replicas.
+                self.execute(cur,"SELECT pg_advisory_xact_lock(?)",(int.from_bytes(bytes.fromhex(owner[:16]),"big",signed=True),))
             found=existing()
             if found:return found
+            self.execute(cur,"SELECT "+cols+" FROM velia_agentix_review WHERE owner_hash=?",(owner,))
+            for row in cur.fetchall():
+                value=self.unpack(row)
+                if value["sha256"]==expected:return value
             for slot in range(1,11):
                 self.execute(cur,"INSERT INTO velia_agentix_review(id,owner_hash,slot,revision,state,updated,encrypted) VALUES (?,?,?,?,?,?,?) ON CONFLICT DO NOTHING",
                              (ident,owner,slot,secrets.token_hex(16),"pending",int(time.time()),sealed))
@@ -72,11 +79,15 @@ class ReviewStore(GuestStore):
             if user is None:self.execute(cur,"SELECT id,owner_hash,revision,state,updated,encrypted FROM velia_agentix_review WHERE state='pending' ORDER BY updated,id LIMIT 50")
             else:self.execute(cur,"SELECT id,owner_hash,revision,state,updated,encrypted FROM velia_agentix_review WHERE owner_hash=? ORDER BY updated DESC,id",(self.owner(user),))
             return [self.unpack(r) for r in cur.fetchall()]
-    def decide(self,ident,revision,state):
+    def decide(self,ident,revision,state,reviewer=None):
         require(state in ("reviewed","rejected"))
         with closing(self.connect()) as conn,closing(conn.cursor()) as cur:
-            self.execute(cur,"UPDATE velia_agentix_review SET revision=?,state=?,updated=? WHERE id=? AND revision=? AND state='pending'",
-                         (secrets.token_hex(16),state,int(time.time()),ident,revision))
+            sql="UPDATE velia_agentix_review SET revision=?,state=?,updated=? WHERE id=? AND revision=? AND state='pending'"
+            args=(secrets.token_hex(16),state,int(time.time()),ident,revision)
+            if reviewer is not None:
+                sql+=" AND owner_hash<>?"
+                args+=(self.owner(reviewer),)
+            self.execute(cur,sql,args)
             require(cur.rowcount==1,"agentix_revision_conflict",409);conn.commit()
     def remove(self,user,ident,revision):
         with closing(self.connect()) as conn,closing(conn.cursor()) as cur:
@@ -121,7 +132,7 @@ def setup_agentix_review(app,*,session_for,same_origin,json_response,store=None,
                         exact(data,("id","revision","state") if action=="decide" else ("id","revision"))
                         require(isinstance(data["id"],str) and UUID.fullmatch(data["id"]) and isinstance(data["revision"],str) and re.fullmatch(r"[a-f0-9]{32}",data["revision"]))
                         if action=="decide":
-                            require(reviewer,"forbidden",403);await asyncio.to_thread(store.decide,data["id"],data["revision"],data["state"])
+                            require(reviewer,"forbidden",403);await asyncio.to_thread(store.decide,data["id"],data["revision"],data["state"],user)
                         else:await asyncio.to_thread(store.remove,user,data["id"],data["revision"])
                         result={"published":False}
                     else:raise AgentixError("not_found",404)
