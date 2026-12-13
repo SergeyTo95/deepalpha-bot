@@ -1,4 +1,4 @@
-export function documentExportControl(content, toast) {
+export function documentExportControl(content, toast, {guard=()=>{},signal}={}) {
   const group = document.createElement("span");
   group.className = "document-export";
   const label = document.createElement("label");
@@ -25,9 +25,11 @@ export function documentExportControl(content, toast) {
     if (!format) return;
     select.disabled = true;
     try {
+      guard();signal?.throwIfAborted();
+      const value=typeof content==='function'?content():content;
       let blob;
       if (["md", "txt"].includes(format))
-        blob = new Blob([content], { type: "text/plain;charset=utf-8" });
+        blob = new Blob([value], { type: "text/plain;charset=utf-8" });
       else {
         const response = await fetch("/web-api/v1/documents/export", {
           method: "POST",
@@ -36,8 +38,8 @@ export function documentExportControl(content, toast) {
             "Content-Type": "application/json",
             "X-Velia-Request": "1",
           },
-          body: JSON.stringify({ format, content }),
-          signal: AbortSignal.timeout(30000),
+          body: JSON.stringify({ format, content:value }),
+          signal: signal?AbortSignal.any([signal,AbortSignal.timeout(30000)]):AbortSignal.timeout(30000),
         });
         if (!response.ok)
           throw new Error(
@@ -47,6 +49,7 @@ export function documentExportControl(content, toast) {
           );
         blob = await response.blob();
       }
+      guard();signal?.throwIfAborted();
       const url = URL.createObjectURL(blob),
         a = document.createElement("a");
       a.href = url;
@@ -54,7 +57,7 @@ export function documentExportControl(content, toast) {
       a.click();
       setTimeout(() => URL.revokeObjectURL(url), 1000);
     } catch (error) {
-      toast(error.message);
+      if(!signal?.aborted&&error.name!=='AbortError')toast(error.message);
     } finally {
       select.value = "";
       select.disabled = false;

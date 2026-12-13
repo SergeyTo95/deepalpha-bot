@@ -864,7 +864,7 @@ export function setupFeatures({notebook,pulse,webPush,openPulseResource=()=>{},o
       if(key==='missions'){
         if(!missionClient)return;
         missionView=new AbortController();
-        await mountMissionList(mount,{client:missionClient,signal:missionView.signal,toast,prepare:prepareMissionChat,selectedId:draft.missionId,remind:remindMission,openProject:id=>open('projects',{projectId:id}),openChat:source=>openPulseResource({kind:'chat',id:source.chat_id})});return;
+        await mountMissionList(mount,{client:missionClient,signal:missionView.signal,toast,prepare:prepareMissionChat,selectedId:draft.missionId,saveArtifact:async value=>{const account=secretaryAccount();if(ticket!==epoch||!account||notebook.account!==account)throw new DOMException('Account changed','AbortError');return notebook.save({...value,kind:'note',tags:['Документ VELIA']});},remind:remindMission,openProject:id=>open('projects',{projectId:id}),openChat:source=>openPulseResource({kind:'chat',id:source.chat_id})});return;
       }
       if(key==='schedules'){
         mount.append(node('p','Загрузка…','feature-empty'));

@@ -1,6 +1,7 @@
 import {MISSION_LABELS,missionError,activeMission} from './missions.mjs';
 import {mountGameExport,gamePreviewLink} from './game-preview.mjs';
 import {financeReport} from './finance.mjs';
+import {openArtifact} from './artifacts.mjs';
 const node=(tag,text,className)=>{const e=document.createElement(tag);if(text!==undefined)e.textContent=text;if(className)e.className=className;return e;};
 const button=(text,action)=>{const e=node('button',text);e.type='button';e.onclick=action;return e;};
 const active=activeMission;
@@ -24,7 +25,7 @@ function resultText(step){
   return '';
 }
 const projectFields={goal:'цель',audience:'аудитория',style:'стиль',constraints:'ограничения',decisions:'решения'};
-export function mountMissionCard(parent,{client,id,signal,toast=()=>{},remind,openTask,openProject,openChat,onTemplateSaved}){
+export function mountMissionCard(parent,{client,id,signal,toast=()=>{},remind,openTask,openProject,openChat,onTemplateSaved,saveArtifact}){
   const root=node('article',undefined,'mission-card feature-card');parent.append(root);let signature='',working=false;const games=new Map();
   const unwatch=client.watch(id);
   async function run(m,name,b){
@@ -75,7 +76,10 @@ export function mountMissionCard(parent,{client,id,signal,toast=()=>{},remind,op
           if(step.tool==='web.search')for(const item of step.result.data.results||[]){const p=node('p',item.snippet||item.content||''),a=node('a',item.title||item.url);try{const url=new URL(item.url);if(!['https:','http:'].includes(url.protocol))continue;a.href=url.href;a.target='_blank';a.rel='noopener noreferrer';}catch{continue;}details.append(a,p);}
           else details.append(node('p',resultText(step),'mission-text'));
           if(step.result.evidence?.checked_at)details.append(node('small','Результат получен: '+new Date(step.result.evidence.checked_at*1000).toLocaleString()));
-          if(step.result.kind==='draft')details.append(node('p','Текст подготовлен моделью. Проверь факты и источники перед использованием.','notebook-hint'));
+          if(step.result.kind==='draft'){
+            details.append(node('p','Текст подготовлен моделью. Проверь факты и источники перед использованием.','notebook-hint'));
+            const text=resultText(step);if(typeof text==='string'&&text.trim()&&text.length<=50000)details.append(button('Редактировать отдельную копию',()=>{try{openArtifact({content:text,title:m.title,signal,toast,saveCopy:saveArtifact});}catch(e){toast(e.message);}}));
+          }
           row.append(details);
         }
       }
@@ -148,7 +152,7 @@ export function mountMissionCard(parent,{client,id,signal,toast=()=>{},remind,op
   draw();if(!client.get(id))client.refresh(id).catch(e=>{if(!signal.aborted)root.replaceChildren(node('p',e.message,'feature-notice'));});
   return root;
 }
-export async function mountMissionList(parent,{client,signal,toast,prepare,selectedId,remind,openProject,openChat}){
+export async function mountMissionList(parent,{client,signal,toast,prepare,selectedId,remind,openProject,openChat,saveArtifact}){
   const list=node('div'),detail=node('div'),templates=node('section');
   parent.append(button('Новое поручение в чате',()=>prepare()),
     button('Обновить поручения',()=>client.poll().catch(e=>toast(e.message))),templates,detail,list);
@@ -197,7 +201,7 @@ export async function mountMissionList(parent,{client,signal,toast,prepare,selec
     });
   }
   let controller=null,signature='';
-  function open(id){controller?.abort();controller=new AbortController();detail.replaceChildren();mountMissionCard(detail,{client,id,signal:controller.signal,toast,remind,openProject,openChat,openTask:open,onTemplateSaved:templateSaved});}
+  function open(id){controller?.abort();controller=new AbortController();detail.replaceChildren();mountMissionCard(detail,{client,id,signal:controller.signal,toast,remind,openProject,openChat,openTask:open,onTemplateSaved:templateSaved,saveArtifact});}
   function draw(){
     if(signal.aborted)return;const rows=client.list(),next=rows.map(m=>m.id+':'+m.revision).join('|');if(next===signature&&list.childNodes.length)return;signature=next;
     list.replaceChildren();if(!rows.length)list.append(node('p','Миссий пока нет. Опиши в чате цель и нужные результаты.','feature-empty'));

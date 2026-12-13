@@ -46,6 +46,7 @@ import {setupIncomePlanner} from './income-planner.mjs';
 import {runFigmaAgent, wantsFigma} from './figma.mjs';
 import {cloudProvider, runCloudAgent, CONNECTION_NAMES, unsupportedGoogleKeepIntent} from './connections.mjs';
 import {documentExportControl} from "./document-exports.mjs";
+import {openArtifact,closeInvalidArtifact} from "./artifacts.mjs";
 import {wantsFinance,financeFollowup,financeRangeFollowup,runFinanceAgent} from './finance.mjs';
 import {wantsCrm,crmFollowup,runCrmAgent} from './crm.mjs';
 import {wantsMeeting,prepareMeeting,meetingReport,meetingChunks,transcribeMeeting} from './meetings.mjs';
@@ -763,6 +764,7 @@ function messageNode(message, index) {
   if((!latestTaskEvent||message.taskEvent===latestTaskEvent)&&profile&&typeof message.missionId==='string'&&/^[0-9a-f-]{36}$/u.test(message.missionId)){
     const controller=new AbortController();mapViews.push(controller);
     mountMissionCard(article,{client:missions,id:message.missionId,signal:controller.signal,toast,remind:openMissionReminder,
+      saveArtifact:async value=>{controller.signal.throwIfAborted();if(!profile?.account||notebook.account!==profile.account)throw new DOMException('Account changed','AbortError');return notebook.save({...value,kind:'note',tags:['Документ VELIA']});},
       openTask:id=>features.open('autopilot',{tab:'missions',missionId:id}),openProject:id=>features.open('projects',{projectId:id})});
   }
   if(message.miniApp&&!message.pending&&!message.failed){
@@ -846,6 +848,12 @@ function messageNode(message, index) {
       actions.append(copy);
       const speak = document.createElement("button"); speak.textContent = "Озвучить"; speak.onclick = () => voice.speak(mapReplyText(splitGenUI(message.content).text,message.mapData)); actions.append(speak);
       actions.append(documentExportControl(splitGenUI(message.content).text,toast));
+      const artifactContent=splitGenUI(message.content).text;
+      if(profile&&!message.failed&&!message.stopped&&!message.pending&&artifactContent.trim()&&artifactContent.length<=50000){
+        const edit=document.createElement('button');edit.type='button';edit.textContent='Редактировать';
+        const owner=profile.account,chatId=current().id;
+        edit.onclick=()=>{try{openArtifact({content:artifactContent,toast,guard:()=>{if(profile?.account!==owner||current()?.id!==chatId)throw new DOMException('Account changed','AbortError');},saveCopy:async value=>{if(profile?.account!==owner||notebook.account!==owner)throw new DOMException('Account changed','AbortError');return notebook.save({...value,kind:'note',tags:['Документ VELIA']});}});}catch(e){toast(e.message);}};actions.append(edit);
+      }
       if(!message.failed&&!message.stopped){
         const remember=document.createElement('button');remember.type='button';remember.textContent='В память';
         remember.onclick=async()=>{
@@ -908,6 +916,7 @@ function sourceNode(value) {
   return section;
 }
 function render() {
+  closeInvalidArtifact();
   restoreTaskMessages(false);
   mapViews.forEach(controller=>controller.abort());mapViews=[];
   const chat = current(),
