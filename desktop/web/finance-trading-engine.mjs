@@ -7,7 +7,11 @@ export const STRATEGIES=Object.freeze({
  breakout:'Пробой диапазона 20 / 10',
  bollinger:'Возврат в полосы Боллинджера',
  rsi:'RSI 14 (простое среднее): возврат',
- volume:'Тренд с подтверждением объёмом'
+ volume:'Тренд с подтверждением объёмом',
+ ema:'EMA 9 / 21',
+ roc:'Темп изменения цены 12 свечей',
+ stochastic:'Стохастик 14: возврат',
+ channel:'Положение в диапазоне 20 свечей'
 });
 export const POLICY=Object.freeze({maxEntryPercent:20,drawdownStopPercent:10,maxBars:720,minBars:120,holdout:0.30});
 const finite=(v,min,max)=>{if(typeof v==='string'&&!/^(?:0|[1-9][0-9]*)(?:\.[0-9]+)?$/.test(v))throw Error('Некорректное число.');if(typeof v!=='number'&&typeof v!=='string')throw Error('Некорректное число.');const n=Number(v);if(!Number.isFinite(n)||n<min||n>max)throw Error('Число вне допустимого диапазона.');return n;};
@@ -29,6 +33,7 @@ export function validateSeries(rows,interval,now=Math.floor(Date.now()/1000)){
    return {time:t,open:o,high:h,low:l,close:c,volume:v};
  });
 }
+function emaAt(x,i,n){let v=avg(x,n-1,n);const alpha=2/(n+1);for(let k=n;k<=i;k++)v+=alpha*(x[k]-v);return v;}
 function desired(strategy,x,i,held,rows){
  if(i<29)return false;
  if(strategy==='trend')return x[i]>avg(x,i,20);
@@ -37,6 +42,10 @@ function desired(strategy,x,i,held,rows){
  if(strategy==='breakout')return held?x[i]>=Math.min(...x.slice(i-10,i)):x[i]>Math.max(...x.slice(i-20,i));
  if(strategy==='bollinger'){const mean=avg(x,i,20),sd=Math.sqrt(x.slice(i-19,i+1).reduce((a,v)=>a+(v-mean)**2,0)/20);return held?x[i]<mean:x[i]<mean-2*sd;}
  if(strategy==='rsi'){let gain=0,loss=0;for(let k=i-13;k<=i;k++){const delta=x[k]-x[k-1];gain+=Math.max(0,delta);loss+=Math.max(0,-delta);}const rsi=!gain&&!loss?50:!loss?100:100-100/(1+gain/loss);return held?rsi<50:rsi<30;}
+ if(strategy==='ema')return emaAt(x,i,9)>emaAt(x,i,21);
+ if(strategy==='roc'){const roc=x[i]/x[i-12]-1;return held?roc>0:roc>0.025;}
+ if(strategy==='stochastic'){const w=rows.slice(i-13,i+1),lo=Math.min(...w.map(r=>r.low)),hi=Math.max(...w.map(r=>r.high)),k=hi===lo?50:100*(x[i]-lo)/(hi-lo);return held?k<80:k<20;}
+ if(strategy==='channel'){const w=rows.slice(i-19,i+1),lo=Math.min(...w.map(r=>r.low)),hi=Math.max(...w.map(r=>r.high)),v=hi===lo?0.5:(x[i]-lo)/(hi-lo);return held?v>0.4:v>0.8;}
  if(strategy==='volume'){const v=rows.slice(i-20,i).reduce((a,r)=>a+r.volume,0)/20;return held?x[i]>avg(x,i,20):x[i]>avg(x,i,20)&&v>0&&rows[i].volume>1.5*v;}
  const mean=avg(x,i,5);return held?x[i]<mean:x[i]<mean*.98;
 }
@@ -82,6 +91,16 @@ export function backtest({candles,interval,strategy,capital,entryPercent=20,stop
     'Long only, no leverage, one asset, fractional quantity, next open execution, fixed fees and slippage. Entry allocation capped; later market exposure can drift.',
     'Risk stop checks open and close only, exits on next available open after close trigger; losses may exceed threshold. No intrabar or liquidity guarantee.',
     'Final equity marked after estimated liquidation costs. No dividends, taxes, market impact or funding. Floating point simulation only.']};
+}
+export function compareStrategies(input,now=Math.floor(Date.now()/1000)){
+ // Independent replay for each rule: same data, expenses and risk policy.
+ // No selection or tuning against the holdout. Results stay in catalog order.
+ return Object.entries(STRATEGIES).map(([strategy,label])=>{
+   const r=backtest({...input,strategy},now);
+   return {strategy,label,historyReturn:r.history.returnPercent,testReturn:r.test.returnPercent,
+     drawdown:r.test.maxDrawdownPercent,executions:r.test.trades.length,fees:r.test.feesPaid,
+     halted:r.test.riskStopTriggered,benchmark:r.benchmark.returnPercent,testBars:r.testBars,splitTime:r.splitTime};
+ });
 }
 export function committeePlan({goal,model,timeZone,requestId}){
  if(typeof goal!=='string'||!goal.trim()||goal.length>4500||!['velia-flash','velia-quantum','velia-pro'].includes(model)||!timeZone||!requestId)throw Error('Проверь задачу и модель.');

@@ -211,3 +211,17 @@ Not a loss guarantee; no automatic liquidation, no live prices, brokerage,
 keys, orders, shorting or leverage. Export and explicit deletion provided.
 Existing full account deletion integration still needs separate audit.
 No new server, dependency, polling or background process. New tests in Docker.
+
+## Trading Lab increment 3
+Twelve original simplified long-only rules, with EMA, ROC, stochastic and
+channel position added. Browser-only comparable runs on identical data and
+costs, no automatic selection, CSV export, fixed chronological split.
+Multi-asset paper ledger up to ten named assets in one currency, legacy
+events without asset field retain original asset identity. Existing encrypted
+table and revision protocol reused. 20% per asset and 60% aggregate buy
+exposure, same-date marks required for other open positions before purchase.
+Asynchronous manual observations can produce stale and mixed-date valuations;
+risk halt is based on observed marks, not continuous market prices.
+No real brokerage functionality, keys or order endpoints. No upstream
+44-strategy parity claim. Future broker adapter requires separate read-only
+qualification, secret management and authorization audit before activation.

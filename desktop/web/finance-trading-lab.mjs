@@ -1,4 +1,4 @@
-import {STRATEGIES,POLICY,parseCandlesCsv,backtest,committeePlan} from './finance-trading-engine.mjs';
+import {STRATEGIES,POLICY,parseCandlesCsv,backtest,compareStrategies,committeePlan} from './finance-trading-engine.mjs';
 const el=(tag,text)=>{const n=document.createElement(tag);if(text!==undefined)n.textContent=text;return n;};
 const btn=(text,fn)=>{const n=el('button',text);n.type='button';n.onclick=fn;return n;};
 function field(label,input){const l=el('label',label);l.append(input);return l;}
@@ -47,10 +47,21 @@ export function mountTradingLab(root,{signal,toast,open,missionClient}){
    for(const text of r.limitations)audit.append(el('p',text));output.append(audit);
  }catch(e){last=null;output.replaceChildren(el('p',e.message));}});
  run.className='feature-primary';
+ const compare=btn('Сравнить все стратегии',()=>{try{
+   if(!data)throw Error('Сначала выбери данные.');
+   const results=compareStrategies({candles:data,interval:Number(interval.value),capital:capital.value,entryPercent:entry.value,stopPercent:stop.value,feeBps:fee.value,slippageBps:slip.value});
+   last=null;output.replaceChildren(el('h4','Сравнение '+results.length+' стратегий'),el('p',source+' · одинаковые исходные данные, риск и комиссии. Последние 30%: '+results[0].testBars+' свечей.'));
+   const wrap=el('div');wrap.className='fin-table-wrap';const table=el('table'),head=el('thead'),header=el('tr'),body=el('tbody');
+   for(const name of ['Стратегия','Первые 70%*','Последние 30%','Просадка','Исполнения','Риск-стоп'])header.append(el('th',name));
+   head.append(header);table.append(head);
+   for(const r of results){const row=el('tr');for(const v of [r.label,format(r.historyReturn)+'%',format(r.testReturn)+'%',format(r.drawdown)+'%',String(r.executions),r.halted?'Да':'Нет'])row.append(el('td',v));body.append(row);}
+   table.append(body);wrap.append(table);output.append(wrap,el('p','* После 30 свечей прогрева. Базовый сценарий: '+format(results[0].benchmark)+'%. Сравнение исследовательское: выбор лидера по этому же контрольному периоду требует нового независимого теста.'));
+   const download=btn('Скачать сравнение CSV',()=>{const csv=['strategy,history_return_percent,test_return_percent,drawdown_percent,executions,fees,risk_stop,benchmark_return_percent,test_bars,split_time',...results.map(r=>[r.strategy,r.historyReturn,r.testReturn,r.drawdown,r.executions,r.fees,r.halted,r.benchmark,r.testBars,r.splitTime].join(','))].join('\n');const url=URL.createObjectURL(new Blob([csv],{type:'text/csv'}));const a=el('a');a.href=url;a.download='velia-strategy-comparison.csv';section.append(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(url),1000);});output.append(download);
+ }catch(e){last=null;output.replaceChildren(el('p',e.message));}});
  for(const input of [interval,strategy,capital,entry,stop,fee,slip])input.addEventListener('change',()=>{last=null;output.replaceChildren();});
  const help=el('details');help.className='fin-fold';help.append(el('summary','Формат CSV и библиотека стратегий'),el('p','120–720 последовательных закрытых свечей 24/7. Заголовок: time,open,high,low,close,volume. time — Unix в секундах. CSV остаётся в браузере. Для рынков с торговыми сессиями нужен отдельный календарь.'));
- const link=el('a','Открыть исходную библиотеку 44 стратегий');link.href='https://github.com/51bodila/awesome-chatgpt-trading/tree/main/strategies';link.target='_blank';link.rel='noopener noreferrer';help.append(link,el('p','Встроены восемь собственных упрощённых алгоритмов; библиотека не установлена целиком.'));
- details.append(options,dataLabel,field('История CSV',file),demo,advanced,run,output,help);section.append(details);
+ const link=el('a','Открыть исходную библиотеку 44 стратегий');link.href='https://github.com/51bodila/awesome-chatgpt-trading/tree/main/strategies';link.target='_blank';link.rel='noopener noreferrer';help.append(link,el('p','Встроены двенадцать собственных упрощённых алгоритмов; библиотека не установлена целиком.'));
+ details.append(options,dataLabel,field('История CSV',file),demo,advanced,run,compare,output,help);section.append(details);
  if(missionClient){
    const ai=el('details');ai.className='fin-fold';ai.append(el('summary','ИИ-команда: исследование рынка'));
    const goal=el('textarea');goal.maxLength=3000;goal.placeholder='Актив, вопрос и проверенные исходные данные';const model=select([['velia-flash','Flash'],['velia-quantum','Quantum'],['velia-pro','PRO']]);

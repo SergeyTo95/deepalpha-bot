@@ -50,3 +50,48 @@ def test_storage_owner_revision_delete(tmp_path):
     with pytest.raises(FinanceError):s.save_paper(1,create(),"")
     s.delete_paper(1,result["revision"])
     assert s.load_paper(1)["fund"] is None
+
+def tagged(i,kind,asset,price,qty=None,when="2020-01-02"):
+    item=e(i,kind,price,qty,when)
+    item["event"]["asset"]=asset
+    return item
+
+def test_multiasset_preserves_legacy_and_shared_cash():
+    f,r=edit_paper(create(),e(1,"buy","100","10"))
+    f,r=edit_paper(f,tagged(2,"buy","ETH","50","20"))
+    assert len(r["positions"])==2
+    assert r["quantity"]=="10"
+    assert r["positions"][1]["quantity"]=="20"
+    assert Decimal(r["cash"])==Decimal("7995.998")
+    assert r["journal"][0]["asset"]=="BTC"
+    assert replay(f)[1]==r
+    f,r=edit_paper(f,tagged(3,"sell","ETH","60","20"))
+    assert r["quantity"]=="10" and r["positions"][1]["quantity"]=="0"
+
+def test_stale_prices_prevent_new_buy_but_not_sale():
+    f,_=edit_paper(create(),e(1,"buy","100","10"))
+    with pytest.raises(FinanceError) as err:
+        edit_paper(f,tagged(2,"buy","ETH","50","20",when="2020-01-03"))
+    assert err.value.code=="finance_paper_stale_prices"
+    f,r=edit_paper(f,tagged(3,"mark","BTC","101",when="2020-01-03"))
+    f,r=edit_paper(f,tagged(4,"buy","ETH","50","20",when="2020-01-03"))
+    f,r=edit_paper(f,tagged(5,"mark","BTC","110",when="2020-01-04"))
+    assert r["stale_positions"]==1
+    f,r=edit_paper(f,tagged(6,"sell","ETH","49","20",when="2020-01-05"))
+    assert r["positions"][1]["quantity"]=="0"
+
+def test_aggregate_cap_and_case_insensitive_identity():
+    f=create()
+    for i,a in enumerate(["BTC","ETH","SOL"],1):
+        f,_=edit_paper(f,tagged(i,"buy",a,"100","19"))
+    with pytest.raises(FinanceError) as err:
+        edit_paper(f,tagged(4,"buy","ADA","100","4"))
+    assert err.value.code=="finance_paper_total_exposure"
+    f,r=edit_paper(f,tagged(5,"mark","btc","100"))
+    assert len(r["positions"])==3
+
+def test_distinct_asset_limit():
+    f=create()
+    for i in range(9):f,_=edit_paper(f,tagged(i+1,"mark","ASSET"+str(i),"1"))
+    with pytest.raises(FinanceError) as err:edit_paper(f,tagged(10,"mark","EXTRA","1"))
+    assert err.value.code=="finance_paper_asset_limit"
