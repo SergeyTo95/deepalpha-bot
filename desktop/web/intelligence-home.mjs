@@ -9,7 +9,7 @@ const destinations=Object.freeze({
  'поручения':'autopilot','задачи':'autopilot','tasks':'autopilot',
  'проекты':'projects','projects':'projects','напоминания':'pulse','reminders':'pulse',
  'заметки':'notes','notes':'notes','учёба':'tutor','учеба':'tutor','study':'tutor',
- 'создание приложений':'agentix','agentix':'agentix',
+ 'создание приложений':'agentix','agentix':'agentix','маркетплейс':'agentix','каталог агентов':'agentix',
  'тарифы':'balance','баланс':'balance','токены':'balance','pricing':'balance','balance':'balance'
 });
 export function navigationIntent(value){

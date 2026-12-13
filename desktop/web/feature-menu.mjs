@@ -8,7 +8,7 @@ export const MENU_GROUPS = [
   {title:'Знания',items:[['research','исследования наука статьи pubmed research science'],['tutor','учёба обучение преподаватель уроки языки education tutor study']]}]},
  {id:'creation',title:'ИИ и автоматизация',icon:'spark',keywords:'creative studio ai agent',sections:[
   {title:'Создание',items:[['studio','студия изображения картинки фото генерация image art media studio']]},
-  {title:'Автоматизация',items:[['agents','агенты browser agent браузер инструменты'],['agentix','agentix saas бизнес приложения создание сервисов builder']]}]},
+  {title:'Автоматизация',items:[['agents','агенты browser agent браузер инструменты'],['agentix','agentix marketplace маркетплейс каталог агенты saas бизнес приложения создание сервисов builder']]}]},
  {id:'personal',title:'Личное',icon:'bookmark',keywords:'personal life',sections:[
   {title:'Ежедневные',items:[['pulse','пульс напоминания уведомления расписание календарь pulse reminder notifications'],['notes','заметки блокнот списки избранное notes notebook'],['map','места карта маршруты адрес map places location']]},
   {title:'Контекст',items:[['memory','память контекст запомнить memory']]}]},
@@ -33,7 +33,7 @@ export function setupFeatureMenu({nav,search,status,nutrition}){
  const buttons=new Map(Array.from(nav.querySelectorAll('button[data-section]'),b=>[b.dataset.section,b]));
  if(nutrition){nutrition.dataset.section='nutrition';nutrition.classList.remove('new-chat');buttons.set('nutrition',nutrition);}
  const known=new Set(menuIds());
- const friendly={shared:'Совместная работа',autopilot:'Задачи и поручения',medical:'Здоровье',nutrition:'Питание',agents:'ИИ-помощники',agentix:'Создать приложение',pulse:'Напоминания',map:'Места и маршруты',profile:'Мой профиль',plugins:'Подключить сервисы',balance:'Тариф и токены'};
+ const friendly={shared:'Совместная работа',autopilot:'Задачи и поручения',medical:'Здоровье',nutrition:'Питание',agents:'ИИ-помощники',agentix:'Agentix',pulse:'Напоминания',map:'Места и маршруты',profile:'Мой профиль',plugins:'Подключить сервисы',balance:'Тариф и токены'};
  for(const [id,button] of buttons){if(!friendly[id])continue;const label=Array.from(button.childNodes).find(n=>n.nodeType===3&&n.textContent.trim());if(label)label.textContent=friendly[id];else{const span=button.querySelector('.feature-menu-text');if(span)span.textContent=friendly[id];}}
  // Preserve existing node identity, listeners, auth checks, badges and section actions.
  nav.replaceChildren();

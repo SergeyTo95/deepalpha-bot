@@ -1,4 +1,5 @@
 import {mountBusinessBuilder} from './agentix-business-builder.mjs';
+import {mountAgentixCatalog} from './agentix-catalog.mjs';
 /**
  * Agentix: informational preview only. No project provisioning, API tokens,
  * remote calls, billable operations or integration activation are exposed here.
@@ -41,14 +42,17 @@ function card(title,description,items=[],tag) {
   if(items.length){const list=el('ul');for(const item of items)list.append(el('li',item));section.append(list);}
   return section;
 }
-export function mountAgentix(root,{onHandoff,onSave,onList,onStatus,isAuthenticated}={}) {
+export function mountAgentix(root,{onHandoff,onSave,onList,onStatus,isAuthenticated,client,models,signal,open,openAuth,toast}={}) {
   root.replaceChildren();
   root.classList.add('agentix-page');
   const hero=el('section',null,'agentix-hero');
-  hero.append(el('span','VELIA PLATFORM · VELYON CORE','agentix-overline'),el('h2','Один интеллект. Тысячи продуктов.'),el('p','Agentix — платформа для встраивания возможностей Velia в SaaS, бизнес-системы, приложения, сайты и цифровые устройства.'));
-  const state=el('span','Архитектура · обзор возможностей','agentix-status');
+  hero.append(el('span','VELIA PLATFORM · VELYON CORE','agentix-overline'),el('h2','Agentix · Marketplace & Builder'),el('p','Готовые ИИ-помощники и создание собственных продуктов на базе Velyon Core.'));
+  const state=el('span','Каталог · первая версия','agentix-status');
   hero.append(state);root.append(hero);
-  mountBusinessBuilder(root,{onHandoff,onSave,onList,onStatus,isAuthenticated});
+  const catalog=el('section',null,'agentix-block');root.append(catalog);
+  mountAgentixCatalog(catalog,{client,models,isAuthenticated,signal,open,openAuth,toast});
+  const builder=el('details',null,'feature-advanced');builder.append(el('summary','Создать собственное приложение'));root.append(builder);
+  mountBusinessBuilder(builder,{onHandoff,onSave,onList,onStatus,isAuthenticated});
 
   const architectureInfo=el('details',null,'feature-advanced');architectureInfo.append(el('summary','Подробнее об Agentix и архитектуре'));root.append(architectureInfo);
   const intro=el('section',null,'agentix-block');
@@ -109,6 +113,6 @@ export function mountAgentix(root,{onHandoff,onSave,onList,onStatus,isAuthentica
   roadmap.append(timeline);architectureInfo.append(roadmap);
 
   const note=el('section',null,'agentix-note');
-  note.append(el('strong','Информационный раздел'),el('p','Сейчас представлен проект архитектуры Agentix. Выдача ключей, регистрация интеграций, выполнение агентских операций и коммерческие подключения пока не открыты. Раздел не отправляет внешние запросы и не списывает средства.'));
+  note.append(el('strong','Границы текущей версии'),el('p','Каталог сохраняет черновики поручений, которые пользователь запускает сам. API-ключи Agentix, сторонняя публикация, установка исполняемых плагинов, продажи и выплаты пока не открыты.'));
   root.append(note);
 }

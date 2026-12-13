@@ -360,6 +360,7 @@ export function setupFeatures({notebook,pulse,webPush,openPulseResource=()=>{},o
       if (name === 'agentix') {
         mountAgentix(body,{
           onHandoff:prepareAgentixChat,
+          client:missionClient,models:workModels,signal:controller.signal,open,openAuth,toast,
           isAuthenticated:signedIn,
           onList:async()=> (await call('projects')).projects || [],
           onStatus:async()=>call('developer/factory/status'),
