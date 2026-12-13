@@ -8,3 +8,4 @@ cryptography
 Pillow==12.3.0
 pypdf==6.16.1
 python-multipart==0.0.32
+qrcode==8.2
