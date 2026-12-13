@@ -752,6 +752,8 @@ def setup_web_routes(app, *, origin, upstream, authenticate, allowed, valid_sess
     setup_map_routes(app, session_for=session_for, same_origin=same_origin, json_response=json_response, origin=origin)
     from desktop.map_routing import setup_routing_routes
     setup_routing_routes(app, session_for=session_for, same_origin=same_origin, json_response=json_response)
+    from desktop.agentix_review import setup_agentix_review
+    setup_agentix_review(app, session_for=session_for, same_origin=same_origin, json_response=json_response)
     from desktop.finance_routes import setup_finance_routes
     setup_finance_routes(app, session_for=session_for, same_origin=same_origin, json_response=json_response)
     from desktop.agentix_release import setup_agentix_release
