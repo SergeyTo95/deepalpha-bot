@@ -12,6 +12,9 @@ ROUTES += [("GET", "agent/schedules/status"), ("GET", "agent/schedules"), ("POST
            ("POST", "agent/schedules/{scheduleId}/disable"), ("DELETE", "agent/schedules/{scheduleId}")]
 ROUTES += [("GET", "research/missions/{missionId}/runs"), ("GET", "research/runs/{runId}"),
            ("POST", "research/runs/{runId}/cancel")]
+ROUTES += [("GET","economy/tron/catalog"),("GET","economy/tron/history"),
+           ("POST","economy/tron/checkout"),("POST","economy/tron/status"),
+           ("POST","economy/tron/confirm"),("POST","economy/tron/discover")]
 PATTERNS = [(method, re.compile(re.sub(r"\{[^}]+\}", "[A-Za-z0-9_-]{1,128}", path) + r"\Z"))
             for method, path in ROUTES]
 BINARY_ROUTES = [
