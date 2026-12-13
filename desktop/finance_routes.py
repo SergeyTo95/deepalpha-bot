@@ -14,6 +14,7 @@ from desktop.finance_autopilot import build_attention
 from desktop.finance_research import sec_annual, peer_comparison, macro_history, country_catalog
 from desktop.finance_terminal import indicators, public_candles
 from desktop.finance_paper import edit_paper
+from desktop.finance_quotes import QuoteCache, configured as quotes_configured
 from velia_desktop_routes import AuthenticationUnavailable
 
 logger = logging.getLogger(__name__)
@@ -113,6 +114,7 @@ def setup_finance_routes(app, *, session_for, same_origin, json_response, store=
     app.router.add_post('/web-api/v1/finance/{action:context|load|analyze|preview|mutate|save|delete}', handle)
 
     market_slots = asyncio.Semaphore(2)
+    quote_cache = QuoteCache()
 
     async def center(request):
         if not same_origin(request):
@@ -212,6 +214,15 @@ def setup_finance_routes(app, *, session_for, same_origin, json_response, store=
             elif action == 'advanced':
                 fields(data, ('tool', 'inputs'))
                 report = await asyncio.to_thread(advanced, data['tool'], data['inputs'])
+            elif action == 'paper-quotes-status':
+                fields(data,())
+                report={'configured':quotes_configured(),'source':'CoinMarketCap','currency':'USD','cache_seconds':300,'valuation_only':True}
+            elif action == 'paper-quotes':
+                fields(data,())
+                if market_slots.locked():
+                    return json_response({'ok':False,'error':'finance_market_busy'},429)
+                async with market_slots:
+                    report=await asyncio.to_thread(quote_cache.load)
             elif action == 'terminal-analyze':
                 fields(data,('candles','interval'))
                 from datetime import datetime, timezone
@@ -268,4 +279,4 @@ def setup_finance_routes(app, *, session_for, same_origin, json_response, store=
         except Exception:
             logger.warning('VELIA_FINANCE_CENTER_REQUEST_FAILED')
             return json_response({'ok': False, 'error': 'finance_center_unavailable'}, 503)
-    app.router.add_post('/web-api/v1/finance/center/{action:catalog|calculate|import-preview|import-stage|import-commit|ecb|advanced|sec|plans-load|plans-preview|plans-commit|plans-report|attention|research-annual|research-peers|research-macro|research-countries|terminal-analyze|terminal-market|paper-load|paper-preview|paper-commit|paper-delete}', center)
+    app.router.add_post('/web-api/v1/finance/center/{action:catalog|calculate|import-preview|import-stage|import-commit|ecb|advanced|sec|plans-load|plans-preview|plans-commit|plans-report|attention|research-annual|research-peers|research-macro|research-countries|terminal-analyze|terminal-market|paper-load|paper-preview|paper-commit|paper-delete|paper-quotes-status|paper-quotes}', center)

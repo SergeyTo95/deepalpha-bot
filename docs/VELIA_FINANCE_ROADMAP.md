@@ -225,3 +225,24 @@ risk halt is based on observed marks, not continuous market prices.
 No real brokerage functionality, keys or order endpoints. No upstream
 44-strategy parity claim. Future broker adapter requires separate read-only
 qualification, secret management and authorization audit before activation.
+
+## Trading Lab increment 4 — market reference prices
+Source candidate: CoinMarketCap authenticated Basic plan (current published
+commercial terms, one registered product for personal end-users, up to 100k
+users); review and accept applicable account terms before enabling.
+https://coinmarketcap.com/api/pricing/
+https://coinmarketcap.com/legal/pro-api-terms-commercial/
+https://coinmarketcap.com/api/documentation/guides/get-latest-crypto-prices
+Fixed ID batch for ten USD assets, API key server-only, explicit
+VELIA_FINANCE_CMC_ENABLED=true and VELIA_FINANCE_CMC_API_KEY required;
+no key created, no paid subscription authorized. Five-minute process-local
+temporary cache, one in-flight call, 60s failure cooldown, 8s timeout, no
+redirects, bounded body, source timestamps and 10-minute freshness checks.
+One successful batch per 5 minutes per process (at most 8928/month in a
+31-day month per continuously active process, excluding restarts/failures);
+provider credits, actual plan, overage settings and multi-replica usage must
+be verified separately. No background requests. User-confirmed identity
+mapping for a temporary USD portfolio reference estimate only; no persistence
+of provider prices, no automated risk/transaction/AI input. No FX conversion
+or fabricated missing prices. Existing Kraken flags unchanged because prior
+commercial permission is required. Deployment does not activate any provider.
