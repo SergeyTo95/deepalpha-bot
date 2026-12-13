@@ -24,6 +24,7 @@ def setup_tron_topup_routes(app, *, require_auth, api_available, service):
     def public_invoice(invoice):
         data = asdict(invoice)
         data.pop("account_id")
+        data["amount_sun"]=str(data["amount_sun"])
         data.update(network="TRON", asset="USDT", decimals=6)
         return data
 
@@ -49,11 +50,11 @@ def setup_tron_topup_routes(app, *, require_auth, api_available, service):
             account = int(auth["user_id"])
             if request.method == "GET" and action == "catalog":
                 return response({"ok":True,"network":"TRON","asset":"USDT","decimals":6,
-                                 "packs":[{"id":key,**asdict(pack)} for key,pack in service.packs.items()]})
+                                 "packs":[{"id":key,**asdict(pack),"amount_sun":str(pack.amount_sun)} for key,pack in service.packs.items()]})
             if request.method == "GET" and action == "history":
                 async with slots:
                     result = await asyncio.to_thread(service.history,account)
-                return response({"ok":True,"items":result})
+                return response({"ok":True,"items":[{**item,"amount_sun":str(item["amount_sun"])} for item in result]})
             if request.method == "POST" and action in ("checkout","status","confirm","discover"):
                 data = await request.clone(client_max_size=4096).json()
                 keys = {"checkout":{"attempt","pack_id"}, "status":{"invoice_id"},
