@@ -53,8 +53,9 @@ for these pure draft primitives.
   guards its upper bound. Creem remains untouched. The existing token_packages
   catalog on this branch prices in TON, not USD; no USDT conversion or price
   is inferred from it. Operator must approve a separate USDT pack catalog.
-- Checkout is invoice-based; confirmation requires a TXID submitted by the
-  user. Automatic deposit discovery and reconciliation are not implemented.
+- Checkout is invoice-based; stage 3 adds confirmed-history discovery and an
+  optional manual TXID fallback. Persistent background discovery and reconciliation
+  are not implemented.
 - Before activation, add distributed account/IP rate limits, address allocation
   quotas and reconciliation for expired or unmatched payments. The address
   pool requires operator-controlled custody, key isolation and inventory.
@@ -63,16 +64,45 @@ for these pure draft primitives.
   concurrency, balance accounting across other existing spend paths, route
   authorization, frontend, live RPC and compliance. Do not activate yet.
 
+## Stage 3 — Crypto Checkout
+
+- The isolated draft now mounts a checkout panel in desktop/web/features.mjs
+  (the older Balance branch). The panel remains hidden unless a real server
+  catalog succeeds. The relay explicitly allows six TRON endpoints only.
+  Reapply the mount to the latest Creem Balance branch after locating its
+  actual deployed head; never overwrite newer features.mjs wholesale.
+- The address-only QR is generated locally as PNG using pinned free
+  qrcode==8.2; no remote QR service. Amounts use six atomic decimals and
+  travel as decimal strings. Copy the address; enter the amount separately.
+- Authenticated history returns at most 50 invoices from the current account.
+  Reopening an invoice resumes foreground discovery; the panel polls every
+  15 seconds while current and pending, stopping after five errors or expiry.
+  Manual TXID confirmation remains available, including for a previously
+  submitted in-window transfer on an expired invoice.
+- TronGrid history uses only_confirmed, only_to, contract_address and the
+  invoice time range; at most three pages of 50 records. History is never
+  evidence for settlement: the original solidified receipt verifier and
+  atomic balance ledger are reused. Ambiguous matches or exhausted pagination
+  require manual review. The index may lag. No independent background worker
+  or global reconciliation is installed.
+- Draft policy: at most 3 concurrently active unpaid invoices and 10 newly
+  created invoices per rolling day per account, checked under user row lock.
+  These defaults are provisional; global rate limiting and wallet pool
+  abuse protections remain mandatory.
+- Account authority route startup, real credentials, real address pool,
+  approved prices, PostgreSQL test, browser integration test, actual live
+  settlement and an end-to-end deployment remain pending. No funds accepted.
+
 ## Validation status
 
-Test files contain six original verification/allocation methods and ten new
-top-up methods, including 16 concurrent duplicate confirmation attempts,
-cross-account denial, event replay across invoices and rollback on update
-failure. These are test definitions, not verified execution results. This
-session could not fetch GitHub source into the local runner (DNS unavailable).
-No CI, Railway, live RPC or PostgreSQL result is claimed.
+Six original and fourteen top-up Python test methods are defined. Stage 3
+adds history isolation, confirmed-history filtering, deduplication, receipt
+reverification and ambiguous-payment rejection. These are test definitions,
+not verified execution results. Local git ls-remote failed with DNS resolution
+unavailable, so the repository was not checked out to execute its suite.
+No green CI, Railway, live RPC or PostgreSQL result is claimed.
 
 References:
 - https://tether.to/en/supported-protocols/
 - https://developers.tron.network/docs/confirmation-semantics
-- https://developers.tron.network/reference/gettransactioninfobyid-1
+- https://developers.tron.network/reference/get-trc20-transaction-info-by-account-address
