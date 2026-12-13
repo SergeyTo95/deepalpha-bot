@@ -3,7 +3,11 @@ export const STRATEGIES=Object.freeze({
  trend:'Тренд: цена выше SMA 20',
  crossover:'Пересечение SMA 10 / 30',
  momentum:'Импульс за 20 свечей',
- reversal:'Возврат к среднему за 5 свечей'
+ reversal:'Возврат к среднему за 5 свечей',
+ breakout:'Пробой диапазона 20 / 10',
+ bollinger:'Возврат в полосы Боллинджера',
+ rsi:'RSI 14 (простое среднее): возврат',
+ volume:'Тренд с подтверждением объёмом'
 });
 export const POLICY=Object.freeze({maxEntryPercent:20,drawdownStopPercent:10,maxBars:720,minBars:120,holdout:0.30});
 const finite=(v,min,max)=>{if(typeof v==='string'&&!/^(?:0|[1-9][0-9]*)(?:\.[0-9]+)?$/.test(v))throw Error('Некорректное число.');if(typeof v!=='number'&&typeof v!=='string')throw Error('Некорректное число.');const n=Number(v);if(!Number.isFinite(n)||n<min||n>max)throw Error('Число вне допустимого диапазона.');return n;};
@@ -25,11 +29,15 @@ export function validateSeries(rows,interval,now=Math.floor(Date.now()/1000)){
    return {time:t,open:o,high:h,low:l,close:c,volume:v};
  });
 }
-function desired(strategy,x,i,held){
+function desired(strategy,x,i,held,rows){
  if(i<29)return false;
  if(strategy==='trend')return x[i]>avg(x,i,20);
  if(strategy==='crossover')return avg(x,i,10)>avg(x,i,30);
  if(strategy==='momentum')return x[i]>x[i-20];
+ if(strategy==='breakout')return held?x[i]>=Math.min(...x.slice(i-10,i)):x[i]>Math.max(...x.slice(i-20,i));
+ if(strategy==='bollinger'){const mean=avg(x,i,20),sd=Math.sqrt(x.slice(i-19,i+1).reduce((a,v)=>a+(v-mean)**2,0)/20);return held?x[i]<mean:x[i]<mean-2*sd;}
+ if(strategy==='rsi'){let gain=0,loss=0;for(let k=i-13;k<=i;k++){const delta=x[k]-x[k-1];gain+=Math.max(0,delta);loss+=Math.max(0,-delta);}const rsi=!gain&&!loss?50:!loss?100:100-100/(1+gain/loss);return held?rsi<50:rsi<30;}
+ if(strategy==='volume'){const v=rows.slice(i-20,i).reduce((a,r)=>a+r.volume,0)/20;return held?x[i]>avg(x,i,20):x[i]>avg(x,i,20)&&v>0&&rows[i].volume>1.5*v;}
  const mean=avg(x,i,5);return held?x[i]<mean:x[i]<mean*.98;
 }
 function simulate(rows,strategy,start,end,capital,entry,stop,fee,slip,baseline=false){
@@ -54,7 +62,7 @@ function simulate(rows,strategy,start,end,capital,entry,stop,fee,slip,baseline=f
    }
    const equity=observe(r.close);
    curve.push({time:r.time,equity});
-   signal=!halted&&desired(strategy,x,i,qty>0);
+   signal=!halted&&desired(strategy,x,i,qty>0,rows);
  }
  // Final value is marked net of hypothetical exit costs; no fabricated terminal fill.
  return {endingCapital:curve.at(-1).equity,returnPercent:(curve.at(-1).equity/capital-1)*100,maxDrawdownPercent:dd*100,

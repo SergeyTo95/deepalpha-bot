@@ -9,6 +9,7 @@ from cryptography.fernet import Fernet, InvalidToken
 from desktop.guest_store import GuestStore
 from desktop.finance import FinanceError, validate_snapshot, edit_snapshot
 from desktop.finance_plans import validate_plans
+from desktop.finance_paper import replay
 
 
 class FinanceStore(GuestStore):
@@ -26,6 +27,7 @@ class FinanceStore(GuestStore):
         with closing(self.connect()) as conn, closing(conn.cursor()) as cur:
             cur.execute('CREATE TABLE IF NOT EXISTS velia_finance_snapshot (owner_hash TEXT PRIMARY KEY, revision TEXT NOT NULL, encrypted TEXT NOT NULL)')
             cur.execute('CREATE TABLE IF NOT EXISTS velia_finance_plans (owner_hash TEXT PRIMARY KEY, revision TEXT NOT NULL, encrypted TEXT NOT NULL)')
+            cur.execute('CREATE TABLE IF NOT EXISTS velia_finance_paper (owner_hash TEXT PRIMARY KEY, revision TEXT NOT NULL, encrypted TEXT NOT NULL)')
             conn.commit()
 
     def load(self, user):
@@ -107,3 +109,40 @@ class FinanceStore(GuestStore):
                 raise FinanceError('finance_revision_conflict',409)
             conn.commit()
         return {'revision':new_revision}
+
+
+    def load_paper(self,user):
+        with closing(self.connect()) as conn, closing(conn.cursor()) as cur:
+            self.execute(cur,'SELECT revision,encrypted FROM velia_finance_paper WHERE owner_hash=?',(self.key(user),))
+            row=cur.fetchone()
+        if not row:return {'revision':'','fund':None,'report':None}
+        try:
+            doc=json.loads(self.cipher.decrypt(row[1].encode()))
+            if doc['owner']!=self.key(user) or doc['kind']!='finance_paper_v1':
+                raise ValueError('owner or kind mismatch')
+            fund,report=replay(doc['fund'])
+            return {'revision':row[0],'fund':fund,'report':report}
+        except (InvalidToken,ValueError,KeyError,TypeError):
+            raise FinanceError('finance_storage_unavailable',503) from None
+
+    def save_paper(self,user,fund,revision):
+        fund,_=replay(fund)
+        if fund is None:raise FinanceError('finance_paper_missing')
+        sealed=self.cipher.encrypt(json.dumps({'owner':self.key(user),'kind':'finance_paper_v1','fund':fund},ensure_ascii=False).encode()).decode()
+        new_revision=secrets.token_hex(16)
+        with closing(self.connect()) as conn, closing(conn.cursor()) as cur:
+            if revision:
+                self.execute(cur,'UPDATE velia_finance_paper SET revision=?,encrypted=? WHERE owner_hash=? AND revision=?',
+                             (new_revision,sealed,self.key(user),revision))
+            else:
+                self.execute(cur,'INSERT INTO velia_finance_paper(owner_hash,revision,encrypted) VALUES (?,?,?) ON CONFLICT(owner_hash) DO NOTHING',
+                             (self.key(user),new_revision,sealed))
+            if cur.rowcount!=1:raise FinanceError('finance_revision_conflict',409)
+            conn.commit()
+        return {'revision':new_revision}
+
+    def delete_paper(self,user,revision):
+        with closing(self.connect()) as conn, closing(conn.cursor()) as cur:
+            self.execute(cur,'DELETE FROM velia_finance_paper WHERE owner_hash=? AND revision=?',(self.key(user),revision))
+            if cur.rowcount!=1:raise FinanceError('finance_revision_conflict',409)
+            conn.commit()

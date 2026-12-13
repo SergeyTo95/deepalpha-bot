@@ -5,11 +5,12 @@ import {mountFinanceAutopilot} from './finance-autopilot.mjs';
 import {mountFinanceResearch} from './finance-research.mjs';
 import {mountFinanceTerminal} from './finance-terminal.mjs';
 import {mountTradingLab} from './finance-trading-lab.mjs';
+import {mountPaperFund} from './finance-paper.mjs';
 const el=(tag,txt)=>{const x=document.createElement(tag);if(txt!==undefined)x.textContent=txt;return x;};
 const card=(title)=>{const x=el('section');x.className='feature-card';x.append(el('h3',title));return x;};
 const btn=(title,fn)=>{const b=el('button',title);b.type='button';b.addEventListener('click',fn);return b;};
 const field=(label,value='')=>{const l=el('label',label),i=el('input');i.value=value;l.append(i);return [l,i];};
-const errors={finance_market_disabled:'Официальные котировки пока не активированы.',finance_invalid_terminal_growth:'WACC должен превышать терминальный рост.',finance_import_invalid_columns:'Проверь заголовки CSV.',finance_market_busy:'Источник занят, повтори позже.'};
+const errors={finance_paper_exposure:'Превышен лимит позиции 20% капитала.',finance_paper_risk_stop:'Новые покупки заблокированы порогом просадки.',finance_paper_cash:'Недостаточно виртуальных средств.',finance_paper_quantity:'Недостаточно виртуальных единиц актива.',finance_paper_event_order:'Проверь даты и уникальность записи.',finance_paper_limit:'Достигнут лимит 200 записей.',finance_revision_conflict:'Данные изменились. Обнови портфель и повтори.',finance_paper_amount:'Проверь сумму, цену и количество.',finance_market_disabled:'Официальные котировки пока не активированы.',finance_invalid_terminal_growth:'WACC должен превышать терминальный рост.',finance_import_invalid_columns:'Проверь заголовки CSV.',finance_market_busy:'Источник занят, повтори позже.'};
 async function request(action,data,signal){
   const r=await fetch('/web-api/v1/finance/center/'+action,{method:'POST',credentials:'same-origin',signal,
     headers:{'Content-Type':'application/json','X-Velia-Request':'1'},body:JSON.stringify(data)});
@@ -92,6 +93,7 @@ export async function mountFinanceCenter(root,{signal,toast,open,missionClient,b
         group(target,'Инвестиции','Оценки активов, доходность и исторические рыночные данные.');
         mountLedger(target,true);
         const trading=mountTradingLab(target,{signal,toast,open,missionClient});
+        mountPaperFund(target,{request,signal,toast});
         mountFinanceTerminal(target,{request,signal,toast,onHistory:trading.acceptHistory});
         await mountCalculators(folded(target,'Оценка и стресс-тесты','DCF и сценарное изменение портфеля.'),['dcf','stress']);
         mountAdvanced(folded(target,'Расширенная аналитика портфеля','Доходность, FIFO, концентрация и риск.'),['returns','fifo','concentration']);

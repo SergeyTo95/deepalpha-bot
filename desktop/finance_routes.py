@@ -13,6 +13,7 @@ from desktop.finance_plans import edit_plans, report as plans_report
 from desktop.finance_autopilot import build_attention
 from desktop.finance_research import sec_annual, peer_comparison, macro_history, country_catalog
 from desktop.finance_terminal import indicators, public_candles
+from desktop.finance_paper import edit_paper
 from velia_desktop_routes import AuthenticationUnavailable
 
 logger = logging.getLogger(__name__)
@@ -183,6 +184,31 @@ def setup_finance_routes(app, *, session_for, same_origin, json_response, store=
                             raise FinanceError('finance_confirmation_required',409)
                         result=await asyncio.to_thread(store.save_plans,session.user_id,candidate,saved['revision'])
                         report={**result,'saved':True}
+            elif action in ('paper-load','paper-preview','paper-commit','paper-delete'):
+                if store is None:raise FinanceError('finance_storage_unavailable',503)
+                if action=='paper-load':
+                    fields(data,())
+                    saved=await asyncio.to_thread(store.load_paper,session.user_id)
+                    report={'revision':saved['revision'],'report':saved['report']}
+                else:
+                    fields(data,('revision','confirmed') if action=='paper-delete' else
+                           ('revision','edit') if action=='paper-preview' else ('revision','edit','confirmed','preview_hash'))
+                    saved=await asyncio.to_thread(store.load_paper,session.user_id)
+                    if data['revision']!=saved['revision']:raise FinanceError('finance_revision_conflict',409)
+                    if action=='paper-delete':
+                        if data['confirmed'] is not True or not saved['revision']:raise FinanceError('finance_confirmation_required',409)
+                        await asyncio.to_thread(store.delete_paper,session.user_id,saved['revision'])
+                        report={'revision':'','report':None}
+                    else:
+                        import hashlib,hmac,json
+                        fund,result=await asyncio.to_thread(edit_paper,saved['fund'],data['edit'])
+                        digest=hashlib.sha256(json.dumps({'revision':saved['revision'],'fund':fund},sort_keys=True,ensure_ascii=False,separators=(',',':')).encode()).hexdigest()
+                        report={'revision':saved['revision'],'report':result,'preview_hash':digest,'saved':False}
+                        if action=='paper-commit':
+                            if data['confirmed'] is not True or not isinstance(data['preview_hash'],str) or not hmac.compare_digest(digest,data['preview_hash']):
+                                raise FinanceError('finance_confirmation_required',409)
+                            revision=await asyncio.to_thread(store.save_paper,session.user_id,fund,saved['revision'])
+                            report={**revision,'report':result,'saved':True}
             elif action == 'advanced':
                 fields(data, ('tool', 'inputs'))
                 report = await asyncio.to_thread(advanced, data['tool'], data['inputs'])
@@ -242,4 +268,4 @@ def setup_finance_routes(app, *, session_for, same_origin, json_response, store=
         except Exception:
             logger.warning('VELIA_FINANCE_CENTER_REQUEST_FAILED')
             return json_response({'ok': False, 'error': 'finance_center_unavailable'}, 503)
-    app.router.add_post('/web-api/v1/finance/center/{action:catalog|calculate|import-preview|import-stage|import-commit|ecb|advanced|sec|plans-load|plans-preview|plans-commit|plans-report|attention|research-annual|research-peers|research-macro|research-countries|terminal-analyze|terminal-market}', center)
+    app.router.add_post('/web-api/v1/finance/center/{action:catalog|calculate|import-preview|import-stage|import-commit|ecb|advanced|sec|plans-load|plans-preview|plans-commit|plans-report|attention|research-annual|research-peers|research-macro|research-countries|terminal-analyze|terminal-market|paper-load|paper-preview|paper-commit|paper-delete}', center)

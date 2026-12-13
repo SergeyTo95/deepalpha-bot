@@ -198,3 +198,16 @@ user review then PDF. Explicit opt-in before sending simulation summary to model
 No independent upstream agents or real-time research feed. Existing provider flags
 unchanged. Browser uses floating point, unsuitable for accounting or real orders.
 Tests added; deployment and authenticated UX acceptance required.
+
+## Trading Lab increment 2
+Eight independent browser rules, now also breakout, Bollinger reversion, simple
+rolling RSI (not Wilder RSI), volume-confirmed trend. No external library code.
+Persistent owner-encrypted single-asset, single-currency manual paper fund in
+existing PostgreSQL, separate from accounting ledger. Maximum 200 immutable
+events, server Decimal replay, revision-bound preview and explicit confirmation,
+append-only journal, manual price source, 20% marked position cap at purchase,
+10% observed drawdown halt on new buys, 0.1% fee and slippage per execution.
+Not a loss guarantee; no automatic liquidation, no live prices, brokerage,
+keys, orders, shorting or leverage. Export and explicit deletion provided.
+Existing full account deletion integration still needs separate audit.
+No new server, dependency, polling or background process. New tests in Docker.

@@ -49,7 +49,7 @@ export function mountTradingLab(root,{signal,toast,open,missionClient}){
  run.className='feature-primary';
  for(const input of [interval,strategy,capital,entry,stop,fee,slip])input.addEventListener('change',()=>{last=null;output.replaceChildren();});
  const help=el('details');help.className='fin-fold';help.append(el('summary','Формат CSV и библиотека стратегий'),el('p','120–720 последовательных закрытых свечей 24/7. Заголовок: time,open,high,low,close,volume. time — Unix в секундах. CSV остаётся в браузере. Для рынков с торговыми сессиями нужен отдельный календарь.'));
- const link=el('a','Открыть исходную библиотеку 44 стратегий');link.href='https://github.com/51bodila/awesome-chatgpt-trading/tree/main/strategies';link.target='_blank';link.rel='noopener noreferrer';help.append(link,el('p','Встроены четыре собственных упрощённых алгоритма; библиотека не установлена целиком.'));
+ const link=el('a','Открыть исходную библиотеку 44 стратегий');link.href='https://github.com/51bodila/awesome-chatgpt-trading/tree/main/strategies';link.target='_blank';link.rel='noopener noreferrer';help.append(link,el('p','Встроены восемь собственных упрощённых алгоритмов; библиотека не установлена целиком.'));
  details.append(options,dataLabel,field('История CSV',file),demo,advanced,run,output,help);section.append(details);
  if(missionClient){
    const ai=el('details');ai.className='fin-fold';ai.append(el('summary','ИИ-команда: исследование рынка'));
@@ -63,7 +63,7 @@ export function mountTradingLab(root,{signal,toast,open,missionClient}){
    }catch(e){if(valid())toast(e.message);}finally{if(valid())create.disabled=false;}});
    ai.append(el('p','Два последовательных вызова выбранной модели: аргументы за/против и проверка рисков. Используются обычные лимиты и токены. Не подключены независимые рыночные агенты или автоматический поиск котировок.'),field('Задача',goal),field('Модель',model),field('Передать модели сводку последней симуляции',attach),create);section.append(ai);
  }
- section.append(el('p','Реальная торговля: закрыта. Нет API-ключей, отправки ордеров или фонового исполнения. Симуляция не сохраняется после закрытия раздела.'));
+ section.append(el('p','Реальная торговля: закрыта. Нет API-ключей, отправки ордеров или фонового исполнения. Исторический тест не сохраняется; отдельный виртуальный портфель доступен ниже.'));
  root.append(section);
  return {acceptHistory:r=>{if(!valid()||!r?.candles)return;file.value='';setData(r.candles,(r.pair||'Собственный ряд')+' · '+r.source,r.interval_minutes);details.open=true;}};
 }
