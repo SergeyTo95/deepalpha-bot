@@ -42,7 +42,7 @@ function card(title,description,items=[],tag) {
   if(items.length){const list=el('ul');for(const item of items)list.append(el('li',item));section.append(list);}
   return section;
 }
-export function mountAgentix(root,{onHandoff,onSave,onList,onStatus,isAuthenticated,client,models,signal,open,openAuth,toast}={}) {
+export function mountAgentix(root,{onHandoff,onSave,onList,onStatus,isAuthenticated,client,models,signal,open,openAuth,toast,notebook,currentAccount}={}) {
   root.replaceChildren();
   root.classList.add('agentix-page');
   const hero=el('section',null,'agentix-hero');
@@ -50,7 +50,7 @@ export function mountAgentix(root,{onHandoff,onSave,onList,onStatus,isAuthentica
   const state=el('span','Каталог · первая версия','agentix-status');
   hero.append(state);root.append(hero);
   const catalog=el('section',null,'agentix-block');root.append(catalog);
-  mountAgentixCatalog(catalog,{client,models,isAuthenticated,signal,open,openAuth,toast});
+  mountAgentixCatalog(catalog,{client,models,isAuthenticated,signal,open,openAuth,toast,notebook,currentAccount});
   const builder=el('details',null,'feature-advanced');builder.append(el('summary','Создать собственное приложение'));root.append(builder);
   mountBusinessBuilder(builder,{onHandoff,onSave,onList,onStatus,isAuthenticated});
 
