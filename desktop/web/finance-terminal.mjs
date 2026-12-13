@@ -17,7 +17,7 @@ export function candleChart(rows){
      svgNode('rect',{x:x-step*.32,y:Math.min(y(r.open),y(r.close)),width:step*.64,height:Math.max(1,Math.abs(y(r.open)-y(r.close))),fill:color}));svg.append(g);});
  return svg;
 }
-export function mountFinanceTerminal(root,{request,signal,toast}){
+export function mountFinanceTerminal(root,{request,signal,toast,onHistory}){
  const box=el('section');box.className='feature-card';box.append(el('h3','Financial Terminal'),el('p','Закрытые исторические свечи и технические индикаторы. Не торговые сигналы.'));
  const pair=el('select'),interval=el('select'),watch=el('div'),chart=el('div'),manual=el('textarea');
  for(const p of pairs){const o=el('option',p);o.value=p;pair.append(o);}
@@ -33,6 +33,7 @@ export function mountFinanceTerminal(root,{request,signal,toast}){
      chart.append(el('h4',(r.pair||'Введённый ряд')+' · '+r.source),el('p','Последняя закрытая свеча: '+new Date(r.last_closed_at*1000).toISOString()),candleChart(r.candles));
      chart.append(el('p','Непрерывных свечей для расчёта: '+r.contiguous_bars+(r.gap_detected?' · обнаружены пропуски':'')));
      const dl=el('dl');for(const [k,v] of Object.entries(r.indicators))dl.append(el('dt',k.toUpperCase()),el('dd',v===null?'Недостаточно данных':String(v)));chart.append(dl);
+     if(onHistory)chart.append(btn('Передать историю в Trading Lab',()=>onHistory(r)));
      for(const l of r.limitations)chart.append(el('p',l));
    }catch(e){if(!signal?.aborted&&e.name!=='AbortError')toast(e.message);}finally{if(!signal?.aborted)b.disabled=false;}
  }

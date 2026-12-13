@@ -178,3 +178,23 @@ confirmations remain. No synthetic balances or cross-currency sums.
 
 ## Cross-section usability
 Finance assigned to searchable workspace menu. Clearer labels, collapsible project/agent creation and project settings, work settings and search, Agentix architecture, Pulse device settings, and external model settings. Existing actions retained. Shared scoped mobile-friendly CSS; no new requests or services. Studio remains intentionally paused. Full browser acceptance required.
+
+## Trading Lab — browser-first historical simulation
+Reference: https://github.com/51bodila/awesome-chatgpt-trading and its code/README.md.
+Independent implementation, no upstream code or prompts copied and no dependency
+installed. Four simplified single-asset long-only rules: SMA trend, SMA crossover,
+time-series momentum, mean reversion. External educational library linked, not
+44 executable strategies. Browser-only 120–720 contiguous 24/7 closed OHLCV bars,
+manual CSV or explicit transfer of the existing terminal's last 120 bars.
+Fixed rules, first 70% context/history (30-bar warmup), last 30% separate flat-start
+test, next-open fills, fees/slippage, net liquidation mark, 20% entry allocation
+and 10% maximum configurable drawdown trigger (not a guarantee of actual loss).
+No parameter search, exchange session calendar, persistent paper account, live
+paper feed, order execution, leverage, credentials, alerts or background work.
+Paper replay and research draft modes available in code; actual live mode disabled
+by absence of any trading endpoint, not merely a UI toggle. Existing two-draft
+Missions limit retained: Bull/Bear within one draft and risk reviewer in second,
+user review then PDF. Explicit opt-in before sending simulation summary to model.
+No independent upstream agents or real-time research feed. Existing provider flags
+unchanged. Browser uses floating point, unsuitable for accounting or real orders.
+Tests added; deployment and authenticated UX acceptance required.

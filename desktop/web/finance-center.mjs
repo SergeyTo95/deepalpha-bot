@@ -4,6 +4,7 @@ import {mountFinancePlans} from './finance-plans.mjs';
 import {mountFinanceAutopilot} from './finance-autopilot.mjs';
 import {mountFinanceResearch} from './finance-research.mjs';
 import {mountFinanceTerminal} from './finance-terminal.mjs';
+import {mountTradingLab} from './finance-trading-lab.mjs';
 const el=(tag,txt)=>{const x=document.createElement(tag);if(txt!==undefined)x.textContent=txt;return x;};
 const card=(title)=>{const x=el('section');x.className='feature-card';x.append(el('h3',title));return x;};
 const btn=(title,fn)=>{const b=el('button',title);b.type='button';b.addEventListener('click',fn);return b;};
@@ -90,7 +91,8 @@ export async function mountFinanceCenter(root,{signal,toast,open,missionClient,b
       }else if(id==='investment'){
         group(target,'Инвестиции','Оценки активов, доходность и исторические рыночные данные.');
         mountLedger(target,true);
-        mountFinanceTerminal(target,{request,signal,toast});
+        const trading=mountTradingLab(target,{signal,toast,open,missionClient});
+        mountFinanceTerminal(target,{request,signal,toast,onHistory:trading.acceptHistory});
         await mountCalculators(folded(target,'Оценка и стресс-тесты','DCF и сценарное изменение портфеля.'),['dcf','stress']);
         mountAdvanced(folded(target,'Расширенная аналитика портфеля','Доходность, FIFO, концентрация и риск.'),['returns','fifo','concentration']);
         mountMarket(folded(target,'Валютные курсы','Справочные данные ЕЦБ.'));
