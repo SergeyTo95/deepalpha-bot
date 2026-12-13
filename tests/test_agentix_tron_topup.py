@@ -125,6 +125,52 @@ class TopupTests(unittest.TestCase):
         with self.assertRaises(TopupError):
             self.service.create(1,"attempt_04","pack_test")
 
+    def test_history_is_account_scoped(self):
+        self.service.create(2,"attempt_02","pack_test")
+        self.rpc.value=self.receipt()
+        self.service.confirm(1,self.invoice.invoice_id,self.txid)
+        rows=self.service.history(1)
+        self.assertEqual(len(rows),1)
+        self.assertEqual(rows[0]["state"],"paid")
+        self.assertEqual(rows[0]["txid"],self.txid)
+        self.assertEqual(self.service.history(2)[0]["state"],"pending")
+
+    def test_discover_rechecks_receipt(self):
+        self.rpc.candidate_txids=lambda invoice:[self.txid]
+        self.assertEqual(self.service.discover(1,self.invoice.invoice_id)["state"],"awaiting_confirmation")
+        self.rpc.value=self.receipt()
+        self.assertEqual(self.service.discover(1,self.invoice.invoice_id)["credits_granted"],100)
+        self.assertEqual(self.service.discover(1,self.invoice.invoice_id)["credits_granted"],0)
+        self.assertEqual(self.balance(),105)
+
+    def test_discover_ambiguous_or_wrong_amount(self):
+        self.rpc.candidate_txids=lambda invoice:[self.txid,"b"*64]
+        with self.assertRaises(TopupError):
+            self.service.discover(1,self.invoice.invoice_id)
+        self.rpc.candidate_txids=lambda invoice:[self.txid]
+        self.rpc.value=self.receipt()
+        self.rpc.value["log"][0]["data"]=format(1,"064x")
+        with self.assertRaises(EconomyError):
+            self.service.discover(1,self.invoice.invoice_id)
+        self.assertEqual(self.balance(),5)
+
+    def test_history_rpc_filters_and_deduplication(self):
+        row={"type":"Transfer","to":self.invoice.recipient,"value":str(self.invoice.amount_sun),
+             "token_info":{"address":USDT_MAINNET},"block_timestamp":self.invoice.created_ms+1000,
+             "transaction_id":self.txid}
+        class Response:
+            status_code=200
+            def json(self):
+                return {"success":True,"data":[row,row,{**row,"type":"Approval"}]}
+        def get(url,**kwargs):
+            self.assertEqual(url,"https://api.trongrid.io/v1/accounts/"+self.invoice.recipient+"/transactions/trc20")
+            self.assertEqual(kwargs["params"]["only_confirmed"],"true")
+            self.assertEqual(kwargs["params"]["contract_address"],USDT_MAINNET)
+            self.assertFalse(kwargs["allow_redirects"])
+            return Response()
+        rpc=TronGrid("test-key",post=lambda *args,**kwargs:None,get=get)
+        self.assertEqual(rpc.candidate_txids(self.invoice),[self.txid])
+
     def test_fixed_rpc(self):
         class Response:
             status_code=200
