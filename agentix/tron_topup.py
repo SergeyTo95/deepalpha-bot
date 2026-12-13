@@ -12,7 +12,7 @@ import time
 import uuid
 
 from agentix.economy_draft import (
-    DepositInvoice, EconomyError, address_payload, hex_value, units,
+    DepositInvoice, EconomyError, USDT_MAINNET, address_payload, hex_value, units,
     verify_solidified_receipt,
 )
 
@@ -46,13 +46,16 @@ def user_id(value):
 
 class TronGrid:
     """Read-only fixed-mainnet RPC. No redirect, signing or broadcast."""
-    def __init__(self, api_key, *, post=None):
+    def __init__(self, api_key, *, post=None, get=None):
         if not isinstance(api_key, str) or not api_key.strip():
             raise TopupError("rpc_not_configured")
         if post is None:
             import requests
             post = requests.post
-        self._post, self._key = post, api_key
+        if get is None:
+            import requests
+            get = requests.get
+        self._post, self._get, self._key = post, get, api_key
 
     def receipt(self, txid):
         txid = hex_value(txid, 64)
@@ -66,6 +69,58 @@ class TronGrid:
             if not isinstance(result, dict) or any(k in result for k in ("Error", "error", "code")):
                 raise TopupError("rpc_unavailable")
             return result
+        except Exception:
+            raise TopupError("rpc_unavailable") from None
+
+    def candidate_txids(self, invoice):
+        """Bounded confirmed-history lookup, never a settlement authority."""
+        address_payload(invoice.recipient)
+        url = f"https://api.trongrid.io/v1/accounts/{invoice.recipient}/transactions/trc20"
+        params = {"only_confirmed":"true", "only_to":"true", "limit":50,
+                  "contract_address":USDT_MAINNET, "min_timestamp":invoice.created_ms,
+                  "max_timestamp":invoice.expires_ms}
+        candidates = set()
+        fingerprints = set()
+        try:
+            for _ in range(3):
+                response = self._get(url, params=params,
+                    headers={"TRON-PRO-API-KEY":self._key},
+                    timeout=(3, 5), allow_redirects=False)
+                if response.status_code != 200:
+                    raise TopupError("rpc_unavailable")
+                payload = response.json()
+                if not isinstance(payload, dict) or payload.get("success") is not True:
+                    raise TopupError("rpc_unavailable")
+                rows = payload.get("data")
+                if not isinstance(rows,list) or len(rows)>50:
+                    raise TopupError("rpc_unavailable")
+                for row in rows:
+                    if not isinstance(row,dict) or row.get("type")!="Transfer":
+                        continue
+                    token = row.get("token_info")
+                    if not isinstance(token,dict) or token.get("address")!=USDT_MAINNET:
+                        continue
+                    ts = row.get("block_timestamp")
+                    if row.get("to")!=invoice.recipient or type(ts) is not int or not invoice.created_ms<=ts<=invoice.expires_ms:
+                        continue
+                    if row.get("value") != str(invoice.amount_sun):
+                        continue
+                    candidates.add(hex_value(row.get("transaction_id"),64))
+                    if len(candidates)>1:
+                        raise TopupError("payment_requires_review")
+                meta = payload.get("meta") or {}
+                if not isinstance(meta,dict):
+                    raise TopupError("rpc_unavailable")
+                fingerprint = meta.get("fingerprint")
+                if not fingerprint:
+                    return sorted(candidates)
+                if not isinstance(fingerprint,str) or len(fingerprint)>512 or fingerprint in fingerprints:
+                    raise TopupError("payment_requires_review")
+                fingerprints.add(fingerprint)
+                params = {**params,"fingerprint":fingerprint}
+            raise TopupError("payment_requires_review")
+        except TopupError:
+            raise
         except Exception:
             raise TopupError("rpc_unavailable") from None
 
@@ -163,6 +218,15 @@ class TopupStore:
                 if old[1] != pack_id:
                     raise TopupError("attempt_conflict")
                 return self._invoice(cur, account, old[0])
+            now = int(self.clock()*1000)
+            self.execute(cur, """SELECT COUNT(*) FROM velia_tron_invoices i
+                LEFT JOIN velia_tron_settlements s ON s.invoice_id=i.id
+                WHERE i.user_id=? AND i.expires_ms>=? AND s.invoice_id IS NULL""",(account,now))
+            if cur.fetchone()[0]>=3:
+                raise TopupError("active_invoice_limit")
+            self.execute(cur,"SELECT COUNT(*) FROM velia_tron_invoices WHERE user_id=? AND created_ms>=?",(account,now-86400000))
+            if cur.fetchone()[0]>=10:
+                raise TopupError("daily_invoice_limit")
             self.execute(cur, """SELECT address FROM velia_tron_addresses
                 WHERE assigned_invoice IS NULL ORDER BY address LIMIT 1""" +
                 ("" if self.sqlite else " FOR UPDATE SKIP LOCKED"))
@@ -170,7 +234,6 @@ class TopupStore:
             if not row:
                 raise TopupError("address_pool_unavailable")
             invoice_id = uuid.uuid4().hex
-            now = int(self.clock()*1000)
             invoice = DepositInvoice(invoice_id, str(account), row[0], pack.amount_sun, pack.credits, now, now+ttl_ms)
             self.execute(cur, "UPDATE velia_tron_addresses SET assigned_invoice=? WHERE address=? AND assigned_invoice IS NULL", (invoice_id, row[0]))
             if cur.rowcount != 1:
@@ -191,6 +254,18 @@ class TopupStore:
             row = self._settled(cur, invoice_id)
             state = "paid" if row else "expired" if int(self.clock()*1000)>invoice.expires_ms else "pending"
             return {"state": state, "invoice": invoice, "txid": row[0] if row else None}
+
+    def history(self, account):
+        with self.transaction() as cur:
+            self.execute(cur, """SELECT i.id,i.recipient,i.amount_sun,i.credits,i.created_ms,i.expires_ms,
+                s.txid,s.settled_ms FROM velia_tron_invoices i
+                LEFT JOIN velia_tron_settlements s ON s.invoice_id=i.id
+                WHERE i.user_id=? ORDER BY i.created_ms DESC,i.id DESC LIMIT 50""",(user_id(account),))
+            now=int(self.clock()*1000)
+            return [{"invoice_id":r[0],"recipient":r[1],"amount_sun":r[2],"credits":r[3],
+                     "created_ms":r[4],"expires_ms":r[5],"txid":r[6],"settled_ms":r[7],
+                     "state":"paid" if r[6] else "expired" if now>r[5] else "pending"}
+                    for r in cur.fetchall()]
 
     def settle(self, account, invoice_id, txid, receipt):
         """Internal only: receipt must originate from configured solidity RPC.
@@ -255,3 +330,19 @@ class TopupService:
         if not receipt:
             return {"state": "awaiting_confirmation", "credits_granted": 0}
         return self.store.settle(account, invoice_id, txid, receipt)
+
+    def history(self, account):
+        self._require_enabled()
+        return self.store.history(account)
+
+    def discover(self, account, invoice_id):
+        self._require_enabled()
+        state=self.store.status(account,invoice_id)
+        if state["state"]=="paid":
+            return {"state":"paid","credits_granted":0,"duplicate":True}
+        candidates=self.rpc.candidate_txids(state["invoice"])
+        if len(candidates)>1:
+            raise TopupError("payment_requires_review")
+        if not candidates:
+            return {"state":state["state"],"credits_granted":0}
+        return self.confirm(account,invoice_id,candidates[0])
