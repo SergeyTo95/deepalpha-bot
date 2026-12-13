@@ -1,6 +1,7 @@
 import {renderMarkdown, apiError} from './core.mjs';
 import {mountWork} from './work.mjs';
 import {mountAgentix} from './agentix.mjs';
+import {mountTronCheckout} from './tron-checkout.mjs';
 
 export const SECTIONS = Object.freeze([
   ['studio', 'Studio'], ['projects', 'Проекты'], ['research', 'Исследования'],
@@ -299,6 +300,7 @@ export function setupFeatures({signedIn, openAuth, toast, isBusy, voiceSettings,
         }));body.append(check,overview);
       } else if (name === 'balance') {
         const results = await Promise.all([call('economy/me'),call('usage')]); if(ticket!==epoch)return; body.replaceChildren(...results.map((r,i)=>{const card=node('article',undefined,'feature-card');card.append(node('h3',i===0?'Твой баланс':'Использование'),display(r.account||r.usage||r));return card;}));
+        mountTronCheckout(body,{request:call,isCurrent:()=>ticket===epoch&&signedIn(),onPaid:()=>{if(ticket===epoch)open('balance');}});
       } else if (name === 'studio') await studio(body);
       else if (name === 'research') {
         const capability=await call('research/status');if(ticket!==epoch)return;
