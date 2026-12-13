@@ -8,6 +8,8 @@ import {mountTutor} from './tutor.mjs';
 import {tutorCopy,tutorLocale} from './tutor-copy.mjs';
 import {MISSION_LABELS} from './missions.mjs';
 import {mountPulse} from './pulse-ui.mjs';
+import {pulseAttention} from './pulse.mjs';
+import {mountToday} from './intelligence-home.mjs';
 import {mountPlaceCard} from './place-card.mjs';
 import {NotebookMaterials} from './notebook-materials.mjs';
 import {mountVisits} from './visit-ui.mjs';
@@ -315,14 +317,15 @@ export function setupFeatures({notebook,pulse,webPush,openPulseResource=()=>{},o
     const head = node('div', undefined, 'feature-header'), heading=node('div');
     const study = name==='tutor'?tutorCopy(tutorLocale()):null;
     if(!study)heading.append(node('span','VELIA','feature-eyebrow'));
-    const friendlyTitles={shared:'Совместная работа',autopilot:'Задачи и поручения',medical:'Здоровье',agents:'ИИ-помощники',agentix:'Создание приложений',pulse:'Напоминания',map:'Места и маршруты',profile:'Мой профиль',plugins:'Подключения',balance:'Тариф и токены'};
+    const friendlyTitles={today:'Мой день',shared:'Совместная работа',autopilot:'Задачи и поручения',medical:'Здоровье',agents:'ИИ-помощники',agentix:'Создание приложений',pulse:'Напоминания',map:'Места и маршруты',profile:'Мой профиль',plugins:'Подключения',balance:'Тариф и токены'};
     heading.append(node('h1',study?.title||friendlyTitles[name]||SECTIONS.find(s=>s[0]===name)?.[1]||'VELIA'),
-      node('p',study?.description||descriptions[name]));
+      node('p',study?.description||(name==='today'?'Дела, сроки и решения в одном месте.':descriptions[name])));
     head.append(heading,button(study?.back||'К диалогу',close));
     if(study)head.lang=tutorLocale();
     const title=heading.querySelector('h1');title.tabIndex=-1;root.append(head);title.focus({preventScroll:true});
     const body = node('div',undefined,'feature-body');body.dataset.feature=name;body.classList.add('velia-section'); root.append(body); const loading=node('p','Загрузка…','feature-empty'); loading.setAttribute('role','status'); body.append(loading);
     try {
+      if(name==='today'){body.replaceChildren();mountToday(body,{pulse,missions:missionClient,attention:pulseAttention,signal:controller.signal,open,openResource:openPulseResource,toast});return;}
       if(name==='finance'){body.replaceChildren();await mountFinanceCenter(body,{signal:controller.signal,toast,open,missionClient,backToChat:close});return;}
       if(name==='tutor'){
         body.replaceChildren();
@@ -441,6 +444,7 @@ export function setupFeatures({notebook,pulse,webPush,openPulseResource=()=>{},o
           }
         }
       } else if (name === 'balance') {
+        productEvent?.('billing_viewed','billing');
         const results = await Promise.allSettled([call('economy/me'),call('usage'),call('economy/catalog'),call('economy/creem/catalog'),call('economy/creem/account')]);
         if(ticket!==epoch)return;
         body.replaceChildren();
@@ -461,7 +465,7 @@ export function setupFeatures({notebook,pulse,webPush,openPulseResource=()=>{},o
           billingError:results[3].status==='rejected'?results[3].reason:null,
           accountError:results[4].status==='rejected'?results[4].reason:null,
           onRefresh:()=>{if(ticket===epoch && section==='balance')open('balance');},
-          request:call,isCurrent:()=>ticket===epoch && section==='balance' && signedIn(),
+          request:call,productEvent,isCurrent:()=>ticket===epoch && section==='balance' && signedIn(),
         });
       }
       else if (name === 'research' || name === 'medical') {

@@ -39,7 +39,7 @@ const errors = {
 };
 
 export function mountSubscriptionPlans(root, {billing=null, account=null, billingError=null, accountError=null, onRefresh=null, request=null,
-    isCurrent=()=>true, navigate=url=>globalThis.location.assign(url)}={}) {
+    isCurrent=()=>true, productEvent=()=>{}, navigate=url=>globalThis.location.assign(url)}={}) {
   const section = element('section', undefined, 'feature-card subscription-plans');
   section.id='velia-memberships';
   const header = element('div',undefined,'subscription-heading');
@@ -150,12 +150,15 @@ export function mountSubscriptionPlans(root, {billing=null, account=null, billin
     controls.forEach(button=>button.disabled=true);
     status.textContent = portal ? 'Открываю управление подпиской…' : 'Готовлю защищённую страницу оплаты…';
     try {
+      if(!portal)productEvent('checkout_requested','billing');
       if (!portal && !attempts.has(plan)) attempts.set(plan,crypto.randomUUID());
       const result = await request('economy/creem/'+(portal?'portal':'checkout'),
         {method:'POST',data:portal?{}:{plan,attempt:attempts.get(plan)}});
       if (!isCurrent()) return;
       if (!result?.ok) throw Error(result?.error||'Не удалось открыть оплату.');
-      navigate(paymentDestination(portal?result.portal_url:result.checkout_url,portal));
+      const destination=paymentDestination(portal?result.portal_url:result.checkout_url,portal);
+      if(!portal)productEvent('checkout_opened','billing');
+      navigate(destination);
     } catch (error) {
       if (isCurrent() && error.name!=='AbortError') status.textContent = errors[error.code] || errors[error.message] || unavailable[error.code] ||
         'Не удалось открыть оплату. Обнови раздел или обратись в support@velyoncore.ai. Повторного списания здесь не выполняется.';

@@ -37,7 +37,7 @@ export function mountTokenPurchase(root, catalog, options={}) {
       const label = element('label', undefined, 'token-package');
       const input = element('input');
       input.type = 'radio'; input.name = 'velia-token-package'; input.value = String(pack.credits); input.checked = index === 0;
-      input.addEventListener('change', () => choose(pack));
+      input.addEventListener('change', () => {choose(pack);options.productEvent?.('topup_interest','billing');});
       label.append(input, element('strong', `${pack.credits.toLocaleString('ru-RU')} токенов`), element('span', money(pack.price)));
       group.append(label);
     });
@@ -50,7 +50,7 @@ export function mountTokenPurchase(root, catalog, options={}) {
   button.type = 'button'; button.disabled = true;
   // Deliberately ignore billing_enabled: the existing catalog flag enables
   // Google Play, not Creem. Card acceptance requires a separate server release.
-  section.append(button,element('p','Платежи пока не принимаются. Выбор пакета не создаёт заказ и не списывает деньги.','field-hint'));
+  section.append(button,element('p','Разовое пополнение картой пока недоступно. Подписки выше доступны при активном платёжном подключении. Выбор пакета не создаёт заказ.','field-hint'));
   const help = element('details');
   help.append(element('summary','Как будет проходить покупка'));
   const steps = element('ol');

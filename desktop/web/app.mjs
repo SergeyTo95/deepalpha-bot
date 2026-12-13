@@ -1,4 +1,5 @@
 import {mountStarter} from './starter.mjs';
+import {navigationIntent} from './intelligence-home.mjs';
 import {splitGenUI,mountGenUI} from "./genui.mjs";
 import {setupFeatureMenu} from "./feature-menu.mjs";
 import {EXTERNAL_MODEL, externalModelMessages, mountExternalModelSettings} from './external-models.mjs';
@@ -462,6 +463,11 @@ secretaryModel:(messages,signal)=>{
   prepareTask:()=>{const selected=['velia-quantum','velia-pro'].includes(model)?model:profile?.models?.find(id=>['velia-quantum','velia-pro'].includes(id));if(!selected){toast('Фоновые поручения сейчас недоступны.');return;}features.close();setAgentMode(false,true);setModel(selected);background.prepare(selected);$('prompt').focus();toast('Напиши задачу — результат появится в этом диалоге и в разделе «Задачи».');},
   onUnauthorized:()=>{lockHistory();profile=null;guest=null;notifyAuthChange('lock');render();openAuth();},signedIn:()=>!!profile,openAuth,toast,isBusy:()=>busy,voiceSettings:voice.settings,openImage:fileTools.openImage,prepareMedicalChat:async prompt=>{if(busy)throw new Error('Дождись завершения ответа.');if(!profile?.models?.includes(model))throw new Error('Выбранная модель сейчас недоступна.');setAgentMode(false);medicalDraftMode=true;$('prompt').value=prompt;resizePrompt();$('prompt').focus();toast('Прикрепи заключения и проверь текст перед отправкой.');},openTopic,openConversation:async c=>{await syncHistory();const chat=chats.find(x=>x.id===c.id);if(chat)await openChat(chat);}});
 setupFeatureMenu({nav:$('feature-nav'),search:$('feature-search'),status:$('feature-search-status'),nutrition:$('nutrition-link')});
+for(const b of document.querySelectorAll('[data-home-section]'))b.addEventListener('click',()=>{
+  if(busy)return;
+  recordProductEvent('feature_opened',b.dataset.homeSection==='today'?'today':b.dataset.homeSection);
+  features.open(b.dataset.homeSection);
+});
 const background = setupBackgroundTasks({request:jsonRequest,profile:()=>profile,busy:()=>busy,currentId:()=>currentId,toast,speak:text=>voice.speak(text),
   chatWithFlash:()=>{if(busy)return;setAgentMode(false,true);setModel('velia-flash');$('prompt').focus();},
   takeover:async job=>{if(busy)return;const account=profile?.account;await syncHistory();const chat=chats.find(c=>c.id===job.conversation_id);if(!chat)return;await openChat(chat);if(profile?.account!==account)return;await openTakeover(job.user_action_required,job);},
@@ -1782,6 +1788,15 @@ async function generate(retry = false, voiceTurn = false) {
   if (busy || !ready) return;
   const nutritionTurn=current()?.nutritionCenter===true;
   const requestedText=retry?(current()?.messages?.filter(m=>m.role==='user').at(-1)?.content||''):$('prompt').value;
+  const destination=!retry&&!nutritionTurn&&!agentMode&&!selectedFiles.length&&model!==EXTERNAL_MODEL?navigationIntent(requestedText):null;
+  if(destination){
+    if(!profile){openAuth();return;}
+    if(destination==='nutrition')await openNutritionCenter();
+    else await features.open(destination);
+    if($('prompt').value===requestedText){$('prompt').value='';resizePrompt();}
+    if(voiceTurn)voice.backgroundAccepted('Открыла нужный раздел.');
+    return;
+  }
   if(unsupportedGoogleKeepIntent(requestedText)){
     toast('Интеграция Google Keep больше не поддерживается. Используй заметки VELIA или открой Google Keep самостоятельно.');
     return;
