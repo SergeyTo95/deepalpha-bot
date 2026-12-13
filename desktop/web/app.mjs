@@ -419,7 +419,7 @@ secretaryModel:(messages,signal)=>{
   return features.open('pulse',{title:((locale==='ru'?'Повторить · ':'Review · ')+course.goal).slice(0,500),timezone,
     schedule:{kind:'once',...localParts(Math.max(Date.now()+120000,due*1000),timezone)},
     resource:{kind:'tutor',id:course.id}});
-}, missionClient:missions,remindMission:openMissionReminder,productEvent:recordProductEvent,prepareMissionChat:(project=null,goal=null)=>{
+}, missionClient:missions,workModels:()=>profile?.models||[],remindMission:openMissionReminder,productEvent:recordProductEvent,prepareMissionChat:(project=null,goal=null)=>{
   if(busy){toast('Дождись завершения ответа.');return;}
   if($('prompt').value.trim()){toast('Сохрани или очисти черновик сообщения перед переходом.');return;}
   if(model===EXTERNAL_MODEL)setModel(lastVeliaModel);
@@ -2213,7 +2213,7 @@ async function generate(retry = false, voiceTurn = false) {
     voice.complete(mapReplyText(answer.content,answer.mapData));
   } catch (error) {
     voice.failure(false,error.name==="AbortError"?"Ответ остановлен. Повтори подключение, чтобы продолжить.":error.message);
-    if(firstText)recordProductEvent('reply_useful',productScenario,firstText-productStarted);
+    if(firstText)recordProductEvent('reply_partial',productScenario,firstText-productStarted);
     recordProductEvent('generation_failed',productScenario,performance.now()-productStarted,
       error.name==='AbortError'?'stopped':error.name==='TypeError'?'network':
       error.status===402||String(error.code).includes('limit')?'quota':

@@ -5,6 +5,7 @@ const destinations=Object.freeze({
  'исследования':'research','research':'research',
  'здоровье':'medical','медицинский центр':'medical','health':'medical',
  'питание':'nutrition','nutrition':'nutrition',
+ 'рабочий центр':'workbench','выполнить работу':'workbench','workbench':'workbench',
  'поручения':'autopilot','задачи':'autopilot','tasks':'autopilot',
  'проекты':'projects','projects':'projects','напоминания':'pulse','reminders':'pulse',
  'заметки':'notes','notes':'notes','учёба':'tutor','учеба':'tutor','study':'tutor',

@@ -10,6 +10,7 @@ import {MISSION_LABELS} from './missions.mjs';
 import {mountPulse} from './pulse-ui.mjs';
 import {pulseAttention} from './pulse.mjs';
 import {mountToday} from './intelligence-home.mjs';
+import {mountWorkbench} from './workbench.mjs';
 import {mountPlaceCard} from './place-card.mjs';
 import {NotebookMaterials} from './notebook-materials.mjs';
 import {mountVisits} from './visit-ui.mjs';
@@ -243,7 +244,7 @@ function display(value, depth = 0) {
   return box;
 }
 
-export function setupFeatures({notebook,pulse,webPush,openPulseResource=()=>{},openMemorySource=()=>{},openSavedMiniApp=()=>{},previewFile=async()=>{},discussNote=()=>{},signedIn, openAuth, openIncomePlanner, toast, isBusy, voiceSettings, openConversation, prepareMedicalChat, openTopic, prepareAgentixChat=()=>{}, prepareFigmaChat=()=>{}, prepareConnectionChat=()=>{}, missionClient=null,collab,openLinkedChat,collectLocalHistory,closeInvite,secretaryAccount=()=>null,secretaryModel,tutorReminder,tutorLanguage,prepareMissionChat=()=>{}, remindMission,productEvent,taskState=()=>null, prepareTask=()=>{}, externalModelSettings=()=>{}, onUnauthorized = () => {}}) {
+export function setupFeatures({notebook,pulse,webPush,openPulseResource=()=>{},openMemorySource=()=>{},openSavedMiniApp=()=>{},previewFile=async()=>{},discussNote=()=>{},signedIn, openAuth, openIncomePlanner, toast, isBusy, voiceSettings, openConversation, prepareMedicalChat, openTopic, prepareAgentixChat=()=>{}, prepareFigmaChat=()=>{}, prepareConnectionChat=()=>{}, missionClient=null,workModels=()=>[],collab,openLinkedChat,collectLocalHistory,closeInvite,secretaryAccount=()=>null,secretaryModel,tutorReminder,tutorLanguage,prepareMissionChat=()=>{}, remindMission,productEvent,taskState=()=>null, prepareTask=()=>{}, externalModelSettings=()=>{}, onUnauthorized = () => {}}) {
   const root = document.getElementById('feature-view'), nav = document.getElementById('feature-nav');
   let epoch = 0, section = null, controller = null, inlineBody = null, cleanup=()=>{};
   const close = () => {epoch++; cleanup();cleanup=()=>{};controller?.abort(); inlineBody?.remove(); inlineBody=null; root.replaceChildren(); root.hidden = true; section = null; nav.querySelectorAll('button').forEach(b=>b.removeAttribute('aria-current')); document.getElementById('conversation-scroll').hidden = false; document.querySelector('.composer-area').hidden = false;};
@@ -317,14 +318,15 @@ export function setupFeatures({notebook,pulse,webPush,openPulseResource=()=>{},o
     const head = node('div', undefined, 'feature-header'), heading=node('div');
     const study = name==='tutor'?tutorCopy(tutorLocale()):null;
     if(!study)heading.append(node('span','VELIA','feature-eyebrow'));
-    const friendlyTitles={today:'Мой день',shared:'Совместная работа',autopilot:'Задачи и поручения',medical:'Здоровье',agents:'ИИ-помощники',agentix:'Создание приложений',pulse:'Напоминания',map:'Места и маршруты',profile:'Мой профиль',plugins:'Подключения',balance:'Тариф и токены'};
+    const friendlyTitles={today:'Мой день',workbench:'Выполнить работу',shared:'Совместная работа',autopilot:'Задачи и поручения',medical:'Здоровье',agents:'ИИ-помощники',agentix:'Создание приложений',pulse:'Напоминания',map:'Места и маршруты',profile:'Мой профиль',plugins:'Подключения',balance:'Тариф и токены'};
     heading.append(node('h1',study?.title||friendlyTitles[name]||SECTIONS.find(s=>s[0]===name)?.[1]||'VELIA'),
-      node('p',study?.description||(name==='today'?'Дела, сроки и решения в одном месте.':descriptions[name])));
+      node('p',study?.description||(name==='today'?'Дела, сроки и решения в одном месте.':name==='workbench'?'Документы, презентации, таблицы и отчёты.':descriptions[name])));
     head.append(heading,button(study?.back||'К диалогу',close));
     if(study)head.lang=tutorLocale();
     const title=heading.querySelector('h1');title.tabIndex=-1;root.append(head);title.focus({preventScroll:true});
     const body = node('div',undefined,'feature-body');body.dataset.feature=name;body.classList.add('velia-section'); root.append(body); const loading=node('p','Загрузка…','feature-empty'); loading.setAttribute('role','status'); body.append(loading);
     try {
+      if(name==='workbench'){body.replaceChildren();await mountWorkbench(body,{client:missionClient,models:workModels,signal:controller.signal,open,toast,productEvent});return;}
       if(name==='today'){body.replaceChildren();mountToday(body,{pulse,missions:missionClient,attention:pulseAttention,signal:controller.signal,open,openResource:openPulseResource,toast});return;}
       if(name==='finance'){body.replaceChildren();await mountFinanceCenter(body,{signal:controller.signal,toast,open,missionClient,backToChat:close});return;}
       if(name==='tutor'){
@@ -851,7 +853,7 @@ export function setupFeatures({notebook,pulse,webPush,openPulseResource=()=>{},o
     await refresh();
   }
   async function taskHub(body,draft) {
-    body.replaceChildren();
+    body.replaceChildren(button('Создать документ, таблицу или презентацию',()=>open('workbench')));
     const ticket=epoch,tabs=node('div',undefined,'feature-tabs task-tabs'),panel=node('div');body.append(tabs,panel);
     let version=0,unsubscribe=()=>{},missionView=null;
     cleanup=()=>{unsubscribe();missionView?.abort();};

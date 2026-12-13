@@ -2068,3 +2068,5 @@ dialog::backdrop {
 .today-row>div{display:flex;flex-direction:column;gap:4px;min-width:0;overflow-wrap:anywhere}
 .today-row button{flex-shrink:0;min-height:40px}
 @media(max-width:600px){.home-destinations{grid-template-columns:repeat(2,minmax(0,1fr));gap:7px;margin-top:12px}.home-destinations button{padding:11px;min-height:64px}.home-destinations strong{font-size:13px}}
+
+.workbench-templates{display:grid;grid-template-columns:repeat(auto-fit,minmax(155px,1fr));gap:8px;margin:14px 0}.workbench-templates button{min-height:48px;white-space:normal;text-align:left;border-radius:12px;padding:10px 12px}.workbench-templates button[aria-pressed=true]{border-color:#369781;background:var(--hover)}.workbench-form{display:flex;flex-direction:column;gap:12px}.workbench-form label{display:flex;flex-direction:column;gap:6px}.workbench-form label:has(input[type=checkbox]){flex-direction:row;align-items:center}.workbench-form textarea,.workbench-form select{width:100%;max-width:100%;box-sizing:border-box}.workbench-form ol{padding-left:24px;margin:0}.workbench-form li{margin:6px 0}.workbench-form h2,.workbench-form h3{margin:0}
