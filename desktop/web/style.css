@@ -2080,3 +2080,71 @@ dialog::backdrop {
 .agentix-page .workbench-form>pre{max-height:240px;overflow:auto}.agentix-page .workbench-form>label:has(input[type=checkbox]){align-items:flex-start;line-height:1.5}.agentix-page .workbench-form>select{min-height:42px}
 
 .agentix-page>.feature-advanced>.workbench-form{margin-top:12px}.agentix-page>.feature-advanced .workbench-form ol{padding-left:24px}
+
+/* Agentix mobile-first product home. Scoped to Agentix, including light mode. */
+.agentix-page{--ax-accent:#b9a9ff;--ax-border:#39334b;--ax-card:#1b1925;--ax-copy:#c3bed2;--ax-icon:#302941;--ax-hero:#171520;display:flex;flex-direction:column;gap:12px}
+:root[data-theme="light"] .agentix-page{--ax-accent:#5d42bf;--ax-border:#dcd5ed;--ax-card:#faf8ff;--ax-copy:#666078;--ax-icon:#eee8ff;--ax-hero:#f6f1ff}
+.feature-header.agentix-page-header{max-width:900px;gap:12px;padding-bottom:0;border:0;margin-bottom:18px}
+.agentix-page-header .feature-eyebrow{color:var(--soft);font-size:10px;letter-spacing:.13em;font-weight:650}
+.feature-view .agentix-page-header h1{font-size:clamp(23px,3vw,32px);margin:6px 0 5px;letter-spacing:-.035em}
+.agentix-page-header p{font-size:14px;line-height:1.5}
+.agentix-page-header>button{min-height:36px;padding:6px 11px;font-size:12px}
+.agentix-page .agentix-home-hero{background:radial-gradient(ellipse at 96% 4%,#7757cc30,transparent 62%),var(--ax-hero);border:1px solid var(--ax-border);border-radius:22px;padding:22px;min-width:0;overflow:hidden}
+.agentix-hero-intro{display:flex;align-items:center;justify-content:space-between;gap:12px}
+.agentix-hero-copy{min-width:0;flex:1}
+.agentix-home-hero .agentix-overline{color:var(--ax-accent);font-size:10px;font-weight:700;letter-spacing:.075em}
+.agentix-home-hero h2{font-size:clamp(31px,5vw,44px);font-weight:750;line-height:1.05;letter-spacing:-.045em;margin:10px 0 5px}
+.agentix-home-hero .agentix-hero-copy p{font-size:14px;font-weight:600;line-height:1.4;color:var(--text);margin:0}
+.agentix-hero-mark{display:grid;place-items:center;flex:0 0 70px;height:70px;border-radius:19px;background:linear-gradient(145deg,#a68bff42,#7852ed12);border:1px solid var(--ax-border);color:var(--ax-accent)}
+.agentix-hero-mark svg{width:46px;height:46px;filter:drop-shadow(0 4px 8px #8765df44)}
+.agentix-home-hero .agentix-hero-description{font-size:14px;line-height:1.5;color:var(--ax-copy);margin:13px 0 0}
+.agentix-hero-features{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:5px;margin:17px 0}
+.agentix-hero-features>span{display:flex;align-items:center;justify-content:center;gap:6px;min-width:0;color:var(--ax-copy);font-size:12px;line-height:1.3}
+.agentix-hero-features>span+span{border-inline-start:1px solid var(--ax-border)}
+.agentix-glyph{width:21px;height:21px;flex:none}
+.agentix-hero-features svg{color:var(--ax-accent);width:18px;height:18px}
+.feature-view .agentix-hero-cta{display:flex;align-items:center;justify-content:center;gap:10px;width:100%;min-height:48px;background:linear-gradient(135deg,#7351d6,#583bb8);color:#fff;border:1px solid #9e85ef;border-radius:12px;font-size:15px;font-weight:650;padding:11px 14px}
+.feature-view .agentix-hero-cta:hover{background:linear-gradient(135deg,#8060e0,#6548c5)}
+.agentix-hero-cta svg:last-child{margin-left:auto}.agentix-hero-cta svg:first-child{margin-right:auto}
+.agentix-page>.agentix-entry{padding:0;border:1px solid var(--ax-border);border-radius:15px;background:var(--ax-card);margin:0;min-width:0;scroll-margin-block:16px}
+.agentix-page>.agentix-entry>summary.agentix-entry-summary{display:flex;align-items:center;gap:12px;padding:13px;list-style:none;min-height:76px;cursor:pointer;border-radius:14px;line-height:1.35}
+.agentix-entry-summary::-webkit-details-marker{display:none}
+.agentix-entry-summary::marker{content:""}
+.agentix-entry-icon{display:grid;place-items:center;flex:0 0 40px;height:40px;border-radius:11px;color:var(--ax-accent);background:var(--ax-icon)}
+.agentix-entry-icon svg{width:23px;height:23px}
+.agentix-entry-copy{min-width:0;flex:1;display:grid;gap:4px}
+.agentix-entry-copy strong{font-size:15px;color:var(--text);font-weight:650;line-height:1.3;overflow-wrap:anywhere}
+.agentix-entry-copy small{font-size:12px;color:var(--ax-copy);font-weight:400;line-height:1.4}
+.agentix-entry-arrow{width:19px;height:19px;flex:none;color:var(--ax-accent);transition:transform .15s ease}
+.agentix-entry[open]>summary .agentix-entry-arrow{transform:rotate(90deg)}
+.agentix-page>.agentix-entry[open]>summary{border-bottom:1px solid var(--ax-border);border-radius:14px 14px 0 0}
+.agentix-page>.agentix-entry[open]>:not(summary){margin:12px;min-width:0;max-width:calc(100% - 24px)}
+.agentix-page .agentix-catalog-content{margin:12px;scroll-margin-block:16px}
+.agentix-catalog-content .agentix-catalog-grid{grid-template-columns:repeat(auto-fit,minmax(min(100%,220px),1fr));gap:10px}
+.agentix-catalog-content .agentix-card{padding:15px;border-radius:13px}
+.agentix-catalog-content .agentix-card h3{font-size:16px}
+.agentix-catalog-content .agentix-card p{font-size:13px;line-height:1.5}
+.agentix-page .agentix-entry-summary:focus-visible,.agentix-page .agentix-hero-cta:focus-visible{outline:2px solid var(--ax-accent);outline-offset:3px}
+.agentix-page>.agentix-note{padding:14px 16px;font-size:12px;background:transparent;border-color:var(--border)}
+.agentix-page>.agentix-note p{margin:5px 0 0;line-height:1.5}
+@media(max-width:640px){
+ .feature-header.agentix-page-header{gap:5px;margin-bottom:14px}
+ .agentix-page-header>button{order:0;align-self:flex-start;min-height:34px;padding:5px 10px}
+ .agentix-page-header p{font-size:13px}
+ .agentix-page{gap:9px}
+ .agentix-page .agentix-home-hero{padding:16px;border-radius:18px}
+ .agentix-hero-mark{flex-basis:55px;height:55px;border-radius:14px}
+ .agentix-hero-mark svg{width:36px;height:36px}
+ .agentix-home-hero h2{font-size:31px}
+ .agentix-home-hero .agentix-hero-copy p{font-size:13px}
+ .agentix-home-hero .agentix-hero-description{font-size:13px;margin-top:10px}
+ .agentix-hero-features{margin:13px 0}
+ .agentix-hero-features>span{font-size:11px;gap:4px}
+ .agentix-hero-features svg{width:15px;height:15px}
+ .agentix-page>.agentix-entry>summary.agentix-entry-summary{min-height:70px;padding:10px;gap:9px}
+ .agentix-entry-icon{flex-basis:36px;height:36px}
+ .agentix-entry-copy strong{font-size:14px}
+ .agentix-entry-copy small{font-size:12px}
+}
+@media(max-width:340px){.agentix-hero-features>span{flex-direction:column;gap:3px}.agentix-hero-mark{flex-basis:44px;height:44px}.agentix-home-hero .agentix-overline{font-size:9px}}
+@media(prefers-reduced-motion:reduce){.agentix-entry-arrow{transition:none}}
