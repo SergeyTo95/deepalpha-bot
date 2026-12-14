@@ -17,8 +17,8 @@ const pending=new Set(['created','awaiting_payment','detected','confirming','con
 export function mountTronCheckout(root,{request,isCurrent=()=>true,onPaid=()=>{}}) {
   const el=(tag,text,cls)=>{const x=document.createElement(tag);if(text!==undefined)x.textContent=String(text);if(cls)x.className=cls;return x;};
   const section=el('section',undefined,'feature-card tron-checkout');
-  section.hidden=true;root.append(section);
-  const notice=el('p',''),products=el('div'),detail=el('div'),history=el('div');
+  section.hidden=false;root.append(section);
+  const notice=el('p','Приём новых платежей TRON пока отключён. Идёт проверка платёжной системы.'),products=el('div'),detail=el('div'),history=el('div');
   notice.setAttribute('role','status');
   section.append(el('h3','USDT · TRON (TRC-20)'),notice,products,detail,el('h4','История платежей TRON'),history);
   let active=null,busy=false,disposed=false,timer=null,errors=0,ready=false;
@@ -27,6 +27,7 @@ export function mountTronCheckout(root,{request,isCurrent=()=>true,onPaid=()=>{}
   const stop=()=>{if(timer!==null)clearTimeout(timer);timer=null;};
   const call=async(path,data)=>{
     if(!alive())throw Error('view_closed');
+    if(data!==undefined)throw Error('read_only_rollout');
     const response=await request('economy/usdt/'+path,data===undefined?undefined:{method:'POST',data});
     if(response?.ok!==true)throw Error(response?.error||'unavailable');
     return response;
@@ -58,7 +59,7 @@ export function mountTronCheckout(root,{request,isCurrent=()=>true,onPaid=()=>{}
     const amount=formatUsdt(i.amount_atomic);
     active=i;detail.replaceChildren(el('h4',states[i.status]||'Требуется проверка'),el('p',amount+' USDT · '+i.public_reference));
     const expiry=new Date(i.expires_at);
-    const canSend=['created','awaiting_payment'].includes(i.status)&&Number.isFinite(expiry.getTime())&&expiry.getTime()>Date.now();
+    const canSend=false; // Never display payment instructions during read-only rollout.
     if(canSend&&/^T[1-9A-HJ-NP-Za-km-z]{33}$/.test(i.deposit_address||'')){
       detail.append(el('p','Переведите только USDT в сети TRON. Сумма должна совпасть до последнего знака. QR содержит только адрес.'));
       if(typeof data.qr==='string'&&/^data:image\/png;base64,[A-Za-z0-9+/=]{1,60000}$/.test(data.qr)){
@@ -83,7 +84,7 @@ export function mountTronCheckout(root,{request,isCurrent=()=>true,onPaid=()=>{}
   const init=async()=>{
     try{
       const catalog=await call('catalog');if(!alive())return;
-      ready=isTronCheckoutReady(catalog);
+      ready=false; // Read-only rollout. New payment creation is intentionally disabled.
       section.hidden=false;
       if(!ready)notice.textContent='Новые платежи TRON временно недоступны. Ранее созданные счета можно проверить.';
       for(const p of catalog.products||[]){
