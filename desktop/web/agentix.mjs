@@ -75,6 +75,11 @@ function tile(details,name,title,description){
   summary.replaceChildren(icon,copy,glyph('arrow','agentix-entry-arrow'));
   return summary;
 }
+export function openAgentixCatalog(panel,summary){
+  panel.open=true;
+  summary.focus({preventScroll:true});
+  panel.scrollIntoView({block:'start',behavior:'auto'});
+}
 export function mountAgentix(root,{onHandoff,onSave,onList,onStatus,isAuthenticated,client,models,signal,open,openAuth,toast,notebook,currentAccount}={}) {
   root.replaceChildren();
   root.classList.add('agentix-page');
@@ -104,10 +109,7 @@ export function mountAgentix(root,{onHandoff,onSave,onList,onStatus,isAuthentica
   const catalogSummary=tile(catalogPanel,'catalog','Каталог помощников','Готовые агенты по специализациям');
   const catalog=el('section',null,'agentix-block agentix-catalog-content');catalogPanel.append(catalog);
   const revealCatalog=()=>{catalogPanel.open=true;};
-  cta.addEventListener('click',()=>{
-    revealCatalog();catalogSummary.focus({preventScroll:true});
-    catalogPanel.scrollIntoView({block:'start',behavior:'auto'});
-  });
+  cta.addEventListener('click',()=>openAgentixCatalog(catalogPanel,catalogSummary));
   mountAgentixCatalog(catalog,{client,models,isAuthenticated,signal,open,openAuth,toast,notebook,currentAccount,library,onSelect:revealCatalog});
   const developer=el('details',null,'feature-advanced');root.append(developer);
   mountAgentixDeveloper(developer,{notebook,currentAccount,signal,openAuth,toast});
