@@ -44,23 +44,76 @@ function card(title,description,items=[],tag) {
   if(items.length){const list=el('ul');for(const item of items)list.append(el('li',item));section.append(list);}
   return section;
 }
+// Native, keyboard-accessible navigation; no new dependencies.
+const ICON_PATHS=Object.freeze({
+  catalog:['M4 4h6v6H4z M14 4h6v6h-6z M4 14h6v6H4z M14 14h6v6h-6z'],
+  teams:['M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2','M9 11a4 4 0 1 0 0-8 4 4 0 0 0 0 8','M22 21v-2a4 4 0 0 0-3-3.9','M16 3.2a4 4 0 0 1 0 7.6'],
+  library:['m12 2 10 5-10 5L2 7z','m2 12 10 5 10-5','m2 17 10 5 10-5'],
+  builder:['M12 5v14M5 12h14','M4 4h16v16H4z'],
+  developer:['m8 6-6 6 6 6m8-12 6 6-6 6','m14 4-4 16'],
+  info:['M12 22a10 10 0 1 0 0-20 10 10 0 0 0 0 20','M12 11v6m0-10h.01'],
+  arrow:['m9 18 6-6-6-6'],
+  forward:['M4 12h15m-6-6 6 6-6 6']
+});
+function glyph(name,cls='agentix-glyph'){
+  const ns='http://www.w3.org/2000/svg',svg=document.createElementNS(ns,'svg');
+  svg.setAttribute('viewBox','0 0 24 24');svg.setAttribute('fill','none');
+  svg.setAttribute('stroke','currentColor');svg.setAttribute('stroke-width','1.65');
+  svg.setAttribute('stroke-linecap','round');svg.setAttribute('stroke-linejoin','round');
+  svg.setAttribute('aria-hidden','true');svg.setAttribute('focusable','false');svg.setAttribute('class',cls);
+  for(const d of ICON_PATHS[name]||[]){const p=document.createElementNS(ns,'path');p.setAttribute('d',d);svg.append(p);}
+  return svg;
+}
+function tile(details,name,title,description){
+  details.classList.add('agentix-entry');
+  let summary=details.querySelector('summary');
+  if(!summary){summary=el('summary');details.prepend(summary);}
+  summary.className='agentix-entry-summary';
+  const icon=el('span',null,'agentix-entry-icon');icon.append(glyph(name));
+  const copy=el('span',null,'agentix-entry-copy');
+  copy.append(el('strong',title),el('small',description));
+  summary.replaceChildren(icon,copy,glyph('arrow','agentix-entry-arrow'));
+  return summary;
+}
 export function mountAgentix(root,{onHandoff,onSave,onList,onStatus,isAuthenticated,client,models,signal,open,openAuth,toast,notebook,currentAccount}={}) {
   root.replaceChildren();
   root.classList.add('agentix-page');
-  const hero=el('section',null,'agentix-hero');
-  hero.append(el('span','VELIA PLATFORM · VELYON CORE','agentix-overline'),el('h2','Agentix · Marketplace & Builder'),el('p','Готовые ИИ-помощники и создание собственных продуктов на базе Velyon Core.'));
-  const state=el('span','Каталог · первая версия','agentix-status');
-  hero.append(state);root.append(hero);
+  const hero=el('section',null,'agentix-hero agentix-home-hero');
+  const mark=el('span',null,'agentix-hero-mark');mark.append(glyph('library'));
+  const copy=el('div',null,'agentix-hero-copy');
+  copy.append(el('span','VELIA PLATFORM · VELYON CORE','agentix-overline'),el('h2','Agentix'),el('p','Маркетплейс помощников и конструктор приложений'));
+  const introRow=el('div',null,'agentix-hero-intro');introRow.append(copy,mark);hero.append(introRow);
+  hero.append(el('p','Выберите готового ИИ-помощника или создайте своё решение.','agentix-hero-description'));
+  const benefits=el('div',null,'agentix-hero-features');
+  for(const [name,label] of [['catalog','Каталог'],['builder','Конструктор'],['library','Velyon Core']]){
+    const item=el('span');item.append(glyph(name),el('span',label));benefits.append(item);
+  }
+  hero.append(benefits);
+  const cta=el('button',null,'agentix-hero-cta');cta.type='button';
+  cta.append(glyph('catalog'),el('span','Открыть каталог'),glyph('forward'));
+  hero.append(cta);root.append(hero);
   const teams=el('details',null,'feature-advanced');root.append(teams);
   mountAgentixTeams(teams,{client,models,currentAccount,isAuthenticated,signal,open,openAuth,toast});
-  const catalog=el('section',null,'agentix-block');root.append(catalog);
-  mountAgentixCatalog(catalog,{client,models,isAuthenticated,signal,open,openAuth,toast,notebook,currentAccount});
+  tile(teams,'teams','Команды помощников','Объединяйте ИИ для сложных задач');
+  const library=el('details',null,'feature-advanced');root.append(library);
+  tile(library,'library','Мои помощники','Создавайте и сохраняйте своих агентов');
+  const builder=el('details',null,'feature-advanced');root.append(builder);
+  tile(builder,'builder','Создать приложение','Конструктор SaaS и цифровых продуктов');
+  mountBusinessBuilder(builder,{onHandoff,onSave,onList,onStatus,isAuthenticated});
+  const catalogPanel=el('details',null,'feature-advanced');root.append(catalogPanel);
+  const catalogSummary=tile(catalogPanel,'catalog','Каталог помощников','Готовые агенты по специализациям');
+  const catalog=el('section',null,'agentix-block agentix-catalog-content');catalogPanel.append(catalog);
+  const revealCatalog=()=>{catalogPanel.open=true;};
+  cta.addEventListener('click',()=>{
+    revealCatalog();catalogSummary.focus({preventScroll:true});
+    catalogPanel.scrollIntoView({block:'start',behavior:'auto'});
+  });
+  mountAgentixCatalog(catalog,{client,models,isAuthenticated,signal,open,openAuth,toast,notebook,currentAccount,library,onSelect:revealCatalog});
   const developer=el('details',null,'feature-advanced');root.append(developer);
   mountAgentixDeveloper(developer,{notebook,currentAccount,signal,openAuth,toast});
-  const builder=el('details',null,'feature-advanced');builder.append(el('summary','Создать собственное приложение'));root.append(builder);
-  mountBusinessBuilder(builder,{onHandoff,onSave,onList,onStatus,isAuthenticated});
+  tile(developer,'developer','Кабинет разработчика','Версии, безопасность и модерация');
 
-  const architectureInfo=el('details',null,'feature-advanced');architectureInfo.append(el('summary','Подробнее об Agentix и архитектуре'));root.append(architectureInfo);
+  const architectureInfo=el('details',null,'feature-advanced');tile(architectureInfo,'info','О платформе','Архитектура, интеграции и безопасность');root.append(architectureInfo);
   const intro=el('section',null,'agentix-block');
   intro.append(el('h2','Что такое Agentix'),el('p','Agentix превращает Velyon Core в технологический слой для разработчиков и компаний. Пользователи получают интеллектуального помощника непосредственно в привычном продукте, а его владелец управляет доступом, функциональностью, данными и расходами.'));
   const metrics=el('div',null,'agentix-benefits');
