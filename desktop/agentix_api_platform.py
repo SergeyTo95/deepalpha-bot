@@ -251,6 +251,48 @@ def setup_agentix_api_platform(app, *, session_for, same_origin, upstream, json_
             voice_active.discard(ticket)
 
     app.router.add_post("/v1/voice/{kind:transcribe|speech}",voice_api)
+    search_active=set()
+    async def search_api(request):
+        from services.agentix_search_contract import MAX_BODY,normalize,SearchError
+        def fail(code,status):
+            return respond({"error":{"message":code,"type":"agentix_api_error","code":code}},status)
+        if os.getenv("VELIA_AGENTIX_SEARCH_PILOT_ENABLED","").strip().lower()!="true":
+            return fail("search_api_disabled",503)
+        token=request.headers.get("Authorization","")
+        if not token.startswith("Bearer ") or not KEY.fullmatch(token[7:]):
+            return fail("invalid_api_key",401)
+        attempt=request.headers.get("Idempotency-Key","")
+        if request.query or not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_.:-]{7,120}",attempt):
+            return fail("invalid_request",400)
+        if request.content_type!="application/json":
+            return fail("json_required",415)
+        if search_active:
+            return fail("search_busy",429)
+        ticket=object()
+        search_active.add(ticket)
+        try:
+            async def read():
+                buf=bytearray()
+                async for piece in request.content.iter_chunked(1024):
+                    buf.extend(piece)
+                    if len(buf)>MAX_BODY:
+                        raise SearchError("request_too_large",413)
+                return normalize(json.loads(buf))
+            data=await asyncio.wait_for(read(),timeout=10)
+            status,value=await upstream("POST","/v1/search",token=token[7:],data=data,idempotency_key=attempt)
+            return respond(value,status)
+        except SearchError as exc:
+            return fail(exc.code,exc.status)
+        except asyncio.TimeoutError:
+            return fail("upload_timeout",408)
+        except AuthenticationUnavailable:
+            return fail("search_api_unavailable",503)
+        except (ValueError,TypeError,UnicodeError):
+            return fail("invalid_request",400)
+        finally:
+            search_active.discard(ticket)
+
+    app.router.add_post("/v1/search",search_api)
     app.router.add_post("/v1/vision/analyze",vision_api)
     app.router.add_get("/v1/models",model_api,allow_head=False)
     app.router.add_post("/v1/chat/completions",model_api)
