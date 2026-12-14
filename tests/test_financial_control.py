@@ -1,7 +1,7 @@
 import sqlite3
 import tempfile
 import unittest
-from contextlib import contextmanager
+from contextlib import contextmanager, closing
 from pathlib import Path
 from agentix.financial_control import FinancialControl, FinanceError
 
@@ -11,8 +11,9 @@ class Store:
     def __init__(self,path): self.path=path
     @contextmanager
     def transaction(self):
-        with sqlite3.connect(self.path) as conn:
-            yield conn.cursor()
+        with closing(sqlite3.connect(self.path)) as conn, conn:
+            with closing(conn.cursor()) as cur:
+                yield cur
     def execute(self,cur,sql,args=()): cur.execute(sql,args)
 
 
