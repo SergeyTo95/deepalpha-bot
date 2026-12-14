@@ -433,6 +433,7 @@ def create_billed_api_job(
     product_code: str,
     idempotency_key: str,
     request_payload: Dict[str, Any],
+    require_positive_price: bool = False,
 ) -> Dict[str, Any]:
     ensure_api_billing_tables()
     code = normalize_product_code(product_code)
@@ -471,6 +472,8 @@ def create_billed_api_job(
 
         product = _lock_product(cursor, code)
         units = int(product.get("unit_price") or 0)
+        if require_positive_price and units <= 0:
+            raise ApiBillingError("api_product_price_not_approved")
         current_balance = int(client.get("credit_balance") or 0)
         if current_balance < units:
             raise ApiBillingError(
