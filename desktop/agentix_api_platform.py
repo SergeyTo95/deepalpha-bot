@@ -98,5 +98,42 @@ def setup_agentix_api_platform(app, *, session_for, same_origin, upstream, json_
         except AuthenticationUnavailable:
             return respond({"ok":False,"error":"agentix_api_unavailable"},503)
 
+    async def model_api(request):
+        def fail(code,status):
+            return respond({"error":{"message":code,"type":"agentix_api_error","code":code}},status)
+        if os.getenv("VELIA_AGENTIX_MODEL_PILOT_ENABLED","").strip().lower()!="true":
+            return fail("model_api_disabled",503)
+        token=request.headers.get("Authorization","")
+        if not token.startswith("Bearer ") or not KEY.fullmatch(token[7:]):
+            return fail("invalid_api_key",401)
+        if request.query:
+            return fail("invalid_request",400)
+        try:
+            data=None
+            options={}
+            if request.method=="POST":
+                attempt=request.headers.get("Idempotency-Key","")
+                if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_.:-]{7,120}",attempt):
+                    return fail("idempotency_key_required",400)
+                if request.content_type!="application/json":
+                    return fail("json_required",415)
+                raw=bytearray()
+                async for chunk in request.content.iter_chunked(4096):
+                    raw.extend(chunk)
+                    if len(raw)>32768:
+                        return fail("request_too_large",413)
+                data=json.loads(raw)
+                if not isinstance(data,dict):
+                    return fail("invalid_request",400)
+                options["idempotency_key"]=attempt
+            status,result=await upstream(request.method,request.path,token=token[7:],data=data,**options)
+            return respond(result,status)
+        except AuthenticationUnavailable:
+            return fail("model_api_unavailable",503)
+        except (ValueError,TypeError,KeyError):
+            return fail("invalid_request",400)
+
+    app.router.add_get("/v1/models",model_api,allow_head=False)
+    app.router.add_post("/v1/chat/completions",model_api)
     app.router.add_route("*","/web-api/v1/agentix/api-platform/{action:overview|project|key|rotate|revoke}",portal)
     app.router.add_get("/api/v1/{endpoint:account|usage|capabilities}",public_read,allow_head=False)
