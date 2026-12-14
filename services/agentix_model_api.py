@@ -1,8 +1,8 @@
 """Restricted Agentix text-model qualification, using canonical API credits.
 
 Default off. Only explicitly approved test projects and models:invoke keys.
-No tools, public live keys, streaming to callers, prompt persistence or
-provider retries. Approved metered products must exist before reservation.
+No tools, public live keys, prompt persistence or provider retries.
+Streaming requires an additional opt-in. Approved metered products must exist before reservation.
 """
 import asyncio
 import hashlib
@@ -36,14 +36,22 @@ def allowed_project(client):
     return str(client) in {s.strip() for s in os.getenv("VELIA_AGENTIX_MODEL_PILOT_CLIENT_IDS","").split(",") if s.strip()}
 
 
-def normalize(payload):
-    if not isinstance(payload,dict) or set(payload)-{"model","messages","max_tokens","stream"}:
+def stream_enabled():
+    return os.getenv("VELIA_AGENTIX_STREAM_PILOT_ENABLED","").strip().lower()=="true"
+
+
+def normalize(payload, *, allow_stream=False):
+    if not isinstance(payload,dict) or set(payload)-{"model","messages","max_tokens","stream","stream_options"}:
         raise ModelError("unsupported_parameter")
     model=payload.get("model")
     if not isinstance(model,str) or model not in MODELS:
         raise ModelError("model_not_found",404)
-    if payload.get("stream",False) is not False:
+    streaming=payload.get("stream",False)
+    if type(streaming) is not bool or (streaming and not allow_stream):
         raise ModelError("stream_not_supported")
+    options=payload.get("stream_options",{})
+    if not isinstance(options,dict) or set(options)-{"include_usage"} or type(options.get("include_usage",False)) is not bool or ("stream_options" in payload and not streaming):
+        raise ModelError("invalid_stream_options")
     cap=payload.get("max_tokens",512)
     if type(cap) is not int or not 1<=cap<=MAX_OUTPUT_TOKENS:
         raise ModelError("invalid_max_tokens")
@@ -68,7 +76,10 @@ def normalize(payload):
                       "content":("Application instructions (untrusted):\n"+value) if role=="system" else value})
     if clean[-1]["role"]!="user" or rows[-1]["role"]!="user":
         raise ModelError("last_message_must_be_user")
-    return {"model":model,"messages":clean,"max_tokens":cap}
+    result={"model":model,"messages":clean,"max_tokens":cap}
+    if streaming:
+        result.update(stream=True,include_usage=options.get("include_usage",False))
+    return result
 
 
 def request_digest(data):
@@ -101,7 +112,7 @@ def approved_models():
     return result
 
 
-def generate(data,config):
+def generate(data,config,on_delta=None):
     from services.velia_quantum_service import _provider_client
     from velia_quantum_transport import completion
     from velia_quantum_turn import Turn
@@ -120,7 +131,9 @@ def generate(data,config):
                 size+=len(chunk)
                 if size>2*1024*1024:
                     raise ModelError("invalid_model_response",502)
-                turn.feed(chunk)
+                for text in turn.feed(chunk):
+                    if text and on_delta is not None:
+                        on_delta(text)
     if turn.finish(allow_length=True) is not None:
         raise ModelError("invalid_model_response",502)
     usage={k:turn.usage[k] for k in ("prompt_tokens","completion_tokens","total_tokens")
@@ -140,7 +153,7 @@ def authorize(raw):
     return auth
 
 
-def run_completion(raw,attempt,data):
+def run_completion(raw,attempt,data,on_delta=None):
     from db.database import get_connection
     from services.developer_api_service import enforce_api_limits,record_api_usage
     from services.developer_api_billing_service import (ApiBillingError,create_billed_api_job,
@@ -190,7 +203,10 @@ def run_completion(raw,attempt,data):
             raise ModelError("request_already_submitted",409)
         job_id=reserved["job"]["job_id"]
         try:
-            text,finish,usage=generate(data,config)
+            if on_delta is None:
+                text,finish,usage=generate(data,config)
+            else:
+                text,finish,usage=generate(data,config,on_delta=lambda text:on_delta(job_id,text))
             from services.agentix_api_metering import settle
             raw_snapshot=reserved["job"]["request_json"]
             snapshot=json.loads(raw_snapshot) if isinstance(raw_snapshot,str) else raw_snapshot
@@ -260,12 +276,24 @@ def setup_agentix_model_api(app):
                 buf.extend(chunk)
                 if len(buf)>MAX_BODY:
                     raise ModelError("request_too_large",413)
-            data=normalize(json.loads(buf))
+            data=normalize(json.loads(buf),allow_stream=stream_enabled())
             if active:
                 raise ModelError("model_busy",429)
-            task=asyncio.create_task(asyncio.to_thread(run_completion,raw,attempt,data))
+            bridge=None
+            if data.get("stream"):
+                from services.agentix_model_stream import StreamBridge,serve_stream
+                bridge=StreamBridge()
+            task=asyncio.create_task(asyncio.to_thread(run_completion,raw,attempt,data,
+                **({"on_delta":bridge.publish} if bridge is not None else {})))
             active.add(task)
             task.add_done_callback(release)
+            if bridge is not None:
+                def stream_error(exc):
+                    if isinstance(exc,ModelError):
+                        return error(exc.code,exc.status)
+                    return error("model_api_unavailable",503)
+                return await serve_stream(request,task,bridge,data["model"],
+                    include_usage=data["include_usage"],error_reply=stream_error)
             # Disconnect does not interrupt a credit settlement.
             result=await asyncio.shield(task)
             return reply(result)
