@@ -162,6 +162,51 @@ def setup_agentix_api_platform(app, *, session_for, same_origin, upstream, json_
         except (ValueError,TypeError,KeyError):
             return fail("invalid_request",400)
 
+    vision_active=set()
+    async def vision_api(request):
+        def fail(code,status):
+            return respond({"error":{"message":code,"type":"agentix_api_error","code":code}},status)
+        if os.getenv("VELIA_AGENTIX_VISION_PILOT_ENABLED","").strip().lower()!="true":
+            return fail("vision_api_disabled",503)
+        token=request.headers.get("Authorization","")
+        if not token.startswith("Bearer ") or not KEY.fullmatch(token[7:]):
+            return fail("invalid_api_key",401)
+        attempt=request.headers.get("Idempotency-Key","")
+        if request.query or not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_.:-]{7,120}",attempt):
+            return fail("invalid_request",400)
+        if request.content_type!="application/json":
+            return fail("json_required",415)
+        if vision_active:
+            return fail("vision_busy",429)
+        ticket=object()
+        vision_active.add(ticket)
+        try:
+            async def read():
+                buf=bytearray()
+                async for piece in request.content.iter_chunked(65536):
+                    buf.extend(piece)
+                    if len(buf)>4*1024*1024+4096:
+                        raise web.HTTPRequestEntityTooLarge(max_size=4*1024*1024+4096,actual_size=len(buf))
+                return json.loads(buf)
+            data=await asyncio.wait_for(read(),timeout=15)
+            if not isinstance(data,dict) or set(data)-{"image","mode"} or not isinstance(data.get("image"),str):
+                return fail("invalid_request",400)
+            if not data["image"].startswith(("data:image/jpeg;base64,","data:image/png;base64,","data:image/webp;base64,")):
+                return fail("inline_image_required",400)
+            status,value=await upstream("POST","/v1/vision/analyze",token=token[7:],data=data,idempotency_key=attempt)
+            return respond(value,status)
+        except web.HTTPRequestEntityTooLarge:
+            return fail("request_too_large",413)
+        except asyncio.TimeoutError:
+            return fail("upload_timeout",408)
+        except AuthenticationUnavailable:
+            return fail("vision_api_unavailable",503)
+        except (ValueError,TypeError,UnicodeError):
+            return fail("invalid_request",400)
+        finally:
+            vision_active.discard(ticket)
+
+    app.router.add_post("/v1/vision/analyze",vision_api)
     app.router.add_get("/v1/models",model_api,allow_head=False)
     app.router.add_post("/v1/chat/completions",model_api)
     app.router.add_route("*","/web-api/v1/agentix/api-platform/{action:overview|project|key|rotate|revoke}",portal)
