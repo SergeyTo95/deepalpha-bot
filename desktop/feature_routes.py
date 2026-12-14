@@ -35,9 +35,8 @@ ROUTES += [
 ]
 ROUTES += [("DELETE","attachments/{attachment_id}")]
 # Economy qualification: user endpoints only. Internal finance is never relayed.
-ROUTES += [("GET","economy/tron/catalog"),("GET","economy/tron/history"),
-           ("POST","economy/tron/checkout"),("POST","economy/tron/status"),
-           ("POST","economy/tron/confirm"),("POST","economy/tron/discover"),
+ROUTES += [("GET","economy/usdt/catalog"),("GET","economy/usdt/history"),
+           ("POST","economy/usdt/intents"),("GET","economy/usdt/intents/{reference}"),
            ("GET","agentix/developer/dashboard"),("GET","agentix/developer/earnings"),
            ("GET","agentix/developer/payout-history"),("POST","agentix/developer/price"),
            ("POST","agentix/developer/rating"),("POST","agentix/developer/payout-request"),
