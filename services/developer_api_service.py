@@ -18,6 +18,7 @@ AVAILABLE_SCOPES: Set[str] = {
     "markets:read",
     "webhooks:manage",
     "models:invoke",  # operator-issued pilot scope; never self-service
+    "vision:analyze",  # operator-issued pilot scope; never self-service
 }
 
 _TABLES_READY = False
