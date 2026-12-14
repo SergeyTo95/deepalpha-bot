@@ -86,8 +86,14 @@ export function mountAgentixApiPlatform(root,{isAuthenticated=()=>false,currentA
   const modelDocs=el('section',null,'agentix-api-docs');
   modelDocs.append(el('h3','Velyon Core · модели'),el('p','Flash, Quantum, PRO — закрытая проверка. Вызовы моделей пока не доступны пользователям.'),
     el('code','GET /v1/models'),el('code','POST /v1/chat/completions'),
-    el('p','Текстовые запросы, до 1024 токенов ответа. Тарификация входящих и исходящих токенов. Streaming (SSE) подготовлен для закрытого тестирования; требуется отдельная активация. Инструменты и анализ изображений пока недоступны.'));
+    el('p','Текстовые запросы, до 1024 токенов ответа. Тарификация входящих и исходящих токенов. Streaming (SSE) подготовлен для закрытого тестирования; требуется отдельная активация. Инструменты пока недоступны.'));
   panel.append(modelDocs);
+  const visionDocs=el('section',null,'agentix-api-docs');
+  visionDocs.append(el('h3','Velyon Core · Vision'),
+    el('p','Анализ изображений на существующем CPU-модуле. Закрытый пилот, требуется отдельное разрешение.'),
+    el('code','POST /v1/vision/analyze'),
+    el('p','visual — описание; detail — детальный анализ; ocr — распознавание текста. JPEG, PNG, WebP до 3 МБ. Только inline base64; без внешних ссылок. Генерация изображений не поддерживается.'));
+  panel.append(visionDocs);
   const playground=el('section',null,'agentix-api-docs');playground.append(el('h3','Playground'));
   keyInput=input('Тестовый API-ключ');keyInput.type='password';keyInput.autocomplete='off';keyInput.spellcheck=false;
   const select=el('select');select.setAttribute('aria-label','API-метод');
