@@ -71,6 +71,19 @@ class FinanceTests(unittest.TestCase):
         self.assertIsNone(report['payout_coverage'])
         with self.assertRaises(FinanceError): self.control.record_reserve_snapshot('snapshot_001',1,1000)
 
+    def test_canonical_source_excludes_other_networks_and_unfulfilled(self):
+        with self.store.transaction() as cur:
+            cur.executescript("""CREATE TABLE velia_payment_intents(id INT PRIMARY KEY,channel TEXT,network TEXT,asset TEXT,status TEXT,expected_amount_atomic INT);
+            CREATE TABLE velia_payment_fulfillments(intent_id INT PRIMARY KEY,status TEXT,token_delta INT);
+            INSERT INTO velia_payment_intents VALUES (1,'crypto','tron','USDT','fulfilled',1000000),(2,'crypto','tron','USDT','confirmed',2000000),(3,'crypto','ton','USDT','fulfilled',3000000);
+            INSERT INTO velia_payment_fulfillments VALUES (1,'fulfilled',100),(2,'pending',200),(3,'fulfilled',300);""")
+        control=FinancialControl(self.store,enabled=True,payment_source="canonical")
+        r=control.report()
+        self.assertEqual(r['payment_source'],'canonical')
+        self.assertEqual(r['deposits_count'],1)
+        self.assertEqual(r['deposits_usdt_atomic'],'1000000')
+        self.assertEqual(r['issued_tron_credits'],'100')
+
     def test_disabled(self):
         with self.assertRaises(FinanceError): FinancialControl(self.store).report()
 
