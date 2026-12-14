@@ -97,11 +97,11 @@ bound the exposure. No invented partial-usage billing. Final finish reason,
 optional usage and [DONE] are emitted only after successful settlement.
 No automatic retry or replay of a paid request.
 
-Five local aiohttp/bridge tests passed, including genuinely incremental
-delivery before completion, final verified usage, early HTTP error, partial
-failure without DONE and queue overflow. The source and test blob hashes
+Six local aiohttp/bridge tests passed, including genuinely incremental
+delivery before completion, final usage fixture, early HTTP error, partial
+failure without DONE, queue overflow and HTTP client disconnect without worker cancellation. The source and test blob hashes
 matched GitHub. Additional model request normalization test is defined.
-Actual provider streaming, PostgreSQL accounting, client disconnect and
+Actual provider streaming, PostgreSQL accounting, real settlement under disconnect and
 gateway end-to-end integration remain to be qualified. No model requests,
 prices, key issuance or payments were activated by this change. Generation
 of images, video and music remains excluded.
