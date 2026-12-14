@@ -53,7 +53,8 @@ class ModelApiTests(unittest.TestCase):
                     model.authorize("fixture")
 
     def test_models_require_approved_nonzero_price_and_config(self):
-        products=[{"product_code":"agentix_flash_text","unit_price":1,"enabled":True},
+        products=[{"product_code":"agentix_flash_text","unit_price":1,"enabled":True,
+                   "metadata_json":{"agentix_metering":{"version":1,"input_per_million":1000,"output_per_million":2000}}},
                   {"product_code":"agentix_quantum_text","unit_price":0,"enabled":True},
                   {"product_code":"agentix_pro_text","unit_price":2,"enabled":False}]
         with patch("services.developer_api_billing_service.list_api_products",return_value=products),patch.object(model,"config_for",return_value=SimpleNamespace()):
@@ -98,7 +99,7 @@ class ModelApiTests(unittest.TestCase):
             with self.assertRaises(model.ModelError) as e:
                 model.run_completion("fixture","attempt_01",model.normalize(payload()))
             self.assertEqual(e.exception.status,502)
-            refund.assert_called_once_with("job_fixture","model_generation_failed")
+            refund.assert_called_once_with("job_fixture","model_generation_failed",reserved_only=True)
             charge.assert_not_called()
 
 
