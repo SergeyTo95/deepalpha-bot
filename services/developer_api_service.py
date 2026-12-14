@@ -20,6 +20,7 @@ AVAILABLE_SCOPES: Set[str] = {
     "models:invoke",  # operator-issued pilot scope; never self-service
     "vision:analyze",  # operator-issued pilot scope; never self-service
     "voice:invoke",  # operator-issued pilot scope; never self-service
+    "search:query",  # operator-issued pilot scope; never self-service
 }
 
 _TABLES_READY = False
