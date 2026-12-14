@@ -2,6 +2,7 @@ import {mountBusinessBuilder} from './agentix-business-builder.mjs';
 import {mountAgentixCatalog} from './agentix-catalog.mjs';
 import {mountAgentixDeveloper} from './agentix-developer.mjs';
 import {mountAgentixTeams} from './agentix-teams.mjs';
+import {mountAgentixApiPlatform} from './agentix-api-platform.mjs';
 /**
  * Agentix: informational preview only. No project provisioning, API tokens,
  * remote calls, billable operations or integration activation are exposed here.
@@ -111,6 +112,9 @@ export function mountAgentix(root,{onHandoff,onSave,onList,onStatus,isAuthentica
   const revealCatalog=()=>{catalogPanel.open=true;};
   cta.addEventListener('click',()=>openAgentixCatalog(catalogPanel,catalogSummary));
   mountAgentixCatalog(catalog,{client,models,isAuthenticated,signal,open,openAuth,toast,notebook,currentAccount,library,onSelect:revealCatalog});
+  const api=el('details',null,'feature-advanced');root.append(api);
+  tile(api,'developer','Agentix API','API-ключи, проекты, статистика и документация');
+  mountAgentixApiPlatform(api,{isAuthenticated,currentAccount,openAuth,signal});
   const developer=el('details',null,'feature-advanced');root.append(developer);
   mountAgentixDeveloper(developer,{notebook,currentAccount,signal,openAuth,toast});
   tile(developer,'developer','Кабинет разработчика','Версии, безопасность и модерация');
@@ -174,6 +178,6 @@ export function mountAgentix(root,{onHandoff,onSave,onList,onStatus,isAuthentica
   roadmap.append(timeline);architectureInfo.append(roadmap);
 
   const note=el('section',null,'agentix-note');
-  note.append(el('strong','Границы текущей версии'),el('p','Каталог сохраняет черновики поручений. Кабинет разработчика готовит подписанные приватные заявки. API-ключи, публичная публикация, исполняемые плагины, продажи и выплаты пока не открыты.'));
+  note.append(el('strong','Границы текущей версии'),el('p','Каталог сохраняет черновики поручений. Кабинет разработчика готовит подписанные приватные заявки. Коммерческие API-ключи, вызовы моделей через API, публичная публикация, продажи и выплаты пока не открыты.'));
   root.append(note);
 }
