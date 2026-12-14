@@ -104,6 +104,8 @@ COPY desktop/game_proxy.py desktop/game_missions.py desktop/mission_chat.py desk
 COPY tests/test_velia_game_missions.py tests/test_velia_missions.py tests/test_velia_task_delivery.py tests/test_velia_document_missions.py tests/test_velia_mission_generation.py tests/test_velia_secretary.py tests/test_velia_project_checks.py tests/test_velia_collaboration.py tests/test_velia_tutor.py tests/test_velia_studio_video_pilot.py tests/test_velia_studio_image.py /app/tests/
 COPY desktop/agentix_api_platform.py desktop/agentix_voice_bridge.py /app/desktop/
 COPY services/agentix_voice_contract.py /app/services/agentix_voice_contract.py
+COPY tests/test_agentix_voice_contract.py /app/tests/test_agentix_voice_contract.py
+RUN python -m pytest -q -p no:cacheprovider tests/test_agentix_voice_contract.py
 COPY desktop/agentix_release.py /app/desktop/
 COPY tests/test_velia_agentix_release.py /app/tests/
 RUN python -m pytest -q -p no:cacheprovider tests/test_velia_agentix_release.py
