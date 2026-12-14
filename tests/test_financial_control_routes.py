@@ -9,7 +9,7 @@ class Control:
     calls=0
     def report(self):
         self.calls+=1
-        return {'payouts_enabled':False}
+        return {'payouts_enabled':False,'agents':[{'agent_id':'<script>alert(1)</script>','runs':1,'contribution_usd_micros':None,'evidence_complete':False}]}
 
 
 class RouteTests(unittest.IsolatedAsyncioTestCase):
@@ -30,6 +30,22 @@ class RouteTests(unittest.IsolatedAsyncioTestCase):
         response=await self.client.get(path,headers=headers)
         self.assertEqual(response.status,200); self.assertEqual(response.headers['Cache-Control'],'no-store')
         self.assertFalse((await response.json())['report']['payouts_enabled'])
+        self.assertEqual((await self.client.post(path,headers=headers)).status,405)
+
+    async def test_admin_page_is_protected_and_escaped(self):
+        path='/internal/agentix/finance'
+        self.assertEqual((await self.client.get(path)).status,403)
+        self.assertEqual(self.control.calls,0)
+        headers={'X-Test-Operator':'fixture'}
+        response=await self.client.get(path,headers=headers)
+        self.assertEqual(response.status,200)
+        self.assertEqual(response.content_type,'text/html')
+        self.assertEqual(response.headers['Cache-Control'],'no-store')
+        self.assertIn("default-src 'none'",response.headers['Content-Security-Policy'])
+        page=await response.text()
+        self.assertIn('Agentix Financial Control',page)
+        self.assertIn('&lt;script&gt;',page)
+        self.assertNotIn('<script>',page)
         self.assertEqual((await self.client.post(path,headers=headers)).status,405)
 
     async def test_disabled(self):
