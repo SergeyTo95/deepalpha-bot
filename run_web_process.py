@@ -216,6 +216,8 @@ def main() -> None:
     setup_agentix_model_api(deepalpha_web.app)
     from services.agentix_vision_api import setup_agentix_vision_api
     setup_agentix_vision_api(deepalpha_web.app)
+    from services.agentix_voice_api import setup_agentix_voice_api
+    setup_agentix_voice_api(deepalpha_web.app)
     setup_developer_api_opportunity_routes(deepalpha_web.app)
     setup_developer_api_webhook_routes(deepalpha_web.app)
     setup_developer_portal_routes(deepalpha_web.app)
