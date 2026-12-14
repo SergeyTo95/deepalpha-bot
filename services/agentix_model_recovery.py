@@ -11,8 +11,8 @@ def recover(*, apply=False, limit=50):
     if type(limit) is not int or not 1<=limit<=100:
         raise ValueError("invalid_limit")
     from db.database import get_connection
-    from services.developer_api_billing_service import ensure_api_billing_tables, complete_api_job_failure
-    ensure_api_billing_tables()
+    from services.developer_api_billing_service import complete_api_job_failure
+    # Require existing schema; preview must not run migrations.
     conn=get_connection()
     cur=conn.cursor()
     locked=False
