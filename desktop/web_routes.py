@@ -758,7 +758,7 @@ def setup_web_routes(app, *, origin, upstream, authenticate, allowed, valid_sess
     setup_finance_routes(app, session_for=session_for, same_origin=same_origin, json_response=json_response)
     from desktop.agentix_api_platform import setup_agentix_api_platform
     setup_agentix_api_platform(app, session_for=session_for, same_origin=same_origin,
-        upstream=upstream, json_response=json_response)
+        upstream=upstream, json_response=json_response, upstream_stream=upstream_stream)
     from desktop.agentix_release import setup_agentix_release
     setup_agentix_release(app, session_for=session_for, same_origin=same_origin, json_response=json_response)
     from desktop.crm_routes import setup_crm_routes
