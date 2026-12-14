@@ -39,8 +39,10 @@ def render_report(report):
         '<h1>Agentix Financial Control</h1><p>Read-only operator report. Payouts disabled. Recorded data is not audited profit or proof of solvency.</p><section class="grid">'+cards+'</section><h2>Treasury</h2><p>'+escape(reserve)+'</p><p>Payout coverage: not established.</p><h2>Agent economics</h2><div class="table"><table><thead><tr><th>Agent</th><th>Runs</th><th>Contribution (USD)</th><th>Evidence</th></tr></thead><tbody>'+rows+'</tbody></table></div></main></body></html>')
 
 
-def setup_financial_control_routes(app, *, control, authorize_operator):
+def setup_financial_control_routes(app, *, control, authorize_operator, prefix="/internal/agentix/finance"):
     """authorize_operator is an async trusted server-side role check; no default."""
+    if prefix not in ('/internal/agentix/finance','/admin/agentix-finance'):
+        raise ValueError('invalid_operator_route')
     if not callable(authorize_operator):
         raise TypeError('operator_authorization_required')
     slots = asyncio.Semaphore(2)
@@ -59,11 +61,11 @@ def setup_financial_control_routes(app, *, control, authorize_operator):
                 return response({'ok':False,'error':'financial_control_disabled'},503)
             async with slots:
                 result=await asyncio.to_thread(control.report)
-            if request.path=='/internal/agentix/finance':
+            if request.path==prefix:
                 return web.Response(text=render_report(result),content_type='text/html',headers=headers)
             return response({'ok':True,'report':result})
         except Exception:
             return response({'ok':False,'error':'financial_report_unavailable'},503)
 
-    app.router.add_get('/internal/agentix/finance/report',report,allow_head=False)
-    app.router.add_get('/internal/agentix/finance',report,allow_head=False)
+    app.router.add_get(prefix+'/report',report,allow_head=False)
+    app.router.add_get(prefix,report,allow_head=False)
