@@ -655,12 +655,14 @@ def complete_api_job_success(job_id: str, result_payload: Dict[str, Any], *, met
         conn.close()
 
 
-def complete_api_job_failure(job_id: str, error: str) -> Dict[str, Any]:
+def complete_api_job_failure(job_id: str, error: str, *, reserved_only: bool = False) -> Dict[str, Any]:
     ensure_api_billing_tables()
     conn = get_connection()
     cursor = conn.cursor()
     try:
         client, job, reservation = _load_job_context_for_update(cursor, job_id)
+        if reserved_only and (job.get("job_type") != "agentix_model" or reservation.get("status") != "reserved"):
+            raise ApiBillingError("reservation_not_recoverable")
         transition = resolve_reservation_transition(str(reservation.get("status") or ""), "refund")
         if transition["idempotent"]:
             conn.commit()
