@@ -132,14 +132,47 @@ for these pure draft primitives.
   account-authority startup/authorization. No keys, money transfers,
   sweeps, withdrawals, new server or paid dependency introduced.
 
+## Stage 5 — Agentix Developer Center
+
+- DeveloperCenter provides account-scoped agent statistics, gross token
+  accrual, earnings history, price proposals with revision checks, and
+  operator-only review methods. Agent ownership must be registered by the
+  trusted marketplace catalogue/moderation adapter, which is not wired.
+  Reviewed prices are NOT effective execution prices.
+- Ratings are limited to the actual paying account and one per settled,
+  paid run. Public marketplace display, review abuse controls and a
+  post-run rating UI are not integrated.
+- The payout-intent flag is separately disabled by default. A request
+  captures a requested quantity of internal credits and a Base58Check
+  TRON destination, bounded by recorded gross accrual; at most one open
+  request per developer. Idempotent retries and owner-only cancellation
+  of pending requests are supported. Operator review is NOT payment
+  authorization. Reviewed intents remain open pending future resolution
+  policy. The official USDT contract cannot be a destination.
+- No redeemable balance, conversion rate, payout reservation, fiat/USDT
+  liability, transaction signing, money transfer or withdrawal is created.
+  Before any payout feature is enabled, establish actual eligible funded
+  revenue vs promotional tokens, compute costs, reversals, fraud controls,
+  tax/compliance obligations, verified destination ownership, approval
+  policy and an independent financial settlement ledger.
+- The user-facing aiohttp route adapter exposes seven explicit paths, no
+  operator endpoints. The existing web relay allowlist and Agentix page
+  in this isolated older branch mount the dashboard for authenticated
+  users only, hidden unless the server returns a successful dashboard.
+  Account authority startup, admin UI and current marketplace branch
+  integration remain pending. Operator queue and audit are backend-only.
+- No new service or dependency added at this stage.
+
 ## Validation status
 
-Six original, fourteen top-up and nine treasury/ledger Python test methods
-are defined (29 total). New tests cover lease recovery, stale lease fencing,
-retry and review, address audit, concurrent reservation, refunds and
-account isolation. Test definitions are not execution results. Local
-git ls-remote was retried and failed to resolve github.com; no repository
-checkout, CI, live RPC, PostgreSQL or Railway result is claimed.
+Six original, fourteen top-up, nine treasury/ledger and eight developer
+center Python test methods are defined (37 total). Developer tests cover
+owner/revision conflict, account isolation, paid-run rating, default-off
+payout intent, idempotency, accrual bounds, operator review without balance
+change and cancellation. These are definitions, not execution results.
+Local git ls-remote was actually retried and failed with
+"Could not resolve host: github.com". No green CI, browser, live RPC,
+PostgreSQL or Railway result is claimed.
 
 References:
 - https://tether.to/en/supported-protocols/
