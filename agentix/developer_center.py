@@ -221,3 +221,15 @@ class DeveloperCenter:
                 raise CenterError("agent_or_revision_conflict")
             self.store.execute(cur,"INSERT INTO agentix_center_audit VALUES (?,?,?,?,?)",
                 (uuid.uuid4().hex,operator_id,agent_id,"price_"+decision,self.now()))
+
+    def operator_review_queue(self):
+        """Trusted operator only; never exposed through the user relay."""
+        self.require_enabled()
+        with self.store.transaction() as cur:
+            cur.execute("""SELECT id,developer_id,credits,recipient,created_ms
+                FROM agentix_center_payout_intents WHERE state='pending' ORDER BY created_ms,id LIMIT 100""")
+            payouts=[{"id":r[0],"developer_id":r[1],"credits":str(r[2]),"recipient":r[3],"created_ms":r[4]} for r in cur.fetchall()]
+            cur.execute("""SELECT agent_id,developer_id,proposed_price,revision FROM agentix_center_agents
+                WHERE review_state='pending' ORDER BY updated_ms,agent_id LIMIT 100""")
+            prices=[dict(zip(("agent_id","developer_id","proposed_price","revision"),r)) for r in cur.fetchall()]
+            return {"payout_intents":payouts,"price_proposals":prices}
