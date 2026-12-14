@@ -535,14 +535,15 @@ export function filterCatalog(query='',category=''){
 const el=(tag,text,cls)=>{const n=document.createElement(tag);if(text!==undefined)n.textContent=text;if(cls)n.className=cls;return n;};
 const button=(title,fn)=>{const b=el('button',title);b.type='button';b.onclick=fn;return b;};
 function label(text,input){const l=el('label',text);l.append(input);return l;}
-export function mountAgentixCatalog(root,{client,models=()=>[],isAuthenticated=()=>false,signal,open,openAuth,toast=()=>{},notebook,currentAccount=()=>null}={}){
+export function mountAgentixCatalog(root,{client,models=()=>[],isAuthenticated=()=>false,signal,open,openAuth,toast=()=>{},notebook,currentAccount=()=>null,library:externalLibrary,onSelect=()=>{}}={}){
  const account=currentAccount();
  const valid=()=>!signal?.aborted&&root.isConnected&&currentAccount()===account;
  const search=el('input'),category=el('select'),list=el('div',undefined,'agentix-catalog-grid'),detail=el('div'),filters=el('div',undefined,'agentix-catalog-filters');
  search.placeholder='Найти помощника';search.setAttribute('aria-label','Поиск агента');category.setAttribute('aria-label','Категория');
  for(const c of ['',...new Set(AGENTIX_CATALOG.map(a=>a.category))]){const o=el('option',c||'Все категории');o.value=c;category.append(o);}
  filters.append(search,category);
- const library=el('details',undefined,'feature-advanced');library.append(el('summary','Мои помощники · создать и сохранить'));root.append(library);
+ const library=externalLibrary||el('details',undefined,'feature-advanced');
+ if(!externalLibrary){library.append(el('summary','Мои помощники · создать и сохранить'));root.append(library);}
  root.append(el('h2','Каталог помощников · '+AGENTIX_CATALOG.length),el('p','Выбери специализацию и опиши задачу. Просмотр каталога бесплатный; генерация использует обычные условия выбранной модели. Публичная публикация и продажи пока закрыты.','field-hint'),filters,list,detail);
  mountPrivateAgents(library,{notebook,account,valid,openAuth,toast,select});
  let busy=false,page=0;
@@ -556,6 +557,7 @@ export function mountAgentixCatalog(root,{client,models=()=>[],isAuthenticated=(
  }
  async function select(a){
    if(busy||!valid())return;
+   onSelect(a);
    detail.replaceChildren();const form=el('section',undefined,'feature-card workbench-form'),goal=el('textarea'),model=el('select'),format=el('select'),review=el('input'),notice=el('p','','field-hint'),spec=el('details');
    goal.rows=5;goal.maxLength=5000;review.type='checkbox';review.checked=true;
    form.append(el('h3',a.title),el('p',a.description),el('p','Разрешены только подготовка текста, проверка, согласование и экспорт файла. Нет доступа к почте, файлам, ключам, сети или операциям от имени пользователя через этот шаблон.','field-hint'));
@@ -563,7 +565,7 @@ export function mountAgentixCatalog(root,{client,models=()=>[],isAuthenticated=(
    if(a.source){const link=el('a','Исходная конфигурация · '+a.author);link.href=a.source;link.target='_blank';link.rel='noopener noreferrer';const lic=el('a','Лицензия MIT');lic.href='/web/agentix-lobe-LICENSE.txt';spec.append(link,el('p','В Agentix адаптированы название, метаданные и ограничения исполнения.'),lic);}
    form.append(spec);
    if(a.origin!=='private'&&account&&notebook){const keep=button('Сохранить в моих помощниках',async()=>{keep.disabled=true;try{if(!valid())return;await savePrivateAgent(notebook,account,{title:a.title,description:a.description,instruction:a.instruction,source:a.source||null,author:a.author,license:a.license||null},null);if(valid()){toast('Копия сохранена. Открой «Мои помощники».');}}catch(e){if(valid())toast(e.message);}finally{if(valid())keep.disabled=false;}});form.append(keep);}
-   if(!isAuthenticated()){form.append(button('Войти для запуска',()=>openAuth?.()));detail.append(form);return;}
+   if(!isAuthenticated()){form.append(button('Войти для запуска',()=>openAuth?.()));detail.append(form);detail.scrollIntoView({block:'start',behavior:'auto'});return;}
    const names={'velia-flash':'Flash','velia-quantum':'Quantum','velia-pro':'PRO'};
    const available=MODELS.filter(m=>models().includes(m));
    for(const id of available){const o=el('option',names[id]);o.value=id;model.append(o);}
@@ -580,7 +582,7 @@ export function mountAgentixCatalog(root,{client,models=()=>[],isAuthenticated=(
        if(valid()){toast('Поручение сохранено. Проверь план и запусти вручную.');open('autopilot',{tab:'missions',missionId:mission.id});}
      }catch(e){if(valid())notice.textContent=e.message;}finally{busy=false;if(valid())submit.disabled=!ready;}
    });submit.disabled=true;submit.className='feature-primary';
-   form.append(label('Задача',goal),label('Модель',model),label('Результат',format),label('Дополнительная проверка моделью',review),el('p','Один или два вызова модели; точная стоимость заранее не рассчитана. Сохранение не запускает генерацию.','field-hint'),submit,notice);detail.append(form);
+   form.append(label('Задача',goal),label('Модель',model),label('Результат',format),label('Дополнительная проверка моделью',review),el('p','Один или два вызова модели; точная стоимость заранее не рассчитана. Сохранение не запускает генерацию.','field-hint'),submit,notice);detail.append(form);detail.scrollIntoView({block:'start',behavior:'auto'});
    if(!client||!available.length){notice.textContent='Нет доступных моделей или поручений.';return;}
    notice.textContent='Проверяю доступность…';
    try{const c=await client.catalog();if(!valid()||!form.isConnected)return;ready=c.available===true&&['text.draft','review','document.export'].every(id=>c.tools?.some(t=>t.name===id));notice.textContent=ready?'':'Поручения недоступны.';submit.disabled=!ready;}catch(e){if(valid()&&form.isConnected)notice.textContent=e.message;}
