@@ -116,7 +116,7 @@ def create_app(config=None, *, check_identity=True, web_origin=None, guest_store
         try:
             async with app[CLIENT].request(method, config.auth_origin + path, headers=headers,
                     json=data, allow_redirects=False,
-                    timeout=ClientTimeout(total=360, sock_read=300) if any(x in path for x in ('/generate', '/literature', '/synthesize', '/runs', '/research')) else ClientTimeout(total=150 if path=='/v1/chat/completions' else 120 if game_export else 90 if path.startswith('/mobile-api/v1/economy/creem-test/') or path=='/mobile-api/v1/economy/creem/upgrade-plus' else 45 if path=='/mobile-api/v1/economy/creem/checkout' else 25)) as response:
+                    timeout=ClientTimeout(total=360, sock_read=300) if any(x in path for x in ('/generate', '/literature', '/synthesize', '/runs', '/research')) else ClientTimeout(total=150 if path in ('/v1/chat/completions','/v1/vision/analyze') else 120 if game_export else 90 if path.startswith('/mobile-api/v1/economy/creem-test/') or path=='/mobile-api/v1/economy/creem/upgrade-plus' else 45 if path=='/mobile-api/v1/economy/creem/checkout' else 25)) as response:
                 body = bytearray()
                 async for chunk in response.content.iter_chunked(8192):
                     body.extend(chunk)
@@ -130,7 +130,7 @@ def create_app(config=None, *, check_identity=True, web_origin=None, guest_store
                         logging.getLogger(__name__).warning('Creem relay rejected non-JSON response status=%s', response.status)
                         return 503, {'ok': False, 'error': 'billing_upstream_invalid_response'}
                     raise
-                if not isinstance(result, dict) or response.status not in {200, 201, 202, 400, 401, 402, 403, 404, 409, 411, 413, 415, 422, 429, 500, 502, 503, 504}:
+                if not isinstance(result, dict) or response.status not in {200, 201, 202, 400, 401, 402, 403, 404, 408, 409, 411, 413, 415, 422, 429, 500, 502, 503, 504}:
                     raise AuthenticationUnavailable()
                 return response.status, result
         except (ClientError, TimeoutError, ValueError, OSError) as exc:
