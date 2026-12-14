@@ -10,3 +10,4 @@ Pillow==12.3.0
 pypdf==6.16.1
 python-multipart==0.0.32
 boto3>=1.36,<2
+qrcode==8.2
