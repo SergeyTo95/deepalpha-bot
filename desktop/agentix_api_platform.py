@@ -206,6 +206,51 @@ def setup_agentix_api_platform(app, *, session_for, same_origin, upstream, json_
         finally:
             vision_active.discard(ticket)
 
+    voice_active=set()
+    async def voice_api(request):
+        from services.agentix_voice_contract import MAX_BODY
+        def fail(code,status):
+            return respond({"error":{"message":code,"type":"agentix_api_error","code":code}},status)
+        if os.getenv("VELIA_AGENTIX_VOICE_PILOT_ENABLED","").strip().lower()!="true":
+            return fail("voice_api_disabled",503)
+        token=request.headers.get("Authorization","")
+        if not token.startswith("Bearer ") or not KEY.fullmatch(token[7:]):
+            return fail("invalid_api_key",401)
+        attempt=request.headers.get("Idempotency-Key","")
+        if request.query or not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_.:-]{7,120}",attempt):
+            return fail("invalid_request",400)
+        if request.content_type!="application/json":
+            return fail("json_required",415)
+        if voice_active:
+            return fail("voice_busy",429)
+        ticket=object()
+        voice_active.add(ticket)
+        try:
+            async def read():
+                buf=bytearray()
+                async for piece in request.content.iter_chunked(65536):
+                    buf.extend(piece)
+                    if len(buf)>MAX_BODY:
+                        raise web.HTTPRequestEntityTooLarge(max_size=MAX_BODY,actual_size=len(buf))
+                return json.loads(buf)
+            data=await asyncio.wait_for(read(),timeout=15)
+            if not isinstance(data,dict):
+                return fail("invalid_request",400)
+            kind=request.match_info["kind"]
+            status,value=await upstream("POST","/v1/voice/"+kind,token=token[7:],data=data,idempotency_key=attempt)
+            return respond(value,status)
+        except web.HTTPRequestEntityTooLarge:
+            return fail("request_too_large",413)
+        except asyncio.TimeoutError:
+            return fail("upload_timeout",408)
+        except AuthenticationUnavailable:
+            return fail("voice_api_unavailable",503)
+        except (ValueError,TypeError,UnicodeError):
+            return fail("invalid_request",400)
+        finally:
+            voice_active.discard(ticket)
+
+    app.router.add_post("/v1/voice/{kind:transcribe|speech}",voice_api)
     app.router.add_post("/v1/vision/analyze",vision_api)
     app.router.add_get("/v1/models",model_api,allow_head=False)
     app.router.add_post("/v1/chat/completions",model_api)
