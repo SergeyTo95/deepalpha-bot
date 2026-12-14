@@ -408,7 +408,9 @@ def setup_velia_desktop_routes(app, authenticate, *, prepare_payload=None, filte
                     await response.prepare(request)
                     async for event in stream_turn(client, quantum_config, payload["messages"],
                             search=quantum_search if request.get(SEARCH) else None, max_tokens=payload.get("max_tokens"),
-                            voice_turn=bool(request.get(WEB_VOICE))):
+                            voice_turn=bool(request.get(WEB_VOICE)),
+                            google_plan=bool(is_flash and request.get(WEB_CHAT)
+                                and request.path == "/web-api/v1/connections/google/plan")):
                         if "sources" in event:
                             await response.write(source_event(event["sources"]))
                         if "text" in event:

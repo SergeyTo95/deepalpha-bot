@@ -501,3 +501,57 @@ def test_guest_flash_switches_from_overloaded_zai_to_free_groq(setup,monkeypatch
         assert client.calls[1][1]["json"]["model"]=="openai/gpt-oss-20b"
     finally:
         transport._VOICE_CIRCUITS.clear()
+
+
+@pytest.mark.parametrize("prefer_qwen", [True, False])
+def test_google_flash_plan_uses_free_groq_without_replaying_actions(setup, monkeypatch, prefer_qwen):
+    import velia_free_models as free
+    monkeypatch.setenv("VELIA_FREE_API_TIERS_ENABLED", "true")
+    monkeypatch.setenv("VELIA_ZAI_API_KEY", "fixture-zai-key")
+    monkeypatch.setenv("GROQ_API_KEY", "fixture-groq-key")
+    monkeypatch.setenv("VELIA_VOICE_RESERVES_ENABLED", "true")
+    monkeypatch.setenv("VELIA_VOICE_GROQ_FREE_ACCOUNT", "true")
+    monkeypatch.setenv("VELIA_FLASH_QWEN_VOICE_ENABLED", str(prefer_qwen).lower())
+    monkeypatch.setenv("VELIA_FLASH_GPT_OSS_120B_RESERVE_ENABLED", "false")
+    monkeypatch.setenv("VELIA_GUEST_FLASH_RESERVES_ENABLED", "false")
+    transport._VOICE_CIRCUITS.clear()
+    plan = '{"name":"gmail_list_messages","arguments":{"maxResults":3}}'
+    client = Client(Response(body=wire(plan))) if prefer_qwen else Client(Response(429), Response(body=wire(plan)))
+    async def run():
+        return [event async for event in stream_turn(client, free.configuration("flash"),
+            [{"role":"user","content":"Return the Gmail plan as JSON"}], google_plan=True)]
+    try:
+        assert asyncio.run(run()) == [{"text":plan}]
+        models = [call[1]["json"]["model"] for call in client.calls]
+        assert models == (["qwen/qwen3.8-27b"] if prefer_qwen else ["glm-4.5-flash", "openai/gpt-oss-20b"])
+        assert all(not call[1]["json"].get("tools") for call in client.calls)
+        assert all(call[1]["json"]["messages"][-1]["content"] == "Return the Gmail plan as JSON" for call in client.calls)
+        assert client.calls[-1][1]["headers"]["Authorization"] == "Bearer fixture-groq-key"
+        assert client.calls[-1][0] == "https://api.groq.com/openai/v1/chat/completions"
+    finally:
+        transport._VOICE_CIRCUITS.clear()
+
+
+def test_google_flash_plan_never_retries_after_stream_started(setup, monkeypatch):
+    import velia_free_models as free
+    monkeypatch.setenv("VELIA_FREE_API_TIERS_ENABLED", "true")
+    monkeypatch.setenv("VELIA_ZAI_API_KEY", "fixture-zai-key")
+    monkeypatch.setenv("GROQ_API_KEY", "fixture-groq-key")
+    monkeypatch.setenv("VELIA_VOICE_RESERVES_ENABLED", "true")
+    monkeypatch.setenv("VELIA_VOICE_GROQ_FREE_ACCOUNT", "true")
+    monkeypatch.setenv("VELIA_FLASH_QWEN_VOICE_ENABLED", "true")
+    transport._VOICE_CIRCUITS.clear()
+    class BrokenResponse(Response):
+        async def iter_chunked(self, _size):
+            yield b'data: {"choices":[{"delta":{"content":"partial"},"finish_reason":null}]}\n\n'
+            raise OSError("stream interrupted")
+    client = Client(BrokenResponse(), Response(body=wire("must not replay")))
+    async def run():
+        return [event async for event in stream_turn(client, free.configuration("flash"),
+            [{"role":"user","content":"Draft an email plan"}], google_plan=True)]
+    try:
+        with pytest.raises(OSError, match="stream interrupted"):
+            asyncio.run(run())
+        assert len(client.calls) == 1
+    finally:
+        transport._VOICE_CIRCUITS.clear()

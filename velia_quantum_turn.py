@@ -165,7 +165,16 @@ class Turn:
         self.searched, self.sources = True, result
 
 
-async def stream_turn(client, config, messages, *, search=None, max_tokens=None, voice_turn=False, guest_flash=False):
+async def stream_turn(client, config, messages, *, search=None, max_tokens=None, voice_turn=False, guest_flash=False, google_plan=False):
+    # Google planning is a text-only, side-effect-free first completion. Use
+    # only the existing, explicitly configured free Groq routes. The browser
+    # validates the plan and executes Google actions separately, never here.
+    google_reserves = ()
+    if (google_plan and not voice_turn and search is None
+            and config.provider == "zai" and config.model == "glm-4.5-flash"
+            and not any(m.get("role") == "tool" or m.get("tool_calls") for m in messages)):
+        google_reserves = tuple(r for r in free_models.voice_reserves("flash")
+                                if r.provider in {"voice_groq_qwen", "voice_groq"})
     guest_reserves = guest_flash and free_models.guest_flash_reserves_enabled()
     if guest_reserves and free_models.fast_social_turn(messages):
         search=None
@@ -179,10 +188,13 @@ async def stream_turn(client, config, messages, *, search=None, max_tokens=None,
                 backup = replace(turn.config, model=ZAI_FREE_MODEL, thinking_enabled=False)
             elif not free_models.enabled():
                 backup = groq_backup_configuration(turn.config)
+        reserves = ()
+        if turn.calls == 1:
+            reserves = google_reserves or (free_models.voice_reserves() if voice_turn or guest_reserves else ())
         async with completion_async(client, turn.config, body, retry_overload=turn.calls == 1,
                 backup=backup,
                 on_route=lambda selected: setattr(turn, "config", selected),
-                reserves=free_models.voice_reserves() if (voice_turn or guest_reserves) and turn.calls==1 else ()) as response:
+                reserves=reserves) as response:
             if "text/event-stream" not in response.headers.get("Content-Type", ""):
                 raise QuantumError("quantum_invalid_response")
             async for chunk in response.content.iter_chunked(8192):
