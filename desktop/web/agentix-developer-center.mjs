@@ -9,6 +9,7 @@ export function mountDeveloperCenter(root,{request,isCurrent=()=>true}) {
   panel.append(el('h2','Agentix Developer Center'),status,body);
   let busy=false;
   const call=async(action,data)=>{
+    if(data!==undefined)throw Error('read_only_rollout');
     const res=await request('agentix/developer/'+action,data===undefined?undefined:{method:'POST',data});
     if(res?.ok!==true)throw new Error('center_unavailable');
     return res.result;
@@ -30,7 +31,7 @@ export function mountDeveloperCenter(root,{request,isCurrent=()=>true}) {
     const data=await call('dashboard');if(!alive())return;
     panel.hidden=false;body.replaceChildren();
     body.append(el('p','Оплаченных запусков: '+num(data.paid_runs)),el('p','Валовые начисления: '+num(data.gross_credits)+' токенов'));
-    body.append(el('p','Начисления — внутренний учёт, не доступный для вывода баланс.'));
+    body.append(el('p','Начисления — внутренний учёт, не доступный для вывода баланс. Кабинет в режиме просмотра.'));
     const agents=el('div',undefined,'agentix-grid');body.append(el('h3','Мои агенты'),agents);
     if(!data.agents?.length)agents.append(el('p','Нет зарегистрированных агентов.'));
     const priceStates={none:'Нет предложения',pending:'На проверке',reviewed:'Рассмотрено',rejected:'Отклонено'};
@@ -41,7 +42,7 @@ export function mountDeveloperCenter(root,{request,isCurrent=()=>true}) {
         el('p',priceStates[a.review_state]||'Неизвестно'));
       const price=intInput('Предложение цены в токенах',1,2147483647);
       if(a.proposed_price!==null)price.value=String(a.proposed_price);
-      card.append(el('label','Предлагаемая цена, токены'),price,button('Отправить на проверку',()=>run(async()=>{
+      if(false)card.append(el('label','Предлагаемая цена, токены'),price,button('Отправить на проверку',()=>run(async()=>{
         await call('price',{agent_id:a.id,price:parse(price),revision:a.revision});
         await load();if(alive())status.textContent='Предложение сохранено. Действующая цена не изменена.';
       })));
@@ -52,7 +53,7 @@ export function mountDeveloperCenter(root,{request,isCurrent=()=>true}) {
     if(!entries.length)earnings.append(el('p','Начислений пока нет.'));
     for(const e of entries)earnings.append(el('p',e.agent_id+' · '+num(e.developer)+' токенов · '+new Date(e.settled_ms).toLocaleString()));
     body.append(el('h3','Заявки на вывод USDT'),el('p','Реальные выплаты отключены. Заявка не гарантирует конвертацию или выплату.'));
-    if(data.payout_requests_enabled){
+    if(false && data.payout_requests_enabled){
       const credits=intInput('Количество токенов для рассмотрения',1,2147483647);
       const address=el('input');address.placeholder='Адрес TRON';address.maxLength=34;address.setAttribute('aria-label','Адрес TRON');
       let attempt=null,payloadKey=null;
@@ -69,7 +70,7 @@ export function mountDeveloperCenter(root,{request,isCurrent=()=>true}) {
     const states={pending:'На проверке',reviewed:'Рассмотрено (не выплачено)',rejected:'Отклонено',cancelled:'Отменено'};
     for(const p of history){
       const line=el('div');line.append(el('p',num(p.credits)+' токенов · '+(states[p.state]||'Неизвестно')));
-      if(p.state==='pending')line.append(button('Отменить',()=>run(async()=>{await call('payout-cancel',{request_id:p.id});await load();})));
+      if(false && p.state==='pending')line.append(button('Отменить',()=>run(async()=>{await call('payout-cancel',{request_id:p.id});await load();})));
       body.append(line);
     }
   };
