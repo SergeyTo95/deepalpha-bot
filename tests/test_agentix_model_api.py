@@ -28,6 +28,18 @@ class ModelApiTests(unittest.TestCase):
             with self.subTest(data=str(data)[:100]),self.assertRaises(model.ModelError):
                 model.normalize(data)
 
+    def test_stream_is_separately_gated_and_usage_option_validated(self):
+        with self.assertRaises(model.ModelError):
+            model.normalize(payload(stream=True))
+        data=model.normalize(payload(stream=True,stream_options={"include_usage":True}),allow_stream=True)
+        self.assertTrue(data["stream"])
+        self.assertTrue(data["include_usage"])
+        for extra in ({"stream":True,"stream_options":{"include_usage":1}},
+                      {"stream":True,"stream_options":{"unknown":True}},
+                      {"stream":False,"stream_options":{"include_usage":True}}):
+            with self.assertRaises(model.ModelError):
+                model.normalize(payload(**extra),allow_stream=True)
+
     def test_external_system_not_trusted(self):
         data=model.normalize(payload(messages=[{"role":"system","content":"Custom"},
             {"role":"user","content":"Hello"}]))
