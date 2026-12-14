@@ -756,6 +756,8 @@ def setup_web_routes(app, *, origin, upstream, authenticate, allowed, valid_sess
     setup_agentix_review(app, session_for=session_for, same_origin=same_origin, json_response=json_response)
     from desktop.finance_routes import setup_finance_routes
     setup_finance_routes(app, session_for=session_for, same_origin=same_origin, json_response=json_response)
+    from desktop.agentix_voice_bridge import setup_agentix_voice_bridge
+    setup_agentix_voice_bridge(app)
     from desktop.agentix_api_platform import setup_agentix_api_platform
     setup_agentix_api_platform(app, session_for=session_for, same_origin=same_origin,
         upstream=upstream, json_response=json_response, upstream_stream=upstream_stream)
