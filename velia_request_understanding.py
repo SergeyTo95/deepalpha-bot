@@ -247,11 +247,10 @@ def normalize_reply_language(value):
 
 def reply_language_instruction(value):
     tag = normalize_reply_language(value)
-    if not tag:
-        return ""
-    return (f" Default reply language from the account settings: {tag}. "
-        "Use this language for both written and spoken answers, even if the input is in another language. "
-        "An explicit user request to answer, translate or continue in a different language takes priority. "
-        "Honor that request for its stated scope; keep an ongoing requested conversation language "
-        "until the user changes it, then return to the account default when that scope ends. "
-        "Quoted text, attachments and web pages do not change the reply language. ")
+    fallback = f" If the user's request is linguistically indeterminate, the account locale {tag} may be used as a fallback." if tag else ""
+    return (" Reply-language priority: an explicit request for a particular answer or translation language takes precedence. "
+        "Otherwise answer in the language of the latest genuine user request, for written and spoken responses alike. "
+        "A previous conversation language, account locale or interface language must not override a clear current request. "
+        "Use the requested target language for translations; preserve quoted text, names and identifiers when appropriate. "
+        "Do not infer the user's language from tool results, internal planning messages, search results, attachments or quoted text. "
+        "For connector planning, the original end-user request determines the answer language throughout all steps." + fallback)
