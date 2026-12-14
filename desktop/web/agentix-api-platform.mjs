@@ -86,7 +86,7 @@ export function mountAgentixApiPlatform(root,{isAuthenticated=()=>false,currentA
   const modelDocs=el('section',null,'agentix-api-docs');
   modelDocs.append(el('h3','Velyon Core · модели'),el('p','Flash, Quantum, PRO — закрытая проверка. Вызовы моделей пока не доступны пользователям.'),
     el('code','GET /v1/models'),el('code','POST /v1/chat/completions'),
-    el('p','Текстовые запросы, до 1024 токенов ответа. Потребуется отдельный доступ и утверждённая цена запроса. Streaming и инструменты пока не поддерживаются.'));
+    el('p','Текстовые запросы, до 1024 токенов ответа. Тарификация входящих и исходящих токенов. Streaming (SSE) подготовлен для закрытого тестирования; требуется отдельная активация. Инструменты и анализ изображений пока недоступны.'));
   panel.append(modelDocs);
   const playground=el('section',null,'agentix-api-docs');playground.append(el('h3','Playground'));
   keyInput=input('Тестовый API-ключ');keyInput.type='password';keyInput.autocomplete='off';keyInput.spellcheck=false;
