@@ -1,8 +1,10 @@
+import hashlib
 import sqlite3
 import tempfile
 import unittest
 from pathlib import Path
 
+from agentix.economy_draft import ALPHABET
 from agentix.tron_topup import TopupStore
 from agentix.marketplace_ledger import MarketplaceLedger
 from agentix.developer_center import DeveloperCenter, CenterError
@@ -25,7 +27,13 @@ class DeveloperCenterTests(unittest.TestCase):
         self.ledger.reserve(1,"run_00001","agent_001",2,100,2000)
         self.ledger.settle(1,"run_00001",100)
         # Fixture only; never send funds to this address.
-        self.address="TR7NHqjeKQxGTCi8q8ZY4pL8otSzgjLj6t"
+        raw=b"\x41"+b"\x08"*20
+        raw+=hashlib.sha256(hashlib.sha256(raw).digest()).digest()[:4]
+        n=int.from_bytes(raw,"big")
+        self.address=""
+        while n:
+            n,digit=divmod(n,58)
+            self.address=ALPHABET[digit]+self.address
 
     def connect(self):
         return sqlite3.connect(self.path,timeout=10)
