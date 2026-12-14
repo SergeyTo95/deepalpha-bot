@@ -59,5 +59,47 @@ class ModelApiTests(unittest.TestCase):
         with patch("services.developer_api_billing_service.list_api_products",return_value=products),patch.object(model,"config_for",return_value=SimpleNamespace()):
             self.assertEqual([m["id"] for m in model.approved_models()],["velia-flash"])
 
+    def test_duplicate_reservation_never_calls_provider_or_refunds(self):
+        from unittest.mock import MagicMock
+        connection=MagicMock()
+        cursor=connection.cursor.return_value
+        cursor.fetchone.side_effect=[(True,),(True,),(0,),(0,)]
+        auth={"client_id":1,"key_id":7}
+        with patch("db.database.get_connection",return_value=connection), \
+             patch.object(model,"authorize",return_value=auth), \
+             patch.object(model,"config_for",return_value=SimpleNamespace(provider="fixture")), \
+             patch("services.developer_api_service.enforce_api_limits",return_value={"ok":True}), \
+             patch("services.developer_api_service.record_api_usage"), \
+             patch("services.developer_api_billing_service.create_billed_api_job",return_value={"idempotent":True}) as reserve, \
+             patch("services.developer_api_billing_service.complete_api_job_failure") as refund, \
+             patch.object(model,"generate") as generate:
+            with self.assertRaises(model.ModelError) as e:
+                model.run_completion("fixture","attempt_01",model.normalize(payload()))
+            self.assertEqual(e.exception.code,"request_already_submitted")
+            self.assertTrue(reserve.call_args.kwargs["require_positive_price"])
+            self.assertNotIn("messages",reserve.call_args.kwargs["request_payload"])
+            generate.assert_not_called()
+            refund.assert_not_called()
+
+    def test_provider_failure_refunds_reservation(self):
+        from unittest.mock import MagicMock
+        connection=MagicMock()
+        connection.cursor.return_value.fetchone.side_effect=[(True,),(True,),(0,),(0,)]
+        reservation={"idempotent":False,"job":{"job_id":"job_fixture"},"reservation":{"units":1}}
+        with patch("db.database.get_connection",return_value=connection), \
+             patch.object(model,"authorize",return_value={"client_id":1,"key_id":7}), \
+             patch.object(model,"config_for",return_value=SimpleNamespace(provider="fixture")), \
+             patch("services.developer_api_service.enforce_api_limits",return_value={"ok":True}), \
+             patch("services.developer_api_service.record_api_usage"), \
+             patch("services.developer_api_billing_service.create_billed_api_job",return_value=reservation), \
+             patch("services.developer_api_billing_service.complete_api_job_failure") as refund, \
+             patch("services.developer_api_billing_service.complete_api_job_success") as charge, \
+             patch.object(model,"generate",side_effect=RuntimeError("fixture")):
+            with self.assertRaises(model.ModelError) as e:
+                model.run_completion("fixture","attempt_01",model.normalize(payload()))
+            self.assertEqual(e.exception.status,502)
+            refund.assert_called_once_with("job_fixture","model_generation_failed")
+            charge.assert_not_called()
+
 
 if __name__=="__main__": unittest.main()
