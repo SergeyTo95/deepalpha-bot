@@ -5,6 +5,7 @@ import secrets
 import uuid
 from dataclasses import dataclass
 from decimal import Decimal
+from datetime import datetime, timezone
 from typing import Any, Dict, Optional
 
 import psycopg2.extras
@@ -16,6 +17,9 @@ from services.payments.config import (
     configured_phase1_networks,
     crypto_checkout_enabled,
 )
+
+
+from services.payments.tron_checkout_gate import release_qualified, worker_ready
 
 
 CRYPTO_DISCOUNT_PERCENT = 30
@@ -91,15 +95,34 @@ def _product_payload(product: UsdtProduct) -> Dict[str, Any]:
     }
 
 
+def _tron_catalog_ready(config) -> bool:
+    if not release_qualified():
+        return False
+    conn = None
+    cur = None
+    try:
+        conn = get_connection()
+        cur = conn.cursor()
+        return worker_ready(cur, config)
+    except Exception:
+        return False
+    finally:
+        if cur is not None:
+            cur.close()
+        if conn is not None:
+            conn.close()
+
+
 def usdt_checkout_catalog() -> Dict[str, Any]:
     configured = configured_phase1_networks()
     enabled = crypto_checkout_enabled()
+    ready = {name: (name != "tron" or _tron_catalog_ready(config)) for name, config in configured.items()} if enabled else {}
     return {
         "ok": True,
         "channel": "usdt_direct",
         "discount_percent": CRYPTO_DISCOUNT_PERCENT,
         "discount_label": "USDT -30%",
-        "checkout_enabled": bool(enabled and configured),
+        "checkout_enabled": bool(enabled and any(ready.values())),
         "products": [_product_payload(product) for product in USDT_PRODUCTS.values()],
         "networks": [
             {
@@ -108,11 +131,20 @@ def usdt_checkout_catalog() -> Dict[str, Any]:
                 "asset_identifier": config.canonical_asset_identifier,
                 "asset_decimals": config.asset_decimals,
                 "configured": bool(config.configured),
+                "checkout_ready": bool(ready.get(name)),
             }
             for name, config in configured.items()
             if name in PHASE1_USDT_NETWORKS
         ],
     }
+
+
+def _iso_timestamp(value):
+    if isinstance(value, datetime):
+        if value.tzinfo is None:
+            value = value.replace(tzinfo=timezone.utc)
+        return value.astimezone(timezone.utc).isoformat()
+    return value
 
 
 def _intent_payload(row: Dict[str, Any]) -> Dict[str, Any]:
@@ -126,9 +158,9 @@ def _intent_payload(row: Dict[str, Any]) -> Dict[str, Any]:
         "asset_decimals": int(row.get("asset_decimals") or USDT_DECIMALS),
         "deposit_address": row.get("deposit_address"),
         "status": row.get("status"),
-        "expires_at": row.get("expires_at"),
-        "confirmed_at": row.get("confirmed_at"),
-        "fulfilled_at": row.get("fulfilled_at"),
+        "expires_at": _iso_timestamp(row.get("expires_at")),
+        "confirmed_at": _iso_timestamp(row.get("confirmed_at")),
+        "fulfilled_at": _iso_timestamp(row.get("fulfilled_at")),
     }
 
 
@@ -151,6 +183,22 @@ def get_usdt_intent_for_user(user_id: int, public_reference: str) -> Dict[str, A
         if not row:
             return {"ok": False, "error": "intent_not_found"}
         return {"ok": True, "intent": _intent_payload(dict(row))}
+    finally:
+        cur.close()
+        conn.close()
+
+
+def list_usdt_intents_for_user(user_id: int) -> Dict[str, Any]:
+    uid = int(user_id or 0)
+    if uid <= 0:
+        return {"ok": False, "error": "invalid_user"}
+    conn = get_connection()
+    cur = conn.cursor(cursor_factory=psycopg2.extras.RealDictCursor)
+    try:
+        cur.execute("""SELECT * FROM velia_payment_intents
+            WHERE user_id=%s AND channel='crypto'
+            ORDER BY created_at DESC,id DESC LIMIT 50""", (uid,))
+        return {"ok": True, "items": [_intent_payload(dict(row)) for row in cur.fetchall()]}
     finally:
         cur.close()
         conn.close()
@@ -204,8 +252,15 @@ def create_usdt_payment_intent(
             if int(row.get("user_id") or 0) != uid:
                 conn.rollback()
                 return {"ok": False, "error": "idempotency_key_owned_by_another_user"}
+            if row.get("product_code") != code or row.get("network") != network_name:
+                conn.rollback()
+                return {"ok": False, "error": "idempotency_key_conflict"}
             conn.commit()
             return {"ok": True, "created": False, "intent": _intent_payload(row)}
+
+        if network_name == "tron" and not worker_ready(cur, config):
+            conn.rollback()
+            return {"ok": False, "error": "tron_checkout_not_qualified"}
 
         cur.execute("SELECT 1 FROM users WHERE user_id=%s LIMIT 1", (uid,))
         if not cur.fetchone():
