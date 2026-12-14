@@ -116,11 +116,11 @@ def create_app(config=None, *, check_identity=True, web_origin=None, guest_store
         try:
             async with app[CLIENT].request(method, config.auth_origin + path, headers=headers,
                     json=data, allow_redirects=False,
-                    timeout=ClientTimeout(total=360, sock_read=300) if any(x in path for x in ('/generate', '/literature', '/synthesize', '/runs', '/research')) else ClientTimeout(total=150 if path in ('/v1/chat/completions','/v1/vision/analyze') else 120 if game_export else 90 if path.startswith('/mobile-api/v1/economy/creem-test/') or path=='/mobile-api/v1/economy/creem/upgrade-plus' else 45 if path=='/mobile-api/v1/economy/creem/checkout' else 25)) as response:
+                    timeout=ClientTimeout(total=360, sock_read=300) if any(x in path for x in ('/generate', '/literature', '/synthesize', '/runs', '/research')) else ClientTimeout(total=160 if path.startswith('/v1/voice/') else 150 if path in ('/v1/chat/completions','/v1/vision/analyze') else 120 if game_export else 90 if path.startswith('/mobile-api/v1/economy/creem-test/') or path=='/mobile-api/v1/economy/creem/upgrade-plus' else 45 if path=='/mobile-api/v1/economy/creem/checkout' else 25)) as response:
                 body = bytearray()
                 async for chunk in response.content.iter_chunked(8192):
                     body.extend(chunk)
-                    limit = MAX_AUTH_RESPONSE if path.startswith('/mobile-api/v1/auth/') else (8 * 1024 * 1024 if re.fullmatch(r'/mobile-api/v1/notebook/materials/[a-f0-9-]{36}', path) else 2 * 1024 * 1024)
+                    limit = 6 * 1024 * 1024 if path=='/v1/voice/speech' else MAX_AUTH_RESPONSE if path.startswith('/mobile-api/v1/auth/') else (8 * 1024 * 1024 if re.fullmatch(r'/mobile-api/v1/notebook/materials/[a-f0-9-]{36}', path) else 2 * 1024 * 1024)
                     if len(body) > limit:
                         raise AuthenticationUnavailable()
                 try:
