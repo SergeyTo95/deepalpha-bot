@@ -7,7 +7,11 @@ import argparse
 import json
 
 
-def recover(*, apply=False, limit=50):
+def recover(*, apply=False, limit=50, kind='model'):
+    if kind not in ('model','vision'):
+        raise ValueError('invalid_kind')
+    job_type='agentix_'+kind
+    lock_name='velia:agentix:'+kind+'-pilot'
     if type(limit) is not int or not 1<=limit<=100:
         raise ValueError("invalid_limit")
     from db.database import get_connection
@@ -17,16 +21,16 @@ def recover(*, apply=False, limit=50):
     cur=conn.cursor()
     locked=False
     try:
-        cur.execute("SELECT pg_try_advisory_lock(hashtextextended(%s,0))",("velia:agentix:model-pilot",))
+        cur.execute("SELECT pg_try_advisory_lock(hashtextextended(%s,0))",(lock_name,))
         locked=bool(cur.fetchone()[0])
         if not locked:
             return {"busy":True,"candidates":0,"refunded":0,"failed":0,"applied":False}
         cur.execute("""SELECT j.job_id FROM api_jobs j
             JOIN api_credit_reservations r ON r.job_id=j.job_id
-            WHERE j.job_type='agentix_model' AND j.status='queued'
+            WHERE j.job_type=%s AND j.status='queued'
             AND r.status='reserved' AND j.updated_at<NOW()-INTERVAL '30 minutes'
             AND r.updated_at<NOW()-INTERVAL '30 minutes'
-            ORDER BY j.updated_at LIMIT %s""",(limit,))
+            ORDER BY j.updated_at LIMIT %s""",(job_type,limit))
         jobs=[row[0] for row in cur.fetchall()]
         conn.commit()
         result={"busy":False,"candidates":len(jobs),"refunded":0,"failed":0,"applied":bool(apply)}
@@ -42,7 +46,7 @@ def recover(*, apply=False, limit=50):
         try:
             conn.rollback()
             if locked:
-                cur.execute("SELECT pg_advisory_unlock(hashtextextended(%s,0))",("velia:agentix:model-pilot",))
+                cur.execute("SELECT pg_advisory_unlock(hashtextextended(%s,0))",(lock_name,))
                 conn.commit()
         finally:
             cur.close()
@@ -53,8 +57,9 @@ def main():
     parser=argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--apply",action="store_true")
     parser.add_argument("--limit",type=int,default=50)
+    parser.add_argument("--kind",choices=("model","vision"),default="model")
     args=parser.parse_args()
-    print(json.dumps(recover(apply=args.apply,limit=args.limit)))
+    print(json.dumps(recover(apply=args.apply,limit=args.limit,kind=args.kind)))
 
 
 if __name__=="__main__":
