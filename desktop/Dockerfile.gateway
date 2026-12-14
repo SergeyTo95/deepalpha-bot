@@ -102,8 +102,11 @@ COPY tests/test_velia_web_memory.py /app/tests/test_velia_web_memory.py
 COPY tests/test_velia_inline_apps.py /app/tests/test_velia_inline_apps.py
 COPY desktop/game_proxy.py desktop/game_missions.py desktop/mission_chat.py desktop/mission_delivery.py desktop/mission_schema.py desktop/mission_store.py desktop/mission_runtime.py desktop/mission_routes.py desktop/mission_generation.py desktop/secretary_store.py desktop/secretary_routes.py desktop/secretary_mail.py /app/desktop/
 COPY tests/test_velia_game_missions.py tests/test_velia_missions.py tests/test_velia_task_delivery.py tests/test_velia_document_missions.py tests/test_velia_mission_generation.py tests/test_velia_secretary.py tests/test_velia_project_checks.py tests/test_velia_collaboration.py tests/test_velia_tutor.py tests/test_velia_studio_video_pilot.py tests/test_velia_studio_image.py /app/tests/
-COPY desktop/agentix_api_platform.py desktop/agentix_voice_bridge.py /app/desktop/
+COPY desktop/agentix_api_platform.py desktop/agentix_voice_bridge.py desktop/agentix_search_bridge.py /app/desktop/
 COPY services/agentix_voice_contract.py /app/services/agentix_voice_contract.py
+COPY services/agentix_search_contract.py /app/services/agentix_search_contract.py
+COPY tests/test_agentix_search_contract.py /app/tests/test_agentix_search_contract.py
+RUN python -m pytest -q -p no:cacheprovider tests/test_agentix_search_contract.py
 COPY tests/test_agentix_voice_contract.py /app/tests/test_agentix_voice_contract.py
 RUN python -m pytest -q -p no:cacheprovider tests/test_agentix_voice_contract.py
 COPY desktop/agentix_release.py /app/desktop/
@@ -179,6 +182,7 @@ COPY --from=irina-model /irina.onnx /irina.onnx.json /opt/velia/voice/
 RUN chmod 0755 /opt/velia /opt/velia/voice && chmod 0444 /opt/velia/voice/irina.onnx /opt/velia/voice/irina.onnx.json
 COPY --from=checked /app/services/velia_structured_output.py /app/services/velia_structured_output.py
 COPY --from=checked /app/services/agentix_voice_contract.py /app/services/agentix_voice_contract.py
+COPY --from=checked /app/services/agentix_search_contract.py /app/services/agentix_search_contract.py
 COPY desktop/scripts/probe-live-flash.mjs /app/desktop/scripts/probe-live-flash.mjs
 COPY desktop/src/config.mjs desktop/src/proxy.mjs desktop/src/engineering-policy.json /app/desktop/src/
 USER velia
