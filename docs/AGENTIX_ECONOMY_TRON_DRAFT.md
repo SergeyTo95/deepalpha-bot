@@ -163,16 +163,46 @@ for these pure draft primitives.
   integration remain pending. Operator queue and audit are backend-only.
 - No new service or dependency added at this stage.
 
+## Stage 6 — Financial Control
+
+- FinancialControl records immutable, uniquely referenced run cost and funding
+  attestations. It separates paid, bonus and unknown consumed credits and
+  prevents reporting cash revenue or developer cash allocation for unknown
+  funding. A missing or incomplete attestation suppresses contribution
+  estimates rather than inventing a zero cost or zero margin.
+- Report aggregates actual recorded TRON deposits, issued credits, gross
+  developer token accrual, recorded USD cost and attested USD revenue and
+  developer allocation, globally and for up to 100 agents. The contribution
+  estimate subtracts developer allocation and recorded cost from revenue
+  only with complete evidence; it is not net income or audited accounts.
+  USDT atomic units and USD micros remain separate. Open reservations and
+  reserve observations are reported; reserve observations older than one
+  hour are flagged. No live wallet balance or payout coverage is inferred.
+- Existing global balance still lacks a reconciled issuance/debit lineage.
+  The module does not enforce paid vs bonus consumption or generate proof of
+  funding; trusted evidence adapters and a migration covering every spend
+  path (including Creem and promotions) must precede real activation.
+  Only finalized attestations should be recorded; correction/reversal
+  procedures and financial source authentication still need implementation.
+  Developer cash allocations are informational, not payable liabilities.
+- The explicit internal read-only report adapter requires a trusted async
+  operator authorizer, is not in the public relay, and is disabled by default.
+  No production startup hook or admin UI is installed. Rate limits,
+  consistent reporting snapshots under concurrent writes, operator auth
+  integration, live custody reconciliation, and real payout policy remain
+  pending. No funds accepted or moved.
+
 ## Validation status
 
-Six original, fourteen top-up, nine treasury/ledger and eight developer
-center Python test methods are defined (37 total). Developer tests cover
-owner/revision conflict, account isolation, paid-run rating, default-off
-payout intent, idempotency, accrual bounds, operator review without balance
-change and cancellation. These are definitions, not execution results.
-Local git ls-remote was actually retried and failed with
-"Could not resolve host: github.com". No green CI, browser, live RPC,
-PostgreSQL or Railway result is claimed.
+The previous 37 tests are defined but their execution is not verified.
+Ten new finance tests were run locally against a synthetic SQLite store
+(seven) and aiohttp test server with fixture authorization (three).
+Final run: 10/10 passed, including cost conflict, funding classification,
+bonus-only loss, stale reserve observations, missing evidence, read-only
+authorization and disabled behavior. The four source/test Git blob hashes
+match the tested local files. Direct git ls-remote still failed DNS resolution;
+no full repo checkout, PostgreSQL, real operator auth, live RPC, CI or
+Railway deployment is claimed. No new servers or dependencies were added.
 
 References:
 - https://tether.to/en/supported-protocols/
