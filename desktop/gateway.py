@@ -242,7 +242,35 @@ def create_app(config=None, *, check_identity=True, web_origin=None, guest_store
                 return "pro_tokens_required", 402
         return None
 
-    async def upstream_stream(path, *, token, data):
+    async def upstream_stream(path, *, token, data, agentix_attempt=None):
+        if agentix_attempt is not None:
+            # Fixed authority route. Do not forward caller-controlled URLs, cookies or headers.
+            if path != "/v1/chat/completions":
+                raise AuthenticationUnavailable()
+            timeout=ClientTimeout(total=150,sock_read=120)
+            async with app[CLIENT].post(config.auth_origin+path,json=data,
+                    headers={"Authorization":"Bearer "+token,"Idempotency-Key":agentix_attempt,
+                        "User-Agent":"VELIA-Agentix/1.0","Accept":"text/event-stream"},
+                    timeout=timeout,allow_redirects=False) as response:
+                if response.status==200 and response.content_type=="text/event-stream":
+                    yield (200,None)
+                    total=0
+                    async for piece in response.content.iter_chunked(8192):
+                        total+=len(piece)
+                        if total>4*1024*1024:
+                            raise AuthenticationUnavailable()
+                        yield piece
+                else:
+                    body=bytearray()
+                    async for piece in response.content.iter_chunked(4096):
+                        body.extend(piece)
+                        if len(body)>16384:
+                            raise AuthenticationUnavailable()
+                    value=json.loads(body)
+                    if not isinstance(value,dict) or response.status not in {400,401,402,403,404,409,413,415,429,500,502,503,504}:
+                        raise AuthenticationUnavailable()
+                    yield (response.status,value)
+                return
         timeout = ClientTimeout(total=360, sock_read=300)
         async with app[CLIENT].post(config.auth_origin + path, json=data,
                 headers={"Authorization": "Bearer " + token, "User-Agent": "VELIA-Web/0.3"},
