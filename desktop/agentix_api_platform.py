@@ -1,0 +1,97 @@
+"""Dedicated Agentix credential gateway; never relay arbitrary paths or secrets."""
+import json
+import re
+from aiohttp import web
+from velia_desktop_routes import AuthenticationUnavailable
+
+KEY=re.compile(r"da_test_[A-Za-z0-9_-]{43}")
+ACTIONS={"overview":"GET","project":"POST","key":"POST","rotate":"POST","revoke":"POST"}
+READ_ENDPOINTS={"account","usage","capabilities"}
+
+
+def clean_key(value, reveal=False):
+    if not isinstance(value,dict):
+        raise ValueError("invalid_key")
+    out={k:value[k] for k in ("id","client_id","name","environment","key_prefix","scopes","status") if k in value}
+    if reveal:
+        raw=value.get("raw_key")
+        if out.get("environment")!="test" or not isinstance(raw,str) or not KEY.fullmatch(raw):
+            raise ValueError("invalid_key")
+        out["raw_key"]=raw
+    return out
+
+
+def clean_project(value):
+    out={k:value[k] for k in ("id","name","status","daily_request_limit","monthly_request_limit",
+        "rate_limit_per_minute","credit_balance","usage_today","usage_month") if k in value}
+    out["keys"]=[clean_key(k) for k in value.get("keys",[])]
+    return out
+
+
+def clean_result(action,value):
+    if value.get("ok") is not True:
+        return {"ok":False,"error":"agentix_api_unavailable" if action=="overview" else "operation_rejected"}
+    if action=="overview":
+        return {"ok":True,"projects":[clean_project(p) for p in value.get("projects",[])],
+                "scopes":["account:read","usage:read"],"models_enabled":False,"live_keys_enabled":False}
+    if action=="project":
+        return {"ok":True,"project":clean_project(value["project"])}
+    if action in ("key","rotate"):
+        return {"ok":True,"key":clean_key(value["key"],True)}
+    return {"ok":True,"revoked":value.get("revoked") is True}
+
+
+def setup_agentix_api_platform(app, *, session_for, same_origin, upstream, json_response):
+    def respond(value,status=200):
+        response=json_response(value,status)
+        response.headers["Cache-Control"]="no-store"
+        response.headers["Referrer-Policy"]="no-referrer"
+        return response
+
+    async def portal(request):
+        action=request.match_info["action"]
+        if ACTIONS.get(action)!=request.method or request.query:
+            return respond({"ok":False,"error":"invalid_request"},400)
+        if request.method=="POST" and not same_origin(request):
+            return respond({"ok":False,"error":"invalid_origin"},403)
+        try:
+            session=await session_for(request)
+            if not session:
+                return respond({"ok":False,"error":"unauthorized"},401)
+            data=None
+            if request.method=="POST":
+                if request.content_type!="application/json":
+                    return respond({"ok":False,"error":"json_required"},415)
+                raw=bytearray()
+                async for chunk in request.content.iter_chunked(1024):
+                    raw.extend(chunk)
+                    if len(raw)>4096:
+                        return respond({"ok":False,"error":"request_too_large"},413)
+                data=json.loads(raw)
+                required={"project":{"name"},"key":{"project_id","name"},"rotate":{"key_id"},"revoke":{"key_id"}}[action]
+                if not isinstance(data,dict) or set(data)!=required:
+                    return respond({"ok":False,"error":"invalid_request"},400)
+            status,result=await upstream(request.method,"/mobile-api/v1/agentix/api-platform/"+action,token=session.access,data=data)
+            return respond(clean_result(action,result),status)
+        except AuthenticationUnavailable:
+            return respond({"ok":False,"error":"agentix_api_unavailable"},503)
+        except (ValueError,TypeError,KeyError):
+            return respond({"ok":False,"error":"invalid_request"},400)
+
+    async def public_read(request):
+        endpoint=request.match_info["endpoint"]
+        if endpoint not in READ_ENDPOINTS or request.query:
+            return respond({"ok":False,"error":"invalid_request"},400)
+        auth=request.headers.get("Authorization","")
+        if not auth.startswith("Bearer ") or not KEY.fullmatch(auth[7:]):
+            return respond({"ok":False,"error":"invalid_test_key"},401)
+        try:
+            status,value=await upstream("GET","/api/v1/"+endpoint,token=auth[7:])
+            # Existing authority owns authentication, limits and accounting.
+            from desktop.feature_routes import safe_result
+            return respond(safe_result(value),status)
+        except AuthenticationUnavailable:
+            return respond({"ok":False,"error":"agentix_api_unavailable"},503)
+
+    app.router.add_route("*","/web-api/v1/agentix/api-platform/{action:overview|project|key|rotate|revoke}",portal)
+    app.router.add_get("/api/v1/{endpoint:account|usage|capabilities}",public_read,allow_head=False)
