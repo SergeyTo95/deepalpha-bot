@@ -119,6 +119,8 @@ class FinancialControl:
         """Recorded totals, not GAAP profit, solvency or payout eligibility."""
         self.require_enabled()
         with self.store.transaction() as cur:
+            if not self.store.sqlite:
+                cur.execute('SET TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY')
             cur.execute('''SELECT COUNT(*),COALESCE(SUM(amount_sun),0),COALESCE(SUM(credits),0)
                 FROM velia_tron_settlements''')
             deposits,usdt,issued=cur.fetchone()
