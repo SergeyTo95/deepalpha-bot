@@ -193,7 +193,7 @@ def run_completion(raw,attempt,data):
             snapshot=json.loads(raw_snapshot) if isinstance(raw_snapshot,str) else raw_snapshot
             settle(snapshot["tariff_snapshot"],usage,int(reserved["reservation"]["units"]))
         except Exception:
-            complete_api_job_failure(job_id,"model_generation_failed")
+            complete_api_job_failure(job_id,"model_generation_failed",reserved_only=True)
             raise ModelError("model_generation_failed",502) from None
         # Store metadata only. If settlement is uncertain, never issue a refund
         # automatically here and never return an uncharged answer.
