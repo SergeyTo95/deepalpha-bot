@@ -34,13 +34,11 @@ ROUTES += [
     ("GET", "developer/projects/{projectId}/test-runs/latest"),
 ]
 ROUTES += [("DELETE","attachments/{attachment_id}")]
-# Economy qualification: user endpoints only. Internal finance is never relayed.
+# Read-only rollout: no checkout, pricing, ratings or payout mutations.
 ROUTES += [("GET","economy/usdt/catalog"),("GET","economy/usdt/history"),
-           ("POST","economy/usdt/intents"),("GET","economy/usdt/intents/{reference}"),
+           ("GET","economy/usdt/intents/{reference}"),
            ("GET","agentix/developer/dashboard"),("GET","agentix/developer/earnings"),
-           ("GET","agentix/developer/payout-history"),("POST","agentix/developer/price"),
-           ("POST","agentix/developer/rating"),("POST","agentix/developer/payout-request"),
-           ("POST","agentix/developer/payout-cancel")]
+           ("GET","agentix/developer/payout-history")]
 PATTERNS = [(method, re.compile(re.sub(r"\{[^}]+\}", "[A-Za-z0-9_-]{1,128}", path) + r"\Z"))
             for method, path in ROUTES]
 BINARY_ROUTES = [
