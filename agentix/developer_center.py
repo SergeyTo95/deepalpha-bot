@@ -8,7 +8,7 @@ import re
 import time
 import uuid
 
-from agentix.economy_draft import EconomyError, address_payload, units
+from agentix.economy_draft import EconomyError, USDT_MAINNET, address_payload, units
 from agentix.tron_topup import KEY, MAX_BALANCE, user_id
 
 
@@ -157,6 +157,8 @@ class DeveloperCenter:
         identifier(attempt)
         units(credits)
         address_payload(recipient)
+        if recipient==USDT_MAINNET:
+            raise CenterError("invalid_payout_destination")
         with self.store.transaction() as cur:
             self.store._lock_user(cur,developer_id)
             self.store.execute(cur,"""SELECT id,credits,recipient,state FROM agentix_center_payout_intents
