@@ -99,6 +99,10 @@ export function mountAgentixApiPlatform(root,{isAuthenticated=()=>false,currentA
     el('code','POST /v1/voice/transcribe'),el('p','WAV PCM 16-bit mono, до 15 секунд и 1 МБ. Распознавание использует существующий внешний ASR-сервис.'),
     el('code','POST /v1/voice/speech'),el('p','Только velia-velvet, до 240 символов. Ответ — WAV в base64. Без клонирования голосов.'));
   panel.append(voiceDocs);
+  const searchDocs=el('section',null,'agentix-api-docs');
+  searchDocs.append(el('h3','Velyon Core · Search'),el('p','Интернет-поиск через существующий поисковый сервис. Закрытый пилот, отдельное разрешение.'),
+    el('code','POST /v1/search'),el('p','Запрос до 400 символов, от 1 до 3 источников. Ответ: заголовки, ссылки, фрагменты и время получения. Данные из интернета могут быть неточными. Не передавайте конфиденциальные сведения.'));
+  panel.append(searchDocs);
   const playground=el('section',null,'agentix-api-docs');playground.append(el('h3','Playground'));
   keyInput=input('Тестовый API-ключ');keyInput.type='password';keyInput.autocomplete='off';keyInput.spellcheck=false;
   const select=el('select');select.setAttribute('aria-label','API-метод');
