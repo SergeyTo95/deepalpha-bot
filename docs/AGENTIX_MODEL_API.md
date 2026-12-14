@@ -67,10 +67,11 @@ a reserved-only refund through canonical billing. No provider replay, no
 automatic scheduled worker. Inactive clients or DB errors remain for operator
 review. A charged response lost on disconnect is not automatically refunded.
 
-Seven standalone metering tests ran locally and passed; source and test blob
-hashes matched the branch. Integration with canonical PostgreSQL billing,
-CLI recovery, authority startup, live model calls and nine earlier backend
-tests still require qualification. Direct GitHub clone fails DNS in the
+Eleven tests ran locally and passed: seven standalone metering tests and four
+mocked recovery boundary tests; all four source/test blob hashes matched the
+branch. Recovery preview does not initiate billing migrations. Integration
+with canonical PostgreSQL billing and recovery, authority startup, live
+model calls and nine earlier backend tests still require qualification. Direct GitHub clone fails DNS in the
 local runner. Real incremental streaming remains off until a tested partial
 delivery/cancellation accounting policy exists. Studio, image/video/music
 generation are explicitly out of this release scope.
