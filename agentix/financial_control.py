@@ -28,9 +28,12 @@ def nonnegative(value):
 
 
 class FinancialControl:
-    def __init__(self, store, *, enabled=False, clock=time.time):
+    def __init__(self, store, *, enabled=False, clock=time.time, payment_source="draft"):
+        if payment_source not in ("draft", "canonical"):
+            raise FinanceError("invalid_payment_source")
         self.store, self.clock = store, clock
         self.enabled = enabled is True
+        self.payment_source = payment_source
 
     def require_enabled(self):
         if not self.enabled:
@@ -121,8 +124,14 @@ class FinancialControl:
         with self.store.transaction() as cur:
             if not self.store.sqlite:
                 cur.execute('SET TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY')
-            cur.execute('''SELECT COUNT(*),COALESCE(SUM(amount_sun),0),COALESCE(SUM(credits),0)
-                FROM velia_tron_settlements''')
+            if self.payment_source == "canonical":
+                cur.execute('''SELECT COUNT(*),COALESCE(SUM(i.expected_amount_atomic),0),COALESCE(SUM(f.token_delta),0)
+                    FROM velia_payment_intents i JOIN velia_payment_fulfillments f ON f.intent_id=i.id
+                    WHERE i.channel='crypto' AND i.network='tron' AND i.asset='USDT'
+                    AND i.status='fulfilled' AND f.status='fulfilled' ''')
+            else:
+                cur.execute('''SELECT COUNT(*),COALESCE(SUM(amount_sun),0),COALESCE(SUM(credits),0)
+                    FROM velia_tron_settlements''')
             deposits,usdt,issued=cur.fetchone()
             cur.execute('''SELECT COUNT(*),COALESCE(SUM(s.charged),0),COALESCE(SUM(s.platform),0),
                 COALESCE(SUM(s.developer),0),COALESCE(SUM(f.paid),0),COALESCE(SUM(f.bonus),0),
@@ -155,7 +164,7 @@ class FinancialControl:
             return {'totals':totals,'agents':agents,'deposits_count':deposits,
                     'deposits_usdt_atomic':str(usdt),'issued_tron_credits':str(issued),
                     'open_runs':open_runs,'reserved_credits':str(held),'reserve_snapshot':reserve,
-                    'payouts_enabled':False,'payout_coverage':None,'report_scope':'recorded_agentix_and_tron_only'}
+                    'payouts_enabled':False,'payout_coverage':None,'payment_source':self.payment_source,'report_scope':'recorded_agentix_and_tron_only'}
 
     @staticmethod
     def _metrics(row):
