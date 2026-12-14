@@ -1,4 +1,5 @@
 """Dedicated Agentix credential gateway; never relay arbitrary paths or secrets."""
+import asyncio
 import json
 import os
 import re
@@ -42,7 +43,7 @@ def clean_result(action,value):
     return {"ok":True,"revoked":value.get("revoked") is True}
 
 
-def setup_agentix_api_platform(app, *, session_for, same_origin, upstream, json_response):
+def setup_agentix_api_platform(app, *, session_for, same_origin, upstream, json_response, upstream_stream=None):
     def respond(value,status=200):
         response=json_response(value,status)
         response.headers["Cache-Control"]="no-store"
@@ -126,6 +127,34 @@ def setup_agentix_api_platform(app, *, session_for, same_origin, upstream, json_
                 if not isinstance(data,dict):
                     return fail("invalid_request",400)
                 options["idempotency_key"]=attempt
+            if request.method=="POST" and data.get("stream") is True:
+                if os.getenv("VELIA_AGENTIX_STREAM_PILOT_ENABLED","").strip().lower()!="true" or upstream_stream is None:
+                    return fail("stream_not_supported",400)
+                from contextlib import aclosing
+                response=None
+                try:
+                    async with aclosing(upstream_stream("/v1/chat/completions",token=token[7:],
+                            data=data,agentix_attempt=options["idempotency_key"])) as source:
+                        status,value=await anext(source)
+                        if status!=200:
+                            return respond(value,status)
+                        response=web.StreamResponse(headers={"Content-Type":"text/event-stream; charset=utf-8",
+                            "Cache-Control":"no-store, no-transform","X-Accel-Buffering":"no"})
+                        await response.prepare(request)
+                        async for piece in source:
+                            await asyncio.wait_for(response.write(piece),timeout=10)
+                        await response.write_eof()
+                        return response
+                except (ConnectionError,asyncio.CancelledError):
+                    raise
+                except Exception:
+                    if response is None:
+                        return fail("model_api_unavailable",503)
+                    # Never append a fabricated [DONE] after a broken stream.
+                    response.force_close()
+                    if request.transport is not None:
+                        request.transport.close()
+                    return response
             status,result=await upstream(request.method,request.path,token=token[7:],data=data,**options)
             return respond(result,status)
         except AuthenticationUnavailable:
