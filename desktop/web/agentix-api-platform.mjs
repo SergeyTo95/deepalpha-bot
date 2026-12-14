@@ -83,6 +83,11 @@ export function mountAgentixApiPlatform(root,{isAuthenticated=()=>false,currentA
   docs.append(el('h3','Документация'),el('p','Три тестовых GET-метода: аккаунт, статистика использования и возможности. Модели Flash, Quantum и PRO, Vision, Voice, Search и Research — следующий этап.'));
   const pre=el('pre',apiExample(location.origin),'artifact-preview');docs.append(pre);
   docs.append(btn('Копировать пример',async()=>{try{await navigator.clipboard.writeText(pre.textContent);}catch{if(alive())status.textContent='Скопируйте пример вручную.';}}));
+  const modelDocs=el('section',null,'agentix-api-docs');
+  modelDocs.append(el('h3','Velyon Core · модели'),el('p','Flash, Quantum, PRO — закрытая проверка. Вызовы моделей пока не доступны пользователям.'),
+    el('code','GET /v1/models'),el('code','POST /v1/chat/completions'),
+    el('p','Текстовые запросы, до 1024 токенов ответа. Потребуется отдельный доступ и утверждённая цена запроса. Streaming и инструменты пока не поддерживаются.'));
+  panel.append(modelDocs);
   const playground=el('section',null,'agentix-api-docs');playground.append(el('h3','Playground'));
   keyInput=input('Тестовый API-ключ');keyInput.type='password';keyInput.autocomplete='off';keyInput.spellcheck=false;
   const select=el('select');select.setAttribute('aria-label','API-метод');
