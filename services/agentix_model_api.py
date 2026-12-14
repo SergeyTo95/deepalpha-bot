@@ -56,7 +56,7 @@ def normalize(payload):
         if not isinstance(row,dict) or set(row)!={"role","content"}:
             raise ModelError("invalid_message")
         role,value=row["role"],row["content"]
-        if role not in ("user","assistant","system") or (role=="system" and i!=0):
+        if not isinstance(role,str) or role not in ("user","assistant","system") or (role=="system" and i!=0):
             raise ModelError("invalid_role")
         if not isinstance(value,str) or not value.strip():
             raise ModelError("invalid_content")
@@ -214,7 +214,13 @@ def run_completion(raw,attempt,data):
 
 
 def setup_agentix_model_api(app):
-    # Queue admission is bounded by the database lock; no new worker service.
+    # Reject excess work rather than enqueue unbounded provider calls.
+    active=set()
+    def release(task):
+        active.discard(task)
+        if not task.cancelled():
+            task.exception()
+
     def error(code,status):
         return web.json_response({"error":{"message":code,"type":"agentix_api_error","code":code}},status=status,
             headers={"Cache-Control":"no-store"})
@@ -242,7 +248,13 @@ def setup_agentix_model_api(app):
                 if len(buf)>MAX_BODY:
                     raise ModelError("request_too_large",413)
             data=normalize(json.loads(buf))
-            result=await asyncio.to_thread(run_completion,raw,attempt,data)
+            if active:
+                raise ModelError("model_busy",429)
+            task=asyncio.create_task(asyncio.to_thread(run_completion,raw,attempt,data))
+            active.add(task)
+            task.add_done_callback(release)
+            # Disconnect does not interrupt a credit settlement.
+            result=await asyncio.shield(task)
             return reply(result)
         except ModelError as exc:
             return error(exc.code,exc.status)
