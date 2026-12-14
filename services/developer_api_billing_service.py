@@ -434,12 +434,15 @@ def create_billed_api_job(
     idempotency_key: str,
     request_payload: Dict[str, Any],
     require_positive_price: bool = False,
+    metered_output_cap: Optional[int] = None,
 ) -> Dict[str, Any]:
     ensure_api_billing_tables()
     code = normalize_product_code(product_code)
     key = normalize_idempotency_key(idempotency_key)
     fingerprint = canonical_request_fingerprint(request_payload)
     clean_job_type = str(job_type or code).strip().lower()[:80] or code
+    if metered_output_cap is not None and (clean_job_type != "agentix_model" or code not in {"agentix_flash_text","agentix_quantum_text","agentix_pro_text"}):
+        raise ApiBillingError("invalid_metered_product")
     conn = get_connection()
     cursor = conn.cursor()
     try:
@@ -474,6 +477,13 @@ def create_billed_api_job(
         units = int(product.get("unit_price") or 0)
         if require_positive_price and units <= 0:
             raise ApiBillingError("api_product_price_not_approved")
+        if metered_output_cap is not None:
+            from services.agentix_api_metering import TariffError, quote
+            try:
+                units, snapshot = quote(product, metered_output_cap)
+            except TariffError as exc:
+                raise ApiBillingError("api_product_tariff_not_approved") from exc
+            request_payload = {**request_payload, "tariff_snapshot": snapshot}
         current_balance = int(client.get("credit_balance") or 0)
         if current_balance < units:
             raise ApiBillingError(
@@ -569,7 +579,7 @@ def _load_job_context_for_update(cursor, job_id: str) -> Tuple[Dict[str, Any], D
     return client, job, reservation
 
 
-def complete_api_job_success(job_id: str, result_payload: Dict[str, Any]) -> Dict[str, Any]:
+def complete_api_job_success(job_id: str, result_payload: Dict[str, Any], *, metered_usage: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
     ensure_api_billing_tables()
     conn = get_connection()
     cursor = conn.cursor()
@@ -581,6 +591,28 @@ def complete_api_job_success(job_id: str, result_payload: Dict[str, Any]) -> Dic
             return {"ok": True, "idempotent": True, "job": job, "reservation": reservation}
         units = int(reservation.get("units") or 0)
         balance = int(client.get("credit_balance") or 0)
+        if job.get("job_type") == "agentix_model":
+            from services.agentix_api_metering import TariffError, settle
+            try:
+                raw = job.get("request_json")
+                data = json.loads(raw) if isinstance(raw,str) else raw
+                snapshot = data.get("tariff_snapshot") if isinstance(data,dict) else None
+                units, release = settle(snapshot, metered_usage, units)
+            except (TariffError, ValueError, TypeError) as exc:
+                raise ApiBillingError("unverified_metered_settlement") from exc
+            if balance + release > 2**31-1:
+                raise ApiBillingError("api_balance_overflow")
+            if release:
+                balance += release
+                cursor.execute("UPDATE api_clients SET credit_balance=%s, updated_at=NOW() WHERE id=%s",
+                    (balance,int(reservation["client_id"])))
+                _insert_ledger(cursor,client_id=int(reservation["client_id"]),
+                    reservation_id=reservation["reservation_id"],job_id=str(job_id),
+                    event_type="release_unused",amount=release,balance_after=balance,
+                    idempotency_key=f"release_unused:{reservation['reservation_id']}",
+                    metadata={"charged_units":units,"reserved_units":int(reservation["units"])})
+        elif metered_usage is not None:
+            raise ApiBillingError("invalid_metered_job")
         cursor.execute(
             """
             UPDATE api_credit_reservations
@@ -634,8 +666,15 @@ def complete_api_job_failure(job_id: str, error: str) -> Dict[str, Any]:
             conn.commit()
             return {"ok": True, "idempotent": True, "job": job, "reservation": reservation}
         units = int(reservation.get("units") or 0)
+        if job.get("job_type") == "agentix_model" and reservation.get("status") == "charged":
+            # Only the net charged units remain refundable after unused credit release.
+            units = int(job.get("units_charged") or 0)
+            if not 0 < units <= int(reservation.get("units") or 0):
+                raise ApiBillingError("invalid_metered_refund")
         current_balance = int(client.get("credit_balance") or 0)
         next_balance = current_balance + units
+        if next_balance > 2**31-1:
+            raise ApiBillingError("api_balance_overflow")
         client_id = int(reservation.get("client_id") or 0)
         cursor.execute(
             "UPDATE api_clients SET credit_balance=%s, updated_at=NOW() WHERE id=%s",
