@@ -75,3 +75,33 @@ model calls and nine earlier backend tests still require qualification. Direct G
 local runner. Real incremental streaming remains off until a tested partial
 delivery/cancellation accounting policy exists. Studio, image/video/music
 generation are explicitly out of this release scope.
+
+## Incremental SSE qualification
+
+The separate VELIA_AGENTIX_STREAM_PILOT_ENABLED flag is required on both
+gateway and authority, in addition to existing model pilot gates. Disabled
+by default. The same POST /v1/chat/completions route accepts stream=true and
+optional stream_options.include_usage. The authority emits real provider
+text as it arrives after the existing maximum credit reservation succeeds.
+The gateway uses a fixed upstream route, no buffering of the complete
+response, preserves pre-stream HTTP error status and does not fabricate
+completion markers.
+
+The bounded bridge isolates delivery from generation and settlement.
+A disconnected client does not cancel an admitted generation. A completed,
+verified generation is charged for actual usage even if delivery fails;
+unused reserved credits are released. On provider failure or unverified
+usage the existing reserved-only refund policy applies, including after
+partial delivery. This may give partial output without charge; pilot quotas
+bound the exposure. No invented partial-usage billing. Final finish reason,
+optional usage and [DONE] are emitted only after successful settlement.
+No automatic retry or replay of a paid request.
+
+Five local aiohttp/bridge tests passed, including genuinely incremental
+delivery before completion, final verified usage, early HTTP error, partial
+failure without DONE and queue overflow. The source and test blob hashes
+matched GitHub. Additional model request normalization test is defined.
+Actual provider streaming, PostgreSQL accounting, client disconnect and
+gateway end-to-end integration remain to be qualified. No model requests,
+prices, key issuance or payments were activated by this change. Generation
+of images, video and music remains excluded.
