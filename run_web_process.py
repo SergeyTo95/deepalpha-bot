@@ -115,6 +115,24 @@ def main() -> None:
 
     install_http_security(deepalpha_web.app, admin_routes_module)
     install_velia_admin_observability(admin_routes_module)
+    # Qualification only: reuse the actual owner-only Control Center guard.
+    # No migration, payment, developer payout or secondary worker starts here.
+    if os.getenv("VELIA_AGENTIX_FINANCIAL_REPORT_ENABLED", "").strip().lower() == "true":
+        from agentix.financial_control import FinancialControl
+        from agentix.financial_control_routes import setup_financial_control_routes
+        from agentix.tron_topup import TopupStore
+
+        async def authorize_agentix_finance(request):
+            return (await admin_routes_module._guard(request)) is None
+
+        setup_financial_control_routes(
+            deepalpha_web.app,
+            control=FinancialControl(TopupStore(), enabled=True, payment_source="canonical"),
+            authorize_operator=authorize_agentix_finance,
+            prefix="/admin/agentix-finance",
+        )
+        if not any(path == "/admin/agentix-finance" for _, path in admin_routes_module.SECTIONS):
+            admin_routes_module.SECTIONS.append(("Agentix Finance", "/admin/agentix-finance"))
     if not any(path == "/admin/factory-pilot" for _, path in admin_routes_module.SECTIONS):
         admin_routes_module.SECTIONS.append(("Factory Pilot", "/admin/factory-pilot"))
     setup_factory_pilot_admin_routes(
