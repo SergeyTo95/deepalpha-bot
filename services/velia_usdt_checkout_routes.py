@@ -1,6 +1,8 @@
 from __future__ import annotations
 
 import asyncio
+import base64
+import io
 import hmac
 import html
 import json
@@ -12,6 +14,7 @@ from aiohttp import web
 from services.velia_usdt_checkout_service import (
     create_usdt_payment_intent,
     get_usdt_intent_for_user,
+    list_usdt_intents_for_user,
     usdt_checkout_catalog,
 )
 
@@ -65,7 +68,7 @@ def _checkout_page(catalog: Dict[str, Any], csrf_token: str, intent: Optional[Di
     network_options = "".join(
         f'<option value="{html.escape(str(item["network"]))}">{html.escape(str(item["network"]).upper())} · USDT</option>'
         for item in networks
-        if item.get("configured")
+        if item.get("configured") and item.get("checkout_ready")
     )
     product_cards = []
     for product in products:
@@ -135,6 +138,23 @@ def _checkout_page(catalog: Dict[str, Any], csrf_token: str, intent: Optional[Di
 </main></body></html>"""
 
 
+def _with_tron_qr(result):
+    """Local QR, address only. A QR failure never creates a second invoice."""
+    intent = result.get("intent") if result.get("ok") else None
+    if not intent or intent.get("network") != "tron" or intent.get("status") not in ("created", "awaiting_payment"):
+        return result
+    try:
+        from agentix.economy_draft import address_payload
+        import qrcode
+        address = intent["deposit_address"]
+        address_payload(address)
+        out = io.BytesIO()
+        qrcode.make(address).save(out, format="PNG")
+        return {**result, "qr": "data:image/png;base64," + base64.b64encode(out.getvalue()).decode("ascii")}
+    except Exception:
+        return result
+
+
 def setup_velia_usdt_checkout_routes(
     app: web.Application,
     mobile_routes_module: Any,
@@ -151,7 +171,7 @@ def setup_velia_usdt_checkout_routes(
         auth = require_mobile_auth(request)
         if not auth:
             return _json({"ok": False, "error": "unauthorized"}, 401)
-        return _json(usdt_checkout_catalog())
+        return _json(await asyncio.to_thread(usdt_checkout_catalog))
 
     async def mobile_create_intent(request: web.Request) -> web.Response:
         if not mobile_api_available():
@@ -174,6 +194,15 @@ def setup_velia_usdt_checkout_routes(
             network=str(data.get("network") or ""),
             idempotency_key=str(data.get("idempotency_key") or ""),
         )
+        return _json(await asyncio.to_thread(_with_tron_qr, result), 200 if result.get("ok") else 400)
+
+    async def mobile_history(request: web.Request) -> web.Response:
+        if not mobile_api_available():
+            return _json({"ok": False, "error": "velia_mobile_api_disabled"}, 503)
+        auth = require_mobile_auth(request)
+        if not auth:
+            return _json({"ok": False, "error": "unauthorized"}, 401)
+        result = await asyncio.to_thread(list_usdt_intents_for_user, int(auth["user_id"]))
         return _json(result, 200 if result.get("ok") else 400)
 
     async def mobile_intent(request: web.Request) -> web.Response:
@@ -187,7 +216,7 @@ def setup_velia_usdt_checkout_routes(
             int(auth["user_id"]),
             request.match_info.get("reference", ""),
         )
-        return _json(result, 200 if result.get("ok") else 404)
+        return _json(await asyncio.to_thread(_with_tron_qr, result), 200 if result.get("ok") else 404)
 
     async def web_checkout(request: web.Request) -> web.Response:
         user_id = _web_user_id(web_user_resolver, request)
@@ -201,7 +230,7 @@ def setup_velia_usdt_checkout_routes(
         if reference:
             loaded = await asyncio.to_thread(get_usdt_intent_for_user, user_id, reference)
             intent = loaded.get("intent") if loaded.get("ok") else None
-        return _secure_html(_checkout_page(usdt_checkout_catalog(), csrf_token, intent), csrf_token=csrf_token)
+        return _secure_html(_checkout_page(await asyncio.to_thread(usdt_checkout_catalog), csrf_token, intent), csrf_token=csrf_token)
 
     async def web_create_intent(request: web.Request) -> web.Response:
         user_id = _web_user_id(web_user_resolver, request)
@@ -223,7 +252,7 @@ def setup_velia_usdt_checkout_routes(
             idempotency_key=idem,
         )
         if not result.get("ok"):
-            body = _checkout_page(usdt_checkout_catalog(), cookie_csrf)
+            body = _checkout_page(await asyncio.to_thread(usdt_checkout_catalog), cookie_csrf)
             body = body.replace("</main>", f'<p class="warning">Не удалось создать счёт: {html.escape(str(result.get("error") or "error"))}</p></main>')
             return _secure_html(body)
         reference = str((result.get("intent") or {}).get("public_reference") or "")
@@ -241,6 +270,7 @@ def setup_velia_usdt_checkout_routes(
         return _json(result, 200 if result.get("ok") else 404)
 
     app.router.add_get("/mobile-api/v1/economy/usdt/catalog", mobile_catalog)
+    app.router.add_get("/mobile-api/v1/economy/usdt/history", mobile_history)
     app.router.add_post("/mobile-api/v1/economy/usdt/intents", mobile_create_intent)
     app.router.add_get("/mobile-api/v1/economy/usdt/intents/{reference}", mobile_intent)
     app.router.add_get("/velia/pay", web_checkout)
