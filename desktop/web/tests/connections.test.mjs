@@ -420,7 +420,7 @@ test('Google planner retains original English request after Russian tool results
   try{
     globalThis.fetch=async(url,options)=>{
       if(url.endsWith('/verify'))return Response.json({ok:true,connection_id:'google-current'});
-      if(url.endsWith('/tools'))return Response.json({ok:true,tools:[{name:'gmail_search',description:'Find messages'}]});
+      if(url.endsWith('/tools'))return Response.json({ok:true,tools:[{name:'gmail_search',description:'Find messages',inputSchema:{type:'object',properties:{query:{type:'string'}},required:['query']}}]});
       assert.ok(url.endsWith('/call'));calls.push(JSON.parse(options.body));
       return Response.json({ok:true,isError:false,text:JSON.stringify({messages:[{subject:'QA result'}]})});
     };
@@ -435,7 +435,7 @@ test('Google planner retains original English request after Russian tool results
           assert.ok(payload.messages.at(-1).content.includes(prompt));
           assert.match(payload.messages.at(-1).content,/explicitly requested another answer or translation language/);
         }
-        const plan=n++===0?{tool:'gmail_search',arguments:{query:'in:inbox',limit:3}}:{answer:'The latest email subject is QA result.'};
+        const plan=n++===0?{tool:'gmail_search',arguments:{query:'in:inbox'}}:{answer:'The latest email subject is QA result.'};
         return new Response('data: '+JSON.stringify({choices:[{delta:{content:JSON.stringify(plan)},finish_reason:'stop'}]})+'\n\ndata: [DONE]\n\n',{headers:{'Content-Type':'text/event-stream'}});
       }});
     assert.equal(answer,'The latest email subject is QA result.');
