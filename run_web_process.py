@@ -212,6 +212,8 @@ def main() -> None:
 
     setup_developer_api_openapi_routes(deepalpha_web.app)
     setup_developer_api_routes(deepalpha_web.app)
+    from services.agentix_model_api import setup_agentix_model_api
+    setup_agentix_model_api(deepalpha_web.app)
     setup_developer_api_opportunity_routes(deepalpha_web.app)
     setup_developer_api_webhook_routes(deepalpha_web.app)
     setup_developer_portal_routes(deepalpha_web.app)
