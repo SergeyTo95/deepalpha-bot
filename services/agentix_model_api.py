@@ -2,7 +2,7 @@
 
 Default off. Only explicitly approved test projects and models:invoke keys.
 No tools, public live keys, streaming to callers, prompt persistence or
-provider retries. Approved fixed-price products must exist before reservation.
+provider retries. Approved metered products must exist before reservation.
 """
 import asyncio
 import hashlib
@@ -84,11 +84,16 @@ def config_for(model):
 
 def approved_models():
     from services.developer_api_billing_service import list_api_products
+    from services.agentix_api_metering import TariffError, quote
     products={p["product_code"]:p for p in list_api_products()}
     result=[]
     for model,code in PRODUCTS.items():
         p=products.get(code,{})
-        if p.get("enabled") and int(p.get("unit_price") or 0)>0 and config_for(model):
+        try:
+            quote(p,MAX_OUTPUT_TOKENS)
+        except TariffError:
+            continue
+        if config_for(model):
             result.append({"id":model,"object":"model","created":0,"owned_by":"velia"})
     return result
 
@@ -173,7 +178,8 @@ def run_completion(raw,attempt,data):
             reserved=create_billed_api_job(client_id=int(auth["client_id"]),key_id=int(auth["key_id"]),
                 job_type="agentix_model",product_code=PRODUCTS[data["model"]],
                 idempotency_key="agentix-model:"+attempt,
-                request_payload={"model":data["model"],"digest":request_digest(data)},require_positive_price=True)
+                request_payload={"model":data["model"],"digest":request_digest(data)},require_positive_price=True,
+                metered_output_cap=data["max_tokens"])
         except ApiBillingError as exc:
             raise ModelError(exc.code,402 if exc.code=="insufficient_api_credits" else 409) from None
         if reserved.get("idempotent"):
@@ -182,13 +188,17 @@ def run_completion(raw,attempt,data):
         job_id=reserved["job"]["job_id"]
         try:
             text,finish,usage=generate(data,config)
+            from services.agentix_api_metering import settle
+            raw_snapshot=reserved["job"]["request_json"]
+            snapshot=json.loads(raw_snapshot) if isinstance(raw_snapshot,str) else raw_snapshot
+            settle(snapshot["tariff_snapshot"],usage,int(reserved["reservation"]["units"]))
         except Exception:
             complete_api_job_failure(job_id,"model_generation_failed")
             raise ModelError("model_generation_failed",502) from None
         # Store metadata only. If settlement is uncertain, never issue a refund
         # automatically here and never return an uncharged answer.
-        complete_api_job_success(job_id,{"model":data["model"],"usage":usage,"finish_reason":finish})
-        charged=int(reserved["reservation"]["units"])
+        settled=complete_api_job_success(job_id,{"model":data["model"],"usage":usage,"finish_reason":finish},metered_usage=usage)
+        charged=int(settled["job"]["units_charged"])
         status=200
         return {"id":"chatcmpl-"+job_id,"object":"chat.completion","created":int(time.time()),
                 "model":data["model"],"choices":[{"index":0,"message":{"role":"assistant","content":text},
