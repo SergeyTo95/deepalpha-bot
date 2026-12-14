@@ -143,3 +143,13 @@ def test_live_router_criterion_rejects_reset_actions_and_allows_a_warning():
 def test_phone_live_criterion_preserves_documented_names_and_rejects_corruption(answer, expected):
     from desktop.probe_request_intent import phone_answer
     assert phone_answer(answer) is expected
+
+
+def test_reply_language_uses_latest_question_not_account_locale():
+    from velia_request_understanding import reply_language_instruction
+    instruction = reply_language_instruction("ru")
+    assert "language of the latest genuine user request" in instruction
+    assert "account locale ru may be used as a fallback" in instruction
+    assert "explicit request for a particular answer or translation language" in instruction
+    assert "must not override a clear current request" in instruction
+    assert "language of the latest genuine user request" in reply_language_instruction("")

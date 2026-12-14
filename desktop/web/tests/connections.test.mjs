@@ -412,3 +412,34 @@ test('Standalone Google Keep operations are unsupported without affecting other 
   for(const prompt of ['Что такое Google Keep?','Сравни Google Keep и Tasks','Создай задачу в Google Tasks','Создай документ в Google Docs','Как создать заметку в Google Keep?','Создай документ в Google Docs с текстом «Google Keep заметка»','Создай заметку в Google Tasks и Google Keep'])assert.equal(unsupportedGoogleKeepIntent(prompt),false);
   for(const prompt of ['Создай задачу в Google Tasks','Создай документ в Google Docs','Создай событие в Google Calendar','Найди файл в Google Drive','Создай таблицу в Google Sheets','Создай контакт в Google Contacts','Создай черновик Gmail'])assert.equal(cloudProvider(prompt),'google');
 });
+
+
+test('Google planner retains original English request after Russian tool results',async()=>{
+  const original=globalThis.fetch,calls=[];
+  const prompt='Check my Gmail inbox and show me the subjects of my three most recent emails';
+  try{
+    globalThis.fetch=async(url,options)=>{
+      if(url.endsWith('/verify'))return Response.json({ok:true,connection_id:'google-current'});
+      if(url.endsWith('/tools'))return Response.json({ok:true,tools:[{name:'gmail_search',description:'Find messages'}]});
+      assert.ok(url.endsWith('/call'));calls.push(JSON.parse(options.body));
+      return Response.json({ok:true,isError:false,text:JSON.stringify({messages:[{subject:'QA result'}]})});
+    };
+    let n=0;
+    const user={role:'user',content:prompt,requestId:'english-gmail-test'};
+    const answer=await runCloudAgent({provider:'google',model:'velia-flash',user,history:[{role:'assistant',content:'Привет!'}],signal:new AbortController().signal,
+      progress:()=>{},persist:async()=>{},request:async(path,payload)=>{
+        assert.match(payload.messages[0].content,/language of the original end-user request/);
+        if(n===0)assert.equal(payload.messages.at(-1).content,prompt);
+        else{
+          assert.match(payload.messages.at(-1).content,/Результат инструмента gmail_search/);
+          assert.ok(payload.messages.at(-1).content.includes(prompt));
+          assert.match(payload.messages.at(-1).content,/explicitly requested another answer or translation language/);
+        }
+        const plan=n++===0?{tool:'gmail_search',arguments:{query:'in:inbox',limit:3}}:{answer:'The latest email subject is QA result.'};
+        return new Response('data: '+JSON.stringify({choices:[{delta:{content:JSON.stringify(plan)},finish_reason:'stop'}]})+'\n\ndata: [DONE]\n\n',{headers:{'Content-Type':'text/event-stream'}});
+      }});
+    assert.equal(answer,'The latest email subject is QA result.');
+    assert.equal(calls.length,1);
+    assert.equal(n,2);
+  }finally{globalThis.fetch=original;}
+});
