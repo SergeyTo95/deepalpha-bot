@@ -90,11 +90,14 @@ def approved_models():
     for model,code in PRODUCTS.items():
         p=products.get(code,{})
         try:
-            quote(p,MAX_OUTPUT_TOKENS)
+            maximum,snapshot=quote(p,MAX_OUTPUT_TOKENS)
         except TariffError:
             continue
         if config_for(model):
-            result.append({"id":model,"object":"model","created":0,"owned_by":"velia"})
+            result.append({"id":model,"object":"model","created":0,"owned_by":"velia",
+                "agentix_pricing":{"currency":"api_credits","version":snapshot["version"],
+                "input_per_million":snapshot["input_per_million"],"output_per_million":snapshot["output_per_million"],
+                "minimum":snapshot["minimum"],"maximum_reserve":maximum}})
     return result
 
 
