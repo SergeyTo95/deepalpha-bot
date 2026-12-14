@@ -94,6 +94,11 @@ export function mountAgentixApiPlatform(root,{isAuthenticated=()=>false,currentA
     el('code','POST /v1/vision/analyze'),
     el('p','visual — описание; detail — детальный анализ; ocr — распознавание текста. JPEG, PNG, WebP до 3 МБ. Только inline base64; без внешних ссылок. Генерация изображений не поддерживается.'));
   panel.append(visionDocs);
+  const voiceDocs=el('section',null,'agentix-api-docs');
+  voiceDocs.append(el('h3','Velyon Core · Voice'),el('p','Распознавание речи и синтез VELIA Velvet. Закрытый пилот, требуется отдельный доступ.'),
+    el('code','POST /v1/voice/transcribe'),el('p','WAV PCM 16-bit mono, до 15 секунд и 1 МБ. Распознавание использует существующий внешний ASR-сервис.'),
+    el('code','POST /v1/voice/speech'),el('p','Только velia-velvet, до 240 символов. Ответ — WAV в base64. Без клонирования голосов.'));
+  panel.append(voiceDocs);
   const playground=el('section',null,'agentix-api-docs');playground.append(el('h3','Playground'));
   keyInput=input('Тестовый API-ключ');keyInput.type='password';keyInput.autocomplete='off';keyInput.spellcheck=false;
   const select=el('select');select.setAttribute('aria-label','API-метод');
