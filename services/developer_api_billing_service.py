@@ -661,7 +661,7 @@ def complete_api_job_failure(job_id: str, error: str, *, reserved_only: bool = F
     cursor = conn.cursor()
     try:
         client, job, reservation = _load_job_context_for_update(cursor, job_id)
-        if reserved_only and (job.get("job_type") != "agentix_model" or reservation.get("status") != "reserved"):
+        if reserved_only and (job.get("job_type") not in {"agentix_model","agentix_vision"} or reservation.get("status") != "reserved"):
             raise ApiBillingError("reservation_not_recoverable")
         transition = resolve_reservation_transition(str(reservation.get("status") or ""), "refund")
         if transition["idempotent"]:
