@@ -58,6 +58,34 @@ class StreamTests(unittest.IsolatedAsyncioTestCase):
     async def test_failure_after_partial_has_no_done(self):await self.exercise('failure')
     async def test_error_before_stream_keeps_http_status(self):await self.exercise('early')
 
+    async def test_disconnected_client_does_not_cancel_worker(self):
+        release=asyncio.Event();settled=asyncio.Event();workers=[]
+        async def handler(request):
+            bridge=StreamBridge()
+            async def work():
+                bridge.publish('job_fixture','first')
+                await release.wait()
+                bridge.publish('job_fixture','last')
+                settled.set()
+                return {'id':'chatcmpl-job_fixture','choices':[{'finish_reason':'stop'}],
+                        'usage':{'prompt_tokens':2,'completion_tokens':2,'total_tokens':4}}
+            task=asyncio.create_task(work());workers.append(task)
+            try:
+                return await serve_stream(request,task,bridge,'velia-flash',include_usage=True,
+                    error_reply=lambda exc:web.json_response({'error':'failed'},status=503))
+            except ConnectionError:
+                return web.Response(status=503)
+        app=web.Application();app.router.add_get('/',handler)
+        async with TestClient(TestServer(app)) as client:
+            response=await asyncio.wait_for(client.get('/'),2)
+            await asyncio.wait_for(response.content.readline(),2)
+            response.close()
+            release.set()
+            await asyncio.wait_for(settled.wait(),2)
+            result=await asyncio.wait_for(asyncio.shield(workers[0]),2)
+            self.assertEqual(result['usage']['total_tokens'],4)
+            self.assertFalse(workers[0].cancelled())
+
     async def test_frame_escapes_newline(self):
         raw=frame({'text':'one\ntwo'})
         self.assertEqual(raw.count(b'\n'),2)
