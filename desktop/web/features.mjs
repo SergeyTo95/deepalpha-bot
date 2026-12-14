@@ -22,6 +22,8 @@ import {renderMarkdown, apiError} from './core.mjs';
 import {mountWork} from './work.mjs';
 import {mountFinanceCenter} from './finance-center.mjs';
 import {mountAgentix} from './agentix.mjs';
+import {mountDeveloperCenter} from './agentix-developer-center.mjs';
+import {mountTronCheckout} from './tron-checkout.mjs';
 import {mountFigma} from './figma.mjs';
 import {mountConnections,mountGithubRepositories} from './connections.mjs';
 import {mountTokenPurchase} from './token-purchase.mjs';
@@ -375,6 +377,10 @@ export function setupFeatures({notebook,pulse,webPush,openPulseResource=()=>{},o
             return result.project;
           }
         });
+        if(signedIn()){
+          const account=secretaryAccount(), active=controller.signal;
+          mountDeveloperCenter(body,{request:call,isCurrent:()=>ticket===epoch&&signedIn()&&!active.aborted&&secretaryAccount()===account});
+        }
         return;
       }
       if (name === 'guardian') {
@@ -470,6 +476,10 @@ export function setupFeatures({notebook,pulse,webPush,openPulseResource=()=>{},o
           onRefresh:()=>{if(ticket===epoch && section==='balance')open('balance');},
           request:call,productEvent,isCurrent:()=>ticket===epoch && section==='balance' && signedIn(),
         });
+        if(signedIn()){
+          const account=secretaryAccount(), active=controller.signal;
+          mountTronCheckout(livePurchases,{request:call,isCurrent:()=>ticket===epoch&&section==='balance'&&signedIn()&&!active.aborted&&secretaryAccount()===account,onPaid:()=>{if(ticket===epoch&&secretaryAccount()===account)open('balance');}});
+        }
       }
       else if (name === 'research' || name === 'medical') {
         await topicHistory(name, body, ticket);
