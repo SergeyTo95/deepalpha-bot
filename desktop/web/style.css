@@ -2148,3 +2148,17 @@ dialog::backdrop {
 }
 @media(max-width:340px){.agentix-hero-features>span{flex-direction:column;gap:3px}.agentix-hero-mark{flex-basis:44px;height:44px}.agentix-home-hero .agentix-overline{font-size:9px}}
 @media(prefers-reduced-motion:reduce){.agentix-entry-arrow{transition:none}}
+
+/* Agentix API Platform: compact private workspace. */
+.agentix-api-platform,.agentix-api-workspace,.agentix-api-project,.agentix-api-docs,.agentix-api-secret:not(:empty){display:grid;gap:10px;min-width:0}
+.agentix-api-platform h3,.agentix-api-platform h4{margin:0;line-height:1.4}
+.agentix-api-platform p{margin:0;font-size:13px;line-height:1.5;overflow-wrap:anywhere}
+.agentix-api-platform input,.agentix-api-platform select{min-height:44px;width:100%;min-width:0}
+.agentix-api-platform button{min-height:44px;white-space:normal}
+.agentix-api-project{padding:14px}
+.agentix-api-key{display:flex;align-items:center;flex-wrap:wrap;gap:8px;padding:10px 0;border-top:1px solid var(--border)}
+.agentix-api-key code{overflow-wrap:anywhere;font-size:12px}.agentix-api-key small{color:var(--soft)}
+.agentix-api-secret:not(:empty){padding:14px;border:1px solid var(--ax-border);border-radius:12px;background:var(--surface)}
+.agentix-api-docs{padding:12px 0;border-top:1px solid var(--ax-border)}
+.agentix-api-docs pre{white-space:pre-wrap;overflow-wrap:anywhere;max-height:240px;overflow:auto;margin:0}
+.agentix-api-docs pre:empty{display:none}
