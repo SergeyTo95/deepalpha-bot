@@ -1,5 +1,6 @@
 """Dedicated Agentix credential gateway; never relay arbitrary paths or secrets."""
 import json
+import os
 import re
 from aiohttp import web
 from velia_desktop_routes import AuthenticationUnavailable
@@ -49,6 +50,8 @@ def setup_agentix_api_platform(app, *, session_for, same_origin, upstream, json_
         return response
 
     async def portal(request):
+        if os.getenv("VELIA_AGENTIX_API_PLATFORM_ENABLED","").strip().lower()!="true":
+            return respond({"ok":False,"error":"agentix_api_disabled"},503)
         action=request.match_info["action"]
         if ACTIONS.get(action)!=request.method or request.query:
             return respond({"ok":False,"error":"invalid_request"},400)
@@ -79,6 +82,8 @@ def setup_agentix_api_platform(app, *, session_for, same_origin, upstream, json_
             return respond({"ok":False,"error":"invalid_request"},400)
 
     async def public_read(request):
+        if os.getenv("VELIA_AGENTIX_API_PLATFORM_ENABLED","").strip().lower()!="true":
+            return respond({"ok":False,"error":"agentix_api_disabled"},503)
         endpoint=request.match_info["endpoint"]
         if endpoint not in READ_ENDPOINTS or request.query:
             return respond({"ok":False,"error":"invalid_request"},400)
