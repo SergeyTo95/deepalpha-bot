@@ -40,6 +40,6 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          for test in test_agentix_economy_draft.py test_agentix_tron_topup.py test_agentix_treasury_ledger.py test_agentix_developer_center.py test_financial_control.py test_financial_control_routes.py test_agentix_economy_postgres.py; do
+          for test in test_agentix_economy_draft.py test_agentix_tron_topup.py test_agentix_treasury_ledger.py test_agentix_developer_center.py test_financial_control.py test_financial_control_routes.py test_tron_checkout_gate.py test_agentix_economy_postgres.py; do
             python -m unittest discover -s tests -p "$test" -v
           done
