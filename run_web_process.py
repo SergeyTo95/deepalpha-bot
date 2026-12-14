@@ -228,6 +228,10 @@ def main() -> None:
         deepalpha_web.app,
         web_user_resolver,
     )
+    from services.agentix_api_platform import setup_agentix_api_platform
+    setup_agentix_api_platform(deepalpha_web.app,
+        require_auth=velia_mobile_routes_module._require_mobile_auth,
+        api_available=velia_mobile_routes_module._mobile_api_available)
     setup_velia_mobile_commercial_routes(
         deepalpha_web.app,
         velia_mobile_routes_module,
