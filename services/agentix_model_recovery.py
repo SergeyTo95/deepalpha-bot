@@ -8,7 +8,7 @@ import json
 
 
 def recover(*, apply=False, limit=50, kind='model'):
-    if kind not in ('model','vision','voice'):
+    if kind not in ('model','vision','voice','search'):
         raise ValueError('invalid_kind')
     job_type='agentix_'+kind
     lock_name='velia:agentix:'+kind+'-pilot'
@@ -57,7 +57,7 @@ def main():
     parser=argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--apply",action="store_true")
     parser.add_argument("--limit",type=int,default=50)
-    parser.add_argument("--kind",choices=("model","vision","voice"),default="model")
+    parser.add_argument("--kind",choices=("model","vision","voice","search"),default="model")
     args=parser.parse_args()
     print(json.dumps(recover(apply=args.apply,limit=args.limit,kind=args.kind)))
 
