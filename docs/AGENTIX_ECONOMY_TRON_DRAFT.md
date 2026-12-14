@@ -54,8 +54,8 @@ for these pure draft primitives.
   catalog on this branch prices in TON, not USD; no USDT conversion or price
   is inferred from it. Operator must approve a separate USDT pack catalog.
 - Checkout is invoice-based; stage 3 adds confirmed-history discovery and an
-  optional manual TXID fallback. Persistent background discovery and reconciliation
-  are not implemented.
+  optional manual TXID fallback. Stage 4 adds an opt-in persistent reconciliation loop; production
+  lifecycle registration remains pending.
 - Before activation, add distributed account/IP rate limits, address allocation
   quotas and reconciliation for expired or unmatched payments. The address
   pool requires operator-controlled custody, key isolation and inventory.
@@ -83,8 +83,8 @@ for these pure draft primitives.
   invoice time range; at most three pages of 50 records. History is never
   evidence for settlement: the original solidified receipt verifier and
   atomic balance ledger are reused. Ambiguous matches or exhausted pagination
-  require manual review. The index may lag. No independent background worker
-  or global reconciliation is installed.
+  require manual review. The index may lag. Stage 4 supplies an optional in-process worker, not installed in production;
+  global wallet reconciliation remains pending.
 - Draft policy: at most 3 concurrently active unpaid invoices and 10 newly
   created invoices per rolling day per account, checked under user row lock.
   These defaults are provisional; global rate limiting and wallet pool
@@ -93,14 +93,53 @@ for these pure draft primitives.
   approved prices, PostgreSQL test, browser integration test, actual live
   settlement and an end-to-end deployment remain pending. No funds accepted.
 
+## Stage 4 — Crypto Treasury and marketplace ledger
+
+- agentix/tron_treasury.py implements persistent reconciliation state,
+  per-invoice leased claims, stale-lease recovery, bounded batches and
+  retry backoff. It reuses the same verified settlement path as checkout.
+  Pending invoices are checked independently of browser sessions after the
+  lifecycle is explicitly attached. The draft scans within the original
+  payment window, continuing checks for up to 24 hours after invoice expiry.
+  Ambiguity and failed verification enter a review queue; unpaid invoices
+  also enter review after the grace period. Late and wrong-amount deposits
+  require separate operator investigation; they are not automatically
+  attributed or refunded. A periodic whole-wallet reconciliation is pending.
+- agentix/tron_treasury_lifecycle.py supplies an optional aiohttp cleanup
+  context in the existing account authority. No new process/service is
+  created. It is not registered in startup; no background work is running.
+- Address import accepts public addresses only, validates Base58Check,
+  never recycles assigned addresses, and records an operator audit event.
+  Operator identity and ownership verification are external trust gates.
+  Treasury overview and review queue are internal functions, not exposed
+  administrative endpoints or a finished dashboard. Totals describe recorded
+  settlements, not actual wallet holdings.
+- agentix/marketplace_ledger.py implements atomic credit reservation and
+  actual-use settlement against the existing users.token_balance. A fee
+  rate is captured at reservation, unused credits return on settlement, and
+  platform/developer allocations are immutable ledger entries. Duplicate
+  run IDs are checked and a repeated settlement cannot charge twice.
+  The developer summary is gross internal accrual, not a withdrawable
+  balance. The marketplace's trusted execution lifecycle, stale-reservation
+  recovery, cost pricing, moderation, chargeback and payout policies remain
+  rollout gates. No commission rate is enabled in production.
+- Default choices: 15-second lifecycle interval, up to five claims per
+  tick, 120-second lease, 30-second active retry and 5-minute post-expiry
+  retry, temporary error backoff up to 15 minutes. These are tunable draft
+  defaults, not a throughput or finality guarantee.
+- All services remain disabled by default. Do not run migrations against
+  production before testing PostgreSQL, existing balance spend paths, and
+  account-authority startup/authorization. No keys, money transfers,
+  sweeps, withdrawals, new server or paid dependency introduced.
+
 ## Validation status
 
-Six original and fourteen top-up Python test methods are defined. Stage 3
-adds history isolation, confirmed-history filtering, deduplication, receipt
-reverification and ambiguous-payment rejection. These are test definitions,
-not verified execution results. Local git ls-remote failed with DNS resolution
-unavailable, so the repository was not checked out to execute its suite.
-No green CI, Railway, live RPC or PostgreSQL result is claimed.
+Six original, fourteen top-up and nine treasury/ledger Python test methods
+are defined (29 total). New tests cover lease recovery, stale lease fencing,
+retry and review, address audit, concurrent reservation, refunds and
+account isolation. Test definitions are not execution results. Local
+git ls-remote was retried and failed to resolve github.com; no repository
+checkout, CI, live RPC, PostgreSQL or Railway result is claimed.
 
 References:
 - https://tether.to/en/supported-protocols/
