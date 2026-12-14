@@ -38,3 +38,39 @@ approve prices, test controlled project. No automatic funding from chat
 balance, no actual calls or charges during this change. Only the gateway
 release may be deployed with both model flags absent/false; authority remains
 undeployed pending qualification.
+
+## Metered billing qualification (supersedes fixed-price pilot)
+
+The same canonical product/reservation/job/credit ledger now supports
+versioned input and output credit rates per million tokens. The product's
+unit_price is the approved minimum; metadata.agentix_metering contains version,
+input_per_million and output_per_million. No rates or new products have been
+applied. An explicit operator CLI (services.agentix_api_tariff_admin) validates
+rates, defaults to dry-run, requires --apply to write and --activate to enable
+a product, and audits updates; versions must increase.
+
+The transaction locks the product, saves its tariff snapshot with the request
+digest, and reserves the maximum for a conservative 32,768 input-token bound
+and requested output cap (at most 1024). No user text is retained in that
+record. After a complete response, verified token counts determine actual
+credits: max(minimum, ceil((input*input_rate+output*output_rate)/1,000,000)).
+Unused credits are released in the same transaction as charge and result
+metadata. Missing, inconsistent or out-of-bound usage fails closed. Integer
+rounding avoids floating-point currency error. Refund of a charged metered
+job can only return net charged credits. Other product pricing paths retain
+the existing fixed-price behavior. /v1/models exposes approved rate snapshots.
+
+The operator recovery CLI (services.agentix_model_recovery) defaults to
+dry-run and acquires the same global pilot lock. Only queued model jobs with
+uncharged reservations older than 30 minutes are candidates; --apply requests
+a reserved-only refund through canonical billing. No provider replay, no
+automatic scheduled worker. Inactive clients or DB errors remain for operator
+review. A charged response lost on disconnect is not automatically refunded.
+
+Seven standalone metering tests ran locally and passed; source and test blob
+hashes matched the branch. Integration with canonical PostgreSQL billing,
+CLI recovery, authority startup, live model calls and nine earlier backend
+tests still require qualification. Direct GitHub clone fails DNS in the
+local runner. Real incremental streaming remains off until a tested partial
+delivery/cancellation accounting policy exists. Studio, image/video/music
+generation are explicitly out of this release scope.
