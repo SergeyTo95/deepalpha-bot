@@ -591,6 +591,9 @@ def test_gmail_draft_distinguishes_rejection_from_uncertain_write(monkeypatch,pr
             self.payload=payload
             self.content=self
         async def read(self,limit):return json.dumps(self.payload).encode()
+        async def iter_chunked(self,size):
+            raw=json.dumps(self.payload).encode()
+            for start in range(0,len(raw),7):yield raw[start:start+7]
         async def __aenter__(self):return self
         async def __aexit__(self,*args):return None
     class Session:
@@ -646,6 +649,9 @@ def test_google_partial_document_write_remains_uncertain_after_explicit_rejectio
             self.payload=payload
             self.content=self
         async def read(self,limit):return json.dumps(self.payload).encode()
+        async def iter_chunked(self,size):
+            raw=json.dumps(self.payload).encode()
+            for start in range(0,len(raw),7):yield raw[start:start+7]
         async def __aenter__(self):return self
         async def __aexit__(self,*args):return None
     class Session:
@@ -808,4 +814,59 @@ def test_existing_self_draft_send_requires_confirmation_and_verified_receipt():
         assert json.loads(receipt['text'])=={'sent':True,'message_id':'sent-1','subject':subject,'to':'self@example.com'}
         assert await bridge.call(owner,write)==receipt
         assert sum(path.endswith('/send') for _,path,_ in calls)==1
+    asyncio.run(scenario())
+
+
+@pytest.mark.parametrize('stored_matches',[True,False])
+def test_docs_create_reads_complete_chunked_receipt_and_verifies_actual_text(monkeypatch,stored_matches):
+    calls=[]
+    content='VELIA QA — text on two lines\nSecond line'
+    class Response:
+        status=200
+        def __init__(self,payload):
+            self.payload=payload
+            self.content=self
+        async def read(self,limit):
+            raise AssertionError('Success response must be read until EOF')
+        async def iter_chunked(self,size):
+            raw=json.dumps(self.payload,ensure_ascii=False).encode()
+            for start in range(0,len(raw),5):yield raw[start:start+5]
+        async def __aenter__(self):return self
+        async def __aexit__(self,*args):return None
+    class Session:
+        def __init__(self,**kwargs):pass
+        async def __aenter__(self):return self
+        async def __aexit__(self,*args):return None
+        def request(self,method,url,**kwargs):
+            calls.append((method,url,kwargs))
+            if url.endswith('/userinfo'):return Response({'email':'fixture@example.test'})
+            if method=='POST' and url.endswith('/v1/documents'):
+                return Response({'documentId':'doc-verified'})
+            if method=='POST' and url.endswith('/doc-verified:batchUpdate'):
+                assert kwargs['json']['requests'][0]['insertText']['text']==content
+                return Response({'documentId':'doc-verified','replies':[{}]})
+            if method=='GET' and url.endswith('/doc-verified'):
+                lines=(content+'\n').splitlines(keepends=True) if stored_matches else ['\n']
+                return Response({'documentId':'doc-verified','body':{'content':[
+                    {'paragraph':{'elements':[{'textRun':{'content':line}}]}} for line in lines]}})
+            raise AssertionError((method,url))
+    monkeypatch.setattr(workspace_module,'ClientSession',Session)
+    async def scenario():
+        bridge=WorkspaceConnector('google')
+        owner=('7','session-7')
+        linked=await bridge.connect(owner,'private-access-token',oauth_expires=4000000000)
+        data={'connection_id':linked['connection_id'],'request_id':'request-1234','run_id':'run-12345',
+              'operation_id':'operation-1234','name':'docs_create',
+              'arguments':{'title':'Test','text':content}}
+        if stored_matches:
+            result=await bridge.call(owner,data)
+            assert json.loads(result['text'])['document_id']=='doc-verified'
+            assert await bridge.call(owner,data)==result
+        else:
+            for _ in range(2):
+                with pytest.raises(FigmaError,match='execution_uncertain'):
+                    await bridge.call(owner,data)
+        assert sum(method=='POST' and url.endswith('/v1/documents') for method,url,_ in calls)==1
+        assert sum(url.endswith(':batchUpdate') for _,url,_ in calls)==1
+        assert sum(method=='GET' and url.endswith('/doc-verified') for method,url,_ in calls)==1
     asyncio.run(scenario())

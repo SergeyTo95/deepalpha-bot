@@ -613,10 +613,23 @@ class WorkspaceConnector(FigmaConnector):
                             body.extend(chunk)
                             if len(body)>10*1024*1024:raise FigmaError('connection_file_too_large',413)
                         return bytes(body)
-                    body=await response.content.read(1000001)
-                    if len(body)>1000000:
-                        raise FigmaError('connection_response_too_large',502)
-                    return body.decode()[:24000] if plain else json.loads(body)
+                    # StreamReader.read(n) may return before the whole response has
+                    # arrived. A truncated create receipt must never prevent the
+                    # next step of a document write or trigger a duplicate create.
+                    body=bytearray()
+                    async for chunk in response.content.iter_chunked(65536):
+                        body.extend(chunk)
+                        if len(body)>1000000:
+                            raise FigmaError('connection_response_too_large',502)
+                    if plain:
+                        return body.decode()[:24000]
+                    try:
+                        return json.loads(body)
+                    except (ValueError,UnicodeError):
+                        if self.provider=='google':
+                            _google_log.warning('VELIA_GOOGLE_RESPONSE_INVALID_JSON status=%d bytes=%d method=%s',
+                                response.status,len(body),method)
+                        raise FigmaError('connection_unavailable',503) from None
         except (ClientError,TimeoutError,ValueError,UnicodeError):
             raise FigmaError('connection_unavailable',503) from None
 
@@ -717,7 +730,8 @@ class WorkspaceConnector(FigmaConnector):
             return await api(c,'PUT',path,params={'valueInputOption':'USER_ENTERED'},data={'values':rows(a)})
         if name=='docs_create':
             content=text(a,'text')
-            result=await api(c,'POST','/v1/documents',data={'title':text(a,'title',200)})
+            _google_log.info('VELIA_GOOGLE_DOCS_CREATE_STARTED')
+            result=await api(c,'POST','/v1/documents',data={'title':text(a,'title',200)},params={'fields':'documentId'})
             did=result.get('documentId') if isinstance(result,dict) else None
             if not isinstance(did,str) or not re.fullmatch(r'[A-Za-z0-9_-]{1,200}',did):
                 _google_log.warning('VELIA_GOOGLE_DOCS_CREATE_RECEIPT_INVALID')
@@ -730,6 +744,30 @@ class WorkspaceConnector(FigmaConnector):
                 # The file already exists. Preserve the uncertain write receipt; do not recreate.
                 raise
             _google_log.info('VELIA_GOOGLE_DOCS_CONTENT_WRITTEN')
+            # Confirm the actual stored text, not just the HTTP write status.
+            # Never issue a second create or insert after an uncertain write.
+            stored=await api(c,'GET','/v1/documents/'+did,params={
+                'fields':'documentId,body(content(paragraph(elements(textRun(content))))'})
+            if not isinstance(stored,dict) or stored.get('documentId')!=did:
+                raise FigmaError('connection_unavailable',502)
+            body=stored.get('body')
+            paragraphs=body.get('content') if isinstance(body,dict) else None
+            if not isinstance(paragraphs,list):
+                raise FigmaError('connection_unavailable',502)
+            fragments=[]
+            for part in paragraphs:
+                paragraph=part.get('paragraph') if isinstance(part,dict) else None
+                if not isinstance(paragraph,dict):continue
+                for element in paragraph.get('elements',[]):
+                    run=element.get('textRun') if isinstance(element,dict) else None
+                    value=run.get('content') if isinstance(run,dict) else None
+                    if isinstance(value,str):fragments.append(value)
+            actual=''.join(fragments)
+            expected=content.replace('\r\n','\n').replace('\r','\n')
+            if actual!=expected+'\n' and not (expected.endswith('\n') and actual==expected):
+                _google_log.warning('VELIA_GOOGLE_DOCS_CONTENT_VERIFICATION_FAILED')
+                raise FigmaError('connection_unavailable',502)
+            _google_log.info('VELIA_GOOGLE_DOCS_CONTENT_VERIFIED')
             return {'document_id':did,'url':'https://docs.google.com/document/d/'+did+'/edit'}
         if name=='gmail_search':return await api(c,'GET','/gmail/v1/users/me/messages',params={'q':text(a,'query',500),'maxResults':30})
         if name=='gmail_read':
