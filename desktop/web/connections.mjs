@@ -14,8 +14,8 @@ export const CONNECTION_NAMES = {
 // path is a named, existing draft to the verified connected account itself.
 export function gmailSendCommand(text) {
   const value=String(text||"").trim();
-  if(/^(?:please\s+)?send\s+(?:(?:the|my|this|an?)\s+)?(?:gmail\s+)?(?:draft|e-?mail|message)\b/iu.test(value) ||
-     /^(?:пожалуйста,?\s+)?отправ(?:ь|ьте|ить)\s+(?:(?:мой|этот|данный)\s+)?(?:черновик|письмо)\b/iu.test(value))return true;
+  if(/^(?:please\s+)?send\s+(?:(?:the|my|this|an?)\s+)?(?:gmail\s+)?(?:draft|e-?mail)\b/iu.test(value) ||
+     /^(?:пожалуйста,?\s+)?отправ(?:ь|ьте|ить)\s+(?:(?:мой|этот|данный)\s+)?(?:черновик|письмо)(?=\s|$|[.,!?])/iu.test(value))return true;
   return false;
 }
 function selfDraftSubject(text) {
