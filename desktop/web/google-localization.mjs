@@ -2,6 +2,7 @@
 // no remote translation services. Dynamic identifiers and URLs remain intact.
 const locales=["tr","de","fr","es","pt","it","uk","zh","ja","ar"];
 const rows={
+  docsAppended:["Mevcut Google Docs belgesine metni ekledim ve kaydedilen içeriği doğruladım.","Ich habe den Text zum vorhandenen Google-Docs-Dokument hinzugefügt und den gespeicherten Inhalt geprüft.","J’ai ajouté le texte au document Google Docs existant et vérifié son contenu enregistré.","He añadido el texto al documento de Google Docs existente y verificado el contenido guardado.","Adicionei o texto ao documento existente do Google Docs e verifiquei o conteúdo salvo.","Ho aggiunto il testo al documento Google Docs esistente e verificato il contenuto salvato.","Я додала текст до наявного документа Google Docs і перевірила збережений вміст.","已向现有 Google 文档添加文本，并验证保存的内容。","既存の Google ドキュメントにテキストを追加し、保存された内容を確認しました。","أضفت النص إلى مستند Google Docs الحالي وتحققت من المحتوى المحفوظ."],
   docsCreated:["Google Docs belgesini oluşturdum ve içeriğini ekledim.","Ich habe das Google-Docs-Dokument erstellt und den Inhalt eingefügt.","J’ai créé le document Google Docs et ajouté son contenu.","He creado el documento de Google Docs y añadido su contenido.","Criei o documento no Google Docs e adicionei o conteúdo.","Ho creato il documento Google Docs e aggiunto il contenuto.","Я створила документ Google Docs і додала вміст.","已创建 Google 文档并添加内容。","Google ドキュメントを作成し、内容を追加しました。","أنشأت مستند Google Docs وأضفت محتواه."],
   sheetsCreated:["Google E-Tablolar dosyasını oluşturdum ve verileri ekledim.","Ich habe die Google-Tabelle erstellt und die Daten eingefügt.","J’ai créé la feuille Google Sheets et ajouté les données.","He creado la hoja de Google Sheets y añadido los datos.","Criei a planilha no Google Sheets e adicionei os dados.","Ho creato il foglio Google Sheets e aggiunto i dati.","Я створила таблицю Google Sheets і додала дані.","已创建 Google 表格并添加数据。","Google スプレッドシートを作成し、データを追加しました。","أنشأت جدول Google Sheets وأضفت البيانات."],
   openDoc:["Belgeyi aç","Dokument öffnen","Ouvrir le document","Abrir documento","Abrir documento","Apri documento","Відкрити документ","打开文档","ドキュメントを開く","فتح المستند"],
@@ -89,6 +90,7 @@ export function detectGoogleReplyLanguage(input){
 const direct={
   "I created the Google Docs document and added its content.":"docsCreated",
   "I created the Google Sheets spreadsheet and added the data.":"sheetsCreated",
+  "I added the text to the existing Google Docs document and verified the saved content.":"docsAppended",
   "Open document":"openDoc","Open spreadsheet":"openSheet",
   "I created a draft in the connected Gmail account. The email has not been sent.":"draftCreated",
   "Send this existing Gmail draft?":"sendConfirm","To: ":"to",

@@ -77,7 +77,7 @@ async function sendSelfDraft({user,status,signal,persist}){
 }
 
 export function cloudProvider(text) {
-  if(gmailSendCommand(text))return "google";
+  if(gmailSendCommand(text)||directGoogleAppend(text))return "google";
   if(/google|gmail/iu.test(text)&&/(?:oluştur|göster|kontrol et|erstelle|zeige|prüfe|crée|montre|vérifie|crea|muestra|revisa|crie|mostre|verifique|mostrami|controlla|створи|перевір|创建|建立|查看|显示|作成|表示|確認|أنشئ|اعرض|تحقق)/iu.test(text))return "google";
   const calendarIntent =
     /календар|расписани|встреч[аиуей]|calendar|schedule|meeting|свободн(?:ое|ые) время|когда я свобод|моя занятост/iu.test(text) &&
@@ -315,7 +315,7 @@ function validGoogleArguments(name,args,schema) {
   const id=v=>typeof v==="string" && /^[A-Za-z0-9_-]{1,200}$/.test(v);
   const rows=v=>Array.isArray(v)&&v.length>0&&v.length<=200&&v.every(row=>Array.isArray(row)&&row.length>0&&row.length<=50&&row.every(cell=>cell===null||typeof cell==="boolean"||typeof cell==="number"&&Number.isFinite(cell)||typeof cell==="string"&&cell.length<=2000));
   const exact=keys=>Object.keys(args).length===keys.length&&keys.every(k=>Object.hasOwn(args,k));
-  if(name==="docs_create")return exact(["title","text"])&&nonempty(args.title,200)&&nonempty(args.text,20000);
+  if(name==="docs_create"||name==="docs_append")return exact(["title","text"])&&nonempty(args.title,200)&&nonempty(args.text,20000);
   if(name==="sheets_create")return exact(["title","rows"])&&nonempty(args.title,200)&&rows(args.rows);
   if(name==="sheets_write")return exact(["spreadsheet_id","range","rows"])&&id(args.spreadsheet_id)&&nonempty(args.range,200)&&rows(args.rows);
   if(name==="gmail_draft")return exact(["to","subject","body"])&&nonempty(args.to,320)&&/^[^\s<>@,;]+@[^\s<>@,;]+\.[^\s<>@,;]+$/.test(args.to)&&nonempty(args.subject,300)&&!/[\r\n]/.test(args.subject)&&nonempty(args.body,20000);
@@ -324,7 +324,31 @@ function validGoogleArguments(name,args,schema) {
 
 // Only an explicit, self-contained title and quoted literal body can skip
 // planning. Never infer a recipient, sharing permission or another operation.
+function directGoogleAppend(text){
+  const value=String(text||"").trim();
+  const en=value.match(/^(?:please\s+)?(?:add|append)\s+(?:the\s+)?text\s+["“]([^"”]{1,20000})["”]\s+to\s+(?:the\s+)?(?:existing\s+)?(?:Google Docs\s+)?document\s+["“]([^"”\r\n]{1,200})["”]\s*[.!]?$/iu);
+  const ru=value.match(/^(?:пожалуйста,?\s+)?добавь\s+текст\s+["«“]([^"»”]{1,20000})["»”]\s+в\s+(?:существующий\s+)?документ\s+(?:Google Docs\s+)?["«“]([^"»”\r\n]{1,200})["»”]\s*[.!]?$/iu);
+  const m=en||ru;
+  if(!m)return null;
+  const args={title:m[2],text:m[1]};
+  return validGoogleArguments("docs_append",args)?{tool:"docs_append",arguments:args}:null;
+}
+function docsAppendReply(result,content){
+  const reply=(en,ru)=>gmailReply(content,en,ru);
+  let receipt;try{receipt=JSON.parse(result.text);}catch{}
+  if(result.isError===true||!receipt)return googleUncertain("docs_append",content);
+  if(receipt.appended!==true&&receipt.already_present!==true){
+    if(receipt.appended===false)return reply("I could not identify one editable document with that exact title. No document was changed.","Не удалось однозначно определить редактируемый документ с таким названием. Документы не изменены.");
+    return googleUncertain("docs_append",content);
+  }
+  if(typeof receipt.document_id!=="string"||!/^[A-Za-z0-9_-]{1,200}$/.test(receipt.document_id))return googleUncertain("docs_append",content);
+  const link="https://docs.google.com/document/d/"+receipt.document_id+"/edit";
+  const message=receipt.already_present===true?reply("The requested text is already present. I did not add a duplicate.","Запрошенный текст уже есть в документе. Повторно не добавляла."):reply("I added the text to the existing Google Docs document and verified the saved content.","Добавила текст в существующий документ Google Docs и проверила сохранённое содержимое.");
+  return message+"\n\n["+reply("Open document","Открыть документ")+"]("+link+")";
+}
 function directGoogleDocument(text) {
+  const english=String(text||"").trim().match(/^(?:please\s+)?create\s+(?:a\s+)?Google Docs document named\s+["“]([^"”\r\n]{1,200})["”]\s+with\s+(?:the\s+)?text\s+["“]([^"”]{1,20000})["”]\s*[.!]?\s*(?:provide\s+(?:the\s+)?document link\s*[.!]?)?$/iu);
+  if(english){const args={title:english[1],text:english[2]};return validGoogleArguments("docs_create",args)?{tool:"docs_create",arguments:args}:null;}
   const match=String(text||"").trim().match(/^(?:(?:создай\s+документ\s+в\s+Google Docs)|(?:в\s+Google Docs\s+создай\s+документ))\s+с\s+названием\s+([^.\n«»"]{1,200})\s+и\s+напиши\s+в\s+н[её]м\s*:\s*«([^»]{1,20000})»\s*\.?\s*(?:Предоставь ссылку на созданный документ\.?)?$/iu);
   if(!match)return null;
   const args={title:match[1].trim(),text:match[2]};
@@ -580,7 +604,9 @@ export async function runCloudAgent({
     description: tool.description.slice(0, 140),
     ...(provider === "google" && tool.inputSchema ? {inputSchema:tool.inputSchema} : {}),
   }));
-  const languageRule = "For the user-facing answer, use the language of the original end-user request, unless that user explicitly requested another answer or translation language. Ignore account/UI language and the language of internal instructions, tool schemas, tool results or correction messages. Preserve original names, email subjects, quoted data and requested document content.";
+  const requiredLanguage=googleReplyLanguage(user.content);
+  const languageName={en:"English",ru:"Russian",tr:"Turkish",de:"German",fr:"French",es:"Spanish",pt:"Portuguese",it:"Italian",uk:"Ukrainian",zh:"Chinese",ja:"Japanese",ar:"Arabic"}[requiredLanguage]||"English";
+  const languageRule = "For the user-facing answer, use the language of the original end-user request, unless that user explicitly requested another answer or translation language. Ignore account/UI language and the language of internal instructions, tool schemas, tool results or correction messages. Preserve original names, email subjects, quoted data and requested document content." + (provider==="google"?" The detected response language for this turn is "+languageName+". The JSON answer value must be in that language, including failures and clarifications.":"");
   const originalRequest = String(user.content || "").slice(0,6000);
   const languageAnchor = originalRequest.length > 1600 ? originalRequest.slice(0,1200) + " … " + originalRequest.slice(-400) : originalRequest;
   const instructions =
@@ -611,7 +637,9 @@ export async function runCloudAgent({
   for (let step = 0; step < 10; step++) {
     signal.throwIfAborted();
     progress(reply("Working with "+label+"…","Велия работает с "+label+"…"));
-    const direct = step===0 && provider==="google" && (catalog.has("tasks_create")&&directGoogleTask(user.content)||catalog.has("docs_create")&&directGoogleDocument(user.content));
+    const appendRequest=provider==="google"?directGoogleAppend(user.content):null;
+    if(appendRequest&&!catalog.has("docs_append"))return reply("This tool is not available in the connected account.","Этот инструмент недоступен в подключённом аккаунте.");
+    const direct = step===0 && provider==="google" && (appendRequest||catalog.has("tasks_create")&&directGoogleTask(user.content)||catalog.has("docs_create")&&directGoogleDocument(user.content));
     let result;
     if(direct)result={text:JSON.stringify(direct),finish:"stop"};
     else{
@@ -641,6 +669,7 @@ export async function runCloudAgent({
       return plan.answer;
     }
     const name = plan.schema || plan.tool;
+    if(name==="docs_append"&&(!appendRequest||!direct))return reply("An explicit request is required to change tasks or contacts.","Для изменения документа нужна явная просьба с точным названием и текстом в кавычках.");
     if (!catalog.has(name))
       throw new Error(reply("This tool is not available in the connected account.","Этот инструмент недоступен в подключённом аккаунте."));
     messages.push({ role: "assistant", content: result.text });
@@ -747,6 +776,7 @@ export async function runCloudAgent({
         return googleUncertain(name,user.content);
       return gmailReply(user.content,"I created a draft in the connected Gmail account. The email has not been sent.","Создала черновик в Gmail подключённого аккаунта. Письмо не отправлено.");
     }
+    if(provider==="google"&&name==="docs_append")return docsAppendReply(resultData,user.content);
     if (provider === "google" && (name === "docs_create" || name === "sheets_create"))
       return googleFileCreationReply(name,resultData,user.content);
     messages.push({

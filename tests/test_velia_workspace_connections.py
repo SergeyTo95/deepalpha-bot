@@ -870,3 +870,42 @@ def test_docs_create_reads_complete_chunked_receipt_and_verifies_actual_text(mon
         assert sum(url.endswith(':batchUpdate') for _,url,_ in calls)==1
         assert sum(method=='GET' and url.endswith('/doc-verified') for method,url,_ in calls)==1
     asyncio.run(scenario())
+
+
+@pytest.mark.parametrize('mode',['ok','duplicate','ambiguous','conflict','bad_readback'])
+def test_docs_append_existing_only_revision_and_readback(mode):
+    async def scenario():
+        calls=[]
+        title='VELIA QA'
+        addition='Document editing test completed'
+        existing='Original text\n'+(addition+'\n' if mode=='duplicate' else '')
+        doc='doc-append'
+        def snapshot(value):
+            return {'documentId':doc,'revisionId':'rev-1','body':{'content':[{'paragraph':{'elements':[{'textRun':{'content':value}}]}}]}}
+        reads=0
+        async def api(c,method,path,**kwargs):
+            nonlocal reads
+            calls.append((method,path,kwargs))
+            if path=='/drive/v3/files':
+                files=[{'id':doc,'name':title,'mimeType':workspace_module.DRIVE_DOC}]
+                if mode=='ambiguous':files.append({'id':'doc-2','name':title,'mimeType':workspace_module.DRIVE_DOC})
+                return {'files':files}
+            if method=='GET' and path=='/v1/documents/'+doc:
+                reads+=1
+                return snapshot(existing if reads==1 or mode=='bad_readback' else existing+addition+'\n')
+            if method=='POST' and path=='/v1/documents/'+doc+':batchUpdate':
+                assert kwargs['data']=={'writeControl':{'requiredRevisionId':'rev-1'},'requests':[{'insertText':{'endOfSegmentLocation':{},'text':'\n'+addition}}]}
+                if mode=='conflict':raise FigmaError('connection_docs_request_invalid',400,definitive_rejection=True)
+                return {'documentId':doc}
+            raise AssertionError((method,path))
+        bridge=WorkspaceConnector('google',api)
+        args={'title':title,'text':addition}
+        if mode in ('conflict','bad_readback'):
+            with pytest.raises(FigmaError):await bridge.execute({},'docs_append',args)
+        else:
+            receipt=await bridge.execute({},'docs_append',args)
+            assert receipt['appended']==(mode=='ok')
+            if mode=='duplicate':assert receipt['already_present'] is True
+        assert sum(path.endswith(':batchUpdate') for _,path,_ in calls)==(0 if mode in ('duplicate','ambiguous') else 1)
+        assert not any(method=='POST' and path=='/v1/documents' for method,path,_ in calls)
+    asyncio.run(scenario())

@@ -60,6 +60,7 @@ GOOGLE_TOOLS=[
  tool('sheets_read','Read cells from a spreadsheet',{'spreadsheet_id':S,'range':S},['spreadsheet_id','range']),
  tool('sheets_write','Write cells in an existing spreadsheet',{'spreadsheet_id':S,'range':S,'rows':ROWS},['spreadsheet_id','range','rows']),
  tool('docs_create','Create a Google document with text',{'title':S,'text':S},['title','text']),
+ tool('docs_append','Append literal text to one existing Google document by exact title. Never creates a document.',{'title':{'type':'string','maxLength':200},'text':S},['title','text']),
  tool('gmail_search','Search mail; returns message IDs for gmail_read',{'query':S},['query']),
  tool('gmail_read','Read a message as text',{'message_id':S},['message_id']),
  tool('gmail_draft','Create an email draft. Does not send email.',{'to':S,'subject':S,'body':S},['to','subject','body']),
@@ -461,10 +462,10 @@ class WorkspaceConnector(FigmaConnector):
                 if not isinstance(args,dict) or set(args)!={'approval_id','confirmed'} or args.get('confirmed') is not True:
                     raise FigmaError('connection_invalid_arguments')
                 identifier(args,'approval_id')
-            elif name in ('docs_create','sheets_create','sheets_write'):
+            elif name in ('docs_create','docs_append','sheets_create','sheets_write'):
                 if not isinstance(args,dict):
                     raise FigmaError('connection_invalid_arguments')
-                if name=='docs_create':
+                if name in ('docs_create','docs_append'):
                     if set(args)!={'title','text'}:raise FigmaError('connection_invalid_arguments')
                     text(args,'title',200);text(args,'text')
                 elif name=='sheets_create':
@@ -679,6 +680,27 @@ class WorkspaceConnector(FigmaConnector):
             raise FigmaError('connection_unknown_tool')
         return await save_draft(self, owner, args)
 
+    @staticmethod
+    def docs_plain_text(stored,did):
+        if not isinstance(stored,dict) or stored.get('documentId')!=did:
+            raise FigmaError('connection_unavailable',502)
+        body=stored.get('body')
+        paragraphs=body.get('content') if isinstance(body,dict) else None
+        if not isinstance(paragraphs,list):
+            raise FigmaError('connection_unavailable',502)
+        fragments=[]
+        for part in paragraphs:
+            if not isinstance(part,dict):raise FigmaError('connection_unavailable',502)
+            paragraph=part.get('paragraph')
+            if paragraph is None and 'sectionBreak' in part:continue
+            if not isinstance(paragraph,dict):raise FigmaError('connection_unavailable',502)
+            for element in paragraph.get('elements',[]):
+                run=element.get('textRun') if isinstance(element,dict) else None
+                value=run.get('content') if isinstance(run,dict) else None
+                if not isinstance(value,str):raise FigmaError('connection_unavailable',502)
+                fragments.append(value)
+        return ''.join(fragments)
+
     async def execute(self,c,name,a):
         api=self.api_request
         if name in GOOGLE_PERSONAL_NAMES:
@@ -746,29 +768,52 @@ class WorkspaceConnector(FigmaConnector):
             _google_log.info('VELIA_GOOGLE_DOCS_CONTENT_WRITTEN')
             # Confirm the actual stored text, not just the HTTP write status.
             # Never issue a second create or insert after an uncertain write.
-            stored=await api(c,'GET','/v1/documents/'+did,params={
-                'fields':'documentId,body(content(paragraph(elements(textRun(content))))'})
-            if not isinstance(stored,dict) or stored.get('documentId')!=did:
-                raise FigmaError('connection_unavailable',502)
-            body=stored.get('body')
-            paragraphs=body.get('content') if isinstance(body,dict) else None
-            if not isinstance(paragraphs,list):
-                raise FigmaError('connection_unavailable',502)
-            fragments=[]
-            for part in paragraphs:
-                paragraph=part.get('paragraph') if isinstance(part,dict) else None
-                if not isinstance(paragraph,dict):continue
-                for element in paragraph.get('elements',[]):
-                    run=element.get('textRun') if isinstance(element,dict) else None
-                    value=run.get('content') if isinstance(run,dict) else None
-                    if isinstance(value,str):fragments.append(value)
-            actual=''.join(fragments)
+            # A full GET avoids invalid partial-field masks and preserves the
+            # same bounded response limit used by all Google API requests.
+            stored=await api(c,'GET','/v1/documents/'+did)
+            actual=self.docs_plain_text(stored,did)
             expected=content.replace('\r\n','\n').replace('\r','\n')
             if actual!=expected+'\n' and not (expected.endswith('\n') and actual==expected):
                 _google_log.warning('VELIA_GOOGLE_DOCS_CONTENT_VERIFICATION_FAILED')
                 raise FigmaError('connection_unavailable',502)
             _google_log.info('VELIA_GOOGLE_DOCS_CONTENT_VERIFIED')
             return {'document_id':did,'url':'https://docs.google.com/document/d/'+did+'/edit'}
+        if name=='docs_append':
+            title=text(a,'title',200)
+            addition=text(a,'text').replace('\r\n','\n').replace('\r','\n')
+            found=await self.execute(c,'drive_search',{'query':title,'exact_document':True})
+            files=found.get('files') if isinstance(found,dict) else None
+            if not isinstance(files,list) or found.get('nextPageToken') or found.get('incompleteSearch'):
+                return {'appended':False,'reason':'ambiguous'}
+            matches=[f for f in files if isinstance(f,dict) and f.get('name')==title and f.get('mimeType')==DRIVE_DOC]
+            if len(matches)!=1:
+                return {'appended':False,'reason':'ambiguous' if matches else 'not_found'}
+            did=identifier(matches[0],'id')
+            path='/v1/documents/'+did
+            stored=await api(c,'GET',path)
+            # Refuse complex/multi-tab content rather than modify an uncertain target.
+            try:
+                before=self.docs_plain_text(stored,did)
+            except FigmaError:
+                return {'appended':False,'reason':'unsupported'}
+            revision=stored.get('revisionId')
+            if not isinstance(revision,str) or not revision or len(revision)>500 or not before.endswith('\n'):
+                return {'appended':False,'reason':'unsupported'}
+            existing=before[:-1]
+            if existing==addition or existing.endswith('\n'+addition):
+                return {'appended':False,'already_present':True,'document_id':did}
+            inserted=('\n' if existing else '')+addition
+            # The required revision prevents writing over a concurrent edit.
+            # End-of-segment avoids UTF-16 index arithmetic for emoji/non-Latin text.
+            await api(c,'POST',path+':batchUpdate',data={
+                'writeControl':{'requiredRevisionId':revision},
+                'requests':[{'insertText':{'endOfSegmentLocation':{},'text':inserted}}]})
+            after=await api(c,'GET',path)
+            if self.docs_plain_text(after,did)!=existing+inserted+'\n':
+                _google_log.warning('VELIA_GOOGLE_DOCS_APPEND_VERIFICATION_FAILED')
+                raise FigmaError('connection_unavailable',502)
+            _google_log.info('VELIA_GOOGLE_DOCS_APPEND_VERIFIED')
+            return {'appended':True,'document_id':did}
         if name=='gmail_search':return await api(c,'GET','/gmail/v1/users/me/messages',params={'q':text(a,'query',500),'maxResults':30})
         if name=='gmail_read':
             result=await api(c,'GET','/gmail/v1/users/me/messages/'+identifier(a,'message_id'),params={'format':'full'})

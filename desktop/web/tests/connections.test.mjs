@@ -517,3 +517,25 @@ test("Google receipt localization detects multilingual input and preserves exact
     assert.notEqual(localizeGoogleText(lang,"The result was not confirmed. Check your Google Docs documents before retrying."),"The result was not confirmed. Check your Google Docs documents before retrying.",lang);
   }
 });
+
+
+test("English append existing Google Docs uses the exact title and text, without model planning",async()=>{
+  const previous=globalThis.fetch,calls=[];
+  const prompt='Add the text "Document editing test completed" to the existing document "VELIA Google Verification Report"';
+  try{
+    assert.equal(cloudProvider(prompt),"google");
+    globalThis.fetch=async(url,options)=>{
+      if(url.endsWith("/verify"))return Response.json({ok:true,connection_id:"google-current"});
+      if(url.endsWith("/tools"))return Response.json({ok:true,tools:[{name:"docs_append",description:"Append existing text"},{name:"docs_create",description:"Create"}]});
+      assert.ok(url.endsWith("/call"));calls.push(JSON.parse(options.body));
+      return Response.json({ok:true,isError:false,text:JSON.stringify({appended:true,document_id:"verified-doc"})});
+    };
+    const user={role:"user",content:prompt,requestId:"append-doc-test"};
+    const answer=await runCloudAgent({provider:"google",model:"velia-flash",user,history:[user],signal:new AbortController().signal,progress:()=>{},persist:async()=>{},request:async()=>{throw Error("No planner required");}});
+    assert.equal(calls.length,1);
+    assert.equal(calls[0].name,"docs_append");
+    assert.deepEqual(calls[0].arguments,{title:"VELIA Google Verification Report",text:"Document editing test completed"});
+    assert.match(answer,/I added the text to the existing Google Docs document/);
+    assert.ok(answer.includes("https://docs.google.com/document/d/verified-doc/edit"));
+  }finally{globalThis.fetch=previous;}
+});
