@@ -486,3 +486,34 @@ for(const uncertain of [true,false])test("English Docs receipt and uncertainty u
     assert.equal(calls.length,1);
   }finally{globalThis.fetch=old;}
 });
+
+
+test("Google receipt localization detects multilingual input and preserves exact links",async()=>{
+  const {detectGoogleReplyLanguage,localizeGoogleText}=await import("../google-localization.mjs");
+  const samples=[
+    ["tr",'Google Docs belgesi oluştur ve metni yaz. Bağlantıyı göster.'],
+    ["de",'Erstelle ein Google Docs Dokument mit dem Inhalt "Test".'],
+    ["fr",'Crée un document Google Docs avec le contenu "Test". Donne le lien.'],
+    ["es",'Crea un documento Google Docs con el contenido "Test". Proporciona el enlace.'],
+    ["pt",'Crie um documento Google Docs com o conteúdo "Test". Forneça o link.'],
+    ["it",'Crea un documento Google Docs con il contenuto "Test". Fornisci il collegamento.'],
+    ["uk",'Створи документ Google Docs та покажи посилання.'],
+    ["zh",'创建一个 Google Docs 文档并显示链接。'],
+    ["ja",'Google Docs の文書を作成してリンクを表示してください。'],
+    ["ar",'أنشئ مستند Google Docs واعرض الرابط.'],
+    ["ru",'Создай документ Google Docs с названием "English QA".'],
+    ["en",'Create a Google Docs document with text "Тест".'],
+    ["tr",'Create a Google Docs document and reply in Turkish.']
+  ];
+  const href="https://docs.google.com/document/d/qa-1/edit";
+  const en="I created the Google Docs document and added its content.\n\n[Open document]("+href+")";
+  for(const [lang,input] of samples){
+    assert.equal(detectGoogleReplyLanguage(input),lang,input);
+    if(lang==="ru"||lang==="en")continue;
+    assert.equal(cloudProvider(input),"google");
+    const receipt=localizeGoogleText(lang,en);
+    assert.notEqual(receipt,en,lang);
+    assert.ok(receipt.includes("("+href+")"),lang);
+    assert.notEqual(localizeGoogleText(lang,"The result was not confirmed. Check your Google Docs documents before retrying."),"The result was not confirmed. Check your Google Docs documents before retrying.",lang);
+  }
+});

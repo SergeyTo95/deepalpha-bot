@@ -1,6 +1,7 @@
 import { connectionRow } from "./connection-ui.mjs";
 import { readCompletion } from "./core.mjs";
 import { parseFigmaPlan } from "./figma.mjs";
+import { detectGoogleReplyLanguage, localizeGoogleText } from "./google-localization.mjs";
 
 export const CONNECTION_NAMES = {
   railway: "Railway",
@@ -25,15 +26,11 @@ function selfDraftSubject(text) {
   return (en||ru)?.[1]||null;
 }
 // Fixed operation receipts must not depend on a second model call.
-function googleReplyLanguage(text){
-  const value=String(text||"").replace(/["«“][^"»”]*["»”]/gu,"").trim();
-  if (/(?:answer|reply|respond)\s+in\s+Russian\b|(?:ответь|отвечай)\s+на\s+русском/iu.test(value))return "ru";
-  if (/(?:answer|reply|respond)\s+in\s+English\b|(?:ответь|отвечай)\s+на\s+английском/iu.test(value))return "en";
-  if(!value)return "ru";
-  const ru=(value.match(/[а-яё]/giu)||[]).length,latin=(value.match(/[a-z]/gi)||[]).length;
-  return ru>0&&ru>=latin/2?"ru":"en";
+function googleReplyLanguage(text){return detectGoogleReplyLanguage(text);}
+function gmailReply(text,en,ru){
+  const lang=googleReplyLanguage(text);
+  return lang==="ru"?ru:localizeGoogleText(lang,en);
 }
-function gmailReply(text,en,ru){return googleReplyLanguage(text)==="ru"?ru:en;}
 function sendUnavailable(text){
   return gmailReply(text,'I have not sent any email. To send an existing draft to your own connected Gmail address, specify its exact subject in quotes. Other sending requests are not supported yet.',
     'Письмо не отправлено. Чтобы отправить существующий черновик на свой подключённый Gmail, укажи его точную тему в кавычках. Другие сценарии отправки пока недоступны.');
@@ -81,6 +78,7 @@ async function sendSelfDraft({user,status,signal,persist}){
 
 export function cloudProvider(text) {
   if(gmailSendCommand(text))return "google";
+  if(/google|gmail/iu.test(text)&&/(?:oluştur|göster|kontrol et|erstelle|zeige|prüfe|crée|montre|vérifie|crea|muestra|revisa|crie|mostre|verifique|mostrami|controlla|створи|перевір|创建|建立|查看|显示|作成|表示|確認|أنشئ|اعرض|تحقق)/iu.test(text))return "google";
   const calendarIntent =
     /календар|расписани|встреч[аиуей]|calendar|schedule|meeting|свободн(?:ое|ые) время|когда я свобод|моя занятост/iu.test(text) &&
     /(?:назнач|запланир|добав|созда|постав|покаж|провер|найди|какие|сколько|когда|свобод|занят|перенес|откро|list|show|schedule|book|create|find|availability)/iu.test(text) &&
@@ -219,7 +217,7 @@ export async function connectionRequest(provider, action, data, signal, userCont
         "Google API сейчас недоступен или отклонил запрос. Проверь настройки и повтори позже.",
     };
     const error = new Error(
-      provider==="google"&&googleReplyLanguage(userContent)==="en" ? englishGoogleFailure(result.error,data?.name,response.status) : response.status === 401
+      provider==="google"&&googleReplyLanguage(userContent)!=="ru" ? localizeGoogleText(googleReplyLanguage(userContent),englishGoogleFailure(result.error,data?.name,response.status)) : response.status === 401
         ? "Войди в Велию, чтобы продолжить."
         : messages[result.error] || (provider === "google" && googleFailure(result.error)) ||
           "Не удалось связаться с " +
@@ -612,7 +610,7 @@ export async function runCloudAgent({
     runId = crypto.randomUUID();
   for (let step = 0; step < 10; step++) {
     signal.throwIfAborted();
-    progress("Велия работает с " + label + "…");
+    progress(reply("Working with "+label+"…","Велия работает с "+label+"…"));
     const direct = step===0 && provider==="google" && (catalog.has("tasks_create")&&directGoogleTask(user.content)||catalog.has("docs_create")&&directGoogleDocument(user.content));
     let result;
     if(direct)result={text:JSON.stringify(direct),finish:"stop"};
@@ -734,9 +732,9 @@ export async function runCloudAgent({
       let receipt;try{receipt=JSON.parse(resultData.text);}catch{}
       if(resultData.isError===true||receipt?.verified!==true)return googleUncertain(name,user.content);
       if(name.startsWith("tasks_")&&receipt.task?.id){
-        return (name==="tasks_create"?"Создала задачу":"Обновила задачу")+" в Google Tasks. Изменение подтверждено Google API.\n\n"+String(receipt.task.title||"")+(receipt.task.due?" — "+String(receipt.task.due).slice(0,10):"")+(receipt.task.status==="completed"?" (выполнена)":"");
+        return reply("Google Tasks: change confirmed by Google API.",(name==="tasks_create"?"Создала задачу":"Обновила задачу")+" в Google Tasks. Изменение подтверждено Google API.")+"\n\n"+String(receipt.task.title||"")+(receipt.task.due?" — "+String(receipt.task.due).slice(0,10):"")+(receipt.task.status==="completed"?reply(" (completed)"," (выполнена)"):"");
       }
-      if(name.startsWith("contacts_")&&receipt.contact?.resource_name)return (name==="contacts_create"?"Создала контакт":"Обновила контакт")+" в Google Contacts. Изменение подтверждено Google API.\n\n"+(receipt.contact.names||[]).join(", ");
+      if(name.startsWith("contacts_")&&receipt.contact?.resource_name)return reply("Google Contacts: change confirmed by Google API.",(name==="contacts_create"?"Создала контакт":"Обновила контакт")+" в Google Contacts. Изменение подтверждено Google API.")+"\n\n"+(receipt.contact.names||[]).join(", ");
       return googleUncertain(name,user.content);
     }
     if (provider === "google" && name === "calendar_event_create")
