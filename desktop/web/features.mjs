@@ -332,11 +332,16 @@ export function setupFeatures({notebook,pulse,webPush,openPulseResource=()=>{},o
       if(name==='workbench'){body.replaceChildren();await mountWorkbench(body,{client:missionClient,models:workModels,signal:controller.signal,open,toast,productEvent});return;}
       if(name==='today'){body.replaceChildren();mountToday(body,{pulse,missions:missionClient,attention:pulseAttention,signal:controller.signal,open,openResource:openPulseResource,toast});return;}
       if(name==='deepalpha'){
-        const active=controller.signal,account=secretaryAccount(),{mountDeepAlpha}=await import('./deepalpha-risk.mjs');
-        active.throwIfAborted();
-        body.replaceChildren();
-        await mountDeepAlpha(body,{request:call,signal:active,account,draft,
-          isCurrent:()=>ticket===epoch&&signedIn()&&secretaryAccount()===account,open});
+        const active=controller.signal,account=secretaryAccount();
+        const context={request:call,signal:active,account,draft,
+          isCurrent:()=>ticket===epoch&&signedIn()&&secretaryAccount()===account,open};
+        if(draft.portfolio===true){
+          const {mountDeepAlphaPortfolio}=await import('./deepalpha-portfolio.mjs');
+          active.throwIfAborted();body.replaceChildren();mountDeepAlphaPortfolio(body,context);
+        }else{
+          const {mountDeepAlpha}=await import('./deepalpha-risk.mjs');
+          active.throwIfAborted();body.replaceChildren();await mountDeepAlpha(body,context);
+        }
         return;
       }
       if(name==='finance'){body.replaceChildren();await mountFinanceCenter(body,{signal:controller.signal,toast,open,missionClient,backToChat:close});return;}

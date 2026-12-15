@@ -1,0 +1,2 @@
+# Separate research environment only, with no connected customer data or brokers.
+pyqlib==0.9.7

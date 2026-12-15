@@ -13,13 +13,62 @@ export function reportLabel(receipt){
   return r.assets.join(' / ')+' · '+r.days+' дн. · '+date(r.as_of);
 }
 
+const venues=new Map([
+  ['https://api.binance.com/api/v3/klines','Binance Spot'],
+  ['https://api.bybit.com/v5/market/kline','Bybit Spot'],
+]);
 function sourceLink(source){
   try{
     const u=new URL(source.url);
-    if(u.origin!=='https://api.binance.com'||u.pathname!=='/api/v3/klines'||u.username||u.password)return null;
-    const a=el('a','Данные Binance Spot: '+source.asset+'/USDT');a.href=u.href;
+    const venue=venues.get(u.origin+u.pathname);
+    if(!venue||u.username||u.password)return null;
+    const a=el('a','Данные '+venue+': '+source.asset+'/USDT');a.href=u.href;
     a.target='_blank';a.rel='noopener noreferrer';return a;
   }catch{return null;}
+}
+export function stressSummary(report){
+  const s=report?.stress;
+  if(s?.version!==1)return null;
+  const byId=(s.regimes||[]).reduce((acc,r)=>({...acc,[r.id]:r}),{});
+  const line=(title,r)=>r?title+': '+(Number.isFinite(r.correlation)?format(r.correlation,3):
+    'данных недостаточно для оценки')+' ('+r.days+' дней)':null;
+  const rows=[line('Спокойные дни '+s.reference_asset+' (движение в пределах ±1%)',byId.calm),
+    line('Дни падения '+s.reference_asset+' (−2% и сильнее)',byId.down)].filter(Boolean);
+  const rolling=s.rolling;
+  if(rolling?.usable_windows)rows.push('За окна по '+rolling.window_days+' дней корреляция менялась от '+
+    format(rolling.low,3)+' до '+format(rolling.high,3)+'.');
+  const joint=s.joint_drop;
+  if(joint)rows.push('Оба актива падали на 3% и сильнее: '+joint.count+' из '+joint.sample_days+' дней.');
+  if(s.basket)rows.push('Историческая просадка условной корзины 50/50: '+format(s.basket.historical_max_drawdown_pct)+'%.');
+  const b=s.block_scenario;
+  const description=b?.status==='available'
+    ? ['Собрали '+b.paths+' условных '+b.horizon_days+'-дневных сценария из общих для пары блоков по '+b.block_days+' дней.',
+      'Типичная просадка в сценариях: '+format(b.median_drawdown_pct)+'%. В худших 10%: примерно '+format(b.p10_drawdown_pct)+'% или глубже.']
+    : b?.status==='unverified_input'?['Стресс-тест скрыт: часть данных не прошла независимую сверку или в свечах не было объёма.']
+    : ['Для стресс-теста нужно не менее '+(b?.min_days||180)+' закрытых дней.'];
+  const quality=(report.quality||[]).map(q=>{
+    const label={single_source:'одна биржа, отклонений по правилам проверки не найдено',
+      cross_checked:'спорные даты сверены со второй биржей',partial_check:'сверена только часть спорных дат',
+      unverified:'спорные свечи не удалось проверить'}[q.state];
+    const dates=(q.checked_dates_utc||[]).filter(x=>typeof x==='string'&&/^\d{4}-\d{2}-\d{2}$/u.test(x)).slice(0,3);
+    return label?q.asset+': '+label+(q.checked_days?' ('+q.checked_days+' свечей'+(dates.length?', UTC: '+dates.join(', '):'')+').':'.'):null;
+  }).filter(Boolean);
+  return {rows,description,quality};
+}
+function stressCard(summary){
+  if(!summary)return null;
+  const card=el('section',undefined,'feature-card');
+  const metrics=el('ul');
+  for(const line of summary.rows)metrics.append(el('li',line));
+  card.append(el('h3','Что происходит в плохом рынке'),metrics);
+  for(const line of summary.description)card.append(el('p',line));
+  card.append(el('p','Это сценарии на основе истории, не прогноз. Корзина 50/50 условная, с дневной ребалансировкой без торговых расходов.','field-hint'));
+  if(summary.quality.length){
+    const list=el('ul');
+    for(const line of summary.quality)list.append(el('li',line));
+    card.append(el('h4','Проверка данных'),list);
+  }
+  return card;
 }
 
 async function draw(root,report,signal){
@@ -55,7 +104,8 @@ export async function mountDeepAlpha(root,{request,signal,account,isCurrent,open
   const balanceText=el('p');
   const notice=el('p','Токены списываются только за готовый отчёт. Это анализ истории, не прогноз и не торговый сигнал.');
   const balance=action('Открыть баланс',()=>open('balance'));
-  formPanel.append(el('h3','Сравнение криптоактивов'),notice,balanceText,status,settings,balance);
+  const portfolio=action('Риск портфеля из CSV',()=>open('deepalpha',{portfolio:true}));
+  formPanel.append(el('h3','Сравнение криптоактивов'),notice,balanceText,status,settings,balance,portfolio);
   const a=el('select'),b=el('select'),d=el('select');
   function field(label,input){const l=el('label',label,'feature-input');l.append(input);settings.append(l);}
   field('Первый актив',a);field('Второй актив',b);field('Период (дней)',d);
@@ -87,7 +137,10 @@ export async function mountDeepAlpha(root,{request,signal,account,isCurrent,open
     const chart=el('div');chart.setAttribute('aria-label','График динамики двух активов от общей базы 100');
     const sources=el('ul');for(const source of r.sources){const a=sourceLink(source);if(a){const item=el('li');item.append(a);sources.append(item);}}
     const heading=el('h3',reportLabel(receipt));heading.tabIndex=-1;
-    reportPanel.replaceChildren(heading,el('p','Списано: '+receipt.tokens_charged+' ток. VELIA'),rows,notes,chart,sources);
+    reportPanel.replaceChildren(heading,el('p','Списано: '+receipt.tokens_charged+' ток. VELIA'),rows,notes,chart);
+    const stress=stressCard(stressSummary(r));
+    if(stress)reportPanel.append(stress);
+    reportPanel.append(sources);
     heading.focus({preventScroll:true});reportPanel.scrollIntoView({block:'start'});
     draw(chart,r,plotSignal.signal).catch(()=>{if(!plotSignal.signal.aborted&&alive())chart.replaceChildren(el('p','График недоступен. Показатели и источники выше.'));});
   }
@@ -138,7 +191,8 @@ export async function mountDeepAlpha(root,{request,signal,account,isCurrent,open
       if(!alive())return;
       if(error.status===422||error.status===402||error.code==='deepalpha_price_changed'||error.code==='account_changed'){
         maintainPending(null);
-        status.textContent=error.status===422?'Отчёт не готов: не удалось получить полный набор данных. Токены не списаны.'
+        status.textContent=error.code==='deepalpha_market_disagreement'?'Две биржи показывают разные цены на спорные даты. Отчёт не сформирован, токены не списаны.'
+          :error.status===422?'Отчёт не готов: не удалось получить полный набор данных. Токены не списаны.'
           :error.status===402?'Недостаточно токенов. Отчёт не оплачен.'
           :error.code==='deepalpha_price_changed'?'Цена изменилась. Проверь новую цену перед запуском.':'Аккаунт сменился. Открой инструмент снова.';
         await refresh().catch(()=>{});

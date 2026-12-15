@@ -1,0 +1,5 @@
+# Optional isolated data/stress qualification. Not a web/authority dependency.
+pandera[pandas]==0.32.0
+tsbootstrap==0.7.3
+# CCXT's existing isolated qualification pin:
+-r requirements-finance-ccxt.txt

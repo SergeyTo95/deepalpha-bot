@@ -23,7 +23,7 @@ export function navigationIntent(value){
 export function deepAlphaIntent(value){
  if(typeof value!=='string'||value.length>120)return null;
  const clean=value.normalize('NFKC').trim().replace(/[.!?]+$/u,'').trim();
- const match=clean.match(/^(?:(?:велия|velia)[,\s]+)?(?:deepalpha|дипальфа)[,:\s]+(?:сравни|compare)\s+(BTC|ETH|SOL|TON|BNB|XRP)\s+(?:и|and|vs)\s+(BTC|ETH|SOL|TON|BNB|XRP)(?:\s+(?:за|over)\s+(30|90)\s+(?:дней|days))?$/iu);
+ const match=clean.match(/^(?:(?:велия|velia)[,\s]+)?(?:deepalpha|дипальфа)[,:\s]+(?:сравни|compare)\s+(BTC|ETH|SOL|TON|BNB|XRP)\s+(?:и|and|vs)\s+(BTC|ETH|SOL|TON|BNB|XRP)(?:\s+(?:за|over)\s+(30|90|180|365)\s+(?:дней|days))?$/iu);
  if(!match||match[1].toUpperCase()===match[2].toUpperCase())return null;
  return {assets:[match[1].toUpperCase(),match[2].toUpperCase()],days:Number(match[3]||30)};
 }

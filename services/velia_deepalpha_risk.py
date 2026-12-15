@@ -10,10 +10,12 @@ from datetime import datetime, timezone
 from urllib.parse import urlencode
 
 from services import velia_project_service as projects
+from services import velia_deepalpha_stress as stress
+from services import velia_deepalpha_quality as data_quality
 from services.velia_deepalpha_research import _fetch
 
 ASSETS = ("BTC", "ETH", "SOL", "TON", "BNB", "XRP")
-WINDOWS = (30, 90)
+WINDOWS = (30, 90, 180, 365)
 DAY_MS = 86_400_000
 MARKET = "https://api.binance.com/api/v3/klines"
 CAPACITY = threading.BoundedSemaphore(3)
@@ -53,26 +55,17 @@ def validate(data):
     return tuple(assets), days, cost
 
 
+class MarketSourcesDisagree(ValueError):
+    """An exact comparable candle deviated beyond the configured threshold."""
+
+
 def _params(asset, days, boundary):
     return dict(symbol=asset + "USDT", interval="1d", limit=days + 1,
                 startTime=boundary - (days + 1) * DAY_MS, endTime=boundary - 1)
 
 
 def closed_prices(raw, days, boundary):
-    if not isinstance(raw, list) or len(raw) != days + 1:
-        raise ValueError("missing_bars")
-    points = []
-    for idx, row in enumerate(raw):
-        start = boundary - (days + 1 - idx) * DAY_MS
-        if (not isinstance(row, list) or len(row) < 7 or type(row[0]) is not int
-                or type(row[6]) is not int or row[0] != start or row[6] != start + DAY_MS - 1
-                or not isinstance(row[4], str)):
-            raise ValueError("misaligned_bars")
-        close = float(row[4])
-        if not math.isfinite(close) or not 1e-9 <= close <= 1e12:
-            raise ValueError("invalid_price")
-        points.append(close)
-    return points
+    return [candle.close for candle in data_quality.normalize_binance(raw, days, boundary)]
 
 
 def stats(prices):
@@ -90,21 +83,38 @@ def stats(prices):
 
 def compute(assets, days):
     boundary = time.time_ns() // (DAY_MS * 1_000_000) * DAY_MS
-    series, returns, metrics, sources = [], [], [], []
+    series, returns, metrics, sources, quality = [], [], [], [], []
     for asset in assets:
         params = _params(asset, days, boundary)
-        prices = closed_prices(json.loads(_fetch(MARKET, params=params, timeout=7)), days, boundary)
+        candles = data_quality.normalize_binance(
+            json.loads(_fetch(MARKET, params=params, timeout=7)), days, boundary)
+        # A quiet report makes only the original two primary requests. This API
+        # is fixed server-side and never sends a wallet, account or user query.
+        def secondary(symbol, starts):
+            return data_quality.bybit_secondary(symbol, starts, _fetch)
+        assessment = data_quality.qualify_prices(asset, candles, secondary)
+        if assessment["state"] == "disagreement":
+            # No confident-looking metrics, no persisted receipt and no debit.
+            raise MarketSourcesDisagree("deepalpha_market_disagreement")
+        quality.append({"asset": asset, **assessment})
+        if assessment["checked_days"]:
+            sources.append(dict(asset=asset, venue="Bybit", url=data_quality.SECONDARY_URL))
+        prices = [candle.close for candle in candles]
         daily, metrics_row = stats(prices)
         returns.append(daily)
         metrics.append(dict(asset=asset, **metrics_row))
         series.append([round(100 * p / prices[0], 7) for p in prices])
-        sources.append(dict(asset=asset, url=MARKET + "?" + urlencode(params)))
+        sources.append(dict(asset=asset, venue="Binance", url=MARKET + "?" + urlencode(params)))
     try:
         correlation = round(statistics.correlation(*returns), 3)
     except statistics.StatisticsError:
         correlation = None  # Undefined for a constant return series.
-    return dict(version=1, assets=list(assets), days=days, metrics=metrics,
-                correlation=correlation, indexed_close=series,
+    insufficient_quality = any(
+        row["state"] in {"unverified", "partial_check"} or "zero_volume" in row["flags"]
+        for row in quality)
+    scenarios = stress.summarize(assets, returns, simulate=not insufficient_quality)
+    return dict(version=2, assets=list(assets), days=days, metrics=metrics, quality=quality,
+                correlation=correlation, indexed_close=series, stress=scenarios,
                 close_times=[(boundary - (days - idx) * DAY_MS) // 1000
                              for idx in range(days + 1)],
                 as_of=datetime.fromtimestamp(boundary / 1000, timezone.utc).isoformat(),
@@ -211,6 +221,9 @@ def create(uid, key, data):
             raise Error("deepalpha_report_not_completed", 422)
         try:
             report = compute(assets, days)
+        except MarketSourcesDisagree:
+            _finish(uid, run, None, accepted)
+            raise Error("deepalpha_market_disagreement", 422)
         except Exception as exc:
             import requests
             if not isinstance(exc, (requests.RequestException, ValueError, TypeError, OverflowError)):

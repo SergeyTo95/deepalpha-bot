@@ -57,3 +57,6 @@ success/persistence, insufficient balance, stale/missing data and a duplicate
 request with a test balance before enabling customer charges. A code deployment
 does not itself create a new service or turn on customer charging. Do not turn
 on new charges without a documented live smoke test and a verified price.
+
+The newer stress panel, portfolio CSV calculator and MIT qualification tools
+are described in [DeepAlpha analytical qualification](VELIA_DEEPALPHA_ANALYSIS.md).

@@ -1,6 +1,7 @@
 import asyncio
 import json
 import logging
+import threading
 
 from aiohttp import web
 
@@ -10,13 +11,15 @@ from velia_mobile_routes import _json_response, _mobile_api_available, _require_
 from services.velia_chat_service import is_velia_chat_enabled_for_user
 
 MAX_BODY = 16 * 1024
+MAX_PORTFOLIO_BODY = 128 * 1024
+_PORTFOLIO_CAPACITY = threading.BoundedSemaphore(2)
 
 
-async def _body(request):
+async def _body(request, max_bytes=MAX_BODY):
     raw = bytearray()
     async for chunk in request.content.iter_chunked(4096):
         raw.extend(chunk)
-        if len(raw) > MAX_BODY:
+        if len(raw) > max_bytes:
             raise projects.ProjectError("request_too_large", 413)
     try:
         data = json.loads(raw)
@@ -131,6 +134,26 @@ def setup_velia_project_routes(app):
         receipt = await asyncio.to_thread(deepalpha.create, uid, request.headers.get("Idempotency-Key"), data)
         return _json_response({"ok": True, "receipt": receipt})
 
+    async def portfolio_evaluate(request, uid):
+        from services.velia_deepalpha_portfolio import evaluate_portfolio
+        data = await _body(request, MAX_PORTFOLIO_BODY)
+        if data.pop("same_quote", None) is not True or set(data) - {"assets", "dates", "prices", "weights", "fee_bps"}:
+            raise projects.ProjectError("portfolio_invalid_payload")
+
+        def run():
+            if not _PORTFOLIO_CAPACITY.acquire(blocking=False):
+                raise projects.ProjectError("portfolio_busy", 429)
+            try:
+                return evaluate_portfolio(data)
+            except ValueError as exc:
+                raise projects.ProjectError("portfolio_invalid_history", 422) from exc
+            finally:
+                _PORTFOLIO_CAPACITY.release()
+
+        # Historical inputs are processed in memory and are never persisted,
+        # billed or forwarded to a market-data or model provider.
+        return _json_response({"ok": True, "analysis": await asyncio.to_thread(run)})
+
     prefix = "/mobile-api/v1"
     for method, path, handler in [
         ("GET", "/projects", project_list), ("POST", "/projects", project_create),
@@ -141,6 +164,7 @@ def setup_velia_project_routes(app):
         ("GET", "/deepalpha/risk/status", risk_status),
         ("GET", "/deepalpha/risk/reports", risk_reports),
         ("POST", "/deepalpha/risk/reports", risk_create),
+        ("POST", "/deepalpha/portfolio/evaluate", portfolio_evaluate),
     ]:
         app.router.add_route(method, prefix + path, guarded(handler))
 

@@ -1,0 +1,2 @@
+# Research environment only. Never add to the VELIA app image.
+PyPortfolioOpt==1.5.6

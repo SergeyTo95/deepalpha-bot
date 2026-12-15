@@ -14,7 +14,8 @@ BOUNDARY = 20500 * DAY
 
 def candles(days, boundary, step=1):
     start = boundary - (days + 1) * DAY
-    return [[t, "0", "0", "0", str(100 + idx * step), "0", t + DAY - 1]
+    return [[t, str(100 + idx * step), str(100 + idx * step), str(100 + idx * step),
+             str(100 + idx * step), "1000", t + DAY - 1]
             for idx, t in enumerate(range(start, boundary, DAY))]
 
 
@@ -197,3 +198,52 @@ def test_http_gateway_to_authority(db, monkeypatch):
                 assert (await history.json())["reports"] == [saved]
                 assert (await client.post(path+"/some-other-endpoint",json=body,headers=headers)).status == 404
     asyncio.run(run())
+
+
+def test_disagreeing_second_source_refuses_report_without_debit(db, monkeypatch):
+    calls = []
+    def fetch(url, *, params, timeout):
+        calls.append(url)
+        if url == risk.MARKET:
+            rows = candles(30, BOUNDARY)
+            rows[-1][1:5] = ["220"]*4
+            return json.dumps(rows)
+        assert params["category"] == "spot" and params["symbol"] == "BTCUSDT"
+        return json.dumps({"retCode":0,"result":{"category":"spot","symbol":"BTCUSDT","list":[
+            [str(BOUNDARY - risk.DAY_MS),"124","131","122","129","1","129"]]}})
+    monkeypatch.setattr(risk, "_fetch", fetch)
+    monkeypatch.setattr(risk.time, "time_ns", lambda: BOUNDARY * 1_000_000)
+    assert err(lambda: risk.create(1, "disagreement-key1", INPUT),422) == "deepalpha_market_disagreement"
+    assert calls == [risk.MARKET,risk.data_quality.SECONDARY_URL]
+    assert risk.status(1)["balance_tokens"] == 9 and risk.history(1) == []
+
+
+def test_portfolio_route_returns_analysis_without_debit(db, monkeypatch):
+    import asyncio
+    from datetime import date, timedelta
+    from aiohttp import web
+    from aiohttp.test_utils import TestClient, TestServer
+    import velia_project_routes as routes
+    from services import velia_project_runtime
+    monkeypatch.setattr(velia_project_runtime, "install", lambda chat: None)
+    monkeypatch.setattr(routes, "_mobile_api_available", lambda:True)
+    monkeypatch.setattr(routes, "_require_mobile_auth", lambda r: {"user_id":1} if r.headers.get("Authorization") else None)
+    data = {"assets":["BTC","ETH","SOL"],"same_quote":True,"weights":[.5,.3,.2],"fee_bps":10,
+            "dates":[(date(2024,1,1)+timedelta(days=i)).isoformat() for i in range(151)],
+            "prices":[[100+i*.2+(i%3), 60+i*.1+(i%7)*.2,20+i*.03+(i%4)*.1] for i in range(151)]}
+    async def test():
+        app=web.Application()
+        routes.setup_velia_project_routes(app)
+        async with TestClient(TestServer(app)) as client:
+            route="/mobile-api/v1/deepalpha/portfolio/evaluate"
+            headers={"Authorization":"fixture"}
+            assert (await client.post(route,json=data)).status==401
+            assert (await client.post(route,json={**data,"same_quote":False},headers=headers)).status==400
+            assert (await client.post(route,json={**data,"weights":[.2,.3,.2]},headers=headers)).status==422
+            r=await client.post(route,json=data,headers=headers)
+            assert r.status==200
+            payload=(await r.json())["analysis"]
+            assert [x["asset"] for x in payload["risk_contributions"]]==data["assets"]
+            assert payload["holdout_days"]>=30
+            assert risk.status(1)["balance_tokens"]==9 and risk.history(1)==[]
+    asyncio.run(test())
