@@ -590,21 +590,21 @@ export function setupVoice({send, busy, toast, interrupt = () => {}, modelName =
   const agentHandoff=node('button','В Browser Agent');agentHandoff.type='button';
   const agentRetry=node('button','Новое поручение');agentRetry.type='button';
   const pageActions=node('div','','voice-agent-page-actions');
-  for(const [mode,label] of [['explain','Что это значит?'],['compare','Сравнить страницы'],['form','Помочь с формой'],['checkout','Перед оплатой'],['terms','Мои условия'],['changes','Что изменилось?'],['wa_reply','Ответ для WhatsApp'],['wa_voice_note','Голосовое из WhatsApp']]){
+  for(const [mode,label] of [['explain','Что это значит?'],['compare','Сравнить страницы'],['form','Помочь с формой'],['checkout','Перед оплатой'],['terms','Мои условия'],['changes','Что изменилось?'],['wa_reply','Ответ для WhatsApp'],['wa_voice_note','Голосовое из WhatsApp'],['thoughts','Разбери мои мысли']]){
     const button=node('button',label);button.type='button';
     button.onclick=()=>explainPage?.(explainDraft,mode);pageActions.append(button);
   }
   const agentResume=node('button','Продолжить с того места');agentResume.type='button';
   const agentSave=node('button','Сохранить для другого устройства');agentSave.type='button';
   const agentShareDraft=node('button','В чат с материалом');agentShareDraft.type='button';
-  let explainPage=null,explainDraft='',resumeActions=null,checkpoint=null,sharedDraft=null;
+  let explainPage=null,explainDraft='',resumeActions=null,checkpoint=null,sharedDraft=null,dictationReturn=null;
   agentResume.onclick=()=>resumeActions?.open();
   agentSave.onclick=()=>{if(checkpoint)resumeActions?.save(checkpoint);};
   agentShareDraft.onclick=()=>{if(explainDraft)sharedDraft?.(explainDraft);};
   agentPanel.append(agentHint,agentOutput,agentSources,pageActions,agentLookup,agentHandoff,agentRetry,agentShareDraft,agentSave,agentResume);
   const voiceAgent=createVoiceAgentSession({
     render:({phase,draft,goal,text,canLookup,canHandoff,sources=[]})=>{
-      agentPanel.hidden=phase==='closed';
+      agentPanel.hidden=phase==='closed'||!!dictationReturn;
       explainDraft=phase==='review'?draft:'';
       checkpoint=phase==='review'&&draft?{goal:draft,next:draft}:phase==='done'&&goal?{
         goal,found:sources.map(source=>source.title).join(' · ')||text,
@@ -637,17 +637,17 @@ export function setupVoice({send, busy, toast, interrupt = () => {}, modelName =
   agentHandoff.onclick=()=>voiceAgent.handoff();
   agentRetry.onclick=()=>voiceAgent.retry();
   function exitAgent(){
-    stop();voiceAgent.cancel();dedicatedAgentVoice=false;explainPage=resumeActions=sharedDraft=checkpoint=null;explainDraft='';
+    stop();voiceAgent.cancel();dedicatedAgentVoice=false;explainPage=resumeActions=sharedDraft=checkpoint=dictationReturn=null;explainDraft='';
     title.textContent='Разговор с Велией';close.textContent=ordinaryClose;close.setAttribute('aria-label','Закрыть разговор');
     delete dialog.dataset.voiceAgent;
     if(dialog.open)dialog.close();
   }
   const ordinaryClose=close.textContent;
   function openAgent(actions){
-    stop();dedicatedAgentVoice=true;explainPage=actions.explain??null;resumeActions=actions.resume??null;sharedDraft=actions.sharedDraft??null;voiceAgent.open(actions);
-    title.textContent='Velia Agent';close.textContent='Стоп';close.setAttribute('aria-label','Стоп и выход из Velia Agent');
+    stop();dedicatedAgentVoice=true;dictationReturn=actions.dictation??null;explainPage=actions.explain??null;resumeActions=actions.resume??null;sharedDraft=actions.sharedDraft??null;voiceAgent.open(actions);
+    title.textContent=dictationReturn?'Добавить к мыслям':'Velia Agent';close.textContent=dictationReturn?'К черновику':'Стоп';close.setAttribute('aria-label',dictationReturn?'Остановить микрофон и вернуться к черновику':'Стоп и выход из Velia Agent');
     dialog.dataset.voiceAgent='true';
-    show();modelLabel.textContent='Голосовые поручения';
+    show();modelLabel.textContent=dictationReturn?'Скажи ещё одну мысль':'Голосовые поручения';
   }
   dialog.append(close,title,modelLabel,orb,state,transcript,agentPanel,languageLabel,smartNotice,callActions);
   document.body.append(dialog);refreshVoices();synth?.addEventListener('voiceschanged',refreshVoices);
@@ -663,8 +663,9 @@ export function setupVoice({send, busy, toast, interrupt = () => {}, modelName =
   const save=()=>{try {localStorage.setItem('velia-voice-mode',voiceURI?'manual':'auto');localStorage.setItem('velia-voice-uri',voiceURI);localStorage.setItem('velia-voice-rate',String(rate));}catch{}};
   let streamText='',streamCursor=0,streamQueue=[],streamDone=false,streamBlocked=false,completedSpeech=[],currentSpeech='';
   function stop(){signatureChannel.close();stopSignatureKeepWarm();smartStarting=false;closeSmart();reportFlow('cancelled');speechFlow=null;deviceFallback=null;capture.cancel();captureBusy=false;showTranscript({});resumeWhenVisible=false;micMuted=false;mute.textContent='Микрофон';mute.setAttribute('aria-pressed','false');speechPaused=false;resumeSpeech.hidden=true;recognitionFailures=0;recordingStopAt=null;latency=null;cancelAudio();streamText='';streamCursor=0;streamQueue=[];streamDone=false;streamBlocked=false;completedSpeech=[];currentSpeech='';clearTimeout(waitingTimer);cancelRecognitionTurn();deferredAnswer=null;active=false;pending=false;epoch++;speechEpoch++;clearTimeout(timer);clearTimeout(speechTimer);currentUtterance=null;const old=recognition;recognition=null;old?.abort();synth?.cancel();status('Разговор завершён.');}
-  close.onclick=()=>{if(voiceAgent.active()){exitAgent();return;}stop();dialog.close();};
-  dialog.addEventListener('cancel',event=>{if(voiceAgent.active()){event.preventDefault();exitAgent();}else stop();});
+  const finishDictation=(text='')=>{const done=dictationReturn;exitAgent();done?.(String(text).trim().slice(0,4500));};
+  close.onclick=()=>{if(dictationReturn){finishDictation();return;}if(voiceAgent.active()){exitAgent();return;}stop();dialog.close();};
+  dialog.addEventListener('cancel',event=>{if(voiceAgent.active()){event.preventDefault();if(dictationReturn)finishDictation();else exitAgent();}else stop();});
   dialog.addEventListener('close',()=>{if(dialog.open)return;if(voiceAgent.active())exitAgent();else stop();});
   function later(token, delay=0){clearTimeout(timer);timer=setTimeout(()=>{if(active&&token===epoch)listen();},delay);}
   function listen(){
@@ -713,7 +714,7 @@ export function setupVoice({send, busy, toast, interrupt = () => {}, modelName =
     function finishTurn(text,start){if(!valid())return;recognition=null;acceptTurn(text,token,start);}
     try{r.start();}catch{cancelRecognitionTurn();recognition=null;active=false;status('Микрофон недоступен. Проверь разрешение и повтори.','error');}
   }
-  async function acceptTurn(text,token,start){if(!active||pending||micMuted||token!==epoch)return;if(!hasRecognizedSpeech(text)){status('Подключаю микрофон…','thinking');later(token,50);return;}recognitionFailures=0;if(isVoiceEndCommand(text)){close.click();return;}if(voiceAgent.active()){stop();voiceAgent.capture(text);return;}refreshSignatureActivity();signatureKeepWarmTick();const now=performance.now();deviceFallback=null;latency={start,recognized:now,firstText:null,reported:false,model:/quantum/i.test(modelName())?'quantum':/pro/i.test(modelName())?'pro':'flash'};speechFlow={model:latency.model,segments:0,corrections:0,interruptions:0,pauses:0,maxGap:0,maxSynthesis:0,lastEnd:null,reported:false};pending=true;streamText='';streamCursor=0;streamQueue=[];streamDone=false;streamBlocked=false;completedSpeech=[];currentSpeech='';status('Велия готовит ответ…','thinking');waitingTimer=setTimeout(()=>{if(pending&&active&&!speechPaused)status('Ответ задерживается. Запрос ещё выполняется…','thinking');},20000);try{const sending=send(text);prepareAnswerChannel();await sending;if(pending&&deferredAnswer===null&&active&&token===epoch)failure();}catch{if(token===epoch)failure();}}
+  async function acceptTurn(text,token,start){if(!active||pending||micMuted||token!==epoch)return;if(!hasRecognizedSpeech(text)){status('Подключаю микрофон…','thinking');later(token,50);return;}recognitionFailures=0;if(isVoiceEndCommand(text)){close.click();return;}if(dictationReturn){finishDictation(text);return;}if(voiceAgent.active()){stop();voiceAgent.capture(text);return;}refreshSignatureActivity();signatureKeepWarmTick();const now=performance.now();deviceFallback=null;latency={start,recognized:now,firstText:null,reported:false,model:/quantum/i.test(modelName())?'quantum':/pro/i.test(modelName())?'pro':'flash'};speechFlow={model:latency.model,segments:0,corrections:0,interruptions:0,pauses:0,maxGap:0,maxSynthesis:0,lastEnd:null,reported:false};pending=true;streamText='';streamCursor=0;streamQueue=[];streamDone=false;streamBlocked=false;completedSpeech=[];currentSpeech='';status('Велия готовит ответ…','thinking');waitingTimer=setTimeout(()=>{if(pending&&active&&!speechPaused)status('Ответ задерживается. Запрос ещё выполняется…','thinking');},20000);try{const sending=send(text);prepareAnswerChannel();await sending;if(pending&&deferredAnswer===null&&active&&token===epoch)failure();}catch{if(token===epoch)failure();}}
   function begin(forceNative=false){
     if(active||smartStarting)return;
     stop();

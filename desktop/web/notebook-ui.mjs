@@ -11,6 +11,7 @@ export function editEntry(parent,value,{notebook,toast,signal,onDone}) {
   const address=value.kind==='place'?field('Адрес','text',value.address||''):null;if(address)address.maxLength=1000;
   const content=field(list?'Пункты · каждый с новой строки':value.kind==='place'?'Комментарий':'Текст заметки','textarea',list?(value.items||[]).map(item=>(item.done?'[x] ':'[ ] ')+item.text).join('\n'):value.content);
   content.maxLength=50000;content.rows=10;
+  const listNotes=list&&(value.content||value.tags?.includes('Velia Agent'))?field('Заметки к списку','textarea',value.content):null;if(listNotes){listNotes.maxLength=50000;listNotes.rows=4;}
   const tags=field('Теги · через запятую','text',(value.tags||[]).join(', '));tags.maxLength=450;
   let lat,lon;
   if(value.kind==='place'){lat=field('Широта','number',String(value.lat));lon=field('Долгота','number',String(value.lon));lat.required=lon.required=true;lat.step=lon.step='any';lat.min=-90;lat.max=90;lon.min=-180;lon.max=180;}
@@ -19,7 +20,7 @@ export function editEntry(parent,value,{notebook,toast,signal,onDone}) {
   form.onsubmit=async event=>{
     event.preventDefault();save.disabled=true;
     try{
-      const entry={...value,title:title.value.trim(),content:list?'':content.value,tags:[...new Set(tags.value.split(',').map(tag=>tag.trim()).filter(Boolean))]};
+      const entry={...value,title:title.value.trim(),content:list?(listNotes?.value||''):content.value,tags:[...new Set(tags.value.split(',').map(tag=>tag.trim()).filter(Boolean))]};
       if(list)entry.items=content.value.split('\n').map(line=>line.trim()).filter(Boolean).map(line=>({done:/^(?:-\s*)?\[x\]/iu.test(line),text:line.replace(/^(?:-\s*)?\[[ x]\]\s*/iu,'').trim()}));
       if(address)entry.address=address.value.trim();
       if(lat){entry.lat=Number(lat.value);entry.lon=Number(lon.value);}
@@ -58,6 +59,7 @@ export async function mountNotebook(parent,{notebook,toast,signal,discuss,openMa
             label.append(check,node('span',item.text));card.append(label);
             check.onchange=async()=>{try{await notebook.setDone(entry.id,index,check.checked);if(!signal.aborted)draw();}catch(error){if(!signal.aborted){check.checked=!check.checked;toast(error.message);}}};
           }
+          if(entry.content)card.append(node('p',entry.content.slice(0,260),'notebook-preview thought-list-note'));
           if(entry.items.length>8)card.append(node('p','Ещё пунктов: '+(entry.items.length-8)));
         }else card.append(node('p',(entry.kind==='visit'?visitSummary(entry):entry.content).slice(0,240), 'notebook-preview'));
         if(entry.tags.length)card.append(node('p',entry.tags.map(tag=>'#'+tag).join(' '),'notebook-tags'));

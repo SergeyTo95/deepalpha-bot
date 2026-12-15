@@ -41,6 +41,7 @@ import {canExtractLocalText} from "./document-tools.mjs";
 import {setupVoice} from "./voice.mjs";
 import {setupPageExplain} from "./page-explain.mjs";
 import {setupWhatsAppVoiceNote} from "./whatsapp-voice-note.mjs";
+import {setupThoughtSort} from "./thought-sort.mjs";
 import {mountAgentExchange,cleanShared,readShareHash,shareDraft,workerShare} from "./agent-exchange.mjs";
 import {polishVoiceReply} from "./voice-text.mjs";
 import {setupBackgroundTasks, taskAcknowledgement} from "./background-tasks.mjs";
@@ -327,6 +328,31 @@ const pageExplain=setupPageExplain({
   onClose:()=>{voice.stop();$('voice-agent-open').focus();},
 });
 const whatsappVoiceNote=setupWhatsAppVoiceNote({analyze:explainAgentSource,onClose:()=>$('voice-agent-open').focus()});
+const thoughtSort=setupThoughtSort({
+  owner:()=>profile?.account,
+  timezone:()=>pulse.state().settings?.timezone||Intl.DateTimeFormat().resolvedOptions().timeZone||'UTC',
+  analyze:async (content,signal)=>{
+    const owner=profile?.account;
+    if(!owner||!profile.models.includes('velia-flash')||signal.aborted)throw Error('Flash недоступен.');
+    // The existing private plan path forces SEARCH=false. No tools or actions are requested.
+    const response=await request('missions/plan',{model:'velia-flash',messages:[{role:'user',content}],stream:true,web_search:false},
+      AbortSignal.any([signal,AbortSignal.timeout(45000)]));
+    const result=await readCompletion(response,()=>{});
+    if(profile?.account!==owner||signal.aborted||result.finish!=='stop')throw Error('Разбор не получен.');
+    return result.text;
+  },
+  note:(value,signal)=>{
+    signal.throwIfAborted();
+    if(!profile?.account||notebook.account!==profile.account)throw Error('Заметки недоступны.');
+    return notebook.save(value,{ifAbsent:true});
+  },
+  remind:(value,id,signal)=>pulse.create(value,id,AbortSignal.any([signal,AbortSignal.timeout(15000)])),
+  dictate:done=>{
+    if(!profile?.account||busy||!ready||clientUpdates.stale()){done('');toast('Голосовой ввод сейчас недоступен. Можно продолжить текстом.');return;}
+    voice.openAgent({dictation:done});
+  },
+  onClose:()=>$('voice-agent-open').focus(),
+});
 function stageAgentChat(text){
   if(!profile||busy)return false;
   if($('prompt').value.trim()||selectedFiles.length){toast('Сначала сохрани текущий черновик и вложения.');return false;}
@@ -358,7 +384,7 @@ async function receiveVeliaShare(){
     const raw=await workerShare(navigator.serviceWorker?.controller,{type:'TAKE_SHARE',token,owner:account});
     if(profile?.account!==account||busy)return;
     const shared=cleanShared(raw);if(!shared)throw Error('invalid_share');
-    voice.stop();pageExplain.close();whatsappVoiceNote.close();agentExchange.openShare(shared);
+    voice.stop();pageExplain.close();whatsappVoiceNote.close();thoughtSort.close();agentExchange.openShare(shared);
   }catch{if(profile?.account===account)toast('Материал истёк или не принят. Поделись им ещё раз.');}
 }
 let lastPulseBadge;
@@ -569,7 +595,7 @@ function lockHistory() {
   agentExchange.close();
   const account=profile?.account;
   if(account)void workerShare(navigator.serviceWorker?.controller,{type:'CLEAR_SHARE',owner:account}).catch(()=>{});
-  pageExplain.close();whatsappVoiceNote.close();
+  pageExplain.close();whatsappVoiceNote.close();thoughtSort.close();
   if ($('voice-lab-link')) $('voice-lab-link').hidden = true;
   missionTemplateDraft=false;
   externalModel = null;
@@ -1564,7 +1590,7 @@ function applyGuest(value) {
   $("research-link").hidden = true;
   if ($("voice-lab-link")) $("voice-lab-link").hidden = true;
   const changed = guest?.account !== value.account || storageKey !== "velia-web-guest-v1:" + value.account;
-  if(changed){pageExplain.close();whatsappVoiceNote.close();features.close();features.clearMedicalData();medicalDraftMode=false;voice.stop();clearFiles();fileTools.clear();}
+  if(changed){pageExplain.close();whatsappVoiceNote.close();thoughtSort.close();features.close();features.clearMedicalData();medicalDraftMode=false;voice.stop();clearFiles();fileTools.clear();}
   guest = value;
   if(changed)recordProductEvent('visit');
   internetAvailable = !!value.web_search;
@@ -2782,6 +2808,7 @@ function openVeliaAgent({shared=null,question=""}={}){
       if(profile?.account!==owner||busy)return;
       voice.exitAgent();
       if(mode==='wa_voice_note'){whatsappVoiceNote.open();return;}
+      if(mode==='thoughts'){thoughtSort.open(prompt||question);return;}
       pageExplain.open(prompt||question,mode,shared);
     },
     resume:{

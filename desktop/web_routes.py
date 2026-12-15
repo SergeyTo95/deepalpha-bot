@@ -604,7 +604,7 @@ def setup_web_routes(app, *, origin, upstream, authenticate, allowed, valid_sess
 
     # Exact static modules used by the app entry points, including Velia Agent.
     agent_client_assets = {
-        "agent-exchange.mjs", "voice-agent-session.mjs", "page-explain.mjs", "page-evidence.mjs", "local-page-ocr.mjs", "checkout-review.mjs", "offer-review.mjs", "whatsapp-voice-note.mjs",
+        "agent-exchange.mjs", "voice-agent-session.mjs", "page-explain.mjs", "page-evidence.mjs", "local-page-ocr.mjs", "checkout-review.mjs", "offer-review.mjs", "whatsapp-voice-note.mjs", "thought-sort.mjs",
         "voice-turn-dsp.mjs", "voice-turn-live.mjs", "signature-pcm-channel.mjs",
         "agentix-api-platform.mjs", "agentix-developer-center.mjs", "feature-menu.mjs",
         "genui.mjs", "google-localization.mjs", "tron-checkout.mjs",

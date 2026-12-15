@@ -2196,3 +2196,7 @@ dialog::backdrop {
 .offer-review dl { margin:.65rem 0; }
 .offer-review dt { font-weight:650; }
 .offer-review dd { margin:.15rem 0 .55rem; overflow-wrap:anywhere; }
+.thought-sort fieldset { display:block; padding:.5rem .7rem; }
+.thought-sort select { max-width:100%; font:inherit; color:var(--text); background:var(--surface); border:1px solid var(--border); border-radius:8px; padding:.4rem; }
+.thought-sort fieldset small { display:block; margin-block:.35rem; }
+.thought-list-note { white-space:pre-line; overflow-wrap:anywhere; }

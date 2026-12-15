@@ -87,9 +87,9 @@ export function setupPulse({request,profile,toast=()=>{},changed=()=>{},accountC
   const channel=typeof window!=='undefined'&&typeof BroadcastChannel==='function'?new BroadcastChannel('velia-pulse'):null;
   const emit=()=>{changed();for(const fn of listeners)fn();};
   function reset(){generation++;owner=null;state={items:[],notifications:[]};seen.clear();confirmedRead.clear();reads.clear();clearTimeout(timer);timer=null;loading=false;emit();}
-  async function call(path='',{method='GET',data}={}){
+  async function call(path='',{method='GET',data,signal}={}){
     const account=profile()?.account,epoch=generation;if(!account)throw Error('Войди в Велию, чтобы открыть Пульс.');
-    const result=await request('pulse'+path,{method,data:method==='GET'?undefined:{...data,account}});
+    const result=await request('pulse'+path,{method,data:method==='GET'?undefined:{...data,account},...(signal?{signal}:{})});
     if(generation!==epoch||profile()?.account!==account)throw new DOMException('Account changed','AbortError');if(result.account!==account){reset();accountChanged();throw new DOMException('Account changed','AbortError');}return result;
   }
   async function sync(){
@@ -101,7 +101,7 @@ export function setupPulse({request,profile,toast=()=>{},changed=()=>{},accountC
     catch{/* The durable inbox remains on the server. */}
     finally{if(epoch===generation){loading=false;timer=setTimeout(poll,document.hidden?60000:20000);}}
   }
-  async function create(draft,id=crypto.randomUUID()){const value=await call('',{method:'POST',data:{...draft,id}});state={...state,items:[{...value.item,action_at:value.item.due_at},...state.items.filter(p=>p.item_id!==value.item.item_id)]};emit();return value.item;}
+  async function create(draft,id=crypto.randomUUID(),signal){const value=await call('',{method:'POST',data:{...draft,id},signal});state={...state,items:[{...value.item,action_at:value.item.due_at},...state.items.filter(p=>p.item_id!==value.item.item_id)]};emit();return value.item;}
   async function act(item,action,extra={}){const value=await call('/'+item.item_id,{method:'POST',data:{action,revision:item.revision,occurrence_at:item.action_at??item.due_at,...extra}});state={...state,items:state.items.map(p=>p.item_id===item.item_id?{...value.item,action_at:value.item.due_at}:p)};emit();sync().catch(()=>{});return value.item;}
   async function settings(data){const result=await call('/settings',{method:'PATCH',data});state={...state,settings:result.settings};emit();return result.settings;}
   function rememberRead(id) {
