@@ -1,4 +1,4 @@
-/* No fetch handler or offline cache: private chats and files stay account-bound. */
+/* No offline cache. Only the installed app share navigation is intercepted. */
 'use strict';
 const UUID=/^[a-f0-9]{8}-[a-f0-9]{4}-[45][a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/;
 const OWNER=/^[a-f0-9]{24}$/;
@@ -28,6 +28,7 @@ self.addEventListener('activate',event=>event.waitUntil(self.clients.claim()));
 self.addEventListener('message',event=>{
   // Only documents from this origin may change the local account binding.
   if(!event.source?.url||new URL(event.source.url).origin!==self.location.origin)return;
+  if(['TAKE_SHARE','CLEAR_SHARE'].includes(event.data?.type)){handleShareMessage(event);return;}
   event.waitUntil(serial(async()=>{
     const data=event.data||{};let value;
     if(data.type==='GET')value=await store();
@@ -83,3 +84,86 @@ self.addEventListener('pushsubscriptionchange',event=>event.waitUntil(serial(asy
   await store({...active,device_id:result.device_id});
   if(result.device_id!==active.device_id)await post('push/devices/'+active.device_id,{account:active.owner,binding_id:active.binding_id},'DELETE');
 }).catch(()=>{})));
+
+// The share chooser posts here locally. The image/text are never forwarded to a server.
+const SHARE_ROUTE='/velia-share-target', SHARE_MAX=10*1024*1024;
+const SHARE_MIME=new Set(['image/jpeg','image/png','image/webp']);
+const SHARE_TTL=5*60*1000;
+let shareTail=Promise.resolve();
+function shareSerial(fn){const next=shareTail.then(fn);shareTail=next.catch(()=>{});return next;}
+function shareTransaction(change){return new Promise((resolve,reject)=>{
+  const open=indexedDB.open('velia-share-inbox-v1',1);
+  open.onupgradeneeded=()=>open.result.createObjectStore('incoming');
+  open.onerror=()=>reject(open.error);
+  open.onsuccess=()=>{
+    const db=open.result,tx=db.transaction('incoming','readwrite'),items=tx.objectStore('incoming');
+    const read=items.get('pending');let result;
+    read.onsuccess=()=>{
+      const previous=read.result;
+      const live=previous?.expires>Date.now()?previous:null;
+      const [next,value]=change(live);result=value;
+      if(next)items.put(next,'pending');else if(previous)items.delete('pending');
+    };
+    tx.oncomplete=()=>{db.close();resolve(result);};
+    tx.onabort=()=>{db.close();reject(tx.error||Error('share_inbox_aborted'));};
+  };
+});}
+async function readIncomingShare(request){
+  const type=request.headers.get('Content-Type')||'';
+  if(!/^multipart\/form-data;/i.test(type)||!request.body)throw Error('invalid_share');
+  const reader=request.body.getReader(),chunks=[];
+  let length=0;
+  try{
+    while(true){
+      const {done,value}=await reader.read();if(done)break;
+      length+=value.byteLength;
+      if(length>SHARE_MAX+65536){await reader.cancel();throw Error('share_too_large');}
+      chunks.push(value);
+    }
+  }finally{reader.releaseLock();}
+  const form=await new Response(new Blob(chunks),{headers:{'Content-Type':type}}).formData();
+  const clip=(key,size)=>{
+    const value=form.get(key);return typeof value==='string'?value.trim().slice(0,size):'';
+  };
+  const images=form.getAll('image').filter(value=>typeof value!=='string'&&(value.size||value.name));
+  if(images.length>1 || (images.length===1 && (!SHARE_MIME.has(images[0].type)||!images[0].size||images[0].size>SHARE_MAX)))throw Error('invalid_image');
+  const payload={title:clip('title',200),text:clip('text',4000),url:clip('url',1600),image:images[0]||null};
+  if(!payload.url&&!payload.text&&!payload.image)throw Error('empty_share');
+  return payload;
+}
+function redirectShare(value){
+  return new Response(null,{status:303,headers:{Location:new URL('/#velia-share='+value,self.location.origin).href,'Cache-Control':'no-store'}});
+}
+self.addEventListener('fetch',event=>{
+  const r=event.request,u=new URL(r.url);
+  if(u.origin!==self.location.origin||u.pathname!==SHARE_ROUTE||u.search||r.method!=='POST'||r.mode!=='navigate')return;
+  event.respondWith((async()=>{
+    try{
+      const identity=await session();
+      if(!OWNER.test(identity?.account))return redirectShare(identity?.account===null?'signin':'unavailable');
+      const payload=await readIncomingShare(r);
+      const token=crypto.randomUUID();
+      await shareSerial(()=>shareTransaction(()=>[{...payload,token,owner:identity.account,expires:Date.now()+SHARE_TTL},null]));
+      return redirectShare(token);
+    }catch{return redirectShare('unavailable');}
+  })());
+});
+function handleShareMessage(event){
+  const data=event.data,reply=event.ports[0];
+  if(!data||!['TAKE_SHARE','CLEAR_SHARE'].includes(data.type)||!OWNER.test(data.owner)||!reply)return;
+  if(!event.source?.url||new URL(event.source.url).origin!==self.location.origin)return;
+  event.waitUntil((async()=>{
+    try{
+      if(data.type==='CLEAR_SHARE'){
+        await shareSerial(()=>shareTransaction(value=>[value?.owner===data.owner?null:value,null]));reply.postMessage({ok:true});return;
+      }
+      if(!UUID.test(data.token)||(await session())?.account!==data.owner){reply.postMessage({ok:false});return;}
+      const payload=await shareSerial(()=>shareTransaction(value=>{
+        if(value?.token!==data.token||value?.owner!==data.owner)return [value,null];
+        const {title,text,url,image}=value;
+        return [null,{title,text,url,image}];
+      }));
+      reply.postMessage({ok:!!payload,payload});
+    }catch{reply.postMessage({ok:false});}
+  })());
+}

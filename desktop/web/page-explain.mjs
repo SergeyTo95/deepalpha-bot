@@ -212,8 +212,8 @@ export function setupPageExplain({explain,speak,onClose=()=>{}}){
     }catch(error){if(valid(token))status.textContent=error.message==='wrong_surface'?'Можно выбрать только вкладку, не окно и не весь экран.':'Снимок вкладки не сделан. Можно вставить текст или выбрать снимок.';}
     finally{endCapture(token);}
   };
-  input.onchange=async()=>{
-    const file=input.files[0];input.value='';if(!file)return;
+  const loadImage=async file=>{
+    if(!file)return;
     if(!MIME.has(file.type)||file.size>10*1024*1024){status.textContent='Выбери PNG, JPEG или WebP до 10 МБ.';return;}
     const token=beginCapture();if(!token)return;
     let bitmap;
@@ -223,6 +223,7 @@ export function setupPageExplain({explain,speak,onClose=()=>{}}){
     }catch{if(valid(token))status.textContent='Не удалось открыть этот снимок.';}
     finally{bitmap?.close?.();endCapture(token);}
   };
+  input.onchange=()=>{const file=input.files[0];input.value='';return loadImage(file);};
   run.onclick=async()=>{
     if(!life||capture||sending||pointer!==null)return;
     sync();if(!sources.every(ready)||(mode==='form'&&!privacy.checked))return;
@@ -261,7 +262,7 @@ export function setupPageExplain({explain,speak,onClose=()=>{}}){
   dialog.addEventListener('cancel',event=>{event.preventDefault();dismiss();});
   dialog.addEventListener('close',()=>{if(!dialog.open)dismiss();});
   window.addEventListener('pagehide',dismiss);
-  return {open(prompt='',variant='explain'){
+  return {open(prompt='',variant='explain',initial=null){
     if(life)return;
     mode=['compare','form'].includes(variant)?variant:'explain';index=0;
     life={};sources=Array.from({length:mode==='compare'?2:1},blank);
@@ -269,6 +270,12 @@ export function setupPageExplain({explain,speak,onClose=()=>{}}){
     switcher.hidden=url.hidden=mode!=='compare';privacyLabel.hidden=mode!=='form';
     excerpt.placeholder=mode==='form'?'Вставь только названия полей и подписи кнопок':'Вставь выделенный текст с сайта';
     question.value=String(prompt).slice(0,320);
+    if(initial){
+      excerpt.value=String(initial.excerpt||'').slice(0,4500);
+      url.value=mode==='compare'?sourceLink(initial.url):'';
+      sync();
+    }
     refresh({paint:true});dialog.showModal();
+    if(initial?.image)void loadImage(initial.image);
   },close:dismiss};
 }

@@ -6,7 +6,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends python3 ca-cert
 COPY desktop/qualification-runtime/package.json desktop/qualification-runtime/package-lock.json /opt/velia-qualification/harness/
 RUN npm ci --prefix /opt/velia-qualification/harness --ignore-scripts --no-audit --no-fund \
     && node /opt/velia-qualification/harness/node_modules/@deepseek-ai/dsh/lib/bin.js --version
-COPY desktop/web/*.mjs desktop/web/velia-sw.js desktop/web/style.css /opt/velia-web/
+COPY desktop/web/*.mjs desktop/web/velia-sw.js desktop/web/style.css desktop/web/manifest.webmanifest /opt/velia-web/
 COPY desktop/web/tests /opt/velia-web/tests
 RUN node --check /opt/velia-web/app.mjs && node --check /opt/velia-web/velia-sw.js \
     && for f in /opt/velia-web/finance*.mjs; do node --check "$f" || exit 1; done
@@ -77,7 +77,9 @@ COPY desktop/guardian_routes.py desktop/model_health.py desktop/external_models.
 COPY desktop/voice_lab_routes.py /app/desktop/voice_lab_routes.py
 COPY desktop/voice_lab_assets /app/desktop/voice_lab_assets
 COPY tests/test_velia_desktop_voice_lab.py /app/tests/test_velia_desktop_voice_lab.py
-COPY desktop/auth_admission.py desktop/studio_video.py desktop/studio_image.py /app/desktop/
+COPY desktop/auth_admission.py desktop/studio_video.py desktop/studio_image.py desktop/agent_resume.py /app/desktop/
+COPY tests/test_velia_agent_resume.py /app/tests/
+RUN python -m unittest discover -s tests -p test_velia_agent_resume.py
 # Full MIT STE80 skill is available to future agent runtimes; normal chat loads only short instructions.
 COPY desktop/skills/ste80-humanizer /app/desktop/skills/ste80-humanizer
 COPY desktop/background_agent.py /app/desktop/background_agent.py

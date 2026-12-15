@@ -40,6 +40,7 @@ import {mountDiagramButtons} from "./diagram-preview.mjs";
 import {canExtractLocalText} from "./document-tools.mjs";
 import {setupVoice} from "./voice.mjs";
 import {setupPageExplain} from "./page-explain.mjs";
+import {mountAgentExchange,cleanShared,readShareHash,shareDraft,workerShare} from "./agent-exchange.mjs";
 import {polishVoiceReply} from "./voice-text.mjs";
 import {setupBackgroundTasks, taskAcknowledgement} from "./background-tasks.mjs";
 import {setupAutoloop, parseAutoloop} from './autoloop.mjs';
@@ -322,6 +323,40 @@ const pageExplain=setupPageExplain({
   speak:text=>voice.speak(text),
   onClose:()=>{voice.stop();$('voice-agent-open').focus();},
 });
+function stageAgentChat(text){
+  if(!profile||busy)return false;
+  if($('prompt').value.trim()||selectedFiles.length){toast('Сначала сохрани текущий черновик и вложения.');return false;}
+  if(!profile.models.includes('velia-flash')){toast('Flash сейчас недоступен.');return false;}
+  features.close();
+  medicalDraftMode=false;missionTemplateDraft=false;currentId=null;
+  setAgentMode(false);setModel('velia-flash');render();save();
+  $('prompt').value=text;resizePrompt();queueMicrotask(()=>$('prompt').focus());
+  toast('Черновик готов. Проверь его перед отправкой.');
+  return true;
+}
+const agentExchange=mountAgentExchange({
+  owner:()=>profile?.account,
+  readWrite:(data,signal)=>jsonRequest('voice/agent/resume',data,AbortSignal.any([signal,AbortSignal.timeout(10000)])),
+  stageChat:stageAgentChat,
+  toast,
+  openPage:({shared,question,mode})=>pageExplain.open(question,mode,shared),
+  openVoice:openVeliaAgent,
+});
+async function receiveVeliaShare(){
+  const token=readShareHash(location,history);if(!token)return;
+  if(token==='signin'||!profile){
+    toast('Войди в Velia, затем снова выбери её в меню «Поделиться».');return;
+  }
+  if(token==='unavailable'){toast('Не удалось принять материал. Поддерживаются ссылки, текст и один снимок до 10 МБ.');return;}
+  if(busy){toast('Дождись ответа и снова поделись материалом.');return;}
+  const account=profile.account;
+  try{
+    const raw=await workerShare(navigator.serviceWorker?.controller,{type:'TAKE_SHARE',token,owner:account});
+    if(profile?.account!==account||busy)return;
+    const shared=cleanShared(raw);if(!shared)throw Error('invalid_share');
+    voice.stop();pageExplain.close();agentExchange.openShare(shared);
+  }catch{if(profile?.account===account)toast('Материал истёк или не принят. Поделись им ещё раз.');}
+}
 let lastPulseBadge;
 function refreshPulseBadges(){
   const count=pulse.state().notifications.filter(notice=>notice.status==='unread').length;
@@ -527,6 +562,9 @@ const clientUpdates=setupClientUpdates({version:document.documentElement.dataset
   refresh:async()=>{await save();location.reload();}});
 const authChannel = typeof BroadcastChannel === 'function' ? new BroadcastChannel('velia-auth-v1') : null;
 function lockHistory() {
+  agentExchange.close();
+  const account=profile?.account;
+  if(account)void workerShare(navigator.serviceWorker?.controller,{type:'CLEAR_SHARE',owner:account}).catch(()=>{});
   pageExplain.close();
   if ($('voice-lab-link')) $('voice-lab-link').hidden = true;
   missionTemplateDraft=false;
@@ -2688,6 +2726,11 @@ try {
   toast("Не удалось проверить вход. Можно попробовать войти вручную.");
 }
 ready = true;
+if(navigator.serviceWorker&&(/Android/i.test(navigator.userAgent)||window.matchMedia?.('(display-mode: standalone)').matches)){
+  void navigator.serviceWorker.register('/velia-sw.js',{scope:'/',updateViaCache:'none'}).catch(()=>{});
+}
+void receiveVeliaShare();
+window.addEventListener('hashchange',()=>void receiveVeliaShare());
 resizePrompt();
 if(!profile&&collaborationInvite)void showInvite();
 window.addEventListener('hashchange',()=>{
@@ -2725,7 +2768,7 @@ if(connectionReturn.searchParams.has('connection')){
 }
 
 $("voice-open").onclick=()=>voice.open();
-$("voice-agent-open").onclick=()=>{
+function openVeliaAgent({shared=null,question=""}={}){
   if(!ready||busy)return;
   if(clientUpdates.stale()){toast('Обнови страницу перед запуском Agent.');return;}
   if(!profile){openAuth();return;}
@@ -2734,9 +2777,18 @@ $("voice-agent-open").onclick=()=>{
     explain:(prompt,mode)=>{
       if(profile?.account!==owner||busy)return;
       voice.exitAgent();
-      pageExplain.open(prompt,mode);
+      pageExplain.open(prompt||question,mode,shared);
     },
-    lookup:internetAvailable?async (question,signal)=>{
+    resume:{
+      open:()=>{if(profile?.account===owner){voice.exitAgent();agentExchange.openResume();}},
+      save:card=>{if(profile?.account===owner){voice.exitAgent();agentExchange.openResume(card);}},
+    },
+    sharedDraft:shared&&!shared.image?prompt=>{
+      if(profile?.account!==owner||busy)return;
+      if($('prompt').value.trim()||selectedFiles.length){toast('Сначала сохрани текущий черновик и вложения.');return;}
+      voice.exitAgent();stageAgentChat(shareDraft(shared,prompt||question));
+    }:null,
+    lookup:!shared&&internetAvailable?async (question,signal)=>{
       if(profile?.account!==owner||signal.aborted)throw Error('Сессия завершилась.');
       const response=await request('voice/agent/lookup',{query:question},AbortSignal.any([signal,AbortSignal.timeout(20000)]));
       if(!response.ok||profile?.account!==owner||signal.aborted)throw Error('Поиск недоступен.');
@@ -2749,7 +2801,7 @@ $("voice-agent-open").onclick=()=>{
       const text=sources.length?'Нашла открытые источники. Вот результаты:':'По этому запросу не нашла открытых источников.';
       return {text,spoken:[text,...sources.slice(0,2).map(item=>item.title)].join(' '),sources};
     }:null,
-    handoff:profile.browser_agent?text=>{
+    handoff:!shared&&profile.browser_agent?text=>{
       if(profile?.account!==owner||!profile?.browser_agent||busy)return false;
       if($('prompt').value.trim()||selectedFiles.length){toast('Сначала сохрани существующий черновик и вложения.');return false;}
       voice.exitAgent();
@@ -2764,7 +2816,8 @@ $("voice-agent-open").onclick=()=>{
       return true;
     }:null,
   });
-};
+}
+$("voice-agent-open").onclick=()=>openVeliaAgent();
 $("attach").onclick=()=>{if(!profile){openAuth();return;}if(agentMode){toast("Файлы доступны в обычном диалоге.");return;}$("attachment-input").click();};
 $("attachment-input").onchange=()=>{addFiles([...$("attachment-input").files]);$("attachment-input").value='';};
 $('composer').addEventListener('dragover',e=>{if([...e.dataTransfer.types].includes('Files')){e.preventDefault();$('composer').classList.add('file-drag');}});

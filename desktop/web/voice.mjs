@@ -594,12 +594,25 @@ export function setupVoice({send, busy, toast, interrupt = () => {}, modelName =
     const button=node('button',label);button.type='button';
     button.onclick=()=>explainPage?.(explainDraft,mode);pageActions.append(button);
   }
-  let explainPage=null,explainDraft='';
-  agentPanel.append(agentHint,agentOutput,agentSources,pageActions,agentLookup,agentHandoff,agentRetry);
+  const agentResume=node('button','Продолжить с того места');agentResume.type='button';
+  const agentSave=node('button','Сохранить для другого устройства');agentSave.type='button';
+  const agentShareDraft=node('button','В чат с материалом');agentShareDraft.type='button';
+  let explainPage=null,explainDraft='',resumeActions=null,checkpoint=null,sharedDraft=null;
+  agentResume.onclick=()=>resumeActions?.open();
+  agentSave.onclick=()=>{if(checkpoint)resumeActions?.save(checkpoint);};
+  agentShareDraft.onclick=()=>{if(explainDraft)sharedDraft?.(explainDraft);};
+  agentPanel.append(agentHint,agentOutput,agentSources,pageActions,agentLookup,agentHandoff,agentRetry,agentShareDraft,agentSave,agentResume);
   const voiceAgent=createVoiceAgentSession({
-    render:({phase,draft,text,canLookup,canHandoff,sources=[]})=>{
+    render:({phase,draft,goal,text,canLookup,canHandoff,sources=[]})=>{
       agentPanel.hidden=phase==='closed';
       explainDraft=phase==='review'?draft:'';
+      checkpoint=phase==='review'&&draft?{goal:draft,next:draft}:phase==='done'&&goal?{
+        goal,found:sources.map(source=>source.title).join(' · ')||text,
+        next:'Открыть источники и уточнить варианты.',
+      }:null;
+      agentResume.hidden=!resumeActions||phase==='closed'||phase==='running';
+      agentSave.hidden=!resumeActions||!checkpoint;
+      agentShareDraft.hidden=!sharedDraft||phase!=='review'||!explainDraft;
       pageActions.hidden=phase==='closed'||phase==='running'||!explainPage;
       agentOutput.textContent=draft||text||'';
       agentSources.replaceChildren();
@@ -624,14 +637,14 @@ export function setupVoice({send, busy, toast, interrupt = () => {}, modelName =
   agentHandoff.onclick=()=>voiceAgent.handoff();
   agentRetry.onclick=()=>voiceAgent.retry();
   function exitAgent(){
-    stop();voiceAgent.cancel();dedicatedAgentVoice=false;explainPage=null;explainDraft='';
+    stop();voiceAgent.cancel();dedicatedAgentVoice=false;explainPage=resumeActions=sharedDraft=checkpoint=null;explainDraft='';
     title.textContent='Разговор с Велией';close.textContent=ordinaryClose;close.setAttribute('aria-label','Закрыть разговор');
     delete dialog.dataset.voiceAgent;
     if(dialog.open)dialog.close();
   }
   const ordinaryClose=close.textContent;
   function openAgent(actions){
-    stop();dedicatedAgentVoice=true;explainPage=actions.explain??null;voiceAgent.open(actions);
+    stop();dedicatedAgentVoice=true;explainPage=actions.explain??null;resumeActions=actions.resume??null;sharedDraft=actions.sharedDraft??null;voiceAgent.open(actions);
     title.textContent='Velia Agent';close.textContent='Стоп';close.setAttribute('aria-label','Стоп и выход из Velia Agent');
     dialog.dataset.voiceAgent='true';
     show();modelLabel.textContent='Голосовые поручения';

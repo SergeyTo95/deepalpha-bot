@@ -25,7 +25,7 @@ export function createVoiceAgentSession({render, listenAgain, speakResult}) {
         const text=String(result?.text??result??'').trim();
         if(controller!==d||mode!==actions||d.signal.aborted)return;
         if(!text)throw new Error('Ответ не получен.');
-        render({phase:'done',text,sources:Array.isArray(result?.sources)?result.sources:[]});
+        render({phase:'done',goal:query,text,sources:Array.isArray(result?.sources)?result.sources:[]});
         speakResult(String(result?.spoken||text));
       }catch{
         if(controller===d&&mode===actions&&!d.signal.aborted){
