@@ -77,7 +77,7 @@ async function sendSelfDraft({user,status,signal,persist}){
 }
 
 export function cloudProvider(text) {
-  if(gmailSendCommand(text)||directGoogleAppend(text)||directDriveReadTitle(text)||directDriveReadId(text))return "google";
+  if(gmailSendCommand(text)||directGoogleAppend(text)||directDriveReadId(text)||(/google\s+(?:docs|drive)|гугл[ -]диск|диск[еа]?\s+google/iu.test(text)&&directDriveReadTitle(text)))return "google";
   if(/google|gmail/iu.test(text)&&/(?:oluştur|göster|kontrol et|erstelle|zeige|prüfe|crée|montre|vérifie|crea|muestra|revisa|crie|mostre|verifique|mostrami|controlla|створи|перевір|创建|建立|查看|显示|作成|表示|確認|أنشئ|اعرض|تحقق)/iu.test(text))return "google";
   const calendarIntent =
     /календар|расписани|встреч[аиуей]|calendar|schedule|meeting|свободн(?:ое|ые) время|когда я свобод|моя занятост/iu.test(text) &&
