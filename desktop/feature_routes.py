@@ -39,6 +39,7 @@ ROUTES += [("GET","economy/usdt/catalog"),("GET","economy/usdt/history"),
            ("GET","economy/usdt/intents/{reference}"),
            ("GET","agentix/developer/dashboard"),("GET","agentix/developer/earnings"),
            ("GET","agentix/developer/payout-history")]
+ROUTES += [("GET", "deepalpha/risk/status"), ("GET", "deepalpha/risk/reports"), ("POST", "deepalpha/risk/reports")]
 PATTERNS = [(method, re.compile(re.sub(r"\{[^}]+\}", "[A-Za-z0-9_-]{1,128}", path) + r"\Z"))
             for method, path in ROUTES]
 BINARY_ROUTES = [
@@ -180,6 +181,10 @@ def setup_feature_routes(app, *, session_for, same_origin, upstream, json_respon
             if (path == 'notebook' or path.startswith('notebook/materials/') or path == 'pulse' or path.startswith('pulse/')) and request.method != 'GET':
                 account = hashlib.sha256((origin + ':' + str(session.user_id)).encode()).hexdigest()[:24]
                 if data.get('account') != account:return error('notebook_owner_changed', 403)
+            if path == 'deepalpha/risk/reports' and request.method == 'POST':
+                owner = hashlib.sha256((origin + ':' + str(session.user_id)).encode()).hexdigest()[:24]
+                if data.pop('account', None) != owner:
+                    return error('account_changed', 409)
             if path == 'pulse' and request.method == 'POST':
                 resource = data.get('resource')
                 if isinstance(resource, dict) and resource.get('kind') in ('mission', 'tutor'):

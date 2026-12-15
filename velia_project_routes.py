@@ -5,6 +5,7 @@ import logging
 from aiohttp import web
 
 from services import velia_project_service as projects
+from services import velia_deepalpha_risk as deepalpha
 from velia_mobile_routes import _json_response, _mobile_api_available, _require_mobile_auth
 from services.velia_chat_service import is_velia_chat_enabled_for_user
 
@@ -39,6 +40,10 @@ def setup_velia_project_routes(app):
         from services import velia_chat_service
         from services.velia_project_runtime import install
         install(velia_chat_service)
+        try:
+            await asyncio.to_thread(deepalpha.ensure_tables)
+        except Exception:
+            logging.getLogger(__name__).exception("VELIA_DEEPALPHA_RISK_STORAGE_UNAVAILABLE")
 
     app.on_startup.append(startup)
 
@@ -109,6 +114,23 @@ def setup_velia_project_routes(app):
                     data["project_id"], data["expected_project_id"])
         return _json_response({"ok": True, "resource": resource})
 
+    async def risk_status(request, uid):
+        if not deepalpha.READY:
+            raise projects.ProjectError("deepalpha_unavailable", 503)
+        return _json_response({"ok": True, **await asyncio.to_thread(deepalpha.status, uid)})
+
+    async def risk_reports(request, uid):
+        if not deepalpha.READY:
+            raise projects.ProjectError("deepalpha_unavailable", 503)
+        return _json_response({"ok": True, "reports": await asyncio.to_thread(deepalpha.history, uid)})
+
+    async def risk_create(request, uid):
+        if not deepalpha.READY:
+            raise projects.ProjectError("deepalpha_unavailable", 503)
+        data = await _body(request)
+        receipt = await asyncio.to_thread(deepalpha.create, uid, request.headers.get("Idempotency-Key"), data)
+        return _json_response({"ok": True, "receipt": receipt})
+
     prefix = "/mobile-api/v1"
     for method, path, handler in [
         ("GET", "/projects", project_list), ("POST", "/projects", project_create),
@@ -116,6 +138,9 @@ def setup_velia_project_routes(app):
         ("GET", "/project-resources", resources_list), ("POST", "/project-resources", resources_create),
         ("PATCH", "/project-resources/{resource_id}", resource_assign),
         ("GET", "/deepalpha/{resource_id}/evidence", evidence),
+        ("GET", "/deepalpha/risk/status", risk_status),
+        ("GET", "/deepalpha/risk/reports", risk_reports),
+        ("POST", "/deepalpha/risk/reports", risk_create),
     ]:
         app.router.add_route(method, prefix + path, guarded(handler))
 

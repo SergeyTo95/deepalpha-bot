@@ -1,5 +1,5 @@
 import {mountStarter} from './starter.mjs';
-import {navigationIntent} from './intelligence-home.mjs';
+import {navigationIntent,deepAlphaIntent} from './intelligence-home.mjs';
 import {splitGenUI,mountGenUI} from "./genui.mjs";
 import {setupFeatureMenu} from "./feature-menu.mjs";
 import {EXTERNAL_MODEL, externalModelMessages, mountExternalModelSettings} from './external-models.mjs';
@@ -1797,11 +1797,13 @@ async function generate(retry = false, voiceTurn = false) {
   if (busy || !ready) return;
   const nutritionTurn=current()?.nutritionCenter===true;
   const requestedText=retry?(current()?.messages?.filter(m=>m.role==='user').at(-1)?.content||''):$('prompt').value;
-  const destination=!retry&&!nutritionTurn&&!agentMode&&!selectedFiles.length&&model!==EXTERNAL_MODEL?navigationIntent(requestedText):null;
+  const canNavigate=!retry&&!nutritionTurn&&!agentMode&&!selectedFiles.length&&model!==EXTERNAL_MODEL;
+  const deepAlphaDraft=canNavigate?deepAlphaIntent(requestedText):null;
+  const destination=deepAlphaDraft?'deepalpha':canNavigate?navigationIntent(requestedText):null;
   if(destination){
     if(!profile){openAuth();return;}
     if(destination==='nutrition')await openNutritionCenter();
-    else await features.open(destination);
+    else await features.open(destination,deepAlphaDraft||{});
     if($('prompt').value===requestedText){$('prompt').value='';resizePrompt();}
     if(voiceTurn)voice.backgroundAccepted('Открыла нужный раздел.');
     return;

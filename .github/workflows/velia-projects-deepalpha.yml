@@ -32,7 +32,7 @@ jobs:
           python-version: '3.11'
       - run: pip install -r requirements.txt pytest pytest-asyncio
       - run: >-
-          python -m pytest -q tests/test_velia_projects.py
+          python -m pytest -q tests/test_velia_projects.py tests/test_velia_deepalpha_risk.py
           tests/test_velia_plugin_router_limits.py tests/test_velia_plugin_service.py
           tests/test_velia_chat_streaming_runtime_patch.py tests/test_velia_mobile_streaming_service.py
       - run: python -m compileall -q services velia_project_routes.py run_web_process.py

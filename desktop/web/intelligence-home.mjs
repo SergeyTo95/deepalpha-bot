@@ -1,6 +1,7 @@
 // Explicit, local navigation. No model call, permission expansion or paid-model switch.
 const destinations=Object.freeze({
  'мой день':'today','сегодня':'today','today':'today','my day':'today',
+ 'deepalpha':'deepalpha','дипальфа':'deepalpha',
  'финансы':'finance','finance':'finance','инвестиции':'finance',
  'исследования':'research','research':'research',
  'здоровье':'medical','медицинский центр':'medical','health':'medical',
@@ -17,6 +18,14 @@ export function navigationIntent(value){
  const clean=value.normalize('NFKC').toLowerCase().trim().replace(/^(?:велия|velia)[,\s]+/u,'').replace(/[.!?]+$/u,'').trim();
  const match=clean.match(/^(?:открой|покажи|перейди в|open|show)\s+(.+)$/u);
  return match&&Object.hasOwn(destinations,match[1])?destinations[match[1]]:null;
+}
+// Deliberately narrow: an explicit named command only opens a prefilled form.
+export function deepAlphaIntent(value){
+ if(typeof value!=='string'||value.length>120)return null;
+ const clean=value.normalize('NFKC').trim().replace(/[.!?]+$/u,'').trim();
+ const match=clean.match(/^(?:(?:велия|velia)[,\s]+)?(?:deepalpha|дипальфа)[,:\s]+(?:сравни|compare)\s+(BTC|ETH|SOL|TON|BNB|XRP)\s+(?:и|and|vs)\s+(BTC|ETH|SOL|TON|BNB|XRP)(?:\s+(?:за|over)\s+(30|90)\s+(?:дней|days))?$/iu);
+ if(!match||match[1].toUpperCase()===match[2].toUpperCase())return null;
+ return {assets:[match[1].toUpperCase(),match[2].toUpperCase()],days:Number(match[3]||30)};
 }
 const el=(tag,text,cls)=>{const n=document.createElement(tag);if(text!==undefined)n.textContent=text;if(cls)n.className=cls;return n;};
 const button=(label,fn)=>{const n=el('button',label);n.type='button';n.onclick=fn;return n;};
