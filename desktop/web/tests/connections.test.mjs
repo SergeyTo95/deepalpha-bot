@@ -465,3 +465,24 @@ for (const approved of [true,false]) test('existing self-addressed Gmail draft r
     else assert.match(answer,/cancelled/);
   }finally{globalThis.fetch=original;globalThis.window=oldWindow;}
 });
+
+
+for(const uncertain of [true,false])test("English Docs receipt and uncertainty use request language: "+uncertain,async()=>{
+  const old=globalThis.fetch,calls=[];
+  try{
+    globalThis.fetch=async(url,options)=>{
+      if(url.endsWith("/verify"))return Response.json({ok:true,connection_id:"google-current"});
+      if(url.endsWith("/tools"))return Response.json({ok:true,tools:[{name:"docs_create",description:"Create document",inputSchema:{type:"object",properties:{title:{type:"string"},text:{type:"string"}},required:["title","text"]}}]});
+      assert.ok(url.endsWith("/call"));calls.push(JSON.parse(options.body));
+      return uncertain?Response.json({ok:false,error:"connection_execution_uncertain"},{status:409}):Response.json({ok:true,isError:false,text:JSON.stringify({document_id:"english-doc"})});
+    };
+    const user={role:"user",content:'Create a Google Docs document named "QA" with the text "Test". Provide the link.',requestId:"english-doc-test"};
+    const action=runCloudAgent({provider:"google",model:"velia-flash",user,history:[user],signal:new AbortController().signal,progress:()=>{},persist:async()=>{},request:async()=>{
+      const plan={tool:"docs_create",arguments:{title:"QA",text:"Test"}};
+      return new Response("data: "+JSON.stringify({choices:[{delta:{content:JSON.stringify(plan)},finish_reason:"stop"}]})+"\n\ndata: [DONE]\n\n",{headers:{"Content-Type":"text/event-stream"}});
+    }});
+    if(uncertain)await assert.rejects(action,/The result was not confirmed. Check your Google Docs documents/);
+    else assert.match(await action,/I created the Google Docs document.*\n\n\[Open document\]/);
+    assert.equal(calls.length,1);
+  }finally{globalThis.fetch=old;}
+});

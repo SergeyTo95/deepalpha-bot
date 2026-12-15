@@ -24,7 +24,16 @@ function selfDraftSubject(text) {
   const ru=value.match(/^(?:пожалуйста,?\s+)?отправ(?:ь|ьте)\s+(?:(?:мой|этот)\s+)?черновик\s+["«“]([^"»”\\\r\n]{1,300})["»”]\s+(?:себе|на\s+(?:мой|свой)\s+(?:e-?mail|gmail|адрес(?:\s+почты)?|почту))\s*[.!]?$/iu);
   return (en||ru)?.[1]||null;
 }
-function gmailReply(text,en,ru){return /[а-яё]/iu.test(String(text||"").replace(/["«“][^"»”]*["»”]/gu,""))?ru:en;}
+// Fixed operation receipts must not depend on a second model call.
+function googleReplyLanguage(text){
+  const value=String(text||"").replace(/["«“][^"»”]*["»”]/gu,"").trim();
+  if (/(?:answer|reply|respond)\s+in\s+Russian\b|(?:ответь|отвечай)\s+на\s+русском/iu.test(value))return "ru";
+  if (/(?:answer|reply|respond)\s+in\s+English\b|(?:ответь|отвечай)\s+на\s+английском/iu.test(value))return "en";
+  if(!value)return "ru";
+  const ru=(value.match(/[а-яё]/giu)||[]).length,latin=(value.match(/[a-z]/gi)||[]).length;
+  return ru>0&&ru>=latin/2?"ru":"en";
+}
+function gmailReply(text,en,ru){return googleReplyLanguage(text)==="ru"?ru:en;}
 function sendUnavailable(text){
   return gmailReply(text,'I have not sent any email. To send an existing draft to your own connected Gmail address, specify its exact subject in quotes. Other sending requests are not supported yet.',
     'Письмо не отправлено. Чтобы отправить существующий черновик на свой подключённый Gmail, укажи его точную тему в кавычках. Другие сценарии отправки пока недоступны.');
@@ -96,16 +105,15 @@ export function cloudProvider(text) {
 function googleUncertain(tool, content = "") {
   const name = String(tool || "");
   const subject = String(content || "");
-  if (name.startsWith("tasks_")) return "Google Tasks не подтвердил изменение. Проверь список задач перед повтором.";
-  if (name.startsWith("contacts_")) return "Google Contacts не подтвердил изменение. Проверь контакты перед повтором.";
-  if (name==="gmail_self_draft_send") return gmailReply(content,"Gmail did not confirm sending. Check Sent before trying again.","Gmail не подтвердил отправку. Проверь папку «Отправленные» перед повторной попыткой.");
-  if (name.startsWith("gmail_") || (!name && /gmail|почт|черновик|письм/iu.test(subject)))
-    return "Gmail не подтвердил создание черновика. Сначала проверь черновики Gmail, чтобы не создать дубликат.";
-  if (name.startsWith("calendar_") || (!name && /календар|встреч|событи|назнач|запланир|calendar/iu.test(subject)))
-    return "Результат не подтверждён. Сначала проверь Google Calendar: событие могло сохраниться. Если события нет, отправь новое поручение.";
-  if (name.startsWith("sheets_") || (!name && /sheets|таблиц/iu.test(subject))) return "Результат не подтверждён. Проверь таблицу в Google Sheets перед повторной попыткой.";
-  if (name.startsWith("docs_") || (!name && /docs|документ/iu.test(subject))) return "Результат не подтверждён. Проверь документы Google Docs перед повторной попыткой.";
-  return "Результат изменения Google не подтверждён. Проверь соответствующий сервис Google перед повторной попыткой, чтобы не создать дубликат.";
+  const reply=(en,ru)=>gmailReply(content,en,ru);
+  if(name.startsWith("tasks_"))return reply("Google Tasks did not confirm the change. Check your tasks before retrying.","Google Tasks не подтвердил изменение. Проверь список задач перед повтором.");
+  if(name.startsWith("contacts_"))return reply("Google Contacts did not confirm the change. Check your contacts before retrying.","Google Contacts не подтвердил изменение. Проверь контакты перед повтором.");
+  if(name==="gmail_self_draft_send")return reply("Gmail did not confirm sending. Check Sent before trying again.","Gmail не подтвердил отправку. Проверь папку «Отправленные» перед повторной попыткой.");
+  if(name.startsWith("gmail_")||(!name&&/gmail|почт|черновик|письм/iu.test(subject)))return reply("Gmail did not confirm draft creation. Check your drafts before retrying to avoid duplicates.","Gmail не подтвердил создание черновика. Сначала проверь черновики Gmail, чтобы не создать дубликат.");
+  if(name.startsWith("calendar_")||(!name&&/календар|встреч|событи|назнач|запланир|calendar/iu.test(subject)))return reply("The result was not confirmed. Check Google Calendar first: the event may already exist. If it does not, submit a new request.","Результат не подтверждён. Сначала проверь Google Calendar: событие могло сохраниться. Если события нет, отправь новое поручение.");
+  if(name.startsWith("sheets_")||(!name&&/sheets|таблиц/iu.test(subject)))return reply("The result was not confirmed. Check the spreadsheet in Google Sheets before retrying.","Результат не подтверждён. Проверь таблицу в Google Sheets перед повторной попыткой.");
+  if(name.startsWith("docs_")||(!name&&/docs|документ/iu.test(subject)))return reply("The result was not confirmed. Check your Google Docs documents before retrying.","Результат не подтверждён. Проверь документы Google Docs перед повторной попыткой.");
+  return reply("Google did not confirm the change. Check the corresponding Google service before retrying to avoid duplicates.","Результат изменения Google не подтверждён. Проверь соответствующий сервис Google перед повторной попыткой, чтобы не создать дубликат.");
 }
 
 function googleFailure(code) {
@@ -121,7 +129,40 @@ function googleFailure(code) {
   }[match[2]];
 }
 
-export async function connectionRequest(provider, action, data, signal) {
+function englishGoogleFailure(code,tool,status){
+  if(status===401)return "Sign in to VELIA to continue.";
+  if(code==="connection_execution_uncertain")return googleUncertain(tool,"English");
+  const fixed={
+    connection_app_not_configured:"This connection is still being configured. Try again later.",
+    connection_access_denied:"Access was denied. Reconnect Google and grant the required permissions.",
+    connection_connect_required:"Connect Google in Settings > Connections.",
+    connection_task_already_attempted:"This request was already attempted. Check the result before submitting a new request.",
+    connection_operation_conflict:"This request has already been used. Check the result before trying again.",
+    connection_busy:"Another action is still running. Try again shortly.",
+    connection_calendar_time_invalid:"The event date or time is invalid. Specify a date and time.",
+    connection_calendar_timezone_required:"Specify the event's city or time zone.",
+    connection_calendar_timezone_invalid:"The time zone was not recognized. Use a name such as Europe/Istanbul.",
+    connection_calendar_timezone_offset_conflict:"The event dates and time zone conflict. Check the time and time zone.",
+    connection_calendar_range_invalid:"The end must be after the start, and the duration must not exceed 24 hours.",
+    connection_invalid_arguments:"The action requires valid parameters. Clarify the request and try again.",
+    connection_unavailable:"The Google API is unavailable or rejected the request. Check the result before retrying."
+  };
+  if(fixed[code])return fixed[code];
+  const match=/^connection_(gmail|calendar|drive|docs|sheets|tasks|contacts)_(api_disabled|permissions_required|rate_limited|request_invalid|not_found)$/.exec(code||"");
+  if(match){
+    const label={gmail:"Gmail",calendar:"Google Calendar",drive:"Google Drive",docs:"Google Docs",sheets:"Google Sheets",tasks:"Google Tasks",contacts:"Google Contacts"}[match[1]];
+    return {
+      api_disabled:label+" API is not enabled in the VELIA project. Contact VELIA support.",
+      permissions_required:"Google has not granted the required permissions for "+label+". Reconnect Google and grant access.",
+      rate_limited:label+" has temporarily limited requests. Try again later.",
+      request_invalid:label+" rejected the action parameters. Clarify the request and try again.",
+      not_found:label+" could not find the requested item. Check that it exists and is accessible."
+    }[match[2]];
+  }
+  return "Google did not confirm the operation. Check the corresponding service before retrying.";
+}
+
+export async function connectionRequest(provider, action, data, signal, userContent="") {
   const response = await fetch(
     "/web-api/v1/connections/" + provider + "/" + action,
     {
@@ -178,7 +219,7 @@ export async function connectionRequest(provider, action, data, signal) {
         "Google API сейчас недоступен или отклонил запрос. Проверь настройки и повтори позже.",
     };
     const error = new Error(
-      response.status === 401
+      provider==="google"&&googleReplyLanguage(userContent)==="en" ? englishGoogleFailure(result.error,data?.name,response.status) : response.status === 401
         ? "Войди в Велию, чтобы продолжить."
         : messages[result.error] || (provider === "google" && googleFailure(result.error)) ||
           "Не удалось связаться с " +
@@ -214,8 +255,9 @@ function validCalendarEventArguments(raw) {
   return cleaned;
 }
 
-function calendarCreationReply(result) {
-  const unconfirmed = "Google Calendar не подтвердил создание события. Проверь календарь перед повторной попыткой.";
+function calendarCreationReply(result,content="") {
+  const reply=(en,ru)=>gmailReply(content,en,ru);
+  const unconfirmed=reply("Google Calendar did not confirm event creation. Check your calendar before retrying.","Google Calendar не подтвердил создание события. Проверь календарь перед повторной попыткой.");
   let receipt;
   try {
     receipt = JSON.parse(result.text);
@@ -226,17 +268,17 @@ function calendarCreationReply(result) {
       typeof receipt.event?.id !== "string" || !receipt.event.id.trim())
     return unconfirmed;
 
-  let confirmation = "Создала событие в Google Calendar.";
+  let confirmation=reply("I created the event in Google Calendar.","Создала событие в Google Calendar.");
   const start=receipt.event.start?.dateTime, end=receipt.event.end?.dateTime;
   const dateTime=v=>typeof v==="string" && /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?(?:Z|[+-]\d{2}:\d{2})$/.test(v);
   if(dateTime(start)&&dateTime(end)) {
     const format=v=>v.slice(8,10)+"."+v.slice(5,7)+"."+v.slice(0,4)+" "+v.slice(11,16)+" (UTC"+(v.endsWith("Z")?"+00:00":v.slice(-6))+")";
-    confirmation+="\n\nНачало: "+format(start)+"\nОкончание: "+format(end);
+    confirmation+="\n\n"+reply("Start: ","Начало: ")+format(start)+"\n"+reply("End: ","Окончание: ")+format(end);
   }
   const account=receipt.event.calendar_account;
   if(typeof account==="string"&&/^[A-Za-z0-9.!#$%&'*+/=?^_`{|}~-]+@[A-Za-z0-9.-]+$/.test(account))
-    confirmation+="\nКалендарь: "+account.replace(/([*_])/g,"\\$1");
-  confirmation+="\nЕсли событие не открывается, проверь, что в Google Calendar выбран тот же аккаунт.";
+    confirmation+="\n"+reply("Calendar: ","Календарь: ")+account.replace(/([*_])/g,"\\$1");
+  confirmation+="\n"+reply("If the event does not open, check that Google Calendar is using the same account.","Если событие не открывается, проверь, что в Google Calendar выбран тот же аккаунт.");
   let link;
   try {
     link = new URL(receipt.event.url);
@@ -249,21 +291,21 @@ function calendarCreationReply(result) {
     return confirmation;
 
   const href = link.href.replace(/\(/g, "%28").replace(/\)/g, "%29");
-  return confirmation + "\n\n[Открыть событие в Google Calendar](" + href + ")";
+  return confirmation+"\n\n["+reply("Open event in Google Calendar","Открыть событие в Google Calendar")+"]("+href+")";
 }
 
-function googleFileCreationReply(name,result) {
+function googleFileCreationReply(name,result,content="") {
   let receipt;
   try { receipt = JSON.parse(result.text); } catch {}
   const document = name === "docs_create";
   const id = document ? receipt?.document_id : receipt?.spreadsheet_id;
   if (result.isError === true || typeof id !== "string" || !/^[A-Za-z0-9_-]{1,200}$/.test(id))
-    return googleUncertain(name);
+    return googleUncertain(name,content);
   // The backend returns a receipt only after creation and content insertion succeed.
   const url = "https://docs.google.com/" + (document ? "document" : "spreadsheets") + "/d/" + id + "/edit";
   return document
-    ? "Создала документ в Google Docs и добавила содержимое.\n\n[Открыть документ](" + url + ")"
-    : "Создала таблицу в Google Sheets и добавила данные.\n\n[Открыть таблицу](" + url + ")";
+    ? gmailReply(content,"I created the Google Docs document and added its content.\n\n[Open document]("+url+")","Создала документ в Google Docs и добавила содержимое.\n\n[Открыть документ]("+url+")")
+    : gmailReply(content,"I created the Google Sheets spreadsheet and added the data.\n\n[Open spreadsheet]("+url+")","Создала таблицу в Google Sheets и добавила данные.\n\n[Открыть таблицу]("+url+")");
 }
 
 function validGoogleArguments(name,args,schema) {
@@ -485,6 +527,7 @@ export async function runCloudAgent({
   allowedTools,
 }) {
   const label = CONNECTION_NAMES[provider];
+  const reply=(en,ru)=>provider==="google"?gmailReply(user.content,en,ru):ru;
   const directReadTitle = provider==="google" ? directDriveReadTitle(user.content) : null;
   let directReadId = provider==="google" ? directDriveReadId(user.content) : null;
   const choice = provider==="google" ? driveChoiceNumber(user.content) : null;
@@ -492,13 +535,13 @@ export async function runCloudAgent({
   if (user.connectionAttempted && !(provider==="google" && GOOGLE_READ_TOOLS.has(user.connectionTool)))
     throw new Error(
       provider === "google"
-        ? "Это задание уже выполнялось. " + googleUncertain(user.connectionTool, user.content)
+        ? reply("This request was already attempted. ","Это задание уже выполнялось. ") + googleUncertain(user.connectionTool, user.content)
         : "Это задание уже выполнялось. Проверь результат и отправь новое поручение.",
     );
-  const status = await connectionRequest(provider, "verify", {}, signal);
+  const status = await connectionRequest(provider, "verify", {}, signal, user.content);
   if (user.connectionId && user.connectionId !== status.connection_id)
     throw new Error(
-      "Подключение изменилось. Отправь задание новым сообщением.",
+      reply("The connection changed. Submit the request in a new message.","Подключение изменилось. Отправь задание новым сообщением."),
     );
   user.connectionId = status.connection_id;
   await persist();
@@ -512,6 +555,7 @@ export async function runCloudAgent({
     "tools",
     undefined,
     signal,
+    user.content,
   );
   const target = provider==="google" && /google\s*tasks|гугл\s*задач/iu.test(user.content) ? "tasks" :
     provider==="google" && /google\s*contacts|гугл\s*контакт|контакт[а-я]*\s+(?:в\s+)?google/iu.test(user.content) ? "contacts" : null;
@@ -529,7 +573,7 @@ export async function runCloudAgent({
     return appendNamedBudget({spec:budget,status,user,signal,persist,progress,onToolResult});
   }
   if(directReadId||directReadTitle){
-    if(!catalog.has("drive_read")||(!directReadId&&!catalog.has("drive_search")))throw new Error("Этот инструмент недоступен в подключённом аккаунте.");
+    if(!catalog.has("drive_read")||(!directReadId&&!catalog.has("drive_search")))throw new Error(reply("This tool is not available in the connected account.","Этот инструмент недоступен в подключённом аккаунте."));
     progress("Велия читает документ в Google Drive…");
     return readDriveByTitle(directReadTitle,status,signal,onToolResult,directReadId,onDriveChoices,driveAnyFile(user.content,directReadTitle),onDrivePreview);
   }
@@ -582,7 +626,7 @@ export async function runCloudAgent({
       result = await readCompletion(response, () => {});
     }
     if (result.finish !== "stop")
-      throw new Error("План прервался. Проверь проект перед новым поручением.");
+      throw new Error(reply("Planning was interrupted. Check the result before making a new request.","План прервался. Проверь проект перед новым поручением."));
     let plan;
     try {
       plan = parseFigmaPlan(result.text);
@@ -600,13 +644,13 @@ export async function runCloudAgent({
     }
     const name = plan.schema || plan.tool;
     if (!catalog.has(name))
-      throw new Error("Этот инструмент недоступен в подключённом аккаунте.");
+      throw new Error(reply("This tool is not available in the connected account.","Этот инструмент недоступен в подключённом аккаунте."));
     messages.push({ role: "assistant", content: result.text });
     if (plan.schema) {
       const schema = JSON.stringify(catalog.get(name));
       if (schema.length > 30000)
         throw new Error(
-          "Описание инструмента слишком большое. Уточни поручение.",
+          reply("The tool description is too large. Clarify your request.","Описание инструмента слишком большое. Уточни поручение."),
         );
       messages.push({
         role: "user",
@@ -622,7 +666,7 @@ export async function runCloudAgent({
     if (provider === "google" && name === "calendar_event_create") {
       const explicit = /(?:созда|запланир|назнач|добав|постав|create|schedule|book)/iu.test(user.content || "");
       if (!explicit)
-        return "Чтобы добавить встречу в календарь, попроси прямо создать событие.";
+        return reply("To add a meeting, explicitly ask to create a calendar event.","Чтобы добавить встречу в календарь, попроси прямо создать событие.");
       const args = validCalendarEventArguments(plan.arguments);
       if (!args) {
         messages.push({
@@ -635,18 +679,18 @@ export async function runCloudAgent({
       const title = String(args.title || "").slice(0,300);
       const start = String(args.start || "").slice(0,80);
       const end = String(args.end || "").slice(0,80);
-      const confirmation = "Создать событие в Google Calendar?\n" +
-        title + "\nНачало: " + start + "\nКонец: " + end +
-        (args.location ? "\nМесто: " + String(args.location).slice(0,500) : "");
+      const confirmation = reply("Create event in Google Calendar?","Создать событие в Google Calendar?")+"\n"+
+        title+"\n"+reply("Start: ","Начало: ")+start+"\n"+reply("End: ","Конец: ")+end+
+        (args.location ? "\n"+reply("Location: ","Место: ")+String(args.location).slice(0,500) : "");
       if (typeof window === "undefined" || !window.confirm(confirmation))
-        return "Создание события отменено. В календарь ничего не записано.";
+        return reply("Event creation was cancelled. Nothing was added to the calendar.","Создание события отменено. В календарь ничего не записано.");
     }
     if(provider==="google" && /^(tasks_create|tasks_update|contacts_create|contacts_update)$/.test(name)){
       if(!/(?:созда|добав|запиш|сохрани|измени|обнови|редактир|заверш|отметь|выполнен|create|add|update|edit|complete|finish)/iu.test(user.content||""))
-        return "Для изменения задач или контактов нужна явная просьба.";
+        return reply("An explicit request is required to change tasks or contacts.","Для изменения задач или контактов нужна явная просьба.");
       const labels={tasks_create:"Создать задачу",tasks_update:"Изменить задачу",contacts_create:"Создать контакт",contacts_update:"Изменить контакт"};
       const detail=Object.entries(plan.arguments).map(([key,value])=>({title:"Название",notes:"Описание",due:"Дата",name:"Имя",email:"Почта",phone:"Телефон",status:"Статус",task_id:"Задача",list_id:"Список",resource_name:"Контакт"}[key]||key)+": "+String(value)).join("\n");
-      if(typeof window==="undefined"||!window.confirm(labels[name]+" в Google?\n"+detail))return "Действие отменено. В Google ничего не изменено.";
+      if(typeof window==="undefined"||!window.confirm(labels[name]+" в Google?\n"+detail))return reply("The action was cancelled. Nothing was changed in Google.","Действие отменено. В Google ничего не изменено.");
     }
     const previousAttempt = user.connectionAttempted, previousTool = user.connectionTool;
     const readOnly = provider==="google" && GOOGLE_READ_TOOLS.has(name);
@@ -670,6 +714,7 @@ export async function runCloudAgent({
         arguments: plan.arguments,
       },
       signal,
+      user.content,
       );
     } catch(error) {
       // These writes are validated by WorkspaceConnector.call before a receipt or
@@ -687,25 +732,25 @@ export async function runCloudAgent({
     onToolResult(name,resultData);
     if(provider==="google"&&/^(tasks_create|tasks_update|contacts_create|contacts_update)$/.test(name)){
       let receipt;try{receipt=JSON.parse(resultData.text);}catch{}
-      if(resultData.isError===true||receipt?.verified!==true)return googleUncertain(name);
+      if(resultData.isError===true||receipt?.verified!==true)return googleUncertain(name,user.content);
       if(name.startsWith("tasks_")&&receipt.task?.id){
         return (name==="tasks_create"?"Создала задачу":"Обновила задачу")+" в Google Tasks. Изменение подтверждено Google API.\n\n"+String(receipt.task.title||"")+(receipt.task.due?" — "+String(receipt.task.due).slice(0,10):"")+(receipt.task.status==="completed"?" (выполнена)":"");
       }
       if(name.startsWith("contacts_")&&receipt.contact?.resource_name)return (name==="contacts_create"?"Создала контакт":"Обновила контакт")+" в Google Contacts. Изменение подтверждено Google API.\n\n"+(receipt.contact.names||[]).join(", ");
-      return googleUncertain(name);
+      return googleUncertain(name,user.content);
     }
     if (provider === "google" && name === "calendar_event_create")
-      return calendarCreationReply(resultData);
+      return calendarCreationReply(resultData,user.content);
     if (provider === "google" && name === "gmail_draft") {
       let receipt;
       try { receipt = JSON.parse(resultData.text); } catch {}
       if (resultData.isError === true || receipt?.sent !== false ||
           typeof receipt?.draft_id !== "string" || !receipt.draft_id.trim())
-        return googleUncertain(name);
+        return googleUncertain(name,user.content);
       return gmailReply(user.content,"I created a draft in the connected Gmail account. The email has not been sent.","Создала черновик в Gmail подключённого аккаунта. Письмо не отправлено.");
     }
     if (provider === "google" && (name === "docs_create" || name === "sheets_create"))
-      return googleFileCreationReply(name,resultData);
+      return googleFileCreationReply(name,resultData,user.content);
     messages.push({
       role: "user",
       content:
@@ -719,7 +764,7 @@ export async function runCloudAgent({
       70000
     )
       throw new Error(
-        "Контекст слишком большой. Раздели поручение на несколько шагов.",
+        reply("The context is too large. Split your request into several steps.","Контекст слишком большой. Раздели поручение на несколько шагов."),
       );
   }
   return (
