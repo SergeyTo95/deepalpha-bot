@@ -19,7 +19,8 @@ data produces no report and incurs no token charge.
 
 - [uPlot v1.6.32, MIT](https://github.com/leeoniya/uPlot/tree/e995b061e9fc5476a6d862cd2fb2ebc7452ca012)
   is vendored from that exact commit with its license, loaded only when a
-  report's chart is opened. No external asset CDN.
+  report's chart is opened. No external asset CDN. The notice also includes
+  the MIT terms for the Chartist interpolation credited in uPlot.
 - [Chart.js, MIT](https://github.com/chartjs/Chart.js/blob/master/LICENSE.md)
   is an alternative; loading a second chart engine would add no value here.
 - [TradingView Lightweight Charts](https://github.com/tradingview/lightweight-charts/blob/master/LICENSE)

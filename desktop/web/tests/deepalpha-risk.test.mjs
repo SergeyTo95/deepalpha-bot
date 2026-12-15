@@ -16,3 +16,17 @@ test('explicit DeepAlpha commands only navigate or prefill, never call a provide
 test('saved report label identifies pairs, period and UTC date',()=>{
  assert.match(reportLabel({report:{assets:['SOL','BTC'],days:30,as_of:'2026-12-15T00:00:00Z'}}),/SOL \/ BTC · 30 дн\. · 15/);
 });
+
+test('the gateway exposes every static dependency needed for app boot',async()=>{
+  const {readFile}=await import('node:fs/promises');
+  const route=await readFile(new URL('../../web_routes.py',import.meta.url),'utf8');
+  const visited=new Set();
+  async function visit(name){
+    if(visited.has(name))return;
+    visited.add(name);
+    assert.ok(route.includes('"'+name+'"'),name+' is not on the gateway allowlist');
+    const source=await readFile(new URL('../'+name,import.meta.url),'utf8');
+    for(const match of source.matchAll(/(?:from\s*|(?<!\.)import\s*)["']\.\/([a-z0-9-]+\.mjs)["']/g))await visit(match[1]);
+  }
+  await visit('app.mjs');
+});
