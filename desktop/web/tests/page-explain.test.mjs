@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {captureBrowserTab,cropBounds,pageQuestion,setupPageExplain} from '../page-explain.mjs';
+import {captureBrowserTab,cropBounds,pageQuestion,setupPageExplain,siteQuestion,sourceLink} from '../page-explain.mjs';
 
 function stream(surface,audio=[]){
  let stopped=0;
@@ -60,29 +60,36 @@ test('page content is bounded and quoted only as data; no input cannot be submit
  assert.match(pageQuestion('','',true),/Что здесь имеется в виду/);
 });
 
-test('mobile text path does not access media and only submits the shown excerpt after Explain',async t=>{
+function fixture(t,handler){
  const calls=[];
  class Element {
-   constructor(tag){this.tag=tag;this.children=[];this.listeners={};this.value='';}
-   setAttribute(){}
+   constructor(tag){this.tag=tag;this.children=[];this.listeners={};this.value='';this.attrs={};}
+   getContext(){return {drawImage(){},strokeRect(){}};}
+   toBlob(fn){fn(new Blob(['cropped'],{type:'image/jpeg'}));}
+   setAttribute(key,value){this.attrs[key]=value;}
+   replaceChildren(...args){this.children=args;}
    append(...children){this.children.push(...children);}
    addEventListener(key,fn){this.listeners[key]=fn;}
    showModal(){this.open=true;}
    close(){this.open=false;this.listeners.close?.();}
  }
  const body=new Element('body');
- const mocks={document:{createElement:tag=>new Element(tag),body},window:{addEventListener(){}},navigator:{}};
+ const mocks={document:{createElement:tag=>new Element(tag),body},window:{addEventListener(){}},navigator:{},createImageBitmap:async()=>({width:80,height:60,close(){}}),File:class{constructor(parts,name){this.name=name;this.parts=parts;}}};
  for(const [name,value] of Object.entries(mocks)){
    const previous=Object.getOwnPropertyDescriptor(globalThis,name);
    Object.defineProperty(globalThis,name,{configurable:true,value});
    t.after(()=>{if(previous)Object.defineProperty(globalThis,name,previous);else delete globalThis[name];});
  }
- const ui=setupPageExplain({explain:async request=>{calls.push(request);return 'Это сбор за доставку.';}});
- ui.open('Почему цена выше?');
+ const ui=setupPageExplain({explain:async request=>{calls.push(request);return handler?await handler(request):'Это сбор за доставку.';}});
  const [dialog]=body.children;
  const share=dialog.children.find(x=>x.textContent==='Поделиться вкладкой');
  const paste=dialog.children.find(x=>x.tag==='textarea');
  const actions=dialog.children.find(x=>x.tag==='div');
+ return {ui,dialog,share,paste,actions,calls};
+}
+test('mobile text path does not access media and only submits the shown excerpt after Explain',async t=>{
+ const {ui,dialog,share,paste,actions,calls}=fixture(t);
+ ui.open('Почему цена выше?');
  assert.equal(share.hidden,true);
  assert.equal(actions.children[0].disabled,true);
  paste.value='Teslimat ücreti: 100 TL';paste.oninput();
@@ -90,9 +97,74 @@ test('mobile text path does not access media and only submits the shown excerpt 
  assert.equal(actions.children[0].disabled,false);
  await actions.children[0].onclick();
  assert.equal(calls.length,1);
- assert.equal(calls[0].file,null);
+ assert.deepEqual(calls[0].files,[]);
  assert.match(calls[0].content,/Teslimat ücreti: 100 TL/);
  assert.match(calls[0].content,/Почему цена выше/);
- assert.equal(dialog.children.at(-1).textContent,'Это сбор за доставку.');
+ assert.equal(dialog.children.find(x=>x.className==='page-explain-output').textContent,'Это сбор за доставку.');
  ui.close();assert.equal(paste.value,'');
+});
+
+test('comparison stays within the gateway message limit for escaped input and requires two sources',()=>{
+ const source={excerpt:'"\u0000'.repeat(2250)};
+ const prompt=siteQuestion('compare','x'.repeat(320),[source,source]);
+ assert.ok(prompt.length<12000);assert.match(prompt,/Вариант A/);assert.match(prompt,/Вариант B/);
+ assert.throws(()=>siteQuestion('compare','',[source,{excerpt:'',image:{},region:null}]),/missing_sources/);
+});
+test('optional links never accept active schemes or credentials and omit query and fragment',()=>{
+ for(const url of ['javascript:alert(1)','https://user:pass@example.com','data:text/html,hello','//example.com'])assert.equal(sourceLink(url),'');
+ assert.equal(sourceLink('https://example.com/offer?token=123#secret'),'https://example.com/offer');
+});
+test('compare from mobile: text A and B stay separate, nothing sent until both are ready',async t=>{
+ const {ui,dialog,paste,actions,calls}=fixture(t);
+ ui.open('Доставка и возврат','compare');
+ const [a,b]=dialog.children.find(x=>x.tag==='fieldset').children.slice(1);
+ const url=dialog.children.find(x=>x.type==='url'),run=actions.children[0];
+ paste.value='299 TL; доставка 49';paste.oninput();
+ url.value='https://example.com/tariff?secret=private';url.oninput();
+ await run.onclick();assert.equal(calls.length,0);assert.equal(run.disabled,true);
+ b.onclick();assert.equal(paste.value,'');paste.value='349 TL; доставка включена';paste.oninput();
+ a.onclick();assert.equal(paste.value,'299 TL; доставка 49');assert.equal(run.disabled,false);
+ await run.onclick();assert.equal(calls.length,1);
+ assert.match(calls[0].content,/Вариант A: "299 TL; доставка 49"/);
+ assert.match(calls[0].content,/Вариант B: "349 TL; доставка включена"/);
+ assert.ok(!calls[0].content.includes('private'));assert.deepEqual(calls[0].files,[]);
+ assert.equal(dialog.children.at(-1).children[0].children[0].href,'https://example.com/tariff');
+ ui.close();ui.open('','compare');assert.equal(paste.value,'');assert.equal(url.value,'');assert.equal(run.disabled,true);
+});
+test('comparison of two screenshots attaches separately named crops in A/B order',async t=>{
+ const {ui,dialog,actions,calls}=fixture(t);
+ ui.open('','compare');
+ const [,b]=dialog.children.find(x=>x.tag==='fieldset').children.slice(1);
+ const upload=dialog.children.find(x=>x.tag==='label').children[0];
+ const full=dialog.children.find(x=>x.textContent==='Выбрать весь этот снимок');
+ for(let i=0;i<2;i++){
+  if(i)b.onclick();
+  upload.files=[{type:'image/png',size:1024}];await upload.onchange();
+  assert.equal(actions.children[0].disabled,true);full.onclick();
+ }
+ await actions.children[0].onclick();
+ assert.deepEqual(calls[0].files.map(f=>f.name),['velia-source-A.jpg','velia-source-B.jpg']);
+ assert.match(calls[0].content,/Вариант B.*velia-source-B/);
+});
+test('form guidance runs only after acknowledging the selected fragment, reset on edit',async t=>{
+ const {ui,dialog,paste,actions,calls}=fixture(t);
+ ui.open('Переведи с турецкого','form');
+ const check=dialog.children.find(x=>x.tag==='label'&&x.children[0]?.type==='checkbox').children[0];
+ const run=actions.children[0];
+ paste.value='Adres başlığı';paste.oninput();await run.onclick();assert.equal(calls.length,0);
+ check.checked=true;check.onchange();assert.equal(run.disabled,false);
+ paste.value='Adres başlığı; Posta kodu';paste.oninput();assert.equal(run.disabled,true);await run.onclick();assert.equal(calls.length,0);
+ check.checked=true;check.onchange();await run.onclick();
+ assert.equal(calls[0].mode,'form');assert.match(calls[0].content,/Ничего не заполняй и не отправляй/);
+ assert.match(calls[0].content,/Posta kodu/);
+});
+test('dismissing comparison aborts the request and does not expose a late reply in another mode',async t=>{
+ let resolve;
+ const {ui,dialog,paste,actions,calls}=fixture(t,()=>new Promise(r=>{resolve=r;}));
+ ui.open('','compare');
+ const [,b]=dialog.children.find(x=>x.tag==='fieldset').children.slice(1);
+ paste.value='A';paste.oninput();b.onclick();paste.value='B';paste.oninput();
+ const request=actions.children[0].onclick();ui.close();ui.open('','form');
+ assert.equal(calls[0].signal.aborted,true);resolve('Late output');await request;
+ assert.equal(dialog.children.find(x=>x.className==='page-explain-output').textContent,'');
 });

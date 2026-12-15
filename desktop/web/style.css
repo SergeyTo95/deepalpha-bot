@@ -2174,7 +2174,13 @@ dialog::backdrop {
 .page-explain { max-height:90dvh; overflow:auto; }
 .page-explain [hidden] { display:none !important; }
 .page-explain label { display:block; margin-block:.6rem; }
-.page-explain input:not([type=file]), .page-explain textarea { display:block; box-sizing:border-box; width:100%; margin-block:.4rem; padding:.55rem; font:inherit; color:var(--text); background:var(--surface); border:1px solid var(--border); border-radius:8px; }
+.page-explain input:not([type=file]):not([type=checkbox]), .page-explain textarea { display:block; box-sizing:border-box; width:100%; margin-block:.4rem; padding:.55rem; font:inherit; color:var(--text); background:var(--surface); border:1px solid var(--border); border-radius:8px; }
 .page-explain input[type=file] { display:block; max-width:100%; margin-top:.3rem; }
 .page-explain-crop { display:block; width:100%; height:auto; margin-top:.6rem; touch-action:none; cursor:crosshair; border:1px solid var(--border); }
 .page-explain-output { white-space:pre-wrap; overflow-wrap:anywhere; }
+
+.voice-agent-page-actions { display:flex; flex-wrap:wrap; gap:.4rem; margin-block:.65rem; }
+.voice-agent-page-actions[hidden] { display:none; }
+.page-explain fieldset { border:1px solid var(--border); border-radius:8px; margin-block:.5rem; display:flex; flex-wrap:wrap; gap:.45rem; }
+.page-explain fieldset button[aria-pressed="true"] { outline:2px solid var(--accent,#735aff); outline-offset:1px; }
+.page-explain input[type=checkbox] { inline-size:1rem; block-size:1rem; vertical-align:middle; }

@@ -289,19 +289,20 @@ const voice = setupVoice({
   send:text=>{if(agentMode&&model==='velia-flash')setAgentMode(false);$("prompt").value=text;return generate(false, true);},
 });
 const pageExplain=setupPageExplain({
-  explain:async ({content,file,signal})=>{
+  explain:async ({content,files,mode,signal})=>{
     const owner=profile?.account;
     const ensureOwner=()=>{if(!owner||profile?.account!==owner||signal.aborted)throw Error('Сессия завершилась.');};
     ensureOwner();
     if(!profile.models.includes('velia-flash'))throw Error('Flash недоступен.');
-    if(file&&!profile.selected_model_inputs)throw Error('Анализ снимков недоступен для этого аккаунта.');
+    if(files.length&&!profile.selected_model_inputs)throw Error('Анализ снимков недоступен для этого аккаунта.');
     const limit=AbortSignal.any([signal,AbortSignal.timeout(90000)]);
-    const created=await jsonRequest('conversations',{title:'Разбор страницы'},limit);
+    const created=await jsonRequest('conversations',{title:({compare:'Сравнение страниц',form:'Помощь с формой'})[mode]||'Разбор страницы'},limit);
     ensureOwner();
     const id=created?.conversation?.id;
     if(typeof id!=='string'||!/^[0-9a-f-]{36}$/iu.test(id))throw Error('Чат не создан.');
     const attachmentIds=[];
-    if(file){
+    for(const file of files){
+      ensureOwner();
       const result=await featureRequest('conversations/'+id+'/attachments',{method:'POST',file,key:crypto.randomUUID(),chatModel:'velia-flash',analysisMode:'detail',signal:limit});
       ensureOwner();
       if(typeof result?.attachment?.id!=='string'||!result.attachment.id)throw Error('Снимок не прикреплён.');
@@ -2730,10 +2731,10 @@ $("voice-agent-open").onclick=()=>{
   if(!profile){openAuth();return;}
   const owner=profile.account;
   voice.openAgent({
-    explain:prompt=>{
+    explain:(prompt,mode)=>{
       if(profile?.account!==owner||busy)return;
       voice.exitAgent();
-      pageExplain.open(prompt);
+      pageExplain.open(prompt,mode);
     },
     lookup:internetAvailable?async (question,signal)=>{
       if(profile?.account!==owner||signal.aborted)throw Error('Сессия завершилась.');

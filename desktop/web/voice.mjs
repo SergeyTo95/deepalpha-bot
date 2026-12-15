@@ -589,15 +589,18 @@ export function setupVoice({send, busy, toast, interrupt = () => {}, modelName =
   const agentLookup=node('button','Поиск в интернете');agentLookup.type='button';
   const agentHandoff=node('button','В Browser Agent');agentHandoff.type='button';
   const agentRetry=node('button','Новое поручение');agentRetry.type='button';
-  const pageExplainButton=node('button','Что это значит?');pageExplainButton.type='button';
+  const pageActions=node('div','','voice-agent-page-actions');
+  for(const [mode,label] of [['explain','Что это значит?'],['compare','Сравнить страницы'],['form','Помочь с формой']]){
+    const button=node('button',label);button.type='button';
+    button.onclick=()=>explainPage?.(explainDraft,mode);pageActions.append(button);
+  }
   let explainPage=null,explainDraft='';
-  agentPanel.append(agentHint,agentOutput,agentSources,pageExplainButton,agentLookup,agentHandoff,agentRetry);
-  pageExplainButton.onclick=()=>explainPage?.(explainDraft);
+  agentPanel.append(agentHint,agentOutput,agentSources,pageActions,agentLookup,agentHandoff,agentRetry);
   const voiceAgent=createVoiceAgentSession({
     render:({phase,draft,text,canLookup,canHandoff,sources=[]})=>{
       agentPanel.hidden=phase==='closed';
       explainDraft=phase==='review'?draft:'';
-      pageExplainButton.hidden=phase==='closed'||phase==='running'||!explainPage;
+      pageActions.hidden=phase==='closed'||phase==='running'||!explainPage;
       agentOutput.textContent=draft||text||'';
       agentSources.replaceChildren();
       for(const source of sources){
