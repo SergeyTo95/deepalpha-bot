@@ -75,7 +75,7 @@ export function detectGoogleReplyLanguage(input){
   if(/[\u3040-\u30ff]/u.test(value))return "ja";
   if(/[\u0600-\u06ff\u0750-\u077f\u08a0-\u08ff]/u.test(value))return "ar";
   if(/[\u3400-\u9fff]/u.test(value))return "zh";
-  if(/[іїєґ]/iu.test(value)||/\b(?:створи|надішли|покажи|перевір|чернетку|будь ласка)\b/iu.test(value)&&/\p{Script=Cyrillic}/u.test(value)&&/створи|надішли|перевір|чернетку/iu.test(value))return "uk";
+  if(/[іїєґ]/iu.test(value)||/(?:^|[^\p{L}])(?:створи|надішли|перевір|чернетку|будь ласка)(?=$|[^\p{L}])/iu.test(value))return "uk";
   const cyr=(value.match(/\p{Script=Cyrillic}/gu)||[]).length,latin=(value.match(/\p{Script=Latin}/gu)||[]).length;
   if(cyr&&cyr>=latin/2)return "ru";
   // Unicode word tokenization avoids JS ASCII word-boundary failures for accents.
