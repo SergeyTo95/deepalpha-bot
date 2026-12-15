@@ -68,7 +68,7 @@ export function reviewedReminder(title,date,time,timezone,now=Date.now()){
   return {title:title.trim(),timezone,schedule:{kind:'once',date,time},resource:null,followup_minutes:0,respect_quiet:true};
 }
 
-export function setupThoughtSort({owner,timezone,analyze,note,remind,dictate,onClose=()=>{}}){
+export function setupThoughtSort({owner,timezone,analyze,note,remind,dictate,telegram,telegramAvailable=()=>true,onClose=()=>{}}){
   const node=(tag,caption='')=>{const e=document.createElement(tag);e.textContent=caption;return e;};
   const button=(name)=>{const b=node('button',name);b.type='button';return b;};
   const label=(name,field)=>{const l=node('label',name);l.append(field);return l;};
@@ -77,17 +77,19 @@ export function setupThoughtSort({owner,timezone,analyze,note,remind,dictate,onC
   const intro=node('p','Наговори дела и идеи как есть. Сначала проверь текст: на разбор уйдёт только он. До сохранения ничего не появится в «Заметках» или «Пульсе».');
   const source=node('textarea');source.rows=5;source.maxLength=THOUGHT_LIMIT;source.placeholder='Саше написать по видео. Напомни завтра в 10 проверить вход. А идею с тарифами пока отложить.';
   const more=button('Добавить голосом'),run=button('Разобрать текст'),close=button('Закрыть'),manual=button('Добавить пункт вручную');
+  const tg=button('Подключить Telegram');tg.hidden=!telegram;
   const status=node('p');status.setAttribute('role','status');
   const list=node('section');list.setAttribute('aria-label','Предложенные пункты');
   const save=button('Сохранить выбранные дела и идеи');
-  dialog.append(title,intro,label('Твои мысли',source),more,run,manual,close,status,list,save);document.body.append(dialog);
+  dialog.append(title,intro,label('Твои мысли',source),more,run,manual,tg,close,status,list,save);document.body.append(dialog);
   let state=null;
   const alive=s=>state===s&&owner()===s.account;
   const say=text=>{status.textContent=text;};
   const control=()=>{
     if(!state)return;
     const locked=!!state.op||state.anyWrite;
-    source.disabled=more.disabled=locked;
+    tg.hidden=!telegram||!telegramAvailable();
+    source.disabled=more.disabled=locked;tg.disabled=locked||state.rows.length>0;
     run.disabled=locked||!source.value.trim();
     manual.disabled=!!state.op||state.rows.length>=10||state.anyWrite;
     save.hidden=!state.rows.some(r=>r.kind!=='reminder');
@@ -197,11 +199,22 @@ export function setupThoughtSort({owner,timezone,analyze,note,remind,dictate,onC
       open(next?[previous,next].filter(Boolean).join('\n'):previous);
     }});
   };
-  function open(initial=''){
+  tg.onclick=()=>{
+    const s=state;if(!s||!alive(s)||s.op||s.anyWrite||s.rows.length||!telegram||!telegramAvailable())return;
+    const previous=source.value;
+    closeDialog(true);
+    telegram(()=>open(previous));
+  };
+  function open(initial='',readyItems=null){
     const account=owner();if(!account||state)return;
     state={account,zone:timezone(),op:null,rows:[],noteId:crypto.randomUUID(),notePayload:null,noteStatus:null,anyWrite:false};
     source.value=String(initial||'').slice(0,THOUGHT_LIMIT);
+    if(readyItems!==null){
+      const items=parseThoughts(JSON.stringify({items:readyItems}),source.value);
+      if(items?.length){for(const item of items)addRow(state,item);say('Из Telegram. Проверь распознавание и пункты перед сохранением.');}
+      else say('Не удалось принять готовый список. Проверь текст и разбери его заново.');
+    }
     control();dialog.showModal();
   }
-  return {open,close:()=>closeDialog(true)};
+  return {open,opened:()=>!!state,close:()=>closeDialog(true)};
 }

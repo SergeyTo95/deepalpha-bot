@@ -42,6 +42,7 @@ import {setupVoice} from "./voice.mjs";
 import {setupPageExplain} from "./page-explain.mjs";
 import {setupWhatsAppVoiceNote} from "./whatsapp-voice-note.mjs";
 import {setupThoughtSort} from "./thought-sort.mjs";
+import {setupTelegramThoughts,telegramThoughtDraft} from "./telegram-thoughts.mjs";
 import {mountAgentExchange,cleanShared,readShareHash,shareDraft,workerShare} from "./agent-exchange.mjs";
 import {polishVoiceReply} from "./voice-text.mjs";
 import {setupBackgroundTasks, taskAcknowledgement} from "./background-tasks.mjs";
@@ -328,8 +329,17 @@ const pageExplain=setupPageExplain({
   onClose:()=>{voice.stop();$('voice-agent-open').focus();},
 });
 const whatsappVoiceNote=setupWhatsAppVoiceNote({analyze:explainAgentSource,onClose:()=>$('voice-agent-open').focus()});
+async function telegramThoughtRequest(data,signal){
+  const response=await request('voice/agent/telegram',data,AbortSignal.any([signal,AbortSignal.timeout(10000)]));
+  const value=await response.json();
+  if(!response.ok||value.ok!==true)throw Error(value.error||'telegram_unavailable');
+  return value;
+}
+const telegramThoughts=setupTelegramThoughts({owner:()=>profile?.account,request:telegramThoughtRequest});
 const thoughtSort=setupThoughtSort({
   owner:()=>profile?.account,
+  telegram:done=>telegramThoughts.open(done),
+  telegramAvailable:()=>profile?.telegram_thoughts===true,
   timezone:()=>pulse.state().settings?.timezone||Intl.DateTimeFormat().resolvedOptions().timeZone||'UTC',
   analyze:async (content,signal)=>{
     const owner=profile?.account;
@@ -353,6 +363,23 @@ const thoughtSort=setupThoughtSort({
   },
   onClose:()=>$('voice-agent-open').focus(),
 });
+let telegramReviewPending=false;
+async function receiveTelegramThought(){
+  const token=telegramThoughtDraft(location.hash);if(!token||telegramReviewPending||!ready)return;
+  if(!profile){toast('Войди в тот аккаунт Велии, который подключал к Telegram.');return;}
+  if(busy||thoughtSort.opened()||document.querySelector('.voice-dialog[open]')){toast('Сначала закрой текущий голосовой черновик, затем открой ссылку из Telegram снова.');return;}
+  const account=profile.account;
+  telegramReviewPending=true;
+  try{
+    const value=await telegramThoughtRequest({action:'review',account,draft:token},new AbortController().signal);
+    if(profile?.account!==account||busy||telegramThoughtDraft(location.hash)!==token||document.querySelector('.voice-dialog[open]'))return;
+    if(typeof value.transcript!=='string'||!Array.isArray(value.items))throw Error('invalid_draft');
+    history.replaceState(null,'',location.pathname+location.search);
+    voice.stop();thoughtSort.open(value.transcript,value.items);
+  }catch{
+    if(profile?.account===account)toast('Этот черновик истёк или относится к другому аккаунту. Поделись голосовым ещё раз.');
+  }finally{telegramReviewPending=false;}
+}
 function stageAgentChat(text){
   if(!profile||busy)return false;
   if($('prompt').value.trim()||selectedFiles.length){toast('Сначала сохрани текущий черновик и вложения.');return false;}
@@ -384,7 +411,7 @@ async function receiveVeliaShare(){
     const raw=await workerShare(navigator.serviceWorker?.controller,{type:'TAKE_SHARE',token,owner:account});
     if(profile?.account!==account||busy)return;
     const shared=cleanShared(raw);if(!shared)throw Error('invalid_share');
-    voice.stop();pageExplain.close();whatsappVoiceNote.close();thoughtSort.close();agentExchange.openShare(shared);
+    voice.stop();pageExplain.close();whatsappVoiceNote.close();thoughtSort.close();telegramThoughts.close();agentExchange.openShare(shared);
   }catch{if(profile?.account===account)toast('Материал истёк или не принят. Поделись им ещё раз.');}
 }
 let lastPulseBadge;
@@ -595,7 +622,7 @@ function lockHistory() {
   agentExchange.close();
   const account=profile?.account;
   if(account)void workerShare(navigator.serviceWorker?.controller,{type:'CLEAR_SHARE',owner:account}).catch(()=>{});
-  pageExplain.close();whatsappVoiceNote.close();thoughtSort.close();
+  pageExplain.close();whatsappVoiceNote.close();thoughtSort.close();telegramThoughts.close();
   if ($('voice-lab-link')) $('voice-lab-link').hidden = true;
   missionTemplateDraft=false;
   externalModel = null;
@@ -1590,7 +1617,7 @@ function applyGuest(value) {
   $("research-link").hidden = true;
   if ($("voice-lab-link")) $("voice-lab-link").hidden = true;
   const changed = guest?.account !== value.account || storageKey !== "velia-web-guest-v1:" + value.account;
-  if(changed){pageExplain.close();whatsappVoiceNote.close();thoughtSort.close();features.close();features.clearMedicalData();medicalDraftMode=false;voice.stop();clearFiles();fileTools.clear();}
+  if(changed){pageExplain.close();whatsappVoiceNote.close();thoughtSort.close();telegramThoughts.close();features.close();features.clearMedicalData();medicalDraftMode=false;voice.stop();clearFiles();fileTools.clear();}
   guest = value;
   if(changed)recordProductEvent('visit');
   internetAvailable = !!value.web_search;
@@ -2760,7 +2787,8 @@ if(navigator.serviceWorker&&(/Android/i.test(navigator.userAgent)||window.matchM
   void navigator.serviceWorker.register('/velia-sw.js',{scope:'/',updateViaCache:'none'}).catch(()=>{});
 }
 void receiveVeliaShare();
-window.addEventListener('hashchange',()=>void receiveVeliaShare());
+void receiveTelegramThought();
+window.addEventListener('hashchange',()=>{void receiveVeliaShare();void receiveTelegramThought();});
 resizePrompt();
 if(!profile&&collaborationInvite)void showInvite();
 window.addEventListener('hashchange',()=>{

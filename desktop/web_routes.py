@@ -296,6 +296,7 @@ def setup_web_routes(app, *, origin, upstream, authenticate, allowed, valid_sess
             **({"voice_lab": True} if voice_lab_allowed(session.user_id) else {}),
             **({"external_models": True} if external_store is not None else {}),
             "selected_model_inputs": session.selected_model_inputs,
+            "telegram_thoughts": telegram_thoughts is not None,
             **({"free_api_tiers": True} if session.free_api else {}),
             **({"background_tasks": True} if session.background_tasks and session.free_api else {}),
             **({"background_agent": True} if session.background_tasks and session.background_agent and session.free_api and browser_agent_run else {}),
@@ -604,7 +605,7 @@ def setup_web_routes(app, *, origin, upstream, authenticate, allowed, valid_sess
 
     # Exact static modules used by the app entry points, including Velia Agent.
     agent_client_assets = {
-        "agent-exchange.mjs", "voice-agent-session.mjs", "page-explain.mjs", "page-evidence.mjs", "local-page-ocr.mjs", "checkout-review.mjs", "offer-review.mjs", "whatsapp-voice-note.mjs", "thought-sort.mjs",
+        "agent-exchange.mjs", "voice-agent-session.mjs", "page-explain.mjs", "page-evidence.mjs", "local-page-ocr.mjs", "checkout-review.mjs", "offer-review.mjs", "whatsapp-voice-note.mjs", "thought-sort.mjs", "telegram-thoughts.mjs",
         "voice-turn-dsp.mjs", "voice-turn-live.mjs", "signature-pcm-channel.mjs",
         "agentix-api-platform.mjs", "agentix-developer-center.mjs", "feature-menu.mjs",
         "genui.mjs", "google-localization.mjs", "tron-checkout.mjs",
@@ -741,6 +742,10 @@ def setup_web_routes(app, *, origin, upstream, authenticate, allowed, valid_sess
     workspace = MissionStore(external_db, session_key=os.environ["VELIA_WEB_SESSION_KEY"]) if external_db else None
     from desktop.whatsapp import setup_whatsapp
     setup_whatsapp(app, origin=origin, workspace=workspace, generate=handlers.get("generate_background"))
+    from desktop.telegram_thoughts import setup_telegram_thoughts
+    telegram_thoughts = setup_telegram_thoughts(app, origin=origin, session_for=session_for, same_origin=same_origin,
+        account_for=lambda session: hashlib.sha256((origin + ":" + str(session.user_id)).encode()).hexdigest()[:24],
+        json_response=json_response, auth_unavailable=AuthenticationUnavailable, generate=handlers.get("generate_background"))
     from desktop.agent_resume import AgentResumeStore, setup_agent_resume
     setup_agent_resume(app, store=AgentResumeStore(workspace) if workspace else None,
         session_for=session_for, same_origin=same_origin,
