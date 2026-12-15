@@ -2184,3 +2184,8 @@ dialog::backdrop {
 .page-explain fieldset { border:1px solid var(--border); border-radius:8px; margin-block:.5rem; display:flex; flex-wrap:wrap; gap:.45rem; }
 .page-explain fieldset button[aria-pressed="true"] { outline:2px solid var(--accent,#735aff); outline-offset:1px; }
 .page-explain input[type=checkbox] { inline-size:1rem; block-size:1rem; vertical-align:middle; }
+
+.page-evidence { margin-block: .8rem; text-align: start; }
+.page-evidence-match { margin-block: .65rem; padding: .6rem; border: 1px solid var(--border); border-radius: 8px; }
+.page-evidence-frame { display: block; inline-size: 100%; block-size: auto; }
+.page-evidence mark { background: #f8d354; color: #181302; }

@@ -48,6 +48,12 @@ RUN mkdir -p /tmp/velia-echarts \
     && gzip -kn9 /opt/velia-web/dist/genui-echarts.mjs \
     && rm -rf /tmp/velia-echarts
 
+# Local OCR only on demand. Pin worker, WASM, and language assets to the verified lock.
+COPY desktop/page-ocr/package*.json desktop/page-ocr/package-assets.mjs desktop/page-ocr/TRAINEDDATA-NOTICE.txt /opt/velia-page-ocr/
+RUN npm ci --prefix /opt/velia-page-ocr --ignore-scripts --no-audit --no-fund \
+    && node /opt/velia-page-ocr/package-assets.mjs /opt/velia-web/dist/page-ocr-v1 \
+    && gzip -kn9 /opt/velia-web/dist/page-ocr-v1/*.js
+
 # Lazy, same-origin voice preview worker. No model is loaded in normal calls.
 COPY desktop/voice-turn-build/package*.json desktop/voice-turn-build/package-assets.py desktop/voice-turn-build/voice-turn-worker.mjs /opt/velia-voice/voice-turn-build/
 COPY desktop/web/voice-turn-dsp.mjs desktop/web/voice-turn-engine.mjs desktop/web/voice-turn-live.mjs /opt/velia-voice/web/

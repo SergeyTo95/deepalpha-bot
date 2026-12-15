@@ -60,11 +60,11 @@ test('page content is bounded and quoted only as data; no input cannot be submit
  assert.match(pageQuestion('','',true),/Что здесь имеется в виду/);
 });
 
-function fixture(t,handler){
+function fixture(t,handler,recognize){
  const calls=[];
  class Element {
    constructor(tag){this.tag=tag;this.children=[];this.listeners={};this.value='';this.attrs={};}
-   getContext(){return {drawImage(){},strokeRect(){}};}
+   getContext(){return {drawImage(){},strokeRect(){},fillRect(){}};}
    toBlob(fn){fn(new Blob(['cropped'],{type:'image/jpeg'}));}
    setAttribute(key,value){this.attrs[key]=value;}
    replaceChildren(...args){this.children=args;}
@@ -80,7 +80,7 @@ function fixture(t,handler){
    Object.defineProperty(globalThis,name,{configurable:true,value});
    t.after(()=>{if(previous)Object.defineProperty(globalThis,name,previous);else delete globalThis[name];});
  }
- const ui=setupPageExplain({explain:async request=>{calls.push(request);return handler?await handler(request):'Это сбор за доставку.';}});
+ const ui=setupPageExplain({recognize,explain:async request=>{calls.push(request);return handler?await handler(request):'Это сбор за доставку.';}});
  const [dialog]=body.children;
  const share=dialog.children.find(x=>x.textContent==='Поделиться вкладкой');
  const paste=dialog.children.find(x=>x.tag==='textarea');
@@ -167,4 +167,41 @@ test('dismissing comparison aborts the request and does not expose a late reply 
  const request=actions.children[0].onclick();ui.close();ui.open('','form');
  assert.equal(calls[0].signal.aborted,true);resolve('Late output');await request;
  assert.equal(dialog.children.find(x=>x.className==='page-explain-output').textContent,'');
+});
+
+test('evidence button marks an independently verified text quote without a second model call',async t=>{
+ const {ui,dialog,paste,actions,calls}=fixture(t,()=> 'Возврат платный.\nИсточник A (текст): «Обратная доставка 49 лир»');
+ ui.open('Сколько возврат?');
+ paste.value='Тариф Basic. Обратная доставка 49 лир. Оплата заранее.';paste.oninput();
+ await actions.children[0].onclick();
+ const prove=actions.children.find(x=>x.textContent==='Покажи, где написано');
+ assert.equal(prove.hidden,false);await prove.onclick();
+ const panel=dialog.children.find(x=>x.className==='page-evidence');
+ assert.equal(panel.hidden,false);
+ const match=panel.children.at(-1).children[0].children.at(-1).children.find(x=>x.tag==='mark');
+ assert.equal(match.textContent,'Обратная доставка 49 лир');
+ assert.equal(calls.length,1);
+ ui.close();assert.equal(panel.hidden,true);
+});
+
+test('screenshot explanation analyzes the submitted crop locally only when evidence is requested',async t=>{
+ let received;
+ const {ui,dialog,actions,calls}=fixture(t,()=> 'Плата за возврат.\nИсточник A (снимок): «Доставка 49 лир»',async file=>{
+  received=file;
+  return [{paragraphs:[{lines:[{words:['Доставка','49','лир'].map((text,i)=>({
+   text,confidence:98,bbox:{x0:5+18*i,y0:12,x1:19+18*i,y1:30}
+  }))}]}]}];
+ });
+ ui.open();
+ const upload=dialog.children.find(x=>x.tag==='label').children[0];
+ upload.files=[{type:'image/png',size:100}];await upload.onchange();
+ dialog.children.find(x=>x.textContent==='Выбрать весь этот снимок').onclick();
+ await actions.children[0].onclick();
+ assert.equal(received,undefined);
+ await actions.children.find(x=>x.textContent==='Покажи, где написано').onclick();
+ assert.equal(received,calls[0].files[0]);
+ const section=dialog.children.find(x=>x.className==='page-evidence');
+ const highlight=section.children.at(-1).children[0].children.find(x=>x.tag==='canvas');
+ assert.match(highlight.attrs['aria-label'],/Доставка 49 лир/);
+ assert.equal(calls.length,1);
 });

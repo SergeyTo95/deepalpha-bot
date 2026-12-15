@@ -604,7 +604,7 @@ def setup_web_routes(app, *, origin, upstream, authenticate, allowed, valid_sess
 
     # Exact static modules used by the app entry points, including Velia Agent.
     agent_client_assets = {
-        "agent-exchange.mjs", "voice-agent-session.mjs", "page-explain.mjs",
+        "agent-exchange.mjs", "voice-agent-session.mjs", "page-explain.mjs", "page-evidence.mjs", "local-page-ocr.mjs",
         "voice-turn-dsp.mjs", "voice-turn-live.mjs", "signature-pcm-channel.mjs",
         "agentix-api-platform.mjs", "agentix-developer-center.mjs", "feature-menu.mjs",
         "genui.mjs", "google-localization.mjs", "tron-checkout.mjs",
@@ -637,6 +637,31 @@ def setup_web_routes(app, *, origin, upstream, authenticate, allowed, valid_sess
                 "default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; connect-src 'self'; "
                 "worker-src 'none'; object-src 'none'; base-uri 'none'")
         return response
+    ocr_asset_types = {
+        "worker.min.js": "text/javascript",
+        "tesseract-core-lstm.wasm.js": "text/javascript",
+        "tesseract-core-simd-lstm.wasm.js": "text/javascript",
+        "eng.traineddata.gz": "application/octet-stream",
+        "rus.traineddata.gz": "application/octet-stream",
+        "tur.traineddata.gz": "application/octet-stream",
+        "LICENSES.txt": "text/plain",
+        "worker.min.js.LICENSE.txt": "text/plain",
+    }
+
+    async def ocr_asset(request):
+        name = request.match_info["name"]
+        if name not in ocr_asset_types:
+            raise web.HTTPNotFound()
+        response = web.FileResponse(STATIC / "page-ocr-v1" / name, headers={
+            "Cache-Control": "public, max-age=31536000, immutable",
+            "X-Content-Type-Options": "nosniff",
+            "Cross-Origin-Resource-Policy": "same-origin",
+            # Scope Wasm permission to the worker and its dependencies, never the chat page.
+            "Content-Security-Policy": "default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; connect-src 'self'; worker-src 'none'; object-src 'none'; base-uri 'none'",
+        })
+        response.content_type = ocr_asset_types[name]
+        return response
+
     product_window = [0, 0]
     async def product_event(request):
         if not same_origin(request):
@@ -693,6 +718,7 @@ def setup_web_routes(app, *, origin, upstream, authenticate, allowed, valid_sess
     app.router.add_get("/content-policy", asset)
     app.router.add_get("/thanks", asset)
     app.router.add_get("/check", asset)
+    app.router.add_get("/web/page-ocr-v1/{name}", ocr_asset)
     app.router.add_get("/web/{name}", asset)
     app.router.add_get(r"/{name:velia-sw\.js|manifest\.webmanifest}", asset)
     async def share_without_worker(request):
