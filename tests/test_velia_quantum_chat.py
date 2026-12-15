@@ -729,8 +729,9 @@ def test_account_language_is_default_but_explicit_request_stays_intact(enabled, 
     assert quantum.generate(original, messages=messages, voice_turn=voice, account_language=language)["ok"]
     sent = client.calls[0][1]["json"]["messages"]
     assert sent[1:] == messages
-    assert "account settings: " + language in sent[0]["content"]
-    assert "explicit user request" in sent[0]["content"]
+    assert "account locale " + language + " may be used as a fallback" in sent[0]["content"]
+    assert "language of the latest genuine user request" in sent[0]["content"]
+    assert "explicit request for a particular answer or translation language" in sent[0]["content"]
     assert "until the user changes it" in sent[0]["content"]
 
 
@@ -793,7 +794,7 @@ def test_free_tiers_pin_same_model_for_text_and_voice_without_worker_or_paid_cal
     assert result["estimated_cost_usd"]==0 and result["fallback_used"] is False
     assert result["text"]=="".join(parts) and len(client.calls)==1 and client.guard_calls==[]
     url, call=client.calls[0]; body=call["json"]
-    assert body["model"]==model and "account settings: ru" in body["messages"][0]["content"]
+    assert body["model"]==model and "account locale ru may be used as a fallback" in body["messages"][0]["content"]
     assert "apply-template" not in url and "tokenize" not in url
     assert "tools" not in body
     assert url=="https://api.z.ai/api/paas/v4/chat/completions"
@@ -1306,7 +1307,7 @@ def test_account_only_voice_can_use_reserve_with_same_history_language_and_femal
         body=client.calls[-1][1]['json']
         assert body['model']=='openai/gpt-oss-20b'
         assert body['messages'][1:]==history
-        assert 'feminine' in body['messages'][0]['content'] and 'account settings: ru' in body['messages'][0]['content']
+        assert 'feminine' in body['messages'][0]['content'] and 'account locale ru may be used as a fallback' in body['messages'][0]['content']
     _VOICE_CIRCUITS.clear()
 
 @pytest.mark.parametrize("key_info,expects_call", [
