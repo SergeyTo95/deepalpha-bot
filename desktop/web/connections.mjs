@@ -77,7 +77,7 @@ async function sendSelfDraft({user,status,signal,persist}){
 }
 
 export function cloudProvider(text) {
-  if(gmailSendCommand(text)||directGoogleAppend(text))return "google";
+  if(gmailSendCommand(text)||directGoogleAppend(text)||directDriveReadTitle(text)||directDriveReadId(text))return "google";
   if(/google|gmail/iu.test(text)&&/(?:oluştur|göster|kontrol et|erstelle|zeige|prüfe|crée|montre|vérifie|crea|muestra|revisa|crie|mostre|verifique|mostrami|controlla|створи|перевір|创建|建立|查看|显示|作成|表示|確認|أنشئ|اعرض|تحقق)/iu.test(text))return "google";
   const calendarIntent =
     /календар|расписани|встреч[аиуей]|calendar|schedule|meeting|свободн(?:ое|ые) время|когда я свобод|моя занятост/iu.test(text) &&
@@ -371,6 +371,9 @@ const GOOGLE_READ_TOOLS = new Set(["drive_search","drive_read","sheets_read","gm
 
 function directDriveReadTitle(text) {
   const value=String(text||"").trim();
+  // Explicit quoted English titles use the read-only route, never the planner.
+  const en=value.match(/^(?:please\s+)?(?:find|open|read|show)\s+(?:in\s+)?(?:(?:my|the)\s+)?(?:Google\s+(?:Docs|Drive)\s+)(?:document|file)\s+(?:(?:named|called|titled)\s+)?(?:"([^"\r\n]{1,200})"|“([^”\r\n]{1,200})”|«([^»\r\n]{1,200})»)\s*(?:,?\s+(?:and\s+)?(?:open\s+(?:it|the document)\s+and\s+)?(?:show|read|display)\s+(?:(?:me|its|the)\s+)*(?:contents?|text))?\s*[.!?]?$/iu);
+  if(en){const title=(en[1]||en[2]||en[3]).trim();return title&&!title.includes("\0")?title:null;}
   const location=String.raw`(?:(?:на|в)\s+(?:мо[её]м\s+)?(?:Google\s+Drive|Google\s+Docs|гугл[ -]диске|диске\s+Google))`;
   const suffix=String.raw`(?:,?\s+и\s+(?:открой\s+его\s+и\s+)?(?:покажи|прочитай)\s+(?:его\s+)?содержимое|,\s*открой\s+его\s+и\s+покажи\s+содержимое)?\.?(?:\s+Новый документ не создавай\.?)?$`;
   const action=String.raw`(?:найди|открой|прочитай|покажи)\s+`;
@@ -389,7 +392,7 @@ function directDriveReadTitle(text) {
   return null;
 }
 function driveAnyFile(text,title) {
-  return /(?:файл(?:а)?|фото(?:графию|графии)?|изображени[ея]|таблиц[уы]|презентаци[юи])\s/iu.test(text)||/\.[a-z0-9]{2,5}$/iu.test(title||'');
+  return /(?:файл(?:а)?|фото(?:графию|графии)?|изображени[ея]|таблиц[уы]|презентаци[юи])\s|Google\s+Drive\s+file\s/iu.test(text)||/\.[a-z0-9]{2,5}$/iu.test(title||'');
 }
 function driveFileLink(file){
   const base={'application/vnd.google-apps.document':'document','application/vnd.google-apps.spreadsheet':'spreadsheets','application/vnd.google-apps.presentation':'presentation'}[file.mimeType];
@@ -397,6 +400,8 @@ function driveFileLink(file){
 }
 function driveLiteral(value){return String(value).replace(/[\\`*_\[\]#~|]/g,'\\$&').replace(/</g,'&lt;').replace(/>/g,'&gt;');}
 function driveChoiceNumber(text) {
+  const english=String(text||"").trim().match(/^(?:please\s+)?(?:open|read|choose|select)\s+(?:the\s+)?(?:(?:document|file)\s+(?:number\s+)?)?(first|second|third|fourth|fifth|[1-9]\d?)(?:\s+(?:document|file))?\.?$/iu);
+  if(english)return ({first:1,second:2,third:3,fourth:4,fifth:5})[english[1].toLowerCase()]||Number(english[1]);
   const match=String(text||"").trim().match(/^(?:открой|прочитай|покажи(?:\s+содержимое)?|выбираю|выбери)\s+(?:(?:документ|файл)\s+(?:номер\s*|№\s*)?)?(первый|второй|третий|четв[её]ртый|пятый|[1-9]\d?)(?:\s+(?:документ|файл))?\.?$/iu);
   if(!match)return null;
   const word=match[1].toLowerCase().replace("ё","е");
@@ -407,50 +412,53 @@ function previousDriveChoices(history) {
   return previous&&!previous.failed&&previous.googleDriveChoices;
 }
 function directDriveReadId(text) {
+  const english=String(text||"").trim().match(/^(?:please\s+)?(?:read|open|show)\s+(?:(?:the|my)\s+)?(?:Google Docs\s+)?document\s+(?:at|from|by)\s+(?:the\s+)?(?:link\s*:?\s*)?https:\/\/docs\.google\.com\/document\/d\/([A-Za-z0-9_-]{1,200})(?:\/(?:edit|view))?\/?(?:\?[^\s#]*)?(?:#[^\s]*)?\.?$/iu);
+  if(english)return english[1];
   const match=String(text||"").trim().match(/^прочитай\s+документ\s+Google Docs\s+по\s+ссылке:\s*https:\/\/docs\.google\.com\/document\/d\/([A-Za-z0-9_-]{1,200})(?:\/(?:edit|view))?\/?(?:\?[^\s#]*)?(?:#[^\s]*)?\.?(?:\s+покажи\s+его\s+содержимое\.?)?$/iu);
   return match ? match[1] : null;
 }
-function googleReadReceipt(result) {
+function googleReadReceipt(result,content="") {
   let data;
   try { data=JSON.parse(result.text); } catch {}
   if (result.isError===true || !data || typeof data!=="object" || Array.isArray(data))
-    throw new Error("Google Drive не подтвердил результат чтения.");
+    throw new Error(gmailReply(content,"Google Drive could not confirm the read result.","Google Drive не подтвердил результат чтения."));
   return data;
 }
-async function readDriveByTitle(title,status,signal,onToolResult,selectedId=null,onDriveChoices=()=>{},anyFile=false,onDrivePreview=()=>{}) {
+async function readDriveByTitle(title,status,signal,onToolResult,selectedId=null,onDriveChoices=()=>{},anyFile=false,onDrivePreview=()=>{},content="") {
+  const reply=(en,ru)=>gmailReply(content,en,ru);
   // New read-only operation IDs are safe even when a previous read failed.
   const run=crypto.randomUUID();
   const call=async(name,args,step)=>{
     const result=await connectionRequest("google","call",{
       connection_id:status.connection_id,request_id:run,run_id:run,
       operation_id:run+":"+step,name,arguments:args
-    },signal);
+    },signal,content);
     onToolResult(name,result);
-    return googleReadReceipt(result);
+    return googleReadReceipt(result,content);
   };
   let id=selectedId, selectedFile=null;
   if(!id){
     const found=await call("drive_search",anyFile?{query:title,exact_name:true}:{query:title,exact_document:true},0);
-    if(!Array.isArray(found.files))throw new Error("Google Drive не подтвердил список файлов.");
+    if(!Array.isArray(found.files))throw new Error(reply("Google Drive could not confirm the file list.","Google Drive не подтвердил список файлов."));
     const matches=[...new Map(found.files.filter(file=>(file?.name===title||anyFile&&typeof file?.name==="string"&&file.name.replace(/\.[a-z0-9]{2,5}$/iu,"")===title)&&(anyFile||file.mimeType==="application/vnd.google-apps.document")&&typeof file.id==="string"&&/^[A-Za-z0-9_-]{1,200}$/.test(file.id)).map(file=>[file.id,file])).values()];
     const incomplete=Boolean(found.nextPageToken||found.incompleteSearch);
     if(incomplete||matches.length>1){
       const options=matches.map((file,i)=>{
-        const date=typeof file.modifiedTime==="string"&&/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?Z$/.test(file.modifiedTime) ? " — изменён "+file.modifiedTime.slice(0,10)+" "+file.modifiedTime.slice(11,16)+" UTC" : "";
-        return (i+1)+". ["+(anyFile?driveLiteral(file.name):"Открыть документ "+(i+1))+"]("+driveFileLink(file)+")"+date;
+        const date=typeof file.modifiedTime==="string"&&/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?Z$/.test(file.modifiedTime) ? reply(" — modified "," — изменён ")+file.modifiedTime.slice(0,10)+" "+file.modifiedTime.slice(11,16)+" UTC" : "";
+        return (i+1)+". ["+(anyFile?driveLiteral(file.name):reply("Open document ","Открыть документ ")+(i+1))+"]("+driveFileLink(file)+")"+date;
       });
       if(matches.length)onDriveChoices({connectionId:status.connection_id,title,ids:matches.map(file=>file.id)});
-      return (incomplete?"Google Drive вернул неполный список совпадений.":"Нашла несколько документов с одинаковым названием.")+
-        (options.length?"\n\n"+options.join("\n")+"\n\nНапиши номер нужного документа, например: «Открой первый документ».":"\n\nПришли прямую ссылку на документ.")+
-        "\nНичего не создавала и не изменяла.";
+      return (incomplete?reply("Google Drive returned an incomplete list of matches.","Google Drive вернул неполный список совпадений."):reply("I found multiple documents with the same title.","Нашла несколько документов с одинаковым названием."))+
+        (options.length?"\n\n"+options.join("\n")+"\n\n"+reply("Choose the document number, for example: Open the first document.","Напиши номер нужного документа, например: «Открой первый документ»."):"\n\n"+reply("Send a direct document link.","Пришли прямую ссылку на документ."))+
+        "\n"+reply("No documents were created or changed.","Ничего не создавала и не изменяла.");
     }
-    if(!matches.length)return "Google Drive не вернул документ с таким точным названием в результатах поиска подключённого аккаунта.";
+    if(!matches.length)return reply("Google Drive found no document with that exact title in the connected account.","Google Drive не вернул документ с таким точным названием в результатах поиска подключённого аккаунта.");
     selectedFile=matches[0];id=selectedFile.id;
   }
   const receipt=await call("drive_read",{file_id:id},1);
   if(receipt.file?.id!==id||typeof receipt.file?.name!=="string"||typeof receipt.file?.mimeType!=="string"||
       (selectedFile&&(receipt.file.name!==selectedFile.name||receipt.file.mimeType!==selectedFile.mimeType)))
-    throw new Error("Google Drive не подтвердил содержимое выбранного файла.");
+    throw new Error(reply("Google Drive could not confirm the selected file content.","Google Drive не подтвердил содержимое выбранного файла."));
   const file=receipt.file,link=driveFileLink(file);
   if(receipt.image_preview!==undefined){
     if(!/^image\/(?:jpeg|png|webp|gif)$/.test(file.mimeType)||typeof receipt.image_preview!=="string"||receipt.image_preview.length>10000||!/^[A-Za-z0-9+/]+={0,2}$/.test(receipt.image_preview)||!Number.isInteger(receipt.width)||!Number.isInteger(receipt.height)||receipt.width<=0||receipt.height<=0)
@@ -459,9 +467,10 @@ async function readDriveByTitle(title,status,signal,onToolResult,selectedId=null
     return "Нашла фотографию "+driveLiteral(file.name)+". Размер: "+receipt.width+" × "+receipt.height+" пикселей.\n\n[Открыть оригинал]("+link+")\n\nПоказываю уменьшенный предпросмотр; содержимое фотографии не анализировала.";
   }
   if(receipt.unsupported_preview===true)return "Нашла файл "+driveLiteral(file.name)+". Этот формат пока нельзя прочитать внутри Велии.\n\n[Открыть оригинал]("+link+")";
-  if(typeof receipt.text!=="string")throw new Error("Google Drive не подтвердил содержимое выбранного файла.");
+  if(typeof receipt.text!=="string")throw new Error(reply("Google Drive could not confirm the selected file content.","Google Drive не подтвердил содержимое выбранного файла."));
   const literal=driveLiteral(receipt.text);
-  return "Прочитала "+(file.mimeType==="application/vnd.google-apps.document"?"документ":"файл "+driveLiteral(file.name))+" в Google Drive.\n\n[Открыть документ]("+link+")\n\nСодержимое, полученное от Google:\n\n"+(literal||(receipt.no_extractable_text?"Не удалось извлечь текст: возможно, это скан или файл без текстового слоя.":"(пустой документ)"))+(receipt.truncated?"\n\nПоказана только доступная часть файла.":"");
+  const isDoc=file.mimeType==="application/vnd.google-apps.document";
+  return reply("I read the "+(isDoc?"document":"file "+driveLiteral(file.name))+" in Google Drive.","Прочитала "+(isDoc?"документ":"файл "+driveLiteral(file.name))+" в Google Drive.")+"\n\n["+reply("Open document","Открыть документ")+"]("+link+")\n\n"+reply("Contents retrieved from Google:","Содержимое, полученное от Google:")+"\n\n"+(literal||(receipt.no_extractable_text?reply("No text could be extracted; this may be a scan or a file without a text layer.","Не удалось извлечь текст: возможно, это скан или файл без текстового слоя."):reply("(empty document)","(пустой документ)")))+(receipt.truncated?"\n\n"+reply("Only the available part of the file is shown.","Показана только доступная часть файла."):"");
 }
 
 
@@ -568,9 +577,9 @@ export async function runCloudAgent({
   user.connectionId = status.connection_id;
   await persist();
   if(choice){
-    if(!previousChoices||previousChoices.connectionId!==status.connection_id||!Array.isArray(previousChoices.ids))return "Сначала попроси найти документ по названию в Google Drive, затем выбери номер из нового списка.";
+    if(!previousChoices||previousChoices.connectionId!==status.connection_id||!Array.isArray(previousChoices.ids))return reply("First ask to find a document by title in Google Drive, then choose a number from the new list.","Сначала попроси найти документ по названию в Google Drive, затем выбери номер из нового списка.");
     directReadId=previousChoices.ids[choice-1];
-    if(typeof directReadId!=="string"||!/^[A-Za-z0-9_-]{1,200}$/.test(directReadId))return "Такого номера нет в последнем списке документов. Выбери один из показанных вариантов.";
+    if(typeof directReadId!=="string"||!/^[A-Za-z0-9_-]{1,200}$/.test(directReadId))return reply("That number is not in the last document list. Choose one of the displayed options.","Такого номера нет в последнем списке документов. Выбери один из показанных вариантов.");
   }
   const { tools } = await connectionRequest(
     provider,
@@ -596,8 +605,8 @@ export async function runCloudAgent({
   }
   if(directReadId||directReadTitle){
     if(!catalog.has("drive_read")||(!directReadId&&!catalog.has("drive_search")))throw new Error(reply("This tool is not available in the connected account.","Этот инструмент недоступен в подключённом аккаунте."));
-    progress("Велия читает документ в Google Drive…");
-    return readDriveByTitle(directReadTitle,status,signal,onToolResult,directReadId,onDriveChoices,driveAnyFile(user.content,directReadTitle),onDrivePreview);
+    progress(reply("Working with Google Drive…","Велия читает документ в Google Drive…"));
+    return readDriveByTitle(directReadTitle,status,signal,onToolResult,directReadId,onDriveChoices,driveAnyFile(user.content,directReadTitle),onDrivePreview,user.content);
   }
   const summary = permitted.map((tool) => ({
     name: tool.name,
@@ -658,9 +667,7 @@ export async function runCloudAgent({
       plan = parseFigmaPlan(result.text);
     } catch {
       throw new Error(
-        "Велия не смогла составить команду для " +
-          label +
-          ". Уточни поручение.",
+        reply("VELIA could not prepare a command for "+label+". Clarify your request.","Велия не смогла составить команду для "+label+". Уточни поручение."),
       );
     }
     if (plan.answer) {

@@ -539,3 +539,27 @@ test("English append existing Google Docs uses the exact title and text, without
     assert.ok(answer.includes("https://docs.google.com/document/d/verified-doc/edit"));
   }finally{globalThis.fetch=previous;}
 });
+
+
+test('English exact Google Docs requests read verified content without a model or mutation',async()=>{
+  const previous=globalThis.fetch,calls=[];
+  const title='VELIA Google Verification Report',file={id:'verified-doc',name:title,mimeType:'application/vnd.google-apps.document'};
+  try{
+    globalThis.fetch=async(url,options)=>{
+      if(url.endsWith('/verify'))return Response.json({ok:true,connection_id:'google-current'});
+      if(url.endsWith('/tools'))return Response.json({ok:true,tools:['drive_search','drive_read','docs_create','docs_append'].map(name=>({name,description:name}))});
+      const body=JSON.parse(options.body);calls.push(body);
+      assert.ok(['drive_search','drive_read'].includes(body.name));
+      const result=body.name==='drive_search'?{files:[file]}:{file,text:'Fresh verified contents'};
+      return Response.json({ok:true,isError:false,text:JSON.stringify(result)});
+    };
+    for(const content of ["Find my Google Docs document named \"VELIA Google Verification Report\" and show its contents","Find in my Google Docs document named \"VELIA Google Verification Report\" and show its contents","Read my Google Docs document \"VELIA Google Verification Report\"","Open my Google Docs document \"VELIA Google Verification Report\""]){
+      assert.equal(cloudProvider(content),'google');
+      const user={role:'user',content,requestId:crypto.randomUUID()};
+      const answer=await runCloudAgent({provider:'google',model:'velia-flash',user,history:[user],signal:new AbortController().signal,progress:()=>{},persist:async()=>{},request:async()=>{throw Error('No model call expected');}});
+      assert.match(answer,/Contents retrieved from Google:/);assert.match(answer,/Fresh verified contents/);assert.doesNotMatch(answer,/\\p{Script=Cyrillic}/u);
+      assert.deepEqual(calls.at(-2).arguments,{query:title,exact_document:true});assert.deepEqual(calls.at(-1).arguments,{file_id:file.id});
+    }
+    assert.deepEqual(calls.map(c=>c.name),Array.from({length:4},()=>['drive_search','drive_read']).flat());
+  }finally{globalThis.fetch=previous;}
+});
