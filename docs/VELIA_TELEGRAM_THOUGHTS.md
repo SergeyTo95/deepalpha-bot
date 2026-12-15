@@ -19,6 +19,8 @@
 
 ## Включение в действующем боте
 
+Действующий @VelyonCoreAI обрабатывается `services/velia_telegram_runtime.py` в сервисе аккаунтов. Для него нужен релиз из ветки меню этого бота, а не изменение старого обработчика входа DeepAlpha.
+
 По умолчанию оба обработчика выключены. В действующем боте добавить
 `VELIA_TG_THOUGHTS_BRIDGE_ENABLED=true`, `VELIA_TG_THOUGHTS_RELAY_SECRET` и список
 `VELIA_TG_THOUGHTS_PILOTS` (не более 24 тестовых Telegram ID; те же на шлюзе).

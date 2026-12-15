@@ -43,6 +43,7 @@ import {setupPageExplain} from "./page-explain.mjs";
 import {setupWhatsAppVoiceNote} from "./whatsapp-voice-note.mjs";
 import {setupThoughtSort} from "./thought-sort.mjs";
 import {setupTelegramThoughts,telegramThoughtDraft,TELEGRAM_THOUGHT_SETUP} from "./telegram-thoughts.mjs";
+import {telegramMenuEntry} from "./telegram-menu-entry.mjs";
 import {mountAgentExchange,cleanShared,readShareHash,shareDraft,workerShare} from "./agent-exchange.mjs";
 import {polishVoiceReply} from "./voice-text.mjs";
 import {setupBackgroundTasks, taskAcknowledgement} from "./background-tasks.mjs";
@@ -1612,6 +1613,14 @@ async function applyProfile(value) {
   }
   const notificationId=new URL(location.href).searchParams.get('pulse');
   if(notificationId){features.open('pulse',{notification_id:notificationId});const target=new URL(location.href);target.searchParams.delete('pulse');history.replaceState(null,'',target);}
+  const menuEntry=telegramMenuEntry(location.href,!!profile);
+  if(menuEntry){
+    history.replaceState(history.state,'',menuEntry.location);
+    if(menuEntry.destination==='voice'){
+      const mic=$('voice-open');mic?.focus();
+      toast('Нажми на микрофон, чтобы поговорить с Велией.');
+    }else features.open(menuEntry.destination);
+  }
   await showInvite();
 }
 function renderGuestCounter() {
