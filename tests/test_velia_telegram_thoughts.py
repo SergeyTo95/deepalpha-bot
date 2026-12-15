@@ -153,3 +153,47 @@ class Integration(unittest.IsolatedAsyncioTestCase):
         client.api=metadata
         with self.assertRaises(ValueError):
             await client.download('x')
+
+    async def test_existing_bot_relay_uses_signed_events_and_one_recording_per_button(self):
+        import hashlib
+        import hmac
+        from desktop.telegram_thoughts import RELAY
+        bot=FakeTelegram()
+        app=web.Application()
+        async def session_for(request):
+            return SimpleNamespace(account=OWNER)
+        async def audio(data):
+            return 'Напомни завтра позвонить.'
+        async def flash(*args,**kwargs):
+            return '{"items":[{"kind":"reminder","text":"Позвонить","when":"завтра"}]}'
+        config=Config(CONF.token,CONF.secret,'VelyonCoreAI',CONF.pilots,'existing')
+        pilot=setup_telegram_thoughts(app,origin=URL,session_for=session_for,same_origin=lambda req:True,account_for=lambda s:s.account,
+            json_response=lambda data,status:web.json_response(data,status=status),auth_unavailable=RuntimeError,
+            config=config,transcribe=audio,generate=flash,bot=bot)
+        async with TestClient(TestServer(app)) as client:
+            async def send(evt, *, stale=False, bad=False):
+                stamp=str(int(time.time())-(80 if stale else 0))
+                body=json.dumps(evt,separators=(',',':')).encode()
+                signature=hmac.new(config.secret.encode(),stamp.encode()+b'.'+body,hashlib.sha256).hexdigest()
+                res=await client.post(RELAY,data=body+(b' ' if bad else b''),headers={
+                    'X-Velia-Telegram-Time':stamp,'X-Velia-Telegram-Signature':signature})
+                await asyncio.wait_for(pilot.queue.join(),1)
+                return res.status,(await res.json()).get('state')
+            self.assertEqual((await client.post(WEBHOOK,json=event(21,voice=voice()),
+                headers={'X-Telegram-Bot-Api-Secret-Token':config.secret})).status,404)
+            self.assertEqual(await send(event(21,text='/notebook'),bad=True),(403,None))
+            self.assertEqual(await send(event(21,text='/notebook'),stale=True),(403,None))
+            self.assertEqual(await send(event(21,text='/notebook')),(200,'accepted'))
+            self.assertEqual(bot.messages[-1][2],URL+'/#telegram-thoughts=setup')
+            start=pilot.pair_url(OWNER).split('start=')[1]
+            self.assertEqual(await send(event(22,text='/start '+start)),(200,'accepted'))
+            code=re.search(r'\d{8}',bot.messages[-1][1])[0]
+            self.assertTrue(pilot.confirm(OWNER,code))
+            self.assertEqual(await send(event(23,voice=voice())),(200,'not_armed'))
+            self.assertEqual(bot.loads,[])
+            self.assertEqual(await send(event(24,text='/notebook')),(200,'armed'))
+            self.assertEqual(await send(event(25,voice=voice())),(200,'accepted'))
+            self.assertEqual(await send(event(25,voice=voice())),(200,'duplicate'))
+            self.assertEqual(await send(event(26,voice=voice())),(200,'not_armed'))
+            self.assertEqual(len(bot.loads),1)
+            self.assertIn('telegram-thoughts=',bot.messages[-1][2])

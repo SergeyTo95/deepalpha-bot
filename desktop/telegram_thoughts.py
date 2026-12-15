@@ -20,6 +20,7 @@ from aiohttp import ClientSession, ClientTimeout, DummyCookieJar, web
 MAX_AUDIO = 3 * 1024 * 1024
 MAX_SECONDS = 90
 WEBHOOK = "/integrations/telegram/thoughts"
+RELAY = "/integrations/telegram/thoughts-relay"
 APP_ROUTE = "/web-api/v1/voice/agent/telegram"
 TTL = 30 * 60
 TAG = re.compile(r"[A-Za-z0-9_-]{32,128}\Z")
@@ -43,21 +44,26 @@ class Config:
     secret: str
     name: str
     pilots: frozenset
+    mode: str = "dedicated"
 
 
 def config_from(env):
     if env.get("VELIA_TG_THOUGHTS_ENABLED") != "true":
         return None
-    token, secret, name, raw = [str(env.get("VELIA_TG_THOUGHTS_" + key, "")).strip() for key in ("BOT_TOKEN", "WEBHOOK_SECRET", "BOT_NAME", "PILOTS")]
+    mode = str(env.get("VELIA_TG_THOUGHTS_MODE","dedicated")).strip()
+    if mode not in ("dedicated","existing"):
+        return None
+    token, name, raw = [str(env.get("VELIA_TG_THOUGHTS_" + key, "")).strip() for key in ("BOT_TOKEN", "BOT_NAME", "PILOTS")]
+    secret = str(env.get("VELIA_TG_THOUGHTS_RELAY_SECRET" if mode=="existing" else "VELIA_TG_THOUGHTS_WEBHOOK_SECRET","")).strip()
     parts = re.split(r"[ ,]+", raw) if raw else []
     if (not re.fullmatch(r"[1-9][0-9]{5,15}:[A-Za-z0-9_-]{30,100}", token)
-            or not TAG.fullmatch(secret) or not re.fullmatch(r"[A-Za-z][A-Za-z0-9_]{2,28}bot", name, re.I)
+            or not TAG.fullmatch(secret) or not re.fullmatch(r"[A-Za-z][A-Za-z0-9_]{4,31}",name)
             or not 1 <= len(parts) <= 24 or any(not re.fullmatch(r"[1-9][0-9]{3,15}", p) for p in parts)):
         return None
-    # Do not let this trial register on a known login/application bot token.
-    if token in {env.get(k) for k in ("BOT_TOKEN", "TELEGRAM_BOT_TOKEN", "VELIA_TELEGRAM_BOT_TOKEN", "VELIA_WEB_TELEGRAM_BOT_TOKEN")}:
+    known = {env.get(k) for k in ("BOT_TOKEN", "TELEGRAM_BOT_TOKEN", "VELIA_TELEGRAM_BOT_TOKEN", "VELIA_WEB_TELEGRAM_BOT_TOKEN")}
+    if mode=="dedicated" and token in known:
         return None
-    return Config(token, secret, name, frozenset(map(int, parts)))
+    return Config(token, secret, name, frozenset(map(int, parts)),mode)
 
 
 def norm(text):
@@ -101,7 +107,7 @@ class Pilot:
         self.conf, self.clock = conf, clock
         self.key = hashlib.sha256(("thoughts-v1:" + conf.secret + ":" + conf.token).encode()).digest()
         self.pending, self.links, self.owners, self.drafts, self.seen = {}, {}, {}, {}, {}
-        self.global_budget, self.budgets = deque(), {}
+        self.global_budget, self.budgets, self.armed = deque(), {}, {}
         self.queue = asyncio.Queue(6)
 
     def mac(self, label, raw):
@@ -159,6 +165,7 @@ class Pilot:
 
     def disconnect_peer(self, peer):
         self.pending.pop(peer, None)
+        self.armed.pop(peer, None)
         link = self.links.pop(peer, None)
         if link:
             owner = link[0]
@@ -179,9 +186,10 @@ class Pilot:
             for key, row in list(mapping.items()):
                 if row[index] <= now:
                     del mapping[key]
-        for key, until in list(self.seen.items()):
-            if until <= now:
-                del self.seen[key]
+        for mapping in (self.seen,self.armed):
+            for key, until in list(mapping.items()):
+                if until <= now:
+                    del mapping[key]
 
     def claim(self, update):
         if update in self.seen or len(self.seen) >= 1000:
@@ -289,7 +297,13 @@ async def process(job, pilot, bot, generate, transcribe, origin):
         await bot.send(peer, "Блокнот отключён, черновик в Велии убран. Сообщения в Telegram не удаляются.")
         return
     if action == "notebook":
-        await bot.send(peer, "Присылай своё голосовое до 90 секунд. Сначала подключи блокнот в Велии. /notebook_off отключает его.")
+        if peer not in pilot.links:
+            await bot.send(peer, "Сначала привяжи голосовой блокнот к аккаунту Велии. Вход и блокнот настраиваются отдельно.",
+                           origin+"/#telegram-thoughts=setup")
+        elif pilot.conf.mode=="existing":
+            await bot.send(peer, "Готова принять одно голосовое до 90 секунд. Запиши и отправь его в течение 5 минут. Для следующей записи нажми кнопку снова.")
+        else:
+            await bot.send(peer, "Присылай своё голосовое до 90 секунд. /notebook_off отключает блокнот.")
         return
     link, ident, until = arg
     if not link or pilot.clock() >= until or pilot.links.get(peer) != link:
@@ -381,8 +395,35 @@ def setup_telegram_thoughts(app, *, origin, session_for, same_origin, account_fo
             pass
         return reply({"ok":False,"error":"invalid_request"},400)
 
+    def enqueue(raw):
+        pilot.cleanup()
+        job = parse_update(raw,conf.pilots,pilot.clock())
+        if not job:
+            return "ignored"
+        uid, peer, action, arg = job
+        if not pilot.claim(uid):
+            return "duplicate"
+        if action == "notebook_off":
+            pilot.disconnect_peer(peer)
+        if pilot.queue.full():
+            return "busy"
+        if action == "voice":
+            link = pilot.links.get(peer)
+            if not link or (conf.mode=="existing" and pilot.armed.get(peer,0)<=pilot.clock()):
+                return "not_armed"
+            if not pilot.quota(peer):
+                return "limited"
+            pilot.armed.pop(peer,None)
+            pilot.queue.put_nowait((uid,peer,action,(link,arg,pilot.clock()+120)))
+        else:
+            pilot.queue.put_nowait(job)
+            if action=="notebook" and conf.mode=="existing" and peer in pilot.links:
+                pilot.armed[peer]=pilot.clock()+300
+                return "armed"
+        return "accepted"
+
     async def webhook(request):
-        if not pilot:
+        if not pilot or conf.mode!="dedicated":
             return reply({"ok":False},404)
         supplied = request.headers.get("X-Telegram-Bot-Api-Secret-Token","")
         if not TAG.fullmatch(supplied) or not hmac.compare_digest(supplied,conf.secret):
@@ -391,20 +432,25 @@ def setup_telegram_thoughts(app, *, origin, session_for, same_origin, account_fo
             raw = await request.clone(client_max_size=65536).json()
         except (ValueError,web.HTTPRequestEntityTooLarge):
             return reply({"ok":False},400)
-        pilot.cleanup()
-        job = parse_update(raw,conf.pilots,pilot.clock())
-        if job:
-            uid, peer, action, arg = job
-            if pilot.claim(uid):
-                if action == "notebook_off":
-                    pilot.disconnect_peer(peer)  # Even if all processing slots are occupied.
-                if action == "voice":
-                    link = pilot.links.get(peer)
-                    if link and not pilot.queue.full() and pilot.quota(peer):
-                        pilot.queue.put_nowait((uid,peer,action,(link,arg,pilot.clock()+120)))
-                elif not pilot.queue.full():
-                    pilot.queue.put_nowait(job)
+        enqueue(raw)
         return reply({"ok":True})
+
+    async def relay(request):
+        if not pilot or conf.mode!="existing":
+            return reply({"ok":False},404)
+        stamp = request.headers.get("X-Velia-Telegram-Time","")
+        signed = request.headers.get("X-Velia-Telegram-Signature","")
+        if (not re.fullmatch(r"[0-9]{9,12}",stamp) or abs(int(stamp)-pilot.clock())>30
+                or not re.fullmatch(r"[a-f0-9]{64}",signed)):
+            return reply({"ok":False},403)
+        try:
+            body = await request.clone(client_max_size=8192).read()
+            expected=hmac.new(conf.secret.encode(),stamp.encode()+b"."+body,hashlib.sha256).hexdigest()
+            if not hmac.compare_digest(signed,expected):
+                return reply({"ok":False},403)
+            return reply({"ok":True,"state":enqueue(json.loads(body))})
+        except (ValueError,web.HTTPRequestEntityTooLarge):
+            return reply({"ok":False},400)
 
     async def worker(application):
         async with ClientSession(timeout=ClientTimeout(total=15),cookie_jar=DummyCookieJar(),trust_env=False) as client:
@@ -429,4 +475,5 @@ def setup_telegram_thoughts(app, *, origin, session_for, same_origin, account_fo
         app.cleanup_ctx.append(lifetime)
     app.router.add_post(APP_ROUTE,endpoint)
     app.router.add_post(WEBHOOK,webhook)
+    app.router.add_post(RELAY,relay)
     return pilot

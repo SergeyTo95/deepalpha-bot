@@ -1,5 +1,6 @@
 const draftPattern=/^[A-Za-z0-9_-]{24}$/u;
 const prefix='#telegram-thoughts=';
+export const TELEGRAM_THOUGHT_SETUP=prefix+'setup';
 export function telegramThoughtDraft(hash){
   if(typeof hash!=='string'||!hash.startsWith(prefix))return '';
   const value=hash.slice(prefix.length);
@@ -9,7 +10,7 @@ export function pairingLink(value){
   try{
     const url=new URL(value);
     return url.origin==='https://t.me'&&!url.username&&!url.password&&!url.hash
-      &&/^\/[A-Za-z][A-Za-z0-9_]{2,28}bot$/iu.test(url.pathname)
+      &&/^\/[A-Za-z][A-Za-z0-9_]{4,31}$/u.test(url.pathname)
       &&/^\?start=note_[A-Za-z0-9_-]{54}$/u.test(url.search)?url.href:'';
   }catch{return '';}
 }
@@ -18,9 +19,9 @@ export function setupTelegramThoughts({owner,request}){
   const button=text=>{const b=el('button',text);b.type='button';return b;};
   const dlg=el('dialog');dlg.className='voice-dialog page-explain';dlg.setAttribute('aria-labelledby','td-title');
   const title=el('h2','Голосовой блокнот в Telegram');title.id='td-title';
-  const help=el('p','Это тестовый режим для приглашённых. Разрешая подключение, ты разрешаешь передавать свои голосовые из личного чата бота на распознавание в Groq и разбор в Велию. Записи не присылай, если в них есть чужие данные, пароли или коды.');
+  const help=el('p','Блокнот пока доступен приглашённым. Вход через Telegram остаётся отдельным. Разрешая подключение, ты разрешаешь передавать свои голосовые из личного чата бота на распознавание в Groq и разбор в Велию. Записи не присылай, если в них есть чужие данные, пароли или коды.');
   const status=el('p');status.setAttribute('role','status');
-  const link=el('a','Открыть тестового бота');link.rel='noopener noreferrer';link.target='_blank';link.hidden=true;
+  const link=el('a','Открыть бота в Telegram');link.rel='noopener noreferrer';link.target='_blank';link.hidden=true;
   const code=el('input');code.type='text';code.inputMode='numeric';code.autocomplete='off';code.maxLength=8;
   const lab=el('label','8 цифр из Telegram');lab.append(code);lab.hidden=true;
   const consent=el('input');consent.type='checkbox';
@@ -50,10 +51,10 @@ export function setupTelegramThoughts({owner,request}){
       if(!alive(s))return;
       if(action==='start'){
         s.connected=data.connected===true;s.link=pairingLink(data.url);if(!s.link)throw Error('invalid_link');
-        link.href=s.link;status.textContent=s.connected?'Подключено. Пришли своё голосовое до 90 секунд в личный чат бота.':
+        link.href=s.link;status.textContent=s.connected?'Подключено. Нажми «Разобрать голосовое» в личном чате с ботом.':
           'Открой бота, нажми Start и введи сюда полученный код. Ссылка действует 5 минут.';
       }else if(action==='confirm'){
-        s.connected=true;code.value='';consent.checked=false;status.textContent='Подключено. Теперь можно прислать голосовое боту.';
+        s.connected=true;code.value='';consent.checked=false;status.textContent='Подключено. Вернись в Telegram и нажми «Разобрать голосовое».';
       }else{
         s.connected=false;s.link='';code.value='';consent.checked=false;link.removeAttribute('href');
         status.textContent='Отключено. Черновик удалён из Велии. Сообщения в Telegram не удалены.';

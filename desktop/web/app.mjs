@@ -42,7 +42,7 @@ import {setupVoice} from "./voice.mjs";
 import {setupPageExplain} from "./page-explain.mjs";
 import {setupWhatsAppVoiceNote} from "./whatsapp-voice-note.mjs";
 import {setupThoughtSort} from "./thought-sort.mjs";
-import {setupTelegramThoughts,telegramThoughtDraft} from "./telegram-thoughts.mjs";
+import {setupTelegramThoughts,telegramThoughtDraft,TELEGRAM_THOUGHT_SETUP} from "./telegram-thoughts.mjs";
 import {mountAgentExchange,cleanShared,readShareHash,shareDraft,workerShare} from "./agent-exchange.mjs";
 import {polishVoiceReply} from "./voice-text.mjs";
 import {setupBackgroundTasks, taskAcknowledgement} from "./background-tasks.mjs";
@@ -365,9 +365,15 @@ const thoughtSort=setupThoughtSort({
 });
 let telegramReviewPending=false;
 async function receiveTelegramThought(){
-  const token=telegramThoughtDraft(location.hash);if(!token||telegramReviewPending||!ready)return;
+  const token=telegramThoughtDraft(location.hash),setup=location.hash===TELEGRAM_THOUGHT_SETUP;
+  if((!token&&!setup)||telegramReviewPending||!ready)return;
   if(!profile){toast('Войди в тот аккаунт Велии, который подключал к Telegram.');return;}
   if(busy||thoughtSort.opened()||document.querySelector('.voice-dialog[open]')){toast('Сначала закрой текущий голосовой черновик, затем открой ссылку из Telegram снова.');return;}
+  if(setup){
+    history.replaceState(null,'',location.pathname+location.search);
+    if(profile.telegram_thoughts===true)telegramThoughts.open();else toast('Голосовой блокнот пока не включён.');
+    return;
+  }
   const account=profile.account;
   telegramReviewPending=true;
   try{

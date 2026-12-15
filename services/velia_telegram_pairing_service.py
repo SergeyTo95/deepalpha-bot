@@ -8,7 +8,8 @@ from typing import Any, Dict, Optional
 
 from aiogram.dispatcher.handler import CancelHandler
 from aiogram.dispatcher.middlewares import BaseMiddleware
-from aiogram.types import Message
+from aiogram.types import InlineKeyboardButton, InlineKeyboardMarkup, Message
+from services import velia_telegram_thoughts_bridge as notebook_bridge
 
 from db.database import ensure_user, get_connection
 from services.velia_chat_service import is_velia_chat_enabled_for_user
@@ -141,9 +142,51 @@ class VeliaTelegramPairingMiddleware(BaseMiddleware):
     def __init__(self) -> None:
         super().__init__()
         self._last_request_at: Dict[int, float] = {}
+        self._notebook_until: Dict[int, float] = {}
+
+    async def on_pre_process_callback_query(self, callback, data: Dict[str, Any]) -> None:
+        if getattr(callback, "data", None) != notebook_bridge.CALLBACK:
+            return
+        peer = notebook_bridge.peer_of(getattr(callback,"message",None),getattr(callback,"from_user",None))
+        secret = notebook_bridge.secret_for(peer)
+        event = notebook_bridge.relay_callback(callback,peer) if secret else None
+        if not event:
+            await callback.answer("Блокнот пока недоступен.",show_alert=True)
+            raise CancelHandler()
+        await callback.answer()
+        result = await notebook_bridge.forward(event,secret)
+        if result=="armed":
+            self._notebook_until[peer] = time.monotonic()+300
+        if result not in ("accepted","duplicate","armed"):
+            await callback.message.answer("Блокнот пока недоступен. Вход в Велию работает отдельно.")
+        raise CancelHandler()
 
     async def on_pre_process_message(self, message: Message, data: Dict[str, Any]) -> None:
         if not is_velia_connect_start(message.text or ""):
+            peer = notebook_bridge.peer_of(message)
+            secret = notebook_bridge.secret_for(peer)
+            event = notebook_bridge.relay_message(message,peer) if secret else None
+            if not event:
+                return
+            command = event["message"].get("text")
+            non_voice = command is not None
+            if not non_voice and self._notebook_until.get(peer,0)<=time.monotonic():
+                self._notebook_until.pop(peer,None)
+                return  # Ordinary voice: no relay call, fall through to existing handlers.
+            if command=="/notebook_off":
+                self._notebook_until.pop(peer,None)
+            result = await notebook_bridge.forward(event,secret)
+            if result=="armed":
+                self._notebook_until[peer] = time.monotonic()+300
+            elif not non_voice and result in ("accepted","duplicate","not_armed","limited"):
+                self._notebook_until.pop(peer,None)
+            if non_voice or result in ("accepted","duplicate","busy","limited"):
+                if result not in ("accepted","duplicate","armed"):
+                    await message.answer(
+                        "Лимит голосовых на сегодня исчерпан." if result=="limited" else
+                        "Блокнот занят или пока недоступен. Попробуй позже."
+                    )
+                raise CancelHandler()
             return
 
         user = message.from_user
@@ -192,6 +235,12 @@ class VeliaTelegramPairingMiddleware(BaseMiddleware):
             await message.answer("Не удалось создать код подключения. Повтори попытку через минуту.")
             raise CancelHandler()
 
+        # Add only a presentation control. The auth token, its TTL and storage are unchanged.
+        keyboard = {}
+        if notebook_bridge.secret_for(user_id):
+            markup = InlineKeyboardMarkup(row_width=1)
+            markup.add(InlineKeyboardButton(text=notebook_bridge.BUTTON,callback_data=notebook_bridge.CALLBACK))
+            keyboard["reply_markup"] = markup
         await message.answer(
             build_pairing_message(
                 str(result.get("pairing_code") or ""),
@@ -199,6 +248,7 @@ class VeliaTelegramPairingMiddleware(BaseMiddleware):
             ),
             parse_mode="HTML",
             disable_web_page_preview=True,
+            **keyboard,
         )
         logger.info("VELIA_TELEGRAM_PAIRING_CREATED user_id=%s ttl_seconds=%s", user_id, result.get("expires_in"))
         raise CancelHandler()
