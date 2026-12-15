@@ -11,13 +11,29 @@ import logging
 import os
 import time
 from types import SimpleNamespace
+from urllib.parse import urlencode, urlsplit, urlunsplit
 
 import aiohttp
 from db.database import get_connection, ensure_user, is_user_banned
 from services import velia_telegram_config as config
+from services import velia_telegram_thoughts_bridge as notebook
 
 logger = logging.getLogger(__name__)
 MODES = {"/flash": "flash", "/quantum": "quantum", "/pro": "pro"}
+NEW_CHAT = "velia:menu:new:v1"
+WELCOME = "Привет! Я Велия. Напиши вопрос здесь или открой Велию: там история, проекты и инструменты."
+
+
+def feature_url(base, section):
+    if not base or section not in ("voice","tasks","connections"):
+        return ""
+    url = urlsplit(base)
+    return urlunsplit((url.scheme,url.netloc,url.path or "/",urlencode({"velia_view":section}),""))
+
+
+def valid_peer(user, chat):
+    uid = user.get("id")
+    return uid if type(uid) is int and uid>0 and not user.get("is_bot") and chat.get("type")=="private" and chat.get("id")==uid else None
 
 
 class TelegramError(RuntimeError):
@@ -76,9 +92,10 @@ class Runtime:
         self.bot_id = int(token.split(":")[0])
         self.tasks, self.active_users = set(), set()
         self.pairing = self.admin = None
+        self.notebook_armed = {}
 
     async def api(self, method, **payload):
-        if method not in {"getMe", "getWebhookInfo", "getUpdates", "sendMessage", "sendChatAction"}:
+        if method not in {"getMe", "getWebhookInfo", "getUpdates", "sendMessage", "sendChatAction", "answerCallbackQuery"}:
             raise ValueError("telegram_method_not_allowed")
         try:
             async with self.session.post(f"https://api.telegram.org/bot{self._token}/{method}",
@@ -115,61 +132,133 @@ class Runtime:
         await self.api("sendMessage", chat_id=user_id, text=text,
             disable_web_page_preview=True, **kwargs)
 
-    def buttons(self):
-        rows = [[{"text": "Получить код входа", "url": f"https://t.me/{config.configured_username()}?start=velia_connect"}]]
-        if config.web_url():
-            rows.insert(0, [{"text": "Открыть VELIA", "url": config.web_url()}])
-        return {"inline_keyboard": rows}
+    def buttons(self, uid=None):
+        base = config.web_url()
+        main = [{"text":"➕ Новый чат","callback_data":NEW_CHAT}]
+        if notebook.secret_for(uid):
+            main.insert(0,{"text":notebook.BUTTON,"callback_data":notebook.CALLBACK})
+        elif base:
+            main.insert(0,{"text":"🎙 Голос в Велии","url":feature_url(base,"voice")})
+        rows = [main]
+        if base:
+            rows.insert(0,[{"text":"Открыть VELIA","url":base}])
+            rows.append([{"text":"Задачи и напоминания","url":feature_url(base,"tasks")},
+                         {"text":"Подключения","url":feature_url(base,"connections")}])
+        rows.append([{"text":"Получить код входа","url":f"https://t.me/{config.configured_username()}?start=velia_connect"}])
+        return {"inline_keyboard":rows}
+
+    async def notebook_event(self, uid, raw, update_id, command=None):
+        secret = notebook.secret_for(uid)
+        if not secret or type(update_id) is not int:
+            return False
+        # Only a specific action or the first eligible audio after that action leaves this bot.
+        if command:
+            event = notebook.compact(uid,"command",update_id,int(time.time()),text=command)
+            if command=="/notebook_off":
+                self.notebook_armed.pop(uid,None)
+        else:
+            if self.notebook_armed.get(uid,0)<=time.monotonic():
+                self.notebook_armed.pop(uid,None)
+                return False
+            meta = dict(raw)
+            if isinstance(meta.get("voice"),dict):
+                meta["voice"] = SimpleNamespace(**meta["voice"])
+            event = notebook.relay_message(SimpleNamespace(**meta),uid)
+            if not event:
+                return False
+        outcome = await notebook.forward(event,secret)
+        if outcome=="armed":
+            self.notebook_armed[uid]=time.monotonic()+300
+        elif not command and outcome in ("accepted","duplicate","limited","not_armed"):
+            self.notebook_armed.pop(uid,None)
+        if outcome not in ("accepted","duplicate","armed"):
+            await self.send(uid,"Лимит записей на сегодня исчерпан." if outcome=="limited" else
+                    "Голосовой блокнот пока недоступен. Можно продолжить текстом.",reply_markup=self.buttons(uid))
+        return True
+
+    async def handle_callback(self, update):
+        cb = update.get("callback_query") or {}
+        raw = cb.get("message") or {}
+        author, user, chat = raw.get("from") or {}, cb.get("from") or {}, raw.get("chat") or {}
+        uid=valid_peer(user,chat)
+        action, identity=cb.get("data"),cb.get("id")
+        if (not uid or type(update.get("update_id")) is not int or author.get("id")!=self.bot_id
+                or author.get("is_bot") is not True or action not in (NEW_CHAT,notebook.CALLBACK)
+                or not isinstance(identity,str) or not 1<=len(identity)<=64):
+            return
+        # ACK only Telegram's callback; existing login and model controls are unchanged.
+        with suppress(TelegramError):
+            await self.api("answerCallbackQuery",callback_query_id=identity)
+        if await asyncio.to_thread(is_user_banned,uid):
+            await self.send(uid,"Доступ к аккаунту ограничен.")
+            return
+        if action==notebook.CALLBACK:
+            if not await self.notebook_event(uid,{},update["update_id"],"/notebook"):
+                await self.send(uid,"Блокнот пока недоступен.",reply_markup=self.buttons(uid))
+            return
+        await self.dispatch_chat(uid,user,"/new","/new",update["update_id"])
 
     async def handle(self, update):
-        raw = update.get("message") or {}
+        if "callback_query" in update:
+            return await self.handle_callback(update)
+        raw=update.get("message") or {}
         user, chat = raw.get("from") or {}, raw.get("chat") or {}
-        uid = user.get("id")
-        if not isinstance(uid, int) or uid <= 0 or user.get("is_bot") or chat.get("type") != "private" or chat.get("id") != uid:
+        uid=valid_peer(user,chat)
+        stamp=raw.get("date")
+        if not uid or type(stamp) is not int or not -30 <= time.time()-stamp<=300:
             return
-        if time.time() - int(raw.get("date") or 0) > 300:
+        if await asyncio.to_thread(is_user_banned,uid):
+            await self.send(uid,"Доступ к аккаунту ограничен.")
             return
-        if await asyncio.to_thread(is_user_banned, uid):
-            await self.send(uid, "Доступ к аккаунту ограничен.")
+        text=str(raw.get("text") or "").strip()
+        command=text.split(maxsplit=1)[0].split("@")[0].lower() if text else ""
+        if command=="/login":
+            text="/start velia_connect"
+        # Notebook pairing codes are a distinct namespace; never fall into login handling.
+        match=notebook.PAIR.fullmatch(text)
+        if match and await self.notebook_event(uid,raw,update["update_id"],"/start note_"+match[1]):
             return
-        text = str(raw.get("text") or "").strip()
-        command = text.split(maxsplit=1)[0].split("@")[0].lower() if text else ""
-        if command == "/login":
-            text = "/start velia_connect"
+        if command in ("/notebook","/notebook_off") and await self.notebook_event(uid,raw,update["update_id"],command):
+            return
+        if raw.get("voice") and await self.notebook_event(uid,raw,update["update_id"]):
+            return
         if text in {"/start velia_connect", "/start velia_admin_login"} or command == "/start" and len(text.split()) == 2:
             from aiogram.dispatcher.handler import CancelHandler
             from services.velia_telegram_pairing_service import VeliaTelegramPairingMiddleware
             from services.velia_admin_telegram_auth_service import VeliaAdminTelegramAuthMiddleware
             if self.pairing is None:
-                self.pairing, self.admin = VeliaTelegramPairingMiddleware(), VeliaAdminTelegramAuthMiddleware()
-            message = SimpleNamespace(text=text, from_user=SimpleNamespace(id=uid,
-                username=user.get("username", ""), first_name=user.get("first_name", "")),
-                chat=SimpleNamespace(type="private"), answer=lambda value, **kw: self.send(uid, value, **{k:v for k,v in kw.items() if k != "disable_web_page_preview"}))
+                self.pairing,self.admin=VeliaTelegramPairingMiddleware(),VeliaAdminTelegramAuthMiddleware()
+            message=SimpleNamespace(text=text,from_user=SimpleNamespace(id=uid,username=user.get("username",""),
+                 first_name=user.get("first_name","")),chat=SimpleNamespace(type="private"),
+                 answer=lambda value,**kw:self.send(uid,value,**{k:v for k,v in kw.items() if k!="disable_web_page_preview"}))
             try:
-                await self.admin.on_pre_process_message(message, {})
-                await self.pairing.on_pre_process_message(message, {})
+                await self.admin.on_pre_process_message(message,{})
+                await self.pairing.on_pre_process_message(message,{})
             except CancelHandler:
                 return
-        if command in {"/start", "/help"}:
-            await self.send(uid, "Привет! Я Велия. Напиши мне вопрос или получи код входа в VELIA.\n\n/login — код входа\n/new — новый диалог\n/flash — быстрые ответы\n/quantum — сложные вопросы\n/pro — подробная проработка задач", reply_markup=self.buttons())
+        if command in {"/start","/help"}:
+            await self.send(uid,WELCOME,reply_markup=self.buttons(uid))
             return
+        await self.dispatch_chat(uid,user,text,command,update["update_id"])
+
+    async def dispatch_chat(self,uid,user,text,command,update_id):
         from services import velia_chat_service as service
         if not service.is_velia_chat_enabled_for_user(uid):
-            await self.send(uid, "Общение с Велией пока недоступно для этого аккаунта.")
+            await self.send(uid,"Общение с Велией пока недоступно для этого аккаунта.")
             return
         if uid in self.active_users:
-            await self.send(uid, "Я ещё готовлю ответ. Дождись завершения, затем продолжим.")
+            await self.send(uid,"Я ещё готовлю ответ. Дождись завершения, затем продолжим.")
             return
-        if not text or command.startswith("/") and command not in {*MODES, "/new"}:
-            await self.send(uid, "Пока напиши сообщение текстом. Голос и файлы доступны в веб-версии VELIA.", reply_markup=self.buttons())
+        if not text or command.startswith("/") and command not in {*MODES,"/new"}:
+            await self.send(uid,"Здесь можно написать сообщение. Голос и файлы доступны в Велии.",reply_markup=self.buttons(uid))
             return
-        if len(text) > 12000 or len(self.tasks) >= 2:
-            await self.send(uid, "Сократи сообщение или попробуй немного позже — сейчас я занята.")
+        if len(text)>12000 or len(self.tasks)>=2:
+            await self.send(uid,"Сократи сообщение или попробуй немного позже — сейчас я занята.")
             return
         self.active_users.add(uid)
-        task = asyncio.create_task(self.reply(uid, user, text, command, update["update_id"]))
+        task=asyncio.create_task(self.reply(uid,user,text,command,update_id))
         self.tasks.add(task)
-        task.add_done_callback(lambda done: (self.tasks.discard(done), self.active_users.discard(uid)))
+        task.add_done_callback(lambda done:(self.tasks.discard(done),self.active_users.discard(uid)))
 
     async def reply(self, uid, user, text, command, update_id):
         try:
@@ -178,7 +267,7 @@ class Runtime:
             cid, mode = await asyncio.to_thread(conversation, self.bot_id, uid,
                 reset=command == "/new", mode=MODES.get(command))
             if command in MODES or command == "/new":
-                await self.send(uid, f"Готова. Режим VELIA {mode.upper()}. Можем продолжать.")
+                await self.send(uid, "Новый чат открыт. Что обсудим?" if command=="/new" else f"Готова. Режим VELIA {mode.upper()}. Можем продолжать.")
                 return
             with suppress(TelegramError):
                 await self.api("sendChatAction", chat_id=uid, action="typing")
@@ -189,7 +278,7 @@ class Runtime:
             if not result.get("ok") or not answer:
                 code = str(result.get("error") or "")
                 message = "Для PRO нужны токены на балансе." if code in {"pro_tokens_required", "insufficient_tokens"} else "Не удалось получить ответ. Попробуй позже или открой этот диалог в VELIA."
-                await self.send(uid, message, reply_markup=self.buttons())
+                await self.send(uid, message, reply_markup=self.buttons(uid))
                 return
             # UTF-16 length stays below Telegram's limit, including emoji.
             for start in range(0, len(answer), 1900):
@@ -223,7 +312,7 @@ class Runtime:
             while True:
                 next_update = await asyncio.to_thread(offset, conn, self.bot_id)
                 try:
-                    updates = await self.api("getUpdates", offset=next_update, timeout=25, limit=10, allowed_updates=["message"])
+                    updates = await self.api("getUpdates", offset=next_update, timeout=25, limit=10, allowed_updates=["message","callback_query"])
                 except TelegramError as exc:
                     if exc.code in {401, 403, 409}:
                         raise
@@ -278,3 +367,4 @@ async def lifecycle(app):
             task.cancel()
             with suppress(asyncio.CancelledError):
                 await task
+
