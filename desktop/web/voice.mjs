@@ -589,10 +589,15 @@ export function setupVoice({send, busy, toast, interrupt = () => {}, modelName =
   const agentLookup=node('button','Поиск в интернете');agentLookup.type='button';
   const agentHandoff=node('button','В Browser Agent');agentHandoff.type='button';
   const agentRetry=node('button','Новое поручение');agentRetry.type='button';
-  agentPanel.append(agentHint,agentOutput,agentSources,agentLookup,agentHandoff,agentRetry);
+  const pageExplainButton=node('button','Что это значит?');pageExplainButton.type='button';
+  let explainPage=null,explainDraft='';
+  agentPanel.append(agentHint,agentOutput,agentSources,pageExplainButton,agentLookup,agentHandoff,agentRetry);
+  pageExplainButton.onclick=()=>explainPage?.(explainDraft);
   const voiceAgent=createVoiceAgentSession({
     render:({phase,draft,text,canLookup,canHandoff,sources=[]})=>{
       agentPanel.hidden=phase==='closed';
+      explainDraft=phase==='review'?draft:'';
+      pageExplainButton.hidden=phase==='closed'||phase==='running'||!explainPage;
       agentOutput.textContent=draft||text||'';
       agentSources.replaceChildren();
       for(const source of sources){
@@ -616,14 +621,14 @@ export function setupVoice({send, busy, toast, interrupt = () => {}, modelName =
   agentHandoff.onclick=()=>voiceAgent.handoff();
   agentRetry.onclick=()=>voiceAgent.retry();
   function exitAgent(){
-    stop();voiceAgent.cancel();dedicatedAgentVoice=false;
+    stop();voiceAgent.cancel();dedicatedAgentVoice=false;explainPage=null;explainDraft='';
     title.textContent='Разговор с Велией';close.textContent=ordinaryClose;close.setAttribute('aria-label','Закрыть разговор');
     delete dialog.dataset.voiceAgent;
     if(dialog.open)dialog.close();
   }
   const ordinaryClose=close.textContent;
   function openAgent(actions){
-    stop();dedicatedAgentVoice=true;voiceAgent.open(actions);
+    stop();dedicatedAgentVoice=true;explainPage=actions.explain??null;voiceAgent.open(actions);
     title.textContent='Velia Agent';close.textContent='Стоп';close.setAttribute('aria-label','Стоп и выход из Velia Agent');
     dialog.dataset.voiceAgent='true';
     show();modelLabel.textContent='Голосовые поручения';

@@ -39,6 +39,7 @@ import {pdfReferences, readablePdfReferences} from "./pdf-preview.mjs";
 import {mountDiagramButtons} from "./diagram-preview.mjs";
 import {canExtractLocalText} from "./document-tools.mjs";
 import {setupVoice} from "./voice.mjs";
+import {setupPageExplain} from "./page-explain.mjs";
 import {polishVoiceReply} from "./voice-text.mjs";
 import {setupBackgroundTasks, taskAcknowledgement} from "./background-tasks.mjs";
 import {setupAutoloop, parseAutoloop} from './autoloop.mjs';
@@ -287,6 +288,39 @@ const voice = setupVoice({
   interrupt:()=>{if(interruptibleVoiceRequest===abort)abort?.abort();},
   send:text=>{if(agentMode&&model==='velia-flash')setAgentMode(false);$("prompt").value=text;return generate(false, true);},
 });
+const pageExplain=setupPageExplain({
+  explain:async ({content,file,signal})=>{
+    const owner=profile?.account;
+    const ensureOwner=()=>{if(!owner||profile?.account!==owner||signal.aborted)throw Error('Сессия завершилась.');};
+    ensureOwner();
+    if(!profile.models.includes('velia-flash'))throw Error('Flash недоступен.');
+    if(file&&!profile.selected_model_inputs)throw Error('Анализ снимков недоступен для этого аккаунта.');
+    const limit=AbortSignal.any([signal,AbortSignal.timeout(90000)]);
+    const created=await jsonRequest('conversations',{title:'Разбор страницы'},limit);
+    ensureOwner();
+    const id=created?.conversation?.id;
+    if(typeof id!=='string'||!/^[0-9a-f-]{36}$/iu.test(id))throw Error('Чат не создан.');
+    const attachmentIds=[];
+    if(file){
+      const result=await featureRequest('conversations/'+id+'/attachments',{method:'POST',file,key:crypto.randomUUID(),chatModel:'velia-flash',analysisMode:'detail',signal:limit});
+      ensureOwner();
+      if(typeof result?.attachment?.id!=='string'||!result.attachment.id)throw Error('Снимок не прикреплён.');
+      attachmentIds.push(result.attachment.id);
+      fileTools.remember(result.attachment.id,file);
+    }
+    // Existing gateway no-search flag also disables automatic missions. Do not
+    // call generate(), search, connectors, or the Browser Agent with page text.
+    const response=await request('conversations/'+id+'/messages/stream',{content,model:'velia-flash',web_search:false,medical_no_search:true,
+      idempotency_key:crypto.randomUUID(),...(attachmentIds.length?{attachment_ids:attachmentIds}:{})},limit);
+    const result=await readCompletion(response,()=>{});
+    ensureOwner();
+    if(!result.text?.trim())throw Error('Объяснение не получено.');
+    void syncHistory().catch(()=>{});
+    return result.text;
+  },
+  speak:text=>voice.speak(text),
+  onClose:()=>{voice.stop();$('voice-agent-open').focus();},
+});
 let lastPulseBadge;
 function refreshPulseBadges(){
   const count=pulse.state().notifications.filter(notice=>notice.status==='unread').length;
@@ -492,6 +526,7 @@ const clientUpdates=setupClientUpdates({version:document.documentElement.dataset
   refresh:async()=>{await save();location.reload();}});
 const authChannel = typeof BroadcastChannel === 'function' ? new BroadcastChannel('velia-auth-v1') : null;
 function lockHistory() {
+  pageExplain.close();
   if ($('voice-lab-link')) $('voice-lab-link').hidden = true;
   missionTemplateDraft=false;
   externalModel = null;
@@ -1486,7 +1521,7 @@ function applyGuest(value) {
   $("research-link").hidden = true;
   if ($("voice-lab-link")) $("voice-lab-link").hidden = true;
   const changed = guest?.account !== value.account || storageKey !== "velia-web-guest-v1:" + value.account;
-  if(changed){features.close();features.clearMedicalData();medicalDraftMode=false;voice.stop();clearFiles();fileTools.clear();}
+  if(changed){pageExplain.close();features.close();features.clearMedicalData();medicalDraftMode=false;voice.stop();clearFiles();fileTools.clear();}
   guest = value;
   if(changed)recordProductEvent('visit');
   internetAvailable = !!value.web_search;
@@ -2695,6 +2730,11 @@ $("voice-agent-open").onclick=()=>{
   if(!profile){openAuth();return;}
   const owner=profile.account;
   voice.openAgent({
+    explain:prompt=>{
+      if(profile?.account!==owner||busy)return;
+      voice.exitAgent();
+      pageExplain.open(prompt);
+    },
     lookup:internetAvailable?async (question,signal)=>{
       if(profile?.account!==owner||signal.aborted)throw Error('Сессия завершилась.');
       const response=await request('voice/agent/lookup',{query:question},AbortSignal.any([signal,AbortSignal.timeout(20000)]));
