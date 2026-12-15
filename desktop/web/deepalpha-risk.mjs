@@ -86,7 +86,9 @@ export async function mountDeepAlpha(root,{request,signal,account,isCurrent,open
     const notes=el('p','Корреляция дневных изменений: '+quote+'. Исходная точка графика = 100. Закрытые суточные свечи UTC.');
     const chart=el('div');chart.setAttribute('aria-label','График динамики двух активов от общей базы 100');
     const sources=el('ul');for(const source of r.sources){const a=sourceLink(source);if(a){const item=el('li');item.append(a);sources.append(item);}}
-    reportPanel.replaceChildren(el('h3',reportLabel(receipt)),el('p','Списано: '+receipt.tokens_charged+' ток. VELIA'),rows,notes,chart,sources);
+    const heading=el('h3',reportLabel(receipt));heading.tabIndex=-1;
+    reportPanel.replaceChildren(heading,el('p','Списано: '+receipt.tokens_charged+' ток. VELIA'),rows,notes,chart,sources);
+    heading.focus({preventScroll:true});reportPanel.scrollIntoView({block:'start'});
     draw(chart,r,plotSignal.signal).catch(()=>{if(!plotSignal.signal.aborted&&alive())chart.replaceChildren(el('p','График недоступен. Показатели и источники выше.'));});
   }
   async function loadHistory(){
