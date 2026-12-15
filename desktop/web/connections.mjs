@@ -669,7 +669,7 @@ export async function runCloudAgent({
       return plan.answer;
     }
     const name = plan.schema || plan.tool;
-    if(name==="docs_append"&&(!appendRequest||!direct))return reply("An explicit request is required to change tasks or contacts.","Для изменения документа нужна явная просьба с точным названием и текстом в кавычках.");
+    if(name==="docs_append"&&(!appendRequest||!direct))return reply('To append text to an existing document, use: Add the text "your text" to the existing document "exact title". No document was changed.','Чтобы дописать текст, укажи точное название и текст в кавычках: «Добавь текст "текст" в существующий документ "название"». Документы не изменены.');
     if (!catalog.has(name))
       throw new Error(reply("This tool is not available in the connected account.","Этот инструмент недоступен в подключённом аккаунте."));
     messages.push({ role: "assistant", content: result.text });
