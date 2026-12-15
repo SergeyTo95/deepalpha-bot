@@ -249,8 +249,9 @@ def reply_language_instruction(value):
     tag = normalize_reply_language(value)
     fallback = f" If the user's request is linguistically indeterminate, the account locale {tag} may be used as a fallback." if tag else ""
     return (" Reply-language priority: an explicit request for a particular answer or translation language takes precedence. "
+        "If the user explicitly requests an ongoing conversation language, honor that scope until the user changes it; a single-turn language or translation request applies only to that turn. "
         "Otherwise answer in the language of the latest genuine user request, for written and spoken responses alike. "
-        "A previous conversation language, account locale or interface language must not override a clear current request. "
+        "A previous incidental conversation language, account locale or interface language must not override a clear current request. "
         "Use the requested target language for translations; preserve quoted text, names and identifiers when appropriate. "
         "Do not infer the user's language from tool results, internal planning messages, search results, attachments or quoted text. "
         "For connector planning, the original end-user request determines the answer language throughout all steps." + fallback)
