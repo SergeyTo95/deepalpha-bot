@@ -2191,3 +2191,8 @@ dialog::backdrop {
 .page-evidence mark { background: #f8d354; color: #181302; }
 
 .page-checkout-arithmetic { padding: .6rem; border: 1px solid var(--border); border-radius: 8px; text-align: start; }
+.offer-review { border-top:1px solid var(--border); margin-top:.85rem; padding-top:.3rem; }
+.offer-review select { display:block; width:100%; padding:.5rem; color:var(--text); background:var(--surface); border:1px solid var(--border); border-radius:8px; font:inherit; }
+.offer-review dl { margin:.65rem 0; }
+.offer-review dt { font-weight:650; }
+.offer-review dd { margin:.15rem 0 .55rem; overflow-wrap:anywhere; }

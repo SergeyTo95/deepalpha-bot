@@ -40,6 +40,7 @@ import {mountDiagramButtons} from "./diagram-preview.mjs";
 import {canExtractLocalText} from "./document-tools.mjs";
 import {setupVoice} from "./voice.mjs";
 import {setupPageExplain} from "./page-explain.mjs";
+import {setupWhatsAppVoiceNote} from "./whatsapp-voice-note.mjs";
 import {mountAgentExchange,cleanShared,readShareHash,shareDraft,workerShare} from "./agent-exchange.mjs";
 import {polishVoiceReply} from "./voice-text.mjs";
 import {setupBackgroundTasks, taskAcknowledgement} from "./background-tasks.mjs";
@@ -289,15 +290,14 @@ const voice = setupVoice({
   interrupt:()=>{if(interruptibleVoiceRequest===abort)abort?.abort();},
   send:text=>{if(agentMode&&model==='velia-flash')setAgentMode(false);$("prompt").value=text;return generate(false, true);},
 });
-const pageExplain=setupPageExplain({
-  explain:async ({content,files,mode,signal})=>{
+const explainAgentSource=async ({content,files,mode,signal})=>{
     const owner=profile?.account;
     const ensureOwner=()=>{if(!owner||profile?.account!==owner||signal.aborted)throw Error('Сессия завершилась.');};
     ensureOwner();
     if(!profile.models.includes('velia-flash'))throw Error('Flash недоступен.');
     if(files.length&&!profile.selected_model_inputs)throw Error('Анализ снимков недоступен для этого аккаунта.');
     const limit=AbortSignal.any([signal,AbortSignal.timeout(90000)]);
-    const created=await jsonRequest('conversations',{title:({compare:'Сравнение страниц',form:'Помощь с формой',checkout:'Перед оплатой',wa_reply:'Черновик для WhatsApp'})[mode]||'Разбор страницы'},limit);
+    const created=await jsonRequest('conversations',{title:({compare:'Сравнение страниц',form:'Помощь с формой',checkout:'Перед оплатой',terms:'Мои условия',changes:'Что изменилось?',wa_voice_note:'Голосовое из WhatsApp',wa_reply:'Черновик для WhatsApp'})[mode]||'Разбор страницы'},limit);
     ensureOwner();
     const id=created?.conversation?.id;
     if(typeof id!=='string'||!/^[0-9a-f-]{36}$/iu.test(id))throw Error('Чат не создан.');
@@ -319,10 +319,14 @@ const pageExplain=setupPageExplain({
     if(!result.text?.trim())throw Error('Объяснение не получено.');
     void syncHistory().catch(()=>{});
     return result.text;
-  },
+};
+const pageExplain=setupPageExplain({
+  explain:explainAgentSource,
+  owner:()=>profile?.account,
   speak:text=>voice.speak(text),
   onClose:()=>{voice.stop();$('voice-agent-open').focus();},
 });
+const whatsappVoiceNote=setupWhatsAppVoiceNote({analyze:explainAgentSource,onClose:()=>$('voice-agent-open').focus()});
 function stageAgentChat(text){
   if(!profile||busy)return false;
   if($('prompt').value.trim()||selectedFiles.length){toast('Сначала сохрани текущий черновик и вложения.');return false;}
@@ -354,7 +358,7 @@ async function receiveVeliaShare(){
     const raw=await workerShare(navigator.serviceWorker?.controller,{type:'TAKE_SHARE',token,owner:account});
     if(profile?.account!==account||busy)return;
     const shared=cleanShared(raw);if(!shared)throw Error('invalid_share');
-    voice.stop();pageExplain.close();agentExchange.openShare(shared);
+    voice.stop();pageExplain.close();whatsappVoiceNote.close();agentExchange.openShare(shared);
   }catch{if(profile?.account===account)toast('Материал истёк или не принят. Поделись им ещё раз.');}
 }
 let lastPulseBadge;
@@ -565,7 +569,7 @@ function lockHistory() {
   agentExchange.close();
   const account=profile?.account;
   if(account)void workerShare(navigator.serviceWorker?.controller,{type:'CLEAR_SHARE',owner:account}).catch(()=>{});
-  pageExplain.close();
+  pageExplain.close();whatsappVoiceNote.close();
   if ($('voice-lab-link')) $('voice-lab-link').hidden = true;
   missionTemplateDraft=false;
   externalModel = null;
@@ -1560,7 +1564,7 @@ function applyGuest(value) {
   $("research-link").hidden = true;
   if ($("voice-lab-link")) $("voice-lab-link").hidden = true;
   const changed = guest?.account !== value.account || storageKey !== "velia-web-guest-v1:" + value.account;
-  if(changed){pageExplain.close();features.close();features.clearMedicalData();medicalDraftMode=false;voice.stop();clearFiles();fileTools.clear();}
+  if(changed){pageExplain.close();whatsappVoiceNote.close();features.close();features.clearMedicalData();medicalDraftMode=false;voice.stop();clearFiles();fileTools.clear();}
   guest = value;
   if(changed)recordProductEvent('visit');
   internetAvailable = !!value.web_search;
@@ -2777,6 +2781,7 @@ function openVeliaAgent({shared=null,question=""}={}){
     explain:(prompt,mode)=>{
       if(profile?.account!==owner||busy)return;
       voice.exitAgent();
+      if(mode==='wa_voice_note'){whatsappVoiceNote.open();return;}
       pageExplain.open(prompt||question,mode,shared);
     },
     resume:{

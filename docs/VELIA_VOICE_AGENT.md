@@ -35,3 +35,21 @@ QA: use a fixture showing “Обратная доставка стоит 49 л�
 The existing Flash no-search/no-missions pipeline reports what is payable today, visible components, future charges or renewals only if shown, and what cannot be read. It cannot navigate, submit a form, verify a merchant, or pay. The original explanation is saved in a private “Перед оплатой” chat. The existing evidence button prioritizes the visible renewal and current total lines; screenshot OCR is still on demand in the browser. For clear itemized pasted text in a single supported currency, a conservative local integer check separately displays whether the visible figures reconcile. It abstains for incomplete, mixed, included or ambiguous charges. There is no added model call or background work.
 
 QA: use fake amounts and no real credentials. Verify overlap-free examples: a one-time checkout, a free trial that changes to a monthly payment, a summary with a missing fee, and an unreadable renewal. For a synthetic payment code check that the share or paste flow does not submit. With a crop verify there is no button to send the entire screenshot and that editing the crop resets consent.
+
+### Голосовое из WhatsApp, мои условия, повторная проверка
+
+- **Голосовое из WhatsApp**: Velia Agent → «Голосовое из WhatsApp». Выберите сохранённый аудиофайл
+  (до 5 МБ, включая OGG/OPUS) или вставьте расшифровку. Аудио передаётся в действующий канал ASR только
+  после явного подтверждения. Проверенный и при необходимости исправленный текст отдельно отправляется на разбор;
+  история чата содержит этот запрос и результат. Тема, просьба, срок и редактируемый черновик показаны отдельно.
+  Черновик можно скопировать вручную. Доступа к WhatsApp, контактам и перепискам нет. При недоступности ASR
+  работает ручная вставка текста. Появление Velia в меню Android для передачи именно аудиофайла не требуется.
+- **Мои условия**: укажите один лимит с валютой и, если нужно, бесплатную доставку и отсутствие автопродления.
+  Проверьте видимые условия оплаты вручную или извлеките однозначные строки из выделенного текста.
+  Для снимка можно отдельно запросить разбор явно выбранного и обрезанного фрагмента, затем сверить и ввести значения.
+  Проверка условий работает локально. Пропуск не считается совпадением, валюты не конвертируются.
+- **Что изменилось?**: сохраните до пяти исходных вариантов с короткими метками. При повторном визите
+  выберите соответствующую исходную запись и введите видимый итог, доставку и статус автопродления.
+  Сравнение не заменяет исходную версию. Удаление или замена производится отдельной кнопкой.
+  На сервер записи не уходят: сохраняются только метка, дата, три поля и настройки, отдельно для аккаунта
+  в текущем браузере. Нет мониторинга, автоматического обновления, авторизации сайта, оплаты и сообщений.

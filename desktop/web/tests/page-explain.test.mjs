@@ -60,7 +60,7 @@ test('page content is bounded and quoted only as data; no input cannot be submit
  assert.match(pageQuestion('','',true),/Что здесь имеется в виду/);
 });
 
-function fixture(t,handler,recognize){
+function fixture(t,handler,recognize,session={}){
  const calls=[];
  class Element {
    constructor(tag){this.tag=tag;this.children=[];this.listeners={};this.value='';this.attrs={};}
@@ -75,13 +75,13 @@ function fixture(t,handler,recognize){
    close(){this.open=false;this.listeners.close?.();}
  }
  const body=new Element('body');
- const mocks={document:{createElement:tag=>new Element(tag),body},window:{addEventListener(){}},navigator:{},createImageBitmap:async()=>({width:80,height:60,close(){}}),File:class{constructor(parts,name){this.name=name;this.parts=parts;}}};
+ const mocks={document:{createElement:tag=>new Element(tag),body},window:{addEventListener(){},localStorage:session.storage},navigator:{},createImageBitmap:async()=>({width:80,height:60,close(){}}),File:class{constructor(parts,name){this.name=name;this.parts=parts;}}};
  for(const [name,value] of Object.entries(mocks)){
    const previous=Object.getOwnPropertyDescriptor(globalThis,name);
    Object.defineProperty(globalThis,name,{configurable:true,value});
    t.after(()=>{if(previous)Object.defineProperty(globalThis,name,previous);else delete globalThis[name];});
  }
- const ui=setupPageExplain({recognize,explain:async request=>{calls.push(request);return handler?await handler(request):'Это сбор за доставку.';}});
+ const ui=setupPageExplain({recognize,owner:session.owner,explain:async request=>{calls.push(request);return handler?await handler(request):'Это сбор за доставку.';}});
  const [dialog]=body.children;
  const share=dialog.children.find(x=>x.textContent==='Поделиться вкладкой');
  const paste=dialog.children.find(x=>x.tag==='textarea');
@@ -129,7 +129,7 @@ test('compare from mobile: text A and B stay separate, nothing sent until both a
  assert.match(calls[0].content,/Вариант A: "299 TL; доставка 49"/);
  assert.match(calls[0].content,/Вариант B: "349 TL; доставка включена"/);
  assert.ok(!calls[0].content.includes('private'));assert.deepEqual(calls[0].files,[]);
- assert.equal(dialog.children.at(-1).children[0].children[0].href,'https://example.com/tariff');
+ assert.equal(dialog.children.find(x=>x.attrs['aria-label']==='Ссылки, введённые пользователем').children[0].children[0].href,'https://example.com/tariff');
  ui.close();ui.open('','compare');assert.equal(paste.value,'');assert.equal(url.value,'');assert.equal(run.disabled,true);
 });
 test('comparison of two screenshots attaches separately named crops in A/B order',async t=>{
@@ -270,4 +270,62 @@ test('WhatsApp mode generates an editable draft and invokes copy or native share
  assert.deepEqual(shared,[{text:'Да, буду к 19:15.'}]);
  ui.close();
  assert.equal(draft.value,'');assert.equal(draft.hidden,true);
+});
+
+test('phone offer workflow stores checked rules and compares two visits without server calls',t=>{
+ const records=new Map();
+ let account='sergey-test';
+ const storage={getItem:k=>records.get(k),setItem:(k,v)=>records.set(k,v),removeItem:k=>records.delete(k)};
+ const {ui,dialog,paste,calls}=fixture(t,null,null,{storage,owner:()=>account});
+ const offers=dialog.children.find(x=>x.attrs['aria-label']==='Условия покупки');
+ const find=(caption,root=offers)=>{
+   if(root.textContent===caption)return root;
+   for(const el of root.children){const result=find(caption,el);if(result)return result;}
+ };
+ const fill=(label,value)=>{find(label).children[0].value=value;};
+ const click=label=>find(label).onclick();
+ const result=()=>offers.children.find(el=>el.tag==='dl').children.map(c=>c.textContent).join('\n');
+
+ ui.open('','terms');
+ assert.equal(offers.hidden,false);
+ fill('Лимит к оплате (необязательно)','1750');
+ find(' Без автопродления ').children[0].checked=true;
+ click('Сохранить мои условия');
+ paste.value='К оплате: 1 760 ₺\nАвтопродление: выключено';paste.oninput();
+ click('Взять видимые значения из текста');
+ click('Проверить по моим условиям');
+ assert.match(result(),/Не подходит:/);assert.match(result(),/Подходит: автопродление выключено/);
+ ui.close();assert.equal(offers.hidden,true);
+
+ ui.open('','changes');
+ paste.value='К оплате: 1 750 ₺\nДоставка: бесплатно';paste.oninput();
+ click('Взять видимые значения из текста');
+ fill('Короткая метка товара или заказа','Наушники');
+ click('Сохранить как исходный вариант');
+ ui.close();
+ ui.open('','changes');
+ fill('Ранее сохранённые варианты','Наушники');
+ find('Ранее сохранённые варианты').children[0].onchange();
+ paste.value='К оплате: 1 750 ₺\nДоставка: 150 ₺';paste.oninput();
+ click('Взять видимые значения из текста');
+ click('Сравнить с сохранённым');
+ assert.match(result(),/Без изменений/);assert.match(result(),/150,00/);
+ assert.equal(calls.length,0);
+ ui.close();
+ account='other';
+ ui.open('','changes');
+ assert.equal(find('Ранее сохранённые варианты').children[0].children.length,1);
+});
+
+test('offer source review reuses checkout guard and never submits until opted in',async t=>{
+ const {ui,dialog,paste,actions,calls}=fixture(t);
+ ui.open('','terms');
+ const consent=dialog.children.find(x=>x.tag==='label'&&x.children[0]?.type==='checkbox').children[0];
+ paste.value='Доставка: 100 TL';paste.oninput();
+ await actions.children[0].onclick();assert.equal(calls.length,0);
+ consent.checked=true;consent.onchange();
+ await actions.children[0].onclick();
+ assert.equal(calls[0].mode,'terms');assert.match(calls[0].content,/ник|не выполняй/);
+ paste.value='CVV: 202';paste.oninput();consent.checked=true;consent.onchange();
+ await actions.children[0].onclick();assert.equal(calls.length,1);
 });
