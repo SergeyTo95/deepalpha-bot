@@ -246,3 +246,28 @@ test('checkout screenshot requires a crop and reconfirmation before sending a si
  assert.deepEqual(calls[0].files.map(x=>x.name),['velia-source-A.jpg']);
  assert.equal(dialog.children.find(x=>x.className==='page-checkout-arithmetic').hidden,true);
 });
+
+test('WhatsApp mode generates an editable draft and invokes copy or native share only on explicit taps',async t=>{
+ const {ui,dialog,paste,actions,calls}=fixture(t,()=> 'Да, удобно в 19:00.');
+ const copied=[],shared=[];
+ Object.assign(globalThis.navigator,{clipboard:{writeText:async value=>copied.push(value)},share:async value=>shared.push(value)});
+ ui.open('Коротко и тепло','wa_reply');
+ const review=dialog.children.find(x=>x.tag==='label'&&x.children[0]?.type==='checkbox').children[0];
+ const [run]=actions.children;
+ paste.value='Тебе удобно в семь?';paste.oninput();
+ await run.onclick();assert.equal(calls.length,0);
+ review.checked=true;review.onchange();await run.onclick();
+ assert.equal(calls[0].mode,'wa_reply');
+ assert.match(calls[0].content,/Не отправляй сообщений/);
+ assert.doesNotMatch(calls[0].content,/Источник A/);
+ assert.deepEqual(copied,[]);assert.deepEqual(shared,[]);
+ const draft=dialog.children.find(x=>x.attrs?.['aria-label']==='Проверь или отредактируй черновик');
+ assert.equal(draft.value,'Да, удобно в 19:00.');
+ draft.value='Да, буду к 19:15.';
+ await actions.children.find(x=>x.textContent==='Скопировать черновик').onclick();
+ await actions.children.find(x=>x.textContent==='Поделиться черновиком').onclick();
+ assert.deepEqual(copied,['Да, буду к 19:15.']);
+ assert.deepEqual(shared,[{text:'Да, буду к 19:15.'}]);
+ ui.close();
+ assert.equal(draft.value,'');assert.equal(draft.hidden,true);
+});

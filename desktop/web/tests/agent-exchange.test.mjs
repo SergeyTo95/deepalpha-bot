@@ -92,3 +92,12 @@ test('share review opens checkout without sending screenshot or calling a model'
  assert.equal(result.pages[0].shared.image,shared.image);
  assert.deepEqual(result.requests,[]);assert.deepEqual(result.staged,[]);
 });
+
+test('a fragment shared from a messaging app only opens local WhatsApp draft review',t=>{
+ const {ui,result,btn}=fixture(t);
+ const shared=cleanShared({text:'Как насчёт встречи вечером?'});
+ ui.openShare(shared);
+ btn('Ответ для WhatsApp').onclick();
+ assert.equal(result.pages[0].mode,'wa_reply');assert.equal(result.pages[0].shared.excerpt,'Как насчёт встречи вечером?');
+ assert.deepEqual(result.requests,[]);assert.deepEqual(result.staged,[]);
+});

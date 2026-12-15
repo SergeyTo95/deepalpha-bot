@@ -590,7 +590,7 @@ export function setupVoice({send, busy, toast, interrupt = () => {}, modelName =
   const agentHandoff=node('button','В Browser Agent');agentHandoff.type='button';
   const agentRetry=node('button','Новое поручение');agentRetry.type='button';
   const pageActions=node('div','','voice-agent-page-actions');
-  for(const [mode,label] of [['explain','Что это значит?'],['compare','Сравнить страницы'],['form','Помочь с формой'],['checkout','Перед оплатой']]){
+  for(const [mode,label] of [['explain','Что это значит?'],['compare','Сравнить страницы'],['form','Помочь с формой'],['checkout','Перед оплатой'],['wa_reply','Ответ для WhatsApp']]){
     const button=node('button',label);button.type='button';
     button.onclick=()=>explainPage?.(explainDraft,mode);pageActions.append(button);
   }

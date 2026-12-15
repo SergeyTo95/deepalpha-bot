@@ -83,9 +83,10 @@ COPY desktop/guardian_routes.py desktop/model_health.py desktop/external_models.
 COPY desktop/voice_lab_routes.py /app/desktop/voice_lab_routes.py
 COPY desktop/voice_lab_assets /app/desktop/voice_lab_assets
 COPY tests/test_velia_desktop_voice_lab.py /app/tests/test_velia_desktop_voice_lab.py
-COPY desktop/auth_admission.py desktop/studio_video.py desktop/studio_image.py desktop/agent_resume.py /app/desktop/
-COPY tests/test_velia_agent_resume.py /app/tests/
-RUN python -m unittest discover -s tests -p test_velia_agent_resume.py
+COPY desktop/auth_admission.py desktop/studio_video.py desktop/studio_image.py desktop/agent_resume.py desktop/whatsapp.py /app/desktop/
+COPY tests/test_velia_agent_resume.py tests/test_velia_whatsapp.py /app/tests/
+RUN python -m unittest discover -s tests -p test_velia_agent_resume.py \
+    && python -m unittest discover -s tests -p test_velia_whatsapp.py
 # Full MIT STE80 skill is available to future agent runtimes; normal chat loads only short instructions.
 COPY desktop/skills/ste80-humanizer /app/desktop/skills/ste80-humanizer
 COPY desktop/background_agent.py /app/desktop/background_agent.py

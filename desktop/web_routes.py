@@ -739,6 +739,8 @@ def setup_web_routes(app, *, origin, upstream, authenticate, allowed, valid_sess
     from desktop.collaboration import Collaboration, setup_collaboration
     from desktop.tutor import TutorStore, setup_tutor
     workspace = MissionStore(external_db, session_key=os.environ["VELIA_WEB_SESSION_KEY"]) if external_db else None
+    from desktop.whatsapp import setup_whatsapp
+    setup_whatsapp(app, origin=origin, workspace=workspace, generate=handlers.get("generate_background"))
     from desktop.agent_resume import AgentResumeStore, setup_agent_resume
     setup_agent_resume(app, store=AgentResumeStore(workspace) if workspace else None,
         session_for=session_for, same_origin=same_origin,
