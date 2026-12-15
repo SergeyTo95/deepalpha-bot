@@ -1150,8 +1150,9 @@ def test_account_language_reaches_profile_and_model_without_changing_user_text(m
                 await response.read()
             sent = state["payloads"][0]["messages"]
             assert sent[-1] == {"role":"user","content":original}
-            assert "account settings: " + language in sent[0]["content"]
-            assert "explicit user request" in sent[0]["content"]
+            assert "account locale " + language + " may be used as a fallback" in sent[0]["content"]
+            assert "language of the latest genuine user request" in sent[0]["content"]
+            assert "explicit request for a particular answer or translation language" in sent[0]["content"]
             state["language"] = "de-DE"
             async with client.get(server.make_url("/web-api/v1/session"), headers=headers(cookie)) as response:
                 assert (await response.json())["language"] == "de-DE"

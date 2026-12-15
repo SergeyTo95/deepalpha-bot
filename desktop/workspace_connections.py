@@ -4,6 +4,7 @@ import base64
 from contextlib import contextmanager
 from contextvars import ContextVar
 from email.message import EmailMessage
+from email.utils import getaddresses
 from datetime import datetime, timedelta, timezone
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 import hashlib
@@ -62,6 +63,8 @@ GOOGLE_TOOLS=[
  tool('gmail_search','Search mail; returns message IDs for gmail_read',{'query':S},['query']),
  tool('gmail_read','Read a message as text',{'message_id':S},['message_id']),
  tool('gmail_draft','Create an email draft. Does not send email.',{'to':S,'subject':S,'body':S},['to','subject','body']),
+ tool('gmail_self_draft_find','Find an exact existing draft to the connected account owner for interactive confirmation; no send.',{'subject':{'type':'string','maxLength':300}},['subject']),
+ tool('gmail_self_draft_send','Send an existing self-addressed draft only after interactive confirmation of a recent lookup.',{'approval_id':RESOURCE,'confirmed':{'type':'boolean'}},['approval_id','confirmed']),
  tool('calendar_events_list','List primary Google Calendar events; RFC3339 time_min/time_max include UTC offsets.',{'time_min':TIME,'time_max':TIME,'max_results':{'type':'integer','minimum':1,'maximum':50}}),
  tool('calendar_freebusy','Check primary Google Calendar busy intervals without changing the calendar.',{'time_min':TIME,'time_max':TIME,'time_zone':ZONE},['time_min','time_max']),
  tool('calendar_event_create','Create one primary Google Calendar event after explicit user confirmation; no invitations are sent.',{'title':{'type':'string','maxLength':300},'start':TIME,'end':TIME,'time_zone':ZONE,'location':{'type':'string','maxLength':500},'description':{'type':'string','maxLength':2000}},['title','start','end'])]+GOOGLE_PERSONAL_TOOLS
@@ -200,6 +203,42 @@ def gmail_draft_payload(a):
     except (ValueError, UnicodeError):
         raise FigmaError('connection_invalid_arguments') from None
     return {'message':{'raw':raw}}
+
+
+def gmail_self_subject(args):
+    if not isinstance(args,dict) or set(args)!={'subject'}:
+        raise FigmaError('connection_invalid_arguments')
+    subject=text(args,'subject',300)
+    if any(ch in subject for ch in ('"', '\\', '\r', '\n')):
+        raise FigmaError('connection_invalid_arguments')
+    return subject
+
+
+def self_draft_snapshot(draft, own_email, subject):
+    """Fail closed unless the draft has exactly one recipient, the current user."""
+    if not isinstance(draft,dict) or not isinstance(draft.get('message'),dict):
+        return None
+    msg=draft['message']
+    if not isinstance(msg.get('payload'),dict):
+        return None
+    headers=msg['payload'].get('headers')
+    if not isinstance(headers,list):
+        return None
+    values={}
+    for header in headers:
+        if isinstance(header,dict) and isinstance(header.get('name'),str) and isinstance(header.get('value'),str):
+            values.setdefault(header['name'].lower(),[]).append(header['value'])
+    if values.get('subject') != [subject] or len(values.get('to',[]))!=1:
+        return None
+    if any(values.get(name) for name in ('cc','bcc','resent-to','resent-cc','resent-bcc')):
+        return None
+    recipients=getaddresses(values['to'])
+    if len(recipients)!=1 or recipients[0][1].lower()!=own_email.lower():
+        return None
+    try:
+        return {'draft_id':identifier(draft,'id'),'message_id':identifier(msg,'id'),'subject':subject,'to':own_email}
+    except FigmaError:
+        return None
 
 
 DRIVE_DOC='application/vnd.google-apps.document'
@@ -400,7 +439,7 @@ class WorkspaceConnector(FigmaConnector):
         self.provider=provider
         self.api_request=request or self.api
         self.tools={item['name']:item for item in (GOOGLE_TOOLS if provider=='google' else SHOPIFY_TOOLS)}
-        self.read_only_tools=({'drive_search','drive_read','sheets_read','gmail_search','gmail_read',
+        self.read_only_tools=({'drive_search','drive_read','sheets_read','gmail_search','gmail_read','gmail_self_draft_find',
                                'calendar_events_list','calendar_freebusy'} | GOOGLE_PERSONAL_READ if provider=='google' else
                               {'shopify_products','shopify_orders'})
         self.persistent_store=persistent_store if provider=='google' else None
@@ -416,6 +455,12 @@ class WorkspaceConnector(FigmaConnector):
                 calendar_create_payload(args)
             elif name=='gmail_draft':
                 gmail_draft_payload(args)
+            elif name=='gmail_self_draft_find':
+                gmail_self_subject(args)
+            elif name=='gmail_self_draft_send':
+                if not isinstance(args,dict) or set(args)!={'approval_id','confirmed'} or args.get('confirmed') is not True:
+                    raise FigmaError('connection_invalid_arguments')
+                identifier(args,'approval_id')
             elif name in ('docs_create','sheets_create','sheets_write'):
                 if not isinstance(args,dict):
                     raise FigmaError('connection_invalid_arguments')
@@ -697,6 +742,50 @@ class WorkspaceConnector(FigmaConnector):
             payload=result.get('payload',{})
             headers={item['name']:item['value'] for item in payload.get('headers',[]) if item.get('name','').lower() in {'from','to','subject','date'}}
             return {'id':result['id'],'headers':headers,'text':body(payload)[:20000] or result.get('snippet','')}
+        if name=='gmail_self_draft_find':
+            subject=gmail_self_subject(a)
+            c.pop('gmail_self_approval',None)
+            profile=await api(c,'GET','/v1/userinfo')
+            own=profile.get('email') if isinstance(profile,dict) else None
+            if not isinstance(own,str) or not re.fullmatch(r'[^\s<>@,;]+@[^\s<>@,;]+\.[^\s<>@,;]+',own):
+                raise FigmaError('connection_access_denied',403)
+            result=await api(c,'GET','/gmail/v1/users/me/drafts',params={'q':'subject:"'+subject+'"','maxResults':20})
+            items=result.get('drafts',[]) if isinstance(result,dict) else None
+            if not isinstance(items,list) or len(items)>20 or result.get('nextPageToken'):
+                return {'found':False,'reason':'ambiguous'}
+            matches=[]
+            for item in items:
+                if not isinstance(item,dict):continue
+                did=identifier(item,'id')
+                draft=await api(c,'GET','/gmail/v1/users/me/drafts/'+did,params={'format':'full'})
+                match=self_draft_snapshot(draft,own,subject)
+                if match and match['draft_id']==did:matches.append(match)
+                if len(matches)>1:return {'found':False,'reason':'ambiguous'}
+            if len(matches)!=1:return {'found':False,'reason':'not_found'}
+            snapshot=matches[0]
+            approval_id=secrets.token_hex(16)
+            c['gmail_self_approval']={'id':approval_id,'expires':time.monotonic()+120,'snapshot':snapshot}
+            return {'found':True,'approval_id':approval_id,'subject':subject,'to':own}
+        if name=='gmail_self_draft_send':
+            approval=c.pop('gmail_self_approval',None)
+            if (a.get('confirmed') is not True or not approval or approval['id']!=a.get('approval_id')
+                    or approval['expires']<time.monotonic()):
+                raise FigmaError('connection_invalid_arguments',400,definitive_rejection=True)
+            snapshot=approval['snapshot']
+            profile=await api(c,'GET','/v1/userinfo')
+            if not isinstance(profile,dict) or profile.get('email')!=snapshot['to']:
+                raise FigmaError('connection_access_denied',403,definitive_rejection=True)
+            draft=await api(c,'GET','/gmail/v1/users/me/drafts/'+snapshot['draft_id'],params={'format':'full'})
+            if self_draft_snapshot(draft,snapshot['to'],snapshot['subject'])!=snapshot:
+                raise FigmaError('connection_invalid_arguments',409,definitive_rejection=True)
+            result=await api(c,'POST','/gmail/v1/users/me/drafts/send',data={'id':snapshot['draft_id']})
+            if not isinstance(result,dict):raise FigmaError('connection_unavailable',502)
+            mid=identifier(result,'id')
+            if 'SENT' not in result.get('labelIds',[]):
+                message=await api(c,'GET','/gmail/v1/users/me/messages/'+mid,params={'format':'minimal'})
+                if not isinstance(message,dict) or message.get('id')!=mid or 'SENT' not in message.get('labelIds',[]):
+                    raise FigmaError('connection_unavailable',502)
+            return {'sent':True,'message_id':mid,'subject':snapshot['subject'],'to':snapshot['to']}
         if name=='gmail_draft':
             result=await api(c,'POST','/gmail/v1/users/me/drafts',data=gmail_draft_payload(a))
             draft_id=result.get('id') if isinstance(result,dict) else None

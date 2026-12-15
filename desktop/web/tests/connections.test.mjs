@@ -443,3 +443,25 @@ test('Google planner retains original English request after Russian tool results
     assert.equal(n,2);
   }finally{globalThis.fetch=original;}
 });
+
+
+for (const approved of [true,false]) test('existing self-addressed Gmail draft requires confirmation: '+approved,async()=>{
+  const original=globalThis.fetch,oldWindow=globalThis.window,calls=[];
+  const prompt='Send the draft "VELIA QA Gmail" to my own email address';
+  try{
+    assert.equal(cloudProvider(prompt),'google');
+    globalThis.window={confirm(message){assert.match(message,/VELIA QA Gmail/);assert.match(message,/self@example.com/);return approved;}};
+    globalThis.fetch=async(url,options)=>{
+      if(url.endsWith('/verify'))return Response.json({ok:true,connection_id:'google-current'});
+      if(url.endsWith('/tools'))return Response.json({ok:true,tools:[{name:'gmail_self_draft_find'},{name:'gmail_self_draft_send'}]});
+      assert.ok(url.endsWith('/call'));const data=JSON.parse(options.body);calls.push(data);
+      const receipt=data.name==='gmail_self_draft_find'?{found:true,approval_id:'a'.repeat(32),subject:'VELIA QA Gmail',to:'self@example.com'}:{sent:true,message_id:'sent-123',subject:'VELIA QA Gmail',to:'self@example.com'};
+      return Response.json({ok:true,isError:false,text:JSON.stringify(receipt)});
+    };
+    const user={role:'user',content:prompt,requestId:'gmail-send-test'};
+    const answer=await runCloudAgent({provider:'google',model:'velia-flash',user,history:[user],signal:new AbortController().signal,progress:()=>{},persist:async()=>{},request:async()=>{throw Error('No model planning for sending');}});
+    assert.equal(calls.length,approved?2:1);
+    if(approved){assert.equal(calls[1].name,'gmail_self_draft_send');assert.equal(calls[1].arguments.confirmed,true);assert.match(answer,/Gmail confirmed/);}
+    else assert.match(answer,/cancelled/);
+  }finally{globalThis.fetch=original;globalThis.window=oldWindow;}
+});

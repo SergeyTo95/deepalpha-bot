@@ -778,3 +778,34 @@ def test_google_personal_contacts_create_and_update_verification():
         assert patch[2]['data']['metadata']['sources'][0]['etag']=='version-1'
         assert patch[2]['params']['updatePersonFields']=='phoneNumbers'
     asyncio.run(scenario())
+
+
+def test_existing_self_draft_send_requires_confirmation_and_verified_receipt():
+    async def scenario():
+        calls=[]
+        subject='VELIA QA Gmail'
+        async def api(connection,method,path,**kwargs):
+            calls.append((method,path,kwargs))
+            if path=='/v1/userinfo':return {'email':'self@example.com'}
+            if path=='/gmail/v1/users/me/drafts':return {'drafts':[{'id':'draft-1'}]}
+            if path=='/gmail/v1/users/me/drafts/draft-1':
+                return {'id':'draft-1','message':{'id':'message-1','payload':{'headers':[{'name':'To','value':'self@example.com'},{'name':'Subject','value':subject}]}}}
+            if path=='/gmail/v1/users/me/drafts/send':
+                assert kwargs['data']=={'id':'draft-1'}
+                return {'id':'sent-1','labelIds':['SENT']}
+            raise AssertionError(path)
+        bridge=WorkspaceConnector('google',api)
+        owner=('7','session-7')
+        linked=await bridge.connect(owner,'private-access-token',oauth_expires=4000000000)
+        base={'connection_id':linked['connection_id'],'request_id':'request-1234','run_id':'run-12345','operation_id':'operation-find'}
+        result=await bridge.call(owner,{**base,'name':'gmail_self_draft_find','arguments':{'subject':subject}})
+        preview=json.loads(result['text'])
+        assert preview['found'] and not any(path.endswith('/send') for _,path,_ in calls)
+        write={**base,'operation_id':'operation-send','name':'gmail_self_draft_send','arguments':{'approval_id':preview['approval_id'],'confirmed':True}}
+        with pytest.raises(FigmaError):
+            await bridge.call(owner,{**write,'arguments':{**write['arguments'],'confirmed':False}})
+        receipt=await bridge.call(owner,write)
+        assert json.loads(receipt['text'])=={'sent':True,'message_id':'sent-1','subject':subject,'to':'self@example.com'}
+        assert await bridge.call(owner,write)==receipt
+        assert sum(path.endswith('/send') for _,path,_ in calls)==1
+    asyncio.run(scenario())
