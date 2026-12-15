@@ -72,7 +72,7 @@ function stressCard(summary){
 }
 
 async function draw(root,report,signal){
-  const [{default:Plot}]=await Promise.all([import('./uplot-vendor.mjs'),new Promise((resolve,reject)=>{
+  const [{default:Plot}]=await Promise.all([import('/web/uplot-vendor.mjs'),new Promise((resolve,reject)=>{
     const existing=document.querySelector('link[data-uplot-ready="1"]');
     if(existing){resolve();return;}
     const css=document.createElement('link');css.rel='stylesheet';css.href='/web/uplot-vendor.css';
@@ -208,4 +208,18 @@ export async function mountDeepAlpha(root,{request,signal,account,isCurrent,open
   if(!alive())return;
   status.textContent=pending?'У предыдущего запуска ещё нет подтверждённого результата. Проверь его той же кнопкой.':plan.price_tokens?'Выбери два разных актива и период.':'Запуск закрыт до установки цены. Сохранённые отчёты доступны.';
   await loadHistory();
+}
+
+export function renderCsvPair(container,report,signal){
+  const heading=el('h3',reportLabel({report}));heading.tabIndex=-1;
+  const rows=el('ul');
+  for(const [label,key,suffix] of metricDefs){
+    if(key==='last_close')continue;
+    rows.append(el('li',label+': '+report.metrics.map(x=>x.asset+' '+format(x[key])+suffix).join(' · ')));
+  }
+  const chart=el('div');chart.setAttribute('aria-label','Динамика двух активов от базы 100');
+  container.replaceChildren(heading,el('p','Корреляция: '+(report.correlation===null?'не определяется':format(report.correlation,3))),rows,chart);
+  const content=stressCard(stressSummary(report));if(content)container.append(content);
+  draw(chart,report,signal).catch(()=>{if(!signal.aborted)chart.replaceChildren(el('p','График недоступен. Показатели выше.'));});
+  return heading;
 }

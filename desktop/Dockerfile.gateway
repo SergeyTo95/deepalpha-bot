@@ -8,6 +8,7 @@ RUN npm ci --prefix /opt/velia-qualification/harness --ignore-scripts --no-audit
     && node /opt/velia-qualification/harness/node_modules/@deepseek-ai/dsh/lib/bin.js --version
 COPY desktop/web/*.mjs desktop/web/velia-sw.js desktop/web/style.css /opt/velia-web/
 COPY desktop/web/tests /opt/velia-web/tests
+COPY desktop/web_routes.py /opt/web_routes.py
 RUN node --check /opt/velia-web/app.mjs && node --check /opt/velia-web/velia-sw.js \
     && for f in /opt/velia-web/finance*.mjs; do node --check "$f" || exit 1; done
 RUN node --test /opt/velia-web/tests/*.test.mjs
@@ -36,7 +37,8 @@ RUN /opt/velia-web-build/node_modules/.bin/esbuild /opt/velia-web/app.mjs \
     && /opt/velia-web-build/node_modules/.bin/esbuild /opt/velia-web/velia-sw.js \
       --minify --charset=utf8 --outfile=/opt/velia-web/dist/velia-sw.js \
     && node --check /opt/velia-web/dist/check-page.mjs && node --check /opt/velia-web/dist/app.mjs && node --check /opt/velia-web/dist/velia-sw.js \
-    && gzip -kn9 /opt/velia-web/dist/app.mjs /opt/velia-web/dist/style.css /opt/velia-web/dist/velia-sw.js
+    && cp /opt/velia-web/uplot-vendor.mjs /opt/velia-web/dist/uplot-vendor.mjs \
+    && gzip -kn9 /opt/velia-web/dist/app.mjs /opt/velia-web/dist/style.css /opt/velia-web/dist/velia-sw.js /opt/velia-web/dist/uplot-vendor.mjs
 
 # Version-pinned, lazy same-origin ECharts distribution. Preserve Apache notices.
 RUN mkdir -p /tmp/velia-echarts \
@@ -115,6 +117,10 @@ RUN python -m pytest -q -p no:cacheprovider tests/test_velia_agentix_release.py
 COPY desktop/agentix_review.py /app/desktop/
 COPY tests/test_velia_agentix_review.py /app/tests/
 RUN python -m pytest -q -p no:cacheprovider tests/test_velia_agentix_review.py
+COPY desktop/deepalpha_csv.py /app/desktop/deepalpha_csv.py
+COPY services/velia_deepalpha_portfolio.py services/velia_deepalpha_stress.py /app/services/
+COPY tests/test_deepalpha_csv_release.py /app/tests/test_deepalpha_csv_release.py
+RUN python -m pytest -q -p no:cacheprovider tests/test_deepalpha_csv_release.py
 COPY desktop/finance.py desktop/finance_assets.py desktop/finance_store.py desktop/finance_routes.py desktop/finance_center.py desktop/finance_import.py desktop/finance_market.py desktop/finance_advanced.py desktop/finance_risk.py desktop/finance_plans.py desktop/finance_autopilot.py desktop/finance_research.py desktop/finance_terminal.py desktop/finance_paper.py desktop/finance_quotes.py /app/desktop/
 COPY tests/test_velia_finance.py tests/test_velia_finance_assets.py tests/test_velia_finance_center.py tests/test_velia_finance_advanced.py tests/test_velia_finance_risk_import.py tests/test_velia_finance_plans.py tests/test_velia_finance_autopilot.py tests/test_velia_finance_research.py tests/test_velia_finance_terminal.py tests/test_velia_finance_paper.py tests/test_velia_finance_quotes.py /app/tests/
 COPY tests/test_velia_cloud_connections.py tests/test_velia_workspace_connections.py tests/test_velia_document_exports.py tests/test_velia_map.py /app/tests/
@@ -178,6 +184,7 @@ COPY --from=checked /app/velia_request_understanding.py /app/velia_request_under
 COPY --from=checked /app/velia_natural_writing.py /app/velia_natural_writing.py
 COPY --from=checked /app/velia_code_quality.py /app/velia_code_quality.py
 COPY --from=checked /app/desktop /app/desktop
+COPY --from=checked /app/services/velia_deepalpha_portfolio.py /app/services/velia_deepalpha_stress.py /app/services/
 COPY --from=irina-model /irina.onnx /irina.onnx.json /opt/velia/voice/
 RUN chmod 0755 /opt/velia /opt/velia/voice && chmod 0444 /opt/velia/voice/irina.onnx /opt/velia/voice/irina.onnx.json
 COPY --from=checked /app/services/velia_structured_output.py /app/services/velia_structured_output.py

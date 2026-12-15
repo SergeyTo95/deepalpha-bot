@@ -24,16 +24,17 @@ def _number(value, low, high):
     return float(value)
 
 
-def validate_prices(payload):
+def validate_prices(payload, *, min_assets=MIN_ASSETS, max_assets=MAX_ASSETS,
+                    min_closes=MIN_CLOSES, max_closes=MAX_CLOSES):
     """One close per contiguous UTC day in a single quote currency."""
     if not isinstance(payload, dict):
         raise ValueError("portfolio_invalid_payload")
     assets, dates, prices = (payload.get(k) for k in ("assets", "dates", "prices"))
-    if (not isinstance(assets, list) or not MIN_ASSETS <= len(assets) <= MAX_ASSETS
+    if (not isinstance(assets, list) or not min_assets <= len(assets) <= max_assets
             or any(not isinstance(x, str) or not _SYMBOL.fullmatch(x) for x in assets)
             or len(set(assets)) != len(assets)):
         raise ValueError("portfolio_invalid_assets")
-    if (not isinstance(dates, list) or not MIN_CLOSES <= len(dates) <= MAX_CLOSES
+    if (not isinstance(dates, list) or not min_closes <= len(dates) <= max_closes
             or not isinstance(prices, list) or len(prices) != len(dates)):
         raise ValueError("portfolio_invalid_history_length")
     cutoff = datetime.now(timezone.utc).date()

@@ -3,6 +3,7 @@ import asyncio
 import json
 import hashlib
 import re
+import threading
 from aiohttp import web
 from velia_desktop_routes import AuthenticationUnavailable
 
@@ -39,8 +40,8 @@ ROUTES += [("GET","economy/usdt/catalog"),("GET","economy/usdt/history"),
            ("GET","economy/usdt/intents/{reference}"),
            ("GET","agentix/developer/dashboard"),("GET","agentix/developer/earnings"),
            ("GET","agentix/developer/payout-history")]
-ROUTES += [("GET", "deepalpha/risk/status"), ("GET", "deepalpha/risk/reports"), ("POST", "deepalpha/risk/reports"),
-           ("POST", "deepalpha/portfolio/evaluate")]
+ROUTES += [("POST", "deepalpha/csv/analyze")]
+_DEEPALPHA_CAPACITY = threading.BoundedSemaphore(2)
 PATTERNS = [(method, re.compile(re.sub(r"\{[^}]+\}", "[A-Za-z0-9_-]{1,128}", path) + r"\Z"))
             for method, path in ROUTES]
 BINARY_ROUTES = [
@@ -175,7 +176,7 @@ def setup_feature_routes(app, *, session_for, same_origin, upstream, json_respon
                         body.extend(chunk)
                         if len(body) > limit:return error('request_too_large', 413)
                     data = json.loads(body)
-                elif path == 'deepalpha/portfolio/evaluate':
+                elif path == 'deepalpha/csv/analyze':
                     body = bytearray()
                     async for chunk in request.content.iter_chunked(4096):
                         body.extend(chunk)
@@ -189,10 +190,25 @@ def setup_feature_routes(app, *, session_for, same_origin, upstream, json_respon
             if (path == 'notebook' or path.startswith('notebook/materials/') or path == 'pulse' or path.startswith('pulse/')) and request.method != 'GET':
                 account = hashlib.sha256((origin + ':' + str(session.user_id)).encode()).hexdigest()[:24]
                 if data.get('account') != account:return error('notebook_owner_changed', 403)
-            if path in {'deepalpha/risk/reports', 'deepalpha/portfolio/evaluate'} and request.method == 'POST':
+            if path == 'deepalpha/csv/analyze':
                 owner = hashlib.sha256((origin + ':' + str(session.user_id)).encode()).hexdigest()[:24]
                 if data.pop('account', None) != owner:
                     return error('account_changed', 409)
+                from desktop.deepalpha_csv import analyze
+                def bounded():
+                    if not _DEEPALPHA_CAPACITY.acquire(blocking=False):
+                        return None
+                    try:
+                        return analyze(data)
+                    finally:
+                        _DEEPALPHA_CAPACITY.release()
+                try:
+                    analysis = await asyncio.to_thread(bounded)
+                except (ValueError, ArithmeticError):
+                    return error('deepalpha_csv_invalid_history', 422)
+                if analysis is None:
+                    return error('deepalpha_busy', 429)
+                return json_response({"ok": True, "analysis": analysis}, 200)
             if path == 'pulse' and request.method == 'POST':
                 resource = data.get('resource')
                 if isinstance(resource, dict) and resource.get('kind') in ('mission', 'tutor'):

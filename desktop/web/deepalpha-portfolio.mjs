@@ -1,3 +1,4 @@
+import {renderCsvPair} from './deepalpha-risk.mjs';
 /** Strict, non-executable CSV for same-currency, closed daily portfolio history. */
 const CAP=98304, NUM=/^\d{1,12}(?:\.\d{1,12})?$/u, ISO=/^\d{4}-\d{2}-\d{2}$/u;
 const tag=(name,txt,cls)=>{const n=document.createElement(name);if(txt!==undefined)n.textContent=txt;if(cls)n.className=cls;return n;};
@@ -6,9 +7,10 @@ export function parsePortfolioCsv(text){
  if(typeof text!=='string'||text.length>CAP)throw Error('CSV больше 96 КБ.');
  const lines=text.replace(/^\ufeff/u,'').trim().split(/\r?\n/u),head=lines.shift()?.split(',').map(x=>x.trim())||[];
  const assets=head.slice(1);
- if(head[0]?.toLowerCase()!=='date'||assets.length<3||assets.length>8||new Set(assets).size!==assets.length||
-    assets.some(x=>!/^[A-Z][A-Z0-9]{0,15}$/u.test(x)))throw Error('Первая строка: date и 3–8 разных тикеров, например date,BTC,ETH,SOL.');
- if(lines.length<121||lines.length>731)throw Error('Нужно от 121 до 731 закрытых дневных строк.');
+ if(head[0]?.toLowerCase()!=='date'||assets.length<2||assets.length>8||new Set(assets).size!==assets.length||
+    assets.some(x=>!/^[A-Z][A-Z0-9]{0,15}$/u.test(x)))throw Error('Первая строка: date и 2–8 разных тикеров, например date,BTC,ETH,SOL.');
+ const minimum=assets.length===2?31:121;
+ if(lines.length<minimum||lines.length>731)throw Error('Нужно от '+minimum+' до 731 закрытых дневных строк.');
  const dates=[],prices=[];
  const midnight=new Date().toISOString().slice(0,10);
  let previous=null;
@@ -31,12 +33,13 @@ export function portfolioWeights(text,count){
  if(Math.abs(fractions.reduce((a,b)=>a+b,0)-1)>1e-9)throw Error('Веса должны складываться ровно в 100%.');
  return fractions;
 }
-export function mountDeepAlphaPortfolio(root,{request,signal,account,isCurrent,open}){
+export function mountDeepAlphaPortfolio(root,{request,signal,account,isCurrent,draft={}}){
  const alive=()=>isCurrent()&&!signal.aborted&&root.isConnected;
  const card=tag('section',undefined,'feature-card'),out=tag('section',undefined,'feature-card'),f=tag('form',undefined,'feature-form');
  out.hidden=true;
- const title=tag('h3','Какие активы дают больше всего риска?');
- const back=tag('button','К сравнению двух активов');back.type='button';back.onclick=()=>open('deepalpha');
+ const title=tag('h3','Сравнение активов и риск портфеля');
+ const sample=tag('button','Загрузить пример с условными ценами');sample.type='button';
+ const quoteNote=tag('p','Автоматическую загрузку котировок пока не включали. CSV не сохраняется. Списаний нет.','field-hint');
  const file=tag('input');file.type='file';file.accept='.csv,text/csv';
  const weights=tag('input');weights.placeholder='50 30 20';weights.maxLength=180;
  const fee=tag('input');fee.type='number';fee.min='0';fee.max='200';fee.step='1';fee.value='10';
@@ -44,17 +47,36 @@ export function mountDeepAlphaPortfolio(root,{request,signal,account,isCurrent,o
  const field=(text,control,cls)=>{const node=tag('label',text,cls);node.append(control);return node;};
  const run=tag('button','Рассчитать по CSV','feature-primary');run.type='submit';run.disabled=true;
  const status=tag('p','CSV не выбран.','feature-notice');status.setAttribute('role','status');
- card.append(title,tag('p','Загрузи дневные цены закрытия в одной валюте. Заголовок CSV, например: date,BTC,ETH,SOL. История используется только для расчёта в Велии и не сохраняется. Списания нет.'),
-   f,status,back);
- f.append(field('CSV с дневными ценами',file),field('Веса через пробел, в %. Пусто = равные веса',weights),
-   field('Расходы на ребалансировку, б.п. (10 = 0,1%)',fee),
+ card.append(title,tag('p','Загрузи дневные цены закрытия в одной валюте. Два тикера для сравнения и стресс-теста, от трёх для расчёта риска портфеля. Пример заголовка: date,BTC,ETH,SOL.'),quoteNote,
+   f,status,sample);
+ const weightsField=field('Веса через пробел, в %. Пусто = равные веса',weights);
+ const feeField=field('Расходы на ребалансировку, б.п. (10 = 0,1%)',fee);
+ f.append(field('CSV с дневными ценами',file),weightsField,feeField,
    field('Все столбцы в одной валюте котировки',currency,'feature-check'),run);
  root.append(card,out);
- let parsed=null, reading=0, busy=false;
- function update(){run.disabled=!parsed||busy||!currency.checked;}
+ let parsed=null,reading=0,busy=false,isSample=false,rendered=null;
+ const endReport=()=>rendered?.abort();
+ signal.addEventListener('abort',endReport,{once:true});
+ function update(){
+   run.disabled=!parsed||busy||!currency.checked;sample.disabled=file.disabled=currency.disabled=busy;
+   const pair=parsed?.assets.length===2;
+   weightsField.hidden=feeField.hidden=pair;
+   weights.disabled=fee.disabled=pair||busy;
+ }
+ update();
+ sample.onclick=()=>{
+   if(!alive()||busy)return;
+   reading++;file.value='';isSample=true;currency.checked=true;
+   const pair=draft?.assets?.length===2?draft.assets:['BTC','ETH'];
+   const start=Date.UTC(2024,0,1), n=366;
+   parsed={assets:pair,dates:Array.from({length:n},(_,i)=>new Date(start+i*86400000).toISOString().slice(0,10)),
+     prices:Array.from({length:n},(_,i)=>[100+i*.16+24*Math.sin(i/5),100+i*.09+16*Math.sin(i/6)+8*Math.cos(i/4)])};
+   status.textContent='Загружен условный пример. Это не биржевые данные.';
+   update();
+ };
  currency.onchange=update;
  file.onchange=async()=>{
-   const seq=++reading;parsed=null;update();status.textContent='Проверяем формат…';
+   const seq=++reading;parsed=null;isSample=false;currency.checked=false;update();status.textContent='Проверяем формат…';
    try{
      const selected=file.files?.[0];
      if(!selected){status.textContent='CSV не выбран.';return;}
@@ -67,14 +89,29 @@ export function mountDeepAlphaPortfolio(root,{request,signal,account,isCurrent,o
  };
  f.onsubmit=async e=>{
    e.preventDefault();if(!alive()||run.disabled)return;
-   let selectedWeights;
-   try{selectedWeights=portfolioWeights(weights.value,parsed.assets.length);}catch(err){status.textContent=err.message;return;}
+   const pair=parsed.assets.length===2,d=Number(draft?.days);
+   let mode;
+   try{
+     mode=pair?{mode:'pair',days:Number.isInteger(d)&&d>=30&&d<=365?d:Math.min(365,parsed.dates.length-1)}
+       :{mode:'portfolio',weights:portfolioWeights(weights.value,parsed.assets.length),fee_bps:Number(fee.value)};
+     if(pair&&mode.days>=parsed.dates.length)throw Error('Для '+mode.days+' дней расчёта нужно минимум '+(mode.days+1)+' цен закрытия.');
+   }catch(err){status.textContent=err.message;return;}
+   const demo=isSample;
    busy=true;update();status.textContent='Считаем риск…';
    try{
-     const {analysis}=await request('deepalpha/portfolio/evaluate',{
-       method:'POST',signal,data:{...parsed,weights:selectedWeights,fee_bps:Number(fee.value),same_quote:true,account}
+     const {analysis}=await request('deepalpha/csv/analyze',{
+       method:'POST',signal,data:{...parsed,...mode,same_quote:true,account}
      });
      if(!alive())return;
+     endReport();
+     if(pair){
+       rendered=new AbortController();
+       out.hidden=false;
+       const head=renderCsvPair(out,analysis,rendered.signal);
+       out.insertBefore(tag('p',demo?'Условный пример. Это не биржевые цены.':'Источник: твой CSV. Данные не сверялись с биржами.','feature-notice'),head);
+       head.focus({preventScroll:true});out.scrollIntoView({block:'start'});status.textContent='Анализ готов.';
+       return;
+     }
      const h=tag('h3','Вклад активов в риск');h.tabIndex=-1;
      const rows=tag('ul');
      for(const row of analysis.risk_contributions)rows.append(tag('li',
