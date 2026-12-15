@@ -2189,3 +2189,5 @@ dialog::backdrop {
 .page-evidence-match { margin-block: .65rem; padding: .6rem; border: 1px solid var(--border); border-radius: 8px; }
 .page-evidence-frame { display: block; inline-size: 100%; block-size: auto; }
 .page-evidence mark { background: #f8d354; color: #181302; }
+
+.page-checkout-arithmetic { padding: .6rem; border: 1px solid var(--border); border-radius: 8px; text-align: start; }

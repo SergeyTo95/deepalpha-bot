@@ -82,3 +82,13 @@ test('account change and dismiss drop pending private results',async t=>{
  pending({card:{goal:'Private draft'}});await Promise.resolve();
  assert.equal(preview.textContent,'');
 });
+
+test('share review opens checkout without sending screenshot or calling a model',t=>{
+ const {ui,result,btn}=fixture(t);
+ const shared=cleanShared({image:new Blob(['synthetic receipt'],{type:'image/png'})});
+ ui.openShare(shared);assert.equal(result.pages.length,0);
+ btn('Перед оплатой').onclick();
+ assert.equal(result.pages[0].mode,'checkout');
+ assert.equal(result.pages[0].shared.image,shared.image);
+ assert.deepEqual(result.requests,[]);assert.deepEqual(result.staged,[]);
+});

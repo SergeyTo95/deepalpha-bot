@@ -65,6 +65,7 @@ function fixture(t,handler,recognize){
  class Element {
    constructor(tag){this.tag=tag;this.children=[];this.listeners={};this.value='';this.attrs={};}
    getContext(){return {drawImage(){},strokeRect(){},fillRect(){}};}
+   getBoundingClientRect(){return {left:0,top:0,width:80,height:60};}
    toBlob(fn){fn(new Blob(['cropped'],{type:'image/jpeg'}));}
    setAttribute(key,value){this.attrs[key]=value;}
    replaceChildren(...args){this.children=args;}
@@ -204,4 +205,44 @@ test('screenshot explanation analyzes the submitted crop locally only when evide
  const highlight=section.children.at(-1).children[0].children.find(x=>x.tag==='canvas');
  assert.match(highlight.attrs['aria-label'],/Доставка 49 лир/);
  assert.equal(calls.length,1);
+});
+
+test('checkout waits for privacy review, blocks pasted numbers, and renders local discrepancy separately',async t=>{
+ const {ui,dialog,paste,actions,calls}=fixture(t,()=> 'Сегодня 200 TL.\nИсточник A (текст): «К оплате: 200 TL»');
+ ui.open('Это разовая оплата?','checkout');
+ const check=dialog.children.find(x=>x.tag==='label'&&x.children[0]?.type==='checkbox').children[0];
+ const run=actions.children[0];
+ paste.value='Подытог: 140 TL\nДоставка: 40 TL\nК оплате: 200 TL';paste.oninput();
+ await run.onclick();assert.equal(calls.length,0);
+ check.checked=true;check.onchange();assert.equal(run.disabled,false);
+ paste.value+='\nCVV: 123';paste.oninput();
+ check.checked=true;check.onchange();assert.equal(run.disabled,true);
+ await run.onclick();assert.equal(calls.length,0);
+ paste.value='Подытог: 140 TL\nДоставка: 40 TL\nК оплате: 200 TL';paste.oninput();
+ assert.equal(check.checked,false);
+ check.checked=true;check.onchange();await run.onclick();
+ assert.equal(calls[0].mode,'checkout');assert.equal(calls.length,1);
+ assert.match(calls[0].content,/первой цитатой.*автопродлении/);
+ const local=dialog.children.find(x=>x.className==='page-checkout-arithmetic');
+ assert.equal(local.hidden,false);assert.match(local.textContent,/180.*200.*20/u);
+ const evidence=actions.children.find(x=>x.textContent==='Покажи, где написано');await evidence.onclick();
+ assert.equal(calls.length,1);
+});
+test('checkout screenshot requires a crop and reconfirmation before sending a single JPEG',async t=>{
+ const {ui,dialog,actions,calls}=fixture(t);
+ ui.open('','checkout');
+ const upload=dialog.children.find(x=>x.tag==='label').children[0];
+ const check=dialog.children.find(x=>x.tag==='label'&&x.children[0]?.type==='checkbox').children[0];
+ const view=dialog.children.find(x=>x.tag==='canvas');
+ const full=dialog.children.find(x=>x.textContent==='Выбрать весь этот снимок');
+ upload.files=[{type:'image/png',size:101}];await upload.onchange();
+ assert.equal(full.hidden,true);full.onclick();
+ check.checked=true;check.onchange();await actions.children[0].onclick();assert.equal(calls.length,0);
+ view.onpointerdown({pointerId:1,clientX:10,clientY:10});
+ view.onpointerup({pointerId:1,clientX:55,clientY:45});
+ assert.equal(check.checked,false);await actions.children[0].onclick();assert.equal(calls.length,0);
+ check.checked=true;check.onchange();
+ await actions.children[0].onclick();assert.equal(calls.length,1);
+ assert.deepEqual(calls[0].files.map(x=>x.name),['velia-source-A.jpg']);
+ assert.equal(dialog.children.find(x=>x.className==='page-checkout-arithmetic').hidden,true);
 });

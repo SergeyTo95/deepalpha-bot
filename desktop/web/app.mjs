@@ -297,7 +297,7 @@ const pageExplain=setupPageExplain({
     if(!profile.models.includes('velia-flash'))throw Error('Flash недоступен.');
     if(files.length&&!profile.selected_model_inputs)throw Error('Анализ снимков недоступен для этого аккаунта.');
     const limit=AbortSignal.any([signal,AbortSignal.timeout(90000)]);
-    const created=await jsonRequest('conversations',{title:({compare:'Сравнение страниц',form:'Помощь с формой'})[mode]||'Разбор страницы'},limit);
+    const created=await jsonRequest('conversations',{title:({compare:'Сравнение страниц',form:'Помощь с формой',checkout:'Перед оплатой'})[mode]||'Разбор страницы'},limit);
     ensureOwner();
     const id=created?.conversation?.id;
     if(typeof id!=='string'||!/^[0-9a-f-]{36}$/iu.test(id))throw Error('Чат не создан.');

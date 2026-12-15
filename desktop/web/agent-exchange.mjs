@@ -148,7 +148,7 @@ export function mountAgentExchange({owner,readWrite,stageChat,openVoice,openPage
       const hasFragment=!!(shared.excerpt||shared.image);
       drawButtons([
         ['Спросить голосом',()=>{if(!active(session))return;const q=question.value;close();openVoice({shared,question:q});}],
-        ...(hasFragment?[['Что это значит?',()=>page('explain')],['Сравнить страницы',()=>page('compare')],['Помочь с формой',()=>page('form')]]:[]),
+        ...(hasFragment?[['Что это значит?',()=>page('explain')],['Сравнить страницы',()=>page('compare')],['Помочь с формой',()=>page('form')],['Перед оплатой',()=>page('checkout')]]:[]),
         ...(!shared.image?[['В чат',()=>{if(active(session)&&stageChat(shareDraft(shared,question.value)))close();}]]:[]),
       ]);
     },
