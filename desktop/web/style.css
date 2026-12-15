@@ -2162,3 +2162,11 @@ dialog::backdrop {
 .agentix-api-docs{padding:12px 0;border-top:1px solid var(--ax-border)}
 .agentix-api-docs pre{white-space:pre-wrap;overflow-wrap:anywhere;max-height:240px;overflow:auto;margin:0}
 .agentix-api-docs pre:empty{display:none}
+
+/* Velia Agent shares the voice dialog without altering the regular call. */
+.voice-agent-entry { white-space: nowrap; min-height: 40px; padding-inline: .65rem; }
+.voice-agent-panel { margin-block: .65rem; }
+.voice-agent-output { white-space: pre-wrap; overflow-wrap: anywhere; max-height: 35dvh; overflow-y: auto; }
+.voice-dialog[data-voice-agent="true"] { max-height: 90dvh; overflow-y: auto; }
+@media(max-width:600px){ .topbar-actions:has(.voice-agent-entry) .web-badge { display:none; } }
+.voice-dialog[data-voice-agent="true"] .voice-close { width:auto; min-width:54px; padding-inline:.5rem; font-size:14px; border-radius:10px; }

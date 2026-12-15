@@ -4,7 +4,7 @@ import {setupVoice} from '../voice.mjs';
 import {readCompletion} from '../core.mjs';
 const flush=()=>new Promise(resolve=>setImmediate(resolve));
 
-function fixture(t,{responder,speech=false,remote=false,signature=false,remoteProblem=()=>null,recognition='standard',recording=false,smart=false,smartPreference=null,model='VELIA FLASH',contextualHints=false,delayMicReady=false,interrupt=()=>{},busy=()=>false}={}) {
+function fixture(t,{responder,speech=false,remote=false,signature=false,remoteProblem=()=>null,recognition='standard',recording=false,smart=false,smartPreference=null,model='VELIA FLASH',contextualHints=false,delayMicReady=false,autoOpen=true,interrupt=()=>{},busy=()=>false}={}) {
  t.mock.timers.enable({apis:['setTimeout']});
  const recognizers=[],sent=[],events=[],spoken=[],preparations=[],media=[],sockets=[],httpSpeech=[],recorders=[],tracks=[],transcriptions=[],turnWorkers=[],worklets=[],signatureRequests=[];let completion;
  class Element {
@@ -85,9 +85,11 @@ function fixture(t,{responder,speech=false,remote=false,signature=false,remotePr
  for(const [key,value] of Object.entries(globals)){previous.set(key,Object.getOwnPropertyDescriptor(globalThis,key));Object.defineProperty(globalThis,key,{configurable:true,writable:true,value});}
  const voice=setupVoice({send:text=>{sent.push(text);return completion=responder?responder(voice):Promise.resolve(voice.complete(''));},busy,interrupt,toast(){},accountLanguage:()=> 'ru',modelName:()=>model});
  t.after(()=>{voice.stop();for(const [key,descriptor] of previous){if(descriptor)Object.defineProperty(globalThis,key,descriptor);else delete globalThis[key];}});
- voice.open();
+ if(autoOpen)voice.open();
  const action=className=>body.children[0].children.find(n=>n.className==='voice-call-actions').children.find(n=>n.className===className);
  return {voice,recognizers,sent,events,spoken,preparations,media,sockets,httpSpeech,recorders,tracks,transcriptions,turnWorkers,worklets,signatureRequests,
+  panel:()=>body.children[0].children.find(n=>n.className==='voice-agent-panel'),
+  stopButton:()=>body.children[0].children.find(n=>n.className==='voice-close'),
   transcript:()=>body.children[0].children.find(n=>n.className==='voice-transcript'),
   record:()=>action('voice-record'),
   native:()=>action('voice-native'),
@@ -553,4 +555,22 @@ test('signature prefetch starts next canonical fragment before current playback 
  assert.equal(s.media.length,2);
  assert.ok(s.signatureRequests.length<=3);
  assert.equal(new Set(s.signatureRequests.map(r=>r.text)).size,s.signatureRequests.length);
+});
+
+test('Velia Agent opens the existing microphone immediately, captures a draft, and Stop suppresses late recognition',t=>{
+ const s=fixture(t,{autoOpen:false});
+ const handed=[];
+ assert.equal(s.recognizers.length,0);
+ s.voice.openAgent({handoff:text=>{handed.push(text);return true;}});
+ const r=s.recognizers[0];
+ assert.equal(r.started,true);
+ r.onresult({results:[Object.assign([{transcript:'Открой GitHub'}],{isFinal:true})]});r.onend();
+ assert.deepEqual(s.sent,[]);assert.deepEqual(handed,[]);
+ assert.match(s.status(),/Проверь поручение/);
+ assert.equal(s.panel().children[1].textContent,'Открой GitHub');
+ s.stopButton().onclick();
+ r.onend();
+ assert.equal(s.panel().hidden,true);
+ assert.deepEqual(s.sent,[]);assert.deepEqual(handed,[]);
+ s.voice.open();assert.equal(s.recognizers.length,2);
 });

@@ -2689,6 +2689,41 @@ if(connectionReturn.searchParams.has('connection')){
 }
 
 $("voice-open").onclick=()=>voice.open();
+$("voice-agent-open").onclick=()=>{
+  if(!ready||busy)return;
+  if(clientUpdates.stale()){toast('Обнови страницу перед запуском Agent.');return;}
+  if(!profile){openAuth();return;}
+  const owner=profile.account;
+  voice.openAgent({
+    lookup:internetAvailable?async (question,signal)=>{
+      if(profile?.account!==owner||signal.aborted)throw Error('Сессия завершилась.');
+      const response=await request('voice/agent/lookup',{query:question},AbortSignal.any([signal,AbortSignal.timeout(20000)]));
+      if(!response.ok||profile?.account!==owner||signal.aborted)throw Error('Поиск недоступен.');
+      const result=await response.json();
+      if(result.ok!==true||!Array.isArray(result.sources))throw Error('Поиск недоступен.');
+      const sources=result.sources.slice(0,5).flatMap(item=>{
+        if(typeof item?.title!=='string'||typeof item.url!=='string')return [];
+        try{const url=new URL(item.url);return ['https:','http:'].includes(url.protocol)&&!url.username&&!url.password?[{title:item.title.slice(0,240),url:url.href}]:[];}catch{return [];}
+      });
+      const text=sources.length?'Нашла открытые источники. Вот результаты:':'По этому запросу не нашла открытых источников.';
+      return {text,spoken:[text,...sources.slice(0,2).map(item=>item.title)].join(' '),sources};
+    }:null,
+    handoff:profile.browser_agent?text=>{
+      if(profile?.account!==owner||!profile?.browser_agent||busy)return false;
+      if($('prompt').value.trim()||selectedFiles.length){toast('Сначала сохрани существующий черновик и вложения.');return false;}
+      voice.exitAgent();
+      features.close();
+      if(current()?.nutritionCenter||current()?.medicalNoSearch||current()?.externalModel){currentId=null;render();save();}
+      setModel('velia-flash');
+      setAgentMode(true);
+      $('prompt').value=text;
+      resizePrompt();
+      $('prompt').focus();
+      toast('Поручение в Browser Agent. Проверь текст перед отправкой.');
+      return true;
+    }:null,
+  });
+};
 $("attach").onclick=()=>{if(!profile){openAuth();return;}if(agentMode){toast("Файлы доступны в обычном диалоге.");return;}$("attachment-input").click();};
 $("attachment-input").onchange=()=>{addFiles([...$("attachment-input").files]);$("attachment-input").value='';};
 $('composer').addEventListener('dragover',e=>{if([...e.dataTransfer.types].includes('Files')){e.preventDefault();$('composer').classList.add('file-drag');}});

@@ -741,6 +741,45 @@ def setup_web_routes(app, *, origin, upstream, authenticate, allowed, valid_sess
     app.router.add_post("/web-api/v1/memory/plan", chat)
     app.router.add_post("/web-api/v1/apps/plan", chat)
     app.router.add_post("/web-api/v1/missions/plan", chat)
+    # Voice Agent public lookup deliberately has no agent, tools, account sources or writes.
+    voice_lookup_at = {}
+
+    async def voice_agent_lookup(request):
+        from desktop.web_search import SearchUnavailable, public_result
+        if not same_origin(request):
+            return error("invalid_origin", 403)
+        try:
+            session = await session_for(request)
+        except AuthenticationUnavailable:
+            return error("authentication_unavailable", 503)
+        if not session:
+            return error("unauthorized", 401)
+        if not web_search or not web_search.available:
+            return error("web_search_unavailable", 503)
+        try:
+            data = await request.json()
+        except web.HTTPRequestEntityTooLarge:
+            return error("request_too_large", 413)
+        except (ValueError, UnicodeDecodeError):
+            return error("invalid_json", 400)
+        if (not isinstance(data, dict) or set(data) != {"query"}
+                or not isinstance(data["query"], str)
+                or not data["query"].strip() or len(data["query"]) > 400):
+            return error("invalid_search_query", 400)
+        now = time.monotonic()
+        for owner, when in list(voice_lookup_at.items()):
+            if now - when >= 10:
+                del voice_lookup_at[owner]
+        if session.user_id in voice_lookup_at or len(voice_lookup_at) >= 1024:
+            return error("rate_limited", 429)
+        voice_lookup_at[session.user_id] = now
+        try:
+            result = public_result(await web_search.search(data["query"].strip()))
+        except SearchUnavailable:
+            return error("web_search_unavailable", 503)
+        return json_response({"ok": True, "sources": result["sources"][:5]})
+
+    app.router.add_post("/web-api/v1/voice/agent/lookup", voice_agent_lookup)
     app.router.add_post("/web-api/v1/agent/browser", browser_agent)
     app.router.add_post("/web-api/v1/agent/browser/takeover", browser_takeover_state)
     app.router.add_post("/web-api/v1/agent/browser/takeover/action", browser_takeover_action)
