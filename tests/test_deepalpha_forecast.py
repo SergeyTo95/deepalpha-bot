@@ -208,3 +208,55 @@ def test_search_preserves_intraday_cutoff_instead_of_hiding_future_date():
         today=now.date(),retain_time=True,exclude_future=False)
     assert publication=="2026-12-16T11:30:00+00:00"
     assert evidence_rows({"results":[{**EVIDENCE[0],"published_at":publication}]},now)==[]
+
+
+def test_same_source_material_and_exact_contract_skips_second_model_call(monkeypatch):
+    from desktop import deepalpha_forecast
+    tick=[10]
+    monkeypatch.setattr(deepalpha_forecast,"monotonic",lambda:tick[0])
+    calls=[]
+    async def check():
+        async with TestClient(TestServer(app_with(EVIDENCE,calls))) as client:
+            headers={**HEADERS,"X-Fixture":"1"}
+            initial=await client.post(PATH,json=payload(),headers=headers)
+            assert initial.status==200
+            record=await initial.json()
+            token=record["evidence_token"]
+            assert len(token)==64 and len(record["sources"][0]["revision"])==64
+            tick[0]+=91
+            again=await client.post(PATH,json=payload(previous_evidence=token,quote=67),headers=headers)
+            assert again.status==200
+            same=await again.json()
+            assert same["unchanged"] and "forecast" not in same and same["market_quote"]==67
+            assert calls==[QUESTION,"velia-flash",QUESTION]
+            tick[0]+=91
+            another=await client.post(PATH,json=payload(previous_evidence=token,
+                url="https://polymarket.com/event/plain-event/different-market"),headers=headers)
+            assert another.status==200
+            doc=await another.json()
+            assert "unchanged" not in doc and doc["evidence_token"]!=token
+            assert calls[-2:]==[QUESTION,"velia-flash"]
+    asyncio.run(check())
+
+
+def test_official_feed_is_explicit_auth_scoped_and_does_not_call_forecast_services(monkeypatch):
+    from services import velia_deepalpha_official_feed
+    fetched=[]
+    def feed(source):
+        fetched.append(source)
+        return {"source":source,"status":"available","leads":[{"url":"https://www.ecb.europa.eu/press/pr/date/test","title":"Official headline"}]}
+    monkeypatch.setattr(velia_deepalpha_official_feed,"official_feed",feed)
+    calls=[]
+    async def check():
+        base="/web-api/v1/deepalpha/official-feed/"
+        async with TestClient(TestServer(app_with(EVIDENCE,calls))) as client:
+            headers={**HEADERS,"X-Fixture":"1"}
+            assert (await client.post(base+"ecb")).status==403
+            assert (await client.post(base+"ecb",headers=HEADERS)).status==401
+            assert (await client.post(base+"other",headers=headers)).status==404
+            assert (await client.get(base+"ecb",headers=headers)).status==405
+            assert not fetched
+            res=await client.post(base+"ecb",headers=headers)
+            assert res.status==200 and (await res.json())["leads"][0]["title"]=="Official headline"
+    asyncio.run(check())
+    assert fetched==["ecb"] and calls==[]

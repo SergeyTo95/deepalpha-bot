@@ -2,6 +2,7 @@
 import asyncio
 from collections import deque
 from datetime import date, datetime, timezone
+from hashlib import sha256
 import json
 import re
 from time import monotonic
@@ -23,7 +24,7 @@ def field(data, key, limit, minimum=0):
     return value
 
 def request_data(data, now):
-    if not isinstance(data, dict) or set(data) - {"question", "rules", "deadline", "url", "quote", "language", "account"}:
+    if not isinstance(data, dict) or set(data) - {"question", "rules", "deadline", "url", "quote", "language", "account", "previous_evidence"}:
         raise ValueError()
     result = {k: field(data,k,n,m) for k,n,m in (("question",280,12),("rules",1600,25),("deadline",16,16),("url",480,0),("language",2,2))}
     deadline = datetime.strptime(result["deadline"], "%Y-%m-%dT%H:%M").replace(tzinfo=timezone.utc)
@@ -39,6 +40,10 @@ def request_data(data, now):
     quote = data.get("quote")
     if quote is not None and (type(quote) not in (int,float) or not 0 <= quote <= 100):
         raise ValueError()
+    previous=data.get("previous_evidence","")
+    if not isinstance(previous,str) or (previous and not re.fullmatch(r"[a-f0-9]{64}",previous)):
+        raise ValueError()
+    result["previous_evidence"]=previous
     result["quote"] = quote
     result["language"] = {"ru":"Russian","en":"English","tr":"Turkish"}.get(result["language"],"English")
     return result
@@ -289,6 +294,14 @@ def news_report(text, sources):
             "unknowns":[field({"text":v},"text",360,1) for v in obj["unknowns"]]}
 
 
+
+
+def snapshot_revisions(prepared,rows):
+    def digest(parts):
+        return sha256(json.dumps(parts,sort_keys=True,ensure_ascii=False,separators=(",",":")).encode()).hexdigest()
+    revisions=[digest({k:r[k] for k in ("url","title","excerpt","published_at","date_basis")}) for r in rows]
+    return digest(["deepalpha-v1",*[prepared[k] for k in ("url","question","rules","deadline")],sorted(revisions)]),revisions
+
 def setup_deepalpha(app, *, session_for, same_origin, json_response, origin, web_search, generate, authorize_model, news_discovery=None):
     import hashlib
     import os
@@ -299,6 +312,7 @@ def setup_deepalpha(app, *, session_for, same_origin, json_response, origin, web
     recent={}
     global_runs=deque()
     daily_runs=deque()
+    feed_slots=set()
     if news_discovery is None and os.getenv("VELIA_DEEPALPHA_GDELT_LOOKUP")=="1":
         news_discovery=GdeltLeads()
 
@@ -397,6 +411,13 @@ def setup_deepalpha(app, *, session_for, same_origin, json_response, origin, web
             deadline=datetime.fromisoformat(prepared["deadline"]).replace(tzinfo=timezone.utc)
             if datetime.now(timezone.utc)>=deadline:
                 return error("deepalpha_deadline",422)
+            token,revisions=snapshot_revisions(prepared,rows)
+            for source,revision in zip(public,revisions):
+                source["revision"]=revision
+            if token==prepared["previous_evidence"]:
+                return json_response({"ok":True,"unchanged":True,"evidence_token":token,"sources":public,
+                  "as_of":now.isoformat(timespec="seconds"),"market_quote":prepared["quote"],
+                  "market_url":prepared["url"]},200)
             result=empty_report()
             if len(rows)>=2:
                 context={k:prepared[k] for k in ("question","rules","deadline","language")}
@@ -411,7 +432,7 @@ def setup_deepalpha(app, *, session_for, same_origin, json_response, origin, web
             extra=await discover(prepared["question"],rows,now) if result["status"] in {"insufficient_evidence","conflicting_evidence"} else {}
             if datetime.now(timezone.utc)>=deadline:
                 return error("deepalpha_deadline",422)
-            return json_response({"ok":True,"forecast":result,"sources":public,**extra,
+            return json_response({"ok":True,"forecast":result,"sources":public,"evidence_token":token,**extra,
                                   "as_of":now.isoformat(timespec="seconds"),"market_quote":prepared["quote"],
                                   "market_url":prepared["url"]},200)
         except (SearchUnavailable,TimeoutError):
@@ -421,4 +442,29 @@ def setup_deepalpha(app, *, session_for, same_origin, json_response, origin, web
         finally:
             slots.discard(user)
 
+    async def handle_official(request):
+        if not same_origin(request):
+            return json_response({"ok":False,"error":"invalid_origin"},403)
+        source=request.match_info["source"]
+        if source not in {"ecb","fed"}:
+            return json_response({"ok":False,"error":"unknown_feed"},404)
+        try:
+            session=await session_for(request)
+        except Exception:
+            return json_response({"ok":False,"error":"authentication_unavailable"},503)
+        if not session:
+            return json_response({"ok":False,"error":"unauthorized"},401)
+        if source in feed_slots:
+            return json_response({"source":source,"status":"busy","leads":[]},200)
+        feed_slots.add(source)
+        try:
+            from services.velia_deepalpha_official_feed import official_feed
+            result=await asyncio.wait_for(asyncio.to_thread(official_feed,source),8)
+            return json_response(result,200)
+        except TimeoutError:
+            return json_response({"source":source,"status":"unavailable","leads":[]},200)
+        finally:
+            feed_slots.discard(source)
+
+    app.router.add_post("/web-api/v1/deepalpha/official-feed/{source}",handle_official)
     app.router.add_post(PATH,handle)

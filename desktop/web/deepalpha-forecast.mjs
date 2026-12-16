@@ -1,3 +1,6 @@
+import {renderPublicJournal} from './deepalpha-public.mjs';
+import {mountSettlementRuleCard} from './deepalpha-settlement.mjs';
+import {snapshotKey,readSnapshot,writeSnapshot,forgetSnapshot,comparisonDetails} from './deepalpha-history.mjs';
 const el=(tag,text,cls)=>{const n=document.createElement(tag);if(text!==undefined)n.textContent=text;if(cls)n.className=cls;return n;};
 const label=(title,input)=>{const n=el('label',undefined,'feature-input');n.append(el('span',title),input);return n;};
 const anchor=(url,title)=>{try{const u=new URL(url);
@@ -90,6 +93,64 @@ export async function requestDeepAlpha(data,{signal,fetcher=fetch}={}){
   (response.status===401?'Войди в Велию, чтобы получить прогноз.':'Не удалось сформировать прогноз.')), {status:response.status});
  return result;
 }
+function appendSnapshot(output,{account,key,prior,result,rerun,announce}){
+ if(!key)return;
+ let storage;try{storage=localStorage;}catch{return;}
+ const controls=el('div',undefined,'feature-actions');
+ const compare=el('button','Что изменилось?');compare.type='button';compare.onclick=rerun;
+ const details=comparisonDetails(prior,result);
+ if(details){
+  const card=el('section',undefined,'feature-card'),list=el('ul');
+  card.append(el('h4',details.heading),el('p',details.line));
+  for(const source of details.newSources){const li=el('li');li.append(anchor(source.url,source.title));list.append(li);}
+  if(details.newSources.length)card.append(el('p','Новые или обновлённые материалы в выдаче:'),list);
+  if(details.removed)card.append(el('p','В новой выдаче отсутствует материалов: '+details.removed+'.','field-hint'));
+  if(details.newSources.length||details.removed)card.append(el('p','Изменение списка источников само по себе не доказывает причину изменения процента.','field-hint'));
+  output.append(card);
+ }
+ if(!result.unchanged&&result.evidence_token&&result.forecast){
+  const save=el('button',prior?'Сохранить новую точку сравнения':'Сохранить для сравнения');save.type='button';
+  save.onclick=()=>{
+   if(writeSnapshot(account,key,result,storage)){
+    save.disabled=true;forget.hidden=false;compare.hidden=false;
+    announce('Сохранено только в этом браузере.');
+   }else announce('Не удалось сохранить в этом браузере.');
+  };
+  controls.append(save);
+ }
+ const forget=el('button','Удалить сохранённую точку');forget.type='button';forget.hidden=!prior;
+ forget.onclick=()=>{if(forgetSnapshot(account,key,storage)){forget.hidden=true;compare.hidden=true;announce('Сохранённая точка удалена.');}};
+ compare.hidden=!prior;controls.append(compare,forget);output.append(controls,
+   el('p','Точка доступна для сравнения 30 дней только в этом браузере. Текст запроса не сохраняется; в публичный журнал она не попадает.','field-hint'));
+}
+function appendOfficial(root,{signal,isCurrent}){
+ const block=el('details'),content=el('div'),actions=el('div',undefined,'feature-actions');
+ block.append(el('summary','Официальные публикации'),el('p','Обновления по кнопке. Эти ссылки не меняют прогноз автоматически.','field-hint'),actions,content);
+ content.setAttribute('role','status');let serial=0;
+ for(const [feed,name] of [['ecb','Европейский центробанк'],['fed','Федеральная резервная система']]){
+  const button=el('button',name);button.type='button';actions.append(button);
+  button.onclick=async()=>{
+   const turn=++serial;content.textContent='Запрашиваю официальную ленту…';
+   const current=()=>!signal.aborted&&isCurrent()&&root.isConnected&&turn===serial;
+   try{
+    const res=await fetch('/web-api/v1/deepalpha/official-feed/'+feed,{method:'POST',headers:{'X-Velia-Request':'1'},credentials:'same-origin',cache:'no-store',signal});
+    const value=await res.json();if(!current())return;
+    const leads=Array.isArray(value.leads)?value.leads.slice(0,6):[];
+    if(!res.ok||!leads.length){content.textContent='Лента пока не вернула публикации.';return;}
+    const list=el('ul');for(const lead of leads){const row=el('li');row.append(anchor(lead.url,lead.title));list.append(row);}
+    content.replaceChildren(el('p',name+' · последние публикации, не проверенные для этого события.','field-hint'),list);
+   }catch{if(current())content.textContent='Официальная лента временно недоступна.';}
+  };
+ }
+ root.append(block);
+}
+function mountPublicJournal(root,opts){
+ const card=el('section',undefined,'feature-card');
+ card.append(el('h3','Публичный журнал прогнозов Велии'),
+  el('p','Личные запросы и сохранённые сравнения сюда не попадают.'));
+ const link=el('a','Открыть общедоступную страницу');link.href='/web/deepalpha-journal.html';card.append(link);
+ root.append(card);renderPublicJournal(card,opts);
+}
 function mountForecast(root,{signal,account,isCurrent,draft={}}){
  const valid=()=>!signal.aborted&&isCurrent()&&root.isConnected;
  const card=el('section',undefined,'feature-card'),f=el('form',undefined,'feature-form');
@@ -136,6 +197,7 @@ function mountForecast(root,{signal,account,isCurrent,draft={}}){
   el('p','Укажи вопрос, условие исхода и срок. Например, победа за 90 минут и проход дальше считаются по разным правилам.'));
  card.append(f,status,el('p','В поиск отправляется только вопрос рынка. Без ставок и списаний.','field-hint'));
  root.append(card,output);
+ appendOfficial(root,{signal,isCurrent});
  const controls=[url,question,rules,deadline,quote,verified];
  for(const input of [url,question,rules,deadline])input.addEventListener('input',()=>{verified.checked=false;});
  for(const input of controls)input.addEventListener('input',()=>{if(!output.hidden){
@@ -156,8 +218,11 @@ function mountForecast(root,{signal,account,isCurrent,draft={}}){
    output.hidden=true;output.replaceChildren();announce('Ищу источники и готовлю прогноз…');
    send.disabled=true;f.setAttribute('aria-busy','true');for(const input of controls)input.disabled=true;
    try{
-    const result=await requestDeepAlpha(data,{signal});if(!valid())return;
-    const forecast=result.forecast||{},sources=Array.isArray(result.sources)?result.sources:[];
+    let key=null,prior=null;
+    try{key=await snapshotKey(data);if(key)prior=readSnapshot(account,key,localStorage);}catch{}
+    if(!valid())return;
+    const result=await requestDeepAlpha(prior?.status==='estimated'?{...data,previous_evidence:prior.evidence_token}:data,{signal});if(!valid())return;
+    const forecast=result.forecast||(result.unchanged&&prior?.evidence_token===result.evidence_token?prior:{}),sources=Array.isArray(result.sources)?result.sources:[];
     const read=forecastComparison(forecast,result.market_quote);
     const title=el('h3',data.question);title.tabIndex=-1;output.append(title);
     const comparison=el('div',undefined,'feature-actions');
@@ -169,6 +234,7 @@ function mountForecast(root,{signal,account,isCurrent,draft={}}){
     output.append(comparison);
     const scope=el('details');scope.append(el('summary','Какой исход оценён'),el('p',data.rules),
       el('p','Срок из формы: '+data.deadline.replace('T',' ')+' UTC.','field-hint'));output.append(scope);
+    mountSettlementRuleCard(output,data.rules);
     const decision=el('div',undefined,'feature-card'),limits=forecastPriceLimits(forecast);
     decision.append(el('h4','Решение по цене: пока пропустить'),
       el('p',limits?'Нет подтверждённой цены покупки и комиссий. Ручная котировка не заменяет их.'
@@ -195,8 +261,9 @@ function mountForecast(root,{signal,account,isCurrent,draft={}}){
       const details=el('details');details.append(el('summary','Источники ('+sources.length+')'),list);output.append(details);
     }
     appendDiscovery(output,result);
+    appendSnapshot(output,{account,key,prior,result,rerun:()=>f.requestSubmit(),announce});
     const ref=marketReference(result.market_url||'');if(ref){const line=el('p');line.append(anchor(ref,'Ссылка, которую ты указал'));output.append(line);}
-    const stamp=new Date(result.as_of);if(Number.isFinite(stamp.getTime()))
+    const stamp=new Date(result.unchanged&&prior?prior.as_of:result.as_of);if(Number.isFinite(stamp.getTime()))
       output.append(el('p','На '+stamp.toLocaleString('ru-RU',{timeZone:'UTC'})+' UTC. Оценка может измениться с новыми данными.','field-hint'));
     const edit=el('button','Изменить событие');edit.type='button';edit.onclick=()=>question.focus();output.append(edit);
     announce('Разбор готов.');output.hidden=false;title.focus({preventScroll:true});title.scrollIntoView({block:'start'});
@@ -225,6 +292,7 @@ function mountNews(root,{account,signal,isCurrent,draft}){
   el('p','Можно без ссылки на Polymarket. Отделю подтверждённое от сообщений и спорных деталей.'),form,status,
   el('p','Тема отправляется в поиск. Не добавляй личные данные.','field-hint'));
  root.append(card,output);
+ appendOfficial(root,{signal,isCurrent});
  query.addEventListener('input',()=>{query.setCustomValidity('');if(!output.hidden){output.hidden=true;output.replaceChildren();say('Тема изменилась. Запусти новый разбор.');}});
  form.onsubmit=async e=>{
   e.preventDefault();if(!valid()||submit.disabled)return;
@@ -267,16 +335,17 @@ function mountNews(root,{account,signal,isCurrent,draft}){
 }
 export function mountDeepAlphaForecast(root,opts){
  const nav=el('div',undefined,'feature-actions'), host=el('div');
- const news=el('button','Разбор новостей'), forecast=el('button','Прогноз по Polymarket');
+ const news=el('button','Разбор новостей'), forecast=el('button','Прогноз по Polymarket'),journal=el('button','Публичный журнал');
  nav.setAttribute('role','group');nav.setAttribute('aria-label','Режим DeepAlpha');
- news.type=forecast.type='button';nav.append(news,forecast);root.append(nav,host);
+ news.type=forecast.type=journal.type='button';nav.append(news,forecast,journal);root.append(nav,host);
  let active=null,mode=null;
  const clear=()=>active?.abort();opts.signal.addEventListener('abort',clear,{once:true});
  function pick(next){
   if(opts.signal.aborted||mode===next)return;
   clear();mode=next;active=new AbortController();host.replaceChildren();
   news.setAttribute('aria-pressed',String(mode==='news'));forecast.setAttribute('aria-pressed',String(mode==='forecast'));
-  (mode==='forecast'?mountForecast:mountNews)(host,{...opts,signal:active.signal});
+  journal.setAttribute('aria-pressed',String(mode==='journal'));
+  (mode==='forecast'?mountForecast:mode==='journal'?mountPublicJournal:mountNews)(host,{...opts,signal:active.signal});
  }
- news.onclick=()=>pick('news');forecast.onclick=()=>pick('forecast');pick(opts.draft?.topic?'news':'forecast');
+ news.onclick=()=>pick('news');forecast.onclick=()=>pick('forecast');journal.onclick=()=>pick('journal');pick(opts.draft?.topic?'news':'forecast');
 }
