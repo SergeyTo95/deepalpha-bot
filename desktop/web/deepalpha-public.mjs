@@ -76,10 +76,12 @@ function appendScore(root,score,el){
  const pctFmt=new Intl.NumberFormat('ru-RU',{style:'percent',maximumFractionDigits:1});
  const n=num=>intFmt.format(num),pct=value=>value===null?'—':pctFmt.format(value);
  const section=el('section');section.setAttribute('aria-label','Точность опубликованных прогнозов');
- section.append(el('h3','Точность и покрытие'),
+ const counts=el('dl');counts.className='deepalpha-journal-counts';
+ for(const [name,value] of [['Опубликовано',issued],['Подтверждён исход',resolved],['Ожидают исхода',pending],['Аннулированы',voids],['Без прогноза',abstentions]]){
+  const item=el('div');item.append(el('dt',name),el('dd',n(value)));counts.append(item);
+ }
+ section.append(el('h3','Точность и покрытие'),counts,
   el('p','Включены все записи проверенного журнала. Оценка, если есть, считается только по исходам «Да» и «Нет».'),
-  el('p','Опубликовано: '+n(issued)+' · Подтверждён исход: '+n(resolved)+' · Ожидают исхода: '+n(pending)+
-    ' · Аннулированы: '+n(voids)+' · Без прогноза: '+n(abstentions)),
   el('p',issued+abstentions?'Число дали в '+n(issued)+' из '+n(issued+abstentions)+
     ' зафиксированных случаев. Оценено '+n(resolved)+' из '+n(issued)+' прогнозов.':'Покрытие пока не рассчитывается: запись ещё не опубликована.'),
   el('p','Оценка Брайера: '+(brier===null?'нет разрешённых прогнозов':
@@ -87,7 +89,8 @@ function appendScore(root,score,el){
   el('p','Время фиксации прогноза и границу, раньше которой исход нельзя подтвердить, редакция указывает в записи. Хеш сверяет содержимое, но не доказывает время публикации.'));
  if(resolved<30)section.append(el('p','Данных мало: меньше 30 исходов. По этой выборке нельзя судить о точности.'));
  if(!resolved){root.append(section);return;}
- const table=el('table'),caption=el('caption','Прогнозы «Да» и фактическая доля «Да»'),head=el('thead'),header=el('tr'),body=el('tbody');
+ const table=el('table');table.className='deepalpha-journal-table';
+ const caption=el('caption','Прогнозы «Да» и фактическая доля «Да»'),head=el('thead'),header=el('tr'),body=el('tbody');
  for(const title of ['Диапазон','Прогнозов','Средний прогноз','Фактически «Да»']){const cell=el('th',title);cell.scope='col';header.append(cell);}
  head.append(header);table.append(caption,head,body);
  for(const b of bins){
