@@ -5,10 +5,8 @@ import {reportLabel} from '../deepalpha-risk.mjs';
 
 test('explicit DeepAlpha commands only navigate or prefill, never call a provider',()=>{
   assert.equal(navigationIntent('Открой DeepAlpha'), 'deepalpha');
-  assert.deepEqual(deepAlphaIntent('Велия, DeepAlpha сравни BTC и ETH за 90 дней!'),{assets:['BTC','ETH'],days:90});
-  assert.deepEqual(deepAlphaIntent('DeepAlpha compare sol vs ton'),{assets:['SOL','TON'],days:30});
-  for(const phrase of ['Сравни BTC и ETH','DeepAlpha купи BTC','DeepAlpha сравни BTC и BTC',
-    'DeepAlpha сравни BTC и DOGE','DeepAlpha сравни BTC и ETH за 366 дней','Объясни: DeepAlpha сравни BTC и ETH']){
+  assert.deepEqual(deepAlphaIntent('Велия, DeepAlpha разбери https://polymarket.com/event/an-event?x=y'),{url:'https://polymarket.com/event/an-event'});
+  for(const phrase of ['Сравни BTC и ETH','DeepAlpha купи BTC','DeepAlpha сравни BTC и ETH','DeepAlpha https://polymarket.com.example.org/event/x','DeepAlpha https://polymarket.com/settings']){
     assert.equal(deepAlphaIntent(phrase),null);
   }
 });
@@ -44,7 +42,13 @@ test('stress summary explains insufficient data rather than converting it into z
  assert.match(result.quality[0],/не удалось проверить/);
 });
 
-test('longer periods are prefill-only DeepAlpha commands',()=>{
- assert.equal(deepAlphaIntent('DeepAlpha сравни BTC и ETH за 365 дней').days,365);
- assert.equal(deepAlphaIntent('DeepAlpha compare BTC vs ETH over 180 days').days,180);
+test('forecast request uses the authenticated same-origin route',async()=>{
+ const {requestDeepAlpha}=await import('../deepalpha-forecast.mjs');
+ const reply=await requestDeepAlpha({question:'Will it happen?'},{fetcher:async(url,opts)=>{
+   assert.equal(url,'/web-api/v1/deepalpha/forecast');
+   assert.equal(opts.credentials,'same-origin');
+   assert.equal(opts.headers['X-Velia-Request'],'1');
+   return {ok:true,json:async()=>({ok:true,forecast:{yes:68}})};
+ }});
+ assert.equal(reply.forecast.yes,68);
 });

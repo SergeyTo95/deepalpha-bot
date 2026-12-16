@@ -604,7 +604,7 @@ def setup_web_routes(app, *, origin, upstream, authenticate, allowed, valid_sess
 
     deepalpha_assets = {
         "deepalpha-risk.mjs": "text/javascript",
-        "deepalpha-portfolio.mjs": "text/javascript",
+        "deepalpha-forecast.mjs": "text/javascript", "deepalpha-portfolio.mjs": "text/javascript",
         "uplot-vendor.mjs": "text/javascript",
         "uplot-vendor.css": "text/css",
         "uplot-LICENSE.txt": "text/plain",
@@ -849,6 +849,9 @@ def setup_web_routes(app, *, origin, upstream, authenticate, allowed, valid_sess
     setup_creem_webhook_relay(app, upstream=upstream, json_response=json_response)
     setup_feature_routes(app, session_for=session_for, same_origin=same_origin, upstream=upstream,
         json_response=json_response, binary_upstream=binary_upstream, origin=origin, secretary_store=mission_service['secretary_store'], project_checks=project_checks)
+    from desktop.deepalpha_forecast import setup_deepalpha
+    setup_deepalpha(app, session_for=session_for, same_origin=same_origin, json_response=json_response,
+        origin=origin, web_search=web_search, generate=handlers.get('generate_background'), authorize_model=authorize_model)
     setup_account_routes(app, session_for=session_for, same_origin=same_origin, upstream=upstream,
         upstream_stream=upstream_stream, authorize_model=authorize_model, handlers=handlers,
         json_response=json_response, web_search=web_search, missions=mission_service)

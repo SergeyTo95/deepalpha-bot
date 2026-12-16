@@ -21,11 +21,10 @@ export function navigationIntent(value){
 }
 // Deliberately narrow: an explicit named command only opens a prefilled form.
 export function deepAlphaIntent(value){
- if(typeof value!=='string'||value.length>120)return null;
- const clean=value.normalize('NFKC').trim().replace(/[.!?]+$/u,'').trim();
- const match=clean.match(/^(?:(?:велия|velia)[,\s]+)?(?:deepalpha|дипальфа)[,:\s]+(?:сравни|compare)\s+(BTC|ETH|SOL|TON|BNB|XRP)\s+(?:и|and|vs)\s+(BTC|ETH|SOL|TON|BNB|XRP)(?:\s+(?:за|over)\s+(30|90|180|365)\s+(?:дней|days))?$/iu);
- if(!match||match[1].toUpperCase()===match[2].toUpperCase())return null;
- return {assets:[match[1].toUpperCase(),match[2].toUpperCase()],days:Number(match[3]||30)};
+ if(typeof value!=='string'||value.length>520)return null;
+ const clean=value.normalize('NFKC').trim();
+ const m=clean.match(/^(?:(?:велия|velia)[,\s]+)?(?:deepalpha|дипальфа)[,:\s]+(?:(?:проанализируй|разбери|analyze)\s+)?(https:\/\/(?:www\.)?polymarket\.com\/(?:[a-z]{2}\/)?(?:event|market)\/[a-z0-9-]{1,200}(?:\/[a-z0-9-]{1,200})?\/?)(?:[?#]\S*)?$/iu);
+ return m?{url:m[1]}:null;
 }
 const el=(tag,text,cls)=>{const n=document.createElement(tag);if(text!==undefined)n.textContent=text;if(cls)n.className=cls;return n;};
 const button=(label,fn)=>{const n=el('button',label);n.type='button';n.onclick=fn;return n;};

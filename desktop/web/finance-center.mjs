@@ -91,7 +91,7 @@ export async function mountFinanceCenter(root,{signal,toast,open,missionClient,b
         await mountCalculators(folded(target,'Калькуляторы для жизни и бизнеса','Кредиты, накопления, денежный поток и бизнес-модели.'),['business','break_even','saas','loan','compound','net_worth','income','pnl']);
       }else if(id==='investment'){
         group(target,'Инвестиции','Оценки активов, доходность и исторические рыночные данные.');
-        target.append(btn('Сравнить криптоактивы в DeepAlpha',()=>open('deepalpha')));
+        target.append(btn('Сравнить активы по CSV',()=>open('deepalpha',{portfolio:true})));
         mountLedger(target,true);
         const trading=mountTradingLab(target,{signal,toast,open,missionClient});
         mountPaperFund(target,{request,signal,toast});

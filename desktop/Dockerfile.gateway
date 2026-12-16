@@ -117,10 +117,11 @@ RUN python -m pytest -q -p no:cacheprovider tests/test_velia_agentix_release.py
 COPY desktop/agentix_review.py /app/desktop/
 COPY tests/test_velia_agentix_review.py /app/tests/
 RUN python -m pytest -q -p no:cacheprovider tests/test_velia_agentix_review.py
-COPY desktop/deepalpha_csv.py /app/desktop/deepalpha_csv.py
+COPY desktop/deepalpha_csv.py desktop/deepalpha_forecast.py /app/desktop/
 COPY services/velia_deepalpha_portfolio.py services/velia_deepalpha_stress.py /app/services/
 COPY tests/test_deepalpha_csv_release.py /app/tests/test_deepalpha_csv_release.py
-RUN python -m pytest -q -p no:cacheprovider tests/test_deepalpha_csv_release.py
+COPY tests/test_deepalpha_forecast.py /app/tests/test_deepalpha_forecast.py
+RUN python -m pytest -q -p no:cacheprovider tests/test_deepalpha_csv_release.py tests/test_deepalpha_forecast.py
 COPY desktop/finance.py desktop/finance_assets.py desktop/finance_store.py desktop/finance_routes.py desktop/finance_center.py desktop/finance_import.py desktop/finance_market.py desktop/finance_advanced.py desktop/finance_risk.py desktop/finance_plans.py desktop/finance_autopilot.py desktop/finance_research.py desktop/finance_terminal.py desktop/finance_paper.py desktop/finance_quotes.py /app/desktop/
 COPY tests/test_velia_finance.py tests/test_velia_finance_assets.py tests/test_velia_finance_center.py tests/test_velia_finance_advanced.py tests/test_velia_finance_risk_import.py tests/test_velia_finance_plans.py tests/test_velia_finance_autopilot.py tests/test_velia_finance_research.py tests/test_velia_finance_terminal.py tests/test_velia_finance_paper.py tests/test_velia_finance_quotes.py /app/tests/
 COPY tests/test_velia_cloud_connections.py tests/test_velia_workspace_connections.py tests/test_velia_document_exports.py tests/test_velia_map.py /app/tests/

@@ -228,7 +228,7 @@ const node = (tag, text, cls) => {const n = document.createElement(tag); if (tex
 const button = (text, action) => {const b = node('button', text); b.type = 'button'; b.onclick = action; return b;};
 const labels = {claim:'Утверждение',confidence:'Уверенность',limitations:'Ограничения',open_questions:'Открытые вопросы',source_ids:'Источники',sources:'Источники',recommendations:'Рекомендации',reason:'Причина',message:'Сообщение',results:'Результаты',amount:'Сумма',balance:'Баланс',next_run_at:'Следующий запуск',last_run_at:'Последний запуск',timezone:'Часовой пояс',items:'Результаты',notes:'Описание',completed:'Выполнено',start:'Начало',end:'Окончание',goal:'Цель', title:'Название', name:'Имя', description:'Описание', instructions:'Инструкции', audience:'Аудитория', style:'Стиль', constraints:'Ограничения', status:'Статус', domain:'Направление', content:'Содержание', summary:'Результат', conclusion:'Вывод', text:'Текст', created_at:'Создано', updated_at:'Обновлено', preferred_name:'Как обращаться', about_me:'О себе', credits:'Токены', user_messages:'Сообщения сегодня', user_cost_usd:'Расход сегодня, $', enabled:'Включено', available:'Доступно', revision:'Версия', query:'Поисковый запрос', kind:'Тип', prompt:'Описание', duration_seconds:'Длительность, сек.', error_code:'Ошибка', rationale:'Обоснование',spec_mode_enabled:'Работать по плану',workflow_version:'Версия процесса'};
 const statuses={draft:'Черновик',planned:'Запланировано',paused:'Приостановлено',active:'Активно',completed:'Завершено',failed:'Ошибка',pending:'Ожидает',running:'Выполняется',queued:'В очереди',ready:'Готово',awaiting_approval:'Ожидает подтверждения',cancelled:'Отменено',planning:'Планирую',executing:'Выполняется',claimed:'Готовится к выполнению',blocked:'Нужно уточнение',ready_for_review:'Готово к проверке'};
-const descriptions = {deepalpha:'Сравнение активов, стресс-тест и риск портфеля по твоему CSV.',shared:'Обсуждай чаты и проекты с приглашёнными участниками.',secretary:'Разбирай входящие, проверяй обещания и следи за ответами по проектам.',memory:'Факты, решения и связи между проектами и людьми. Ты управляешь тем, что Велия помнит.',pulse:'Напоминания, следующие шаги и план дня.',notes:'Идеи, списки, избранное и сохранённые места.',map:'Места, адреса и маршруты для работы и поездок.',work:'Команда агентов, задания и управление рабочим бюджетом.',finance:'Личный бюджет, портфель, расчёты бизнеса и финансовые помощники.',studio:'Создавай изображения по описанию.',projects:'Собирай идеи, материалы и разработку вокруг своих проектов.',research:'История исследований из твоих диалогов.',medical:'История медицинских диалогов и сохранённых исследований.',agents:'Настраивай помощников под свои задачи.',agentix:'ИИ-помощники, команды и собственные приложения в одном месте.',autopilot:'Следи за выполнением поручений, открывай результаты и настраивай расписания.',profile:'Помоги Велии лучше понимать тебя.',guardian:'Подтверждённые входы, устройства и предупреждения о безопасности аккаунта. Переписки не анализируются.',plugins:'Выбирай инструменты, которые нужны в работе.',balance:'Следи за доступными токенами и использованием.',voice:'Настрой язык и голос для разговора с Велией.'};
+const descriptions = {deepalpha:'ИИ-прогнозы по событиям Polymarket.',shared:'Обсуждай чаты и проекты с приглашёнными участниками.',secretary:'Разбирай входящие, проверяй обещания и следи за ответами по проектам.',memory:'Факты, решения и связи между проектами и людьми. Ты управляешь тем, что Велия помнит.',pulse:'Напоминания, следующие шаги и план дня.',notes:'Идеи, списки, избранное и сохранённые места.',map:'Места, адреса и маршруты для работы и поездок.',work:'Команда агентов, задания и управление рабочим бюджетом.',finance:'Личный бюджет, портфель, расчёты бизнеса и финансовые помощники.',studio:'Создавай изображения по описанию.',projects:'Собирай идеи, материалы и разработку вокруг своих проектов.',research:'История исследований из твоих диалогов.',medical:'История медицинских диалогов и сохранённых исследований.',agents:'Настраивай помощников под свои задачи.',agentix:'ИИ-помощники, команды и собственные приложения в одном месте.',autopilot:'Следи за выполнением поручений, открывай результаты и настраивай расписания.',profile:'Помоги Велии лучше понимать тебя.',guardian:'Подтверждённые входы, устройства и предупреждения о безопасности аккаунта. Переписки не анализируются.',plugins:'Выбирай инструменты, которые нужны в работе.',balance:'Следи за доступными токенами и использованием.',voice:'Настрой язык и голос для разговора с Велией.'};
 const hiddenKeys = new Set(['id','user_id','project_id','session_id','generation_id','client_request_id','signature','provider','model','input_sha256','worker_status','workflow_version']);
 function display(value, depth = 0) {
   const box = node('div', undefined, 'feature-detail');
@@ -322,8 +322,8 @@ export function setupFeatures({notebook,pulse,webPush,openPulseResource=()=>{},o
     const study = name==='tutor'?tutorCopy(tutorLocale()):null;
     if(!study)heading.append(node('span',name==='agentix'?'VELIA / AGENTIX':'VELIA','feature-eyebrow'));
     const friendlyTitles={today:'Мой день',workbench:'Выполнить работу',shared:'Совместная работа',autopilot:'Задачи и поручения',medical:'Здоровье',agents:'ИИ-помощники',agentix:'Создание приложений',pulse:'Напоминания',map:'Места и маршруты',profile:'Мой профиль',plugins:'Подключения',balance:'Тариф и токены'};
-    heading.append(node('h1',study?.title||friendlyTitles[name]||SECTIONS.find(s=>s[0]===name)?.[1]||'VELIA'),
-      node('p',study?.description||(name==='today'?'Дела, сроки и решения в одном месте.':name==='workbench'?'Документы, презентации, таблицы и отчёты.':descriptions[name])));
+    heading.append(node('h1',study?.title||(name==='deepalpha'&&draft.portfolio?'Анализ портфеля по CSV':friendlyTitles[name])||SECTIONS.find(s=>s[0]===name)?.[1]||'VELIA'),
+      node('p',study?.description||(name==='today'?'Дела, сроки и решения в одном месте.':name==='workbench'?'Документы, презентации, таблицы и отчёты.':name==='deepalpha'&&draft.portfolio?'Сравнение активов, стресс-тест и риск портфеля.':descriptions[name])));
     head.append(heading,button(study?.back||'К диалогу',close));
     if(study)head.lang=tutorLocale();
     const title=heading.querySelector('h1');title.tabIndex=-1;root.append(head);title.focus({preventScroll:true});
@@ -333,10 +333,15 @@ export function setupFeatures({notebook,pulse,webPush,openPulseResource=()=>{},o
       if(name==='today'){body.replaceChildren();mountToday(body,{pulse,missions:missionClient,attention:pulseAttention,signal:controller.signal,open,openResource:openPulseResource,toast});return;}
       if(name==='deepalpha'){
         const active=controller.signal,account=secretaryAccount();
-        const {mountDeepAlphaPortfolio}=await import('./deepalpha-portfolio.mjs');
-        active.throwIfAborted();body.replaceChildren();
-        mountDeepAlphaPortfolio(body,{request:call,signal:active,account,draft,
-          isCurrent:()=>ticket===epoch&&signedIn()&&secretaryAccount()===account});
+        const options={request:call,signal:active,account,draft,
+          isCurrent:()=>ticket===epoch&&signedIn()&&secretaryAccount()===account};
+        if(draft.portfolio){
+          const {mountDeepAlphaPortfolio}=await import('./deepalpha-portfolio.mjs');
+          active.throwIfAborted();body.replaceChildren();mountDeepAlphaPortfolio(body,options);
+        }else{
+          const {mountDeepAlphaForecast}=await import('./deepalpha-forecast.mjs');
+          active.throwIfAborted();body.replaceChildren();mountDeepAlphaForecast(body,options);
+        }
         return;
       }
       if(name==='finance'){body.replaceChildren();await mountFinanceCenter(body,{signal:controller.signal,toast,open,missionClient,backToChat:close});return;}
