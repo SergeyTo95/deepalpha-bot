@@ -2241,3 +2241,9 @@ dialog::backdrop {
 }
 .velia-mascot-reaction svg{display:block;width:9px;height:9px}
 .velia-mascot-call .velia-mascot-reaction svg{width:14px;height:14px}
+
+/* Only the speech tilt changes on the frequent level events. */
+.velia-ribbon-pose{transform-box:view-box;transform-origin:50% 54%}
+@media(prefers-reduced-motion:no-preference){
+ .velia-mascot[data-phase=speaking] .velia-ribbon-pose{transition:transform 59ms linear}
+}

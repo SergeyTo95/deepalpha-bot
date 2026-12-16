@@ -1,7 +1,9 @@
 /** Original VELIA ribbon. Procedural SVG, no textures or external libraries. */
 const NS='http://www.w3.org/2000/svg';
 let instance=0;
-const STEPS=48, PI=Math.PI;
+const STEPS=44, PI=Math.PI;
+export const RIBBON_MORPH_MS=240;
+const RESPONSE=.028;
 const clamp=(n)=>Math.max(0,Math.min(1,n));
 const round=n=>Math.round(n*100)/100;
 const V=[[27,34],[31,49],[43,71],[56,92],[68,102],[81,93],[96,72],[106,47],[111,28]];
@@ -27,29 +29,38 @@ function halo(t,diamond){
 }
 const bases=Array.from({length:STEPS+1},(_,i)=>{
  const t=i/STEPS;
- return {v:catmull(t),c:halo(t,false),d:halo(t,true),sin:Math.sin(PI*t),twist:Math.cos((t-.18)*PI*2),pulse:Math.sin(2*PI*t)};
+ return {v:catmull(t),c:halo(t,false),d:halo(t,true),sin:Math.sin(PI*t),twist:Math.cos((t-.18)*PI*2)};
 });
-function geometry(c,d,level){
- const points=bases.map(({v,c:o,d:h,sin,pulse})=>[
-  v[0]+(o[0]-v[0])*c+(h[0]-v[0])*d+pulse*level*4,
-  v[1]+(o[1]-v[1])*c+(h[1]-v[1])*d+sin*level*3
+function geometry(c,d){
+ const points=bases.map(({v,c:o,d:h})=>[
+  v[0]+(o[0]-v[0])*c+(h[0]-v[0])*d,
+  v[1]+(o[1]-v[1])*c+(h[1]-v[1])*d
  ]);
  return points.map(([x,y],i)=>{
   const [a,b]=points[Math.max(0,i-1)],[p,q]=points[Math.min(STEPS,i+1)];
   const tangent=Math.hypot(p-a,q-b)||1,{sin,twist}=bases[i];
   const body=(13.8+4.8*sin+3.3*twist)*(1-(c+d)*.23),taper=.42+.58*Math.pow(sin,.28);
-  return [x,y,-(q-b)/tangent,(p-a)/tangent,(body+level*2.6)*taper];
+  return [x,y,-(q-b)/tangent,(p-a)/tangent,body*taper];
  });
 }
-function band(rails,lo,hi){
+function band(rails,lo,hi,rounded=true){
  const edge=f=>rails.map(([x,y,nx,ny,w],i)=>{
   const k=typeof f==='function'?f(i/STEPS):f;
-  return round(x+nx*w*k)+','+round(y+ny*w*k);
+  return [x+nx*w*k,y+ny*w*k];
  });
- return 'M'+edge(lo).concat(edge(hi).reverse()).join('L')+'Z';
+ const front=edge(lo),back=edge(hi).reverse(),xy=([x,y])=>round(x)+','+round(y);
+ // Semicircular caps follow the tangent so the ends soften into the band.
+ const cap=(from,to,rail,direction)=>{
+  const k=Math.hypot(to[0]-from[0],to[1]-from[1])*2/3;
+  const dx=rail[3]*direction*k,dy=-rail[2]*direction*k;
+  return 'C'+xy([from[0]+dx,from[1]+dy])+' '+xy([to[0]+dx,to[1]+dy])+' '+xy(to);
+ };
+ if(!rounded)return 'M'+front.concat(back).map(xy).join('L')+'Z';
+ return 'M'+front.map(xy).join('L')+cap(front.at(-1),back[0],rails.at(-1),1)
+  +'L'+back.slice(1).map(xy).join('L')+cap(back.at(-1),front[0],rails[0],-1)+'Z';
 }
 function eyePath(ry,smile){
- const width=6.2,top=-ry*(1+.4*smile),lower=ry*(1-smile)-ry*.38*smile;
+ const width=6.7,top=-ry*(1+.4*smile),lower=ry*(1-smile)-ry*.38*smile;
  return 'M'+(-width)+',0 C'+(-width*.7)+','+round(top)+' '+(width*.75)+','+round(top)+' '+width+',0 C'+(width*.72)+','+round(lower)+' '+(-width*.8)+','+round(lower)+' '+(-width)+',0Z';
 }
 
@@ -70,23 +81,25 @@ export function createRibbonShape(root){
  gradient('linearGradient','edge',{gradientUnits:'userSpaceOnUse',x1:12,y1:32,x2:120,y2:125},[
   [0,'#529a99'],[.29,'#154c64'],[.64,'#10335e'],[1,'#152b5b']]);
  gradient('linearGradient','satin',{gradientUnits:'userSpaceOnUse',x1:11,y1:68,x2:106,y2:125},[
-  [0,'#86e0cf'],[.18,'#a2efd7'],[.43,'#29b9b5'],[.67,'#3678ad'],[.84,'#2c519d'],[1,'#544d94']]);
+  [0,'#93daca'],[.21,'#a8e3d4'],[.46,'#45b7b4'],[.68,'#4282ae'],[.86,'#34589a'],[1,'#555894']]);
  gradient('linearGradient','turn',{gradientUnits:'userSpaceOnUse',x1:18,y1:96,x2:117,y2:40},[
-  [0,'#054a72',.78],[.3,'#164d78',.23],[.56,'#286897',.54],[.8,'#a3f5de',.4],[1,'#d4fff2',.56]]);
+  [0,'#105073',.46],[.3,'#174f70',.12],[.56,'#2a7194',.25],[.8,'#a4e8d8',.18],[1,'#d2fff2',.28]]);
  gradient('linearGradient','gloss',{gradientUnits:'userSpaceOnUse',x1:22,y1:37,x2:110,y2:112},[
-  [0,'#f0fff8',.87],[.33,'#b8fff1',.51],[.62,'#94e0f3',.01],[1,'#d5dcff',.53]]);
+  [0,'#effff8',.56],[.33,'#c4fff1',.3],[.62,'#94e0f3',.01],[1,'#d5dcff',.26]]);
  gradient('radialGradient','iris',{cx:'42%',cy:'30%',r:'72%'},[[0,'#15546c'],[.54,'#0b344d'],[1,'#07172e']]);
  const shadow=node('ellipse',{cx:70,cy:123,rx:39,ry:10,fill:url('shadow')},svg);
- const floating=node('g',{},svg);
+ gradient('radialGradient','face',{cx:'47%',cy:'46%',r:'55%'},[[0,'#3a829f',.53],[.57,'#286a89',.3],[1,'#204560',0]]);
+ const floating=node('g',{class:'velia-ribbon-pose'},svg);
+ const face=node('ellipse',{cx:70,cy:69,rx:29,ry:25,fill:url('face'),opacity:0},floating);
  const under=node('path',{fill:url('edge'),stroke:url('edge'),'stroke-width':2.4,'stroke-linejoin':'round',transform:'translate(1.8 3.3)'},floating);
  const body=node('path',{fill:url('satin'),stroke:url('satin'),'stroke-width':2.2,'stroke-linejoin':'round'},floating);
  const fold=node('path',{fill:url('turn')},floating),gloss=node('path',{fill:url('gloss')},floating);
  const eyeGroup=node('g',{class:'velia-mascot-eyes'},floating);
  const eyes=[0,1].map(()=>{
   const g=node('g',{},eyeGroup);
-  const rim=node('path',{fill:'#b9f4eb','fill-opacity':.8,stroke:'#e6fff7','stroke-opacity':.8,'stroke-width':1.5},g);
+  const rim=node('path',{fill:'#a9ddd9','fill-opacity':.75,stroke:'#e6fff7','stroke-opacity':.55,'stroke-width':1.25},g);
   const iris=node('path',{fill:url('iris'),stroke:'#0c2c44','stroke-width':.4},g);
-  const shine=node('circle',{cx:-1.45,cy:-1.45,r:.92,fill:'#ecfff9'},g);
+  const shine=node('circle',{cx:-1.45,cy:-1.45,r:1.06,fill:'#ecfff9'},g);
   const brow=node('path',{d:'M-4.8 -6.8Q0 -9.5 4.7 -7',fill:'none',stroke:'#0b3954','stroke-width':1.05,'stroke-linecap':'round'},g);
   return {g,rim,iris,shine,brow};
  });
@@ -95,48 +108,75 @@ export function createRibbonShape(root){
  const request=win?.requestAnimationFrame?.bind(win),cancel=win?.cancelAnimationFrame?.bind(win);
  const now=()=>win?.performance?.now?.()??Date.now();
  let phase='idle',expression='neutral',energy=0;
- let current=[...PHASE.idle,0,...FACE.neutral],from=current,to=current;
- let start=0,duration=0,frame=null,dead=false;
+ let current=[...PHASE.idle,...FACE.neutral],from=current,to=current,velocity=current.map(()=>0),startVelocity=velocity;
+ let start=0,frame=null,dead=false,paintedGeometry='',paintedEnergy=-1;
+ function paintEnergy(){
+  if(energy===paintedEnergy)return;
+  paintedEnergy=energy;
+  const motion=mq?.matches?0:energy;
+  if(floating.style)floating.style.transform=motion?'rotate('+round(motion*2.3)+'deg) scale('+round(1+motion*.042)+')':'none';
+ }
  function paint(){
-  const [c,d,ey,level,l,r,sl,sr,smile,width,dx,dy,brows]=current,motion=mq?.matches?0:level;
-  const rails=geometry(c,d,motion),outline=band(rails,-1,1);
-  under.setAttribute('d',outline);body.setAttribute('d',outline);
-  fold.setAttribute('d',band(rails,.31,t=>1-.07*Math.sin(PI*t)));
-  gloss.setAttribute('d',band(rails,t=>-.65+.24*Math.sin(PI*t),t=>-.15+.13*Math.sin(2*PI*t)));
-  floating.setAttribute('transform','rotate('+round(motion*(2.8-2*c))+' 70 76)');
-  attrs(shadow,{rx:round(39-5*c-5*d+3*motion),opacity:round(1-.16*c-.09*d-.07*motion)});
+  let [c,d,ey,l,r,sl,sr,smile,width,dx,dy,brows]=current;
+  c=clamp(c);d=clamp(d);
+  const total=Math.max(1,c+d);c/=total;d/=total;
+  const key=c.toFixed(3)+':'+d.toFixed(3);
+  if(key!==paintedGeometry){
+   paintedGeometry=key;
+   const rails=geometry(c,d),outline=band(rails,-1,1);
+   under.setAttribute('d',outline);body.setAttribute('d',outline);
+   fold.setAttribute('d',band(rails,.34,t=>1-.1*Math.sin(PI*t),false));
+   gloss.setAttribute('d',band(rails,t=>-.69+.2*Math.sin(PI*t),t=>-.12+.1*Math.sin(2*PI*t),false));
+   attrs(shadow,{rx:round(39-5*c-5*d),opacity:round(1-.16*c-.09*d)});
+   attrs(face,{opacity:round(c*.65+d*.6),rx:round(29+4*d),ry:round(25+3*d)});
+  }
+  paintEnergy();
   for(const [i,e] of eyes.entries()){
-   const open=i?r:l,slant=i?sr:sl,x=70+(i?8.45:-8.45)+dx,y=ey+dy+(i?-.14:.14)*brows;
+   const open=i?r:l,slant=i?sr:sl,x=70+(i?8.9:-8.9)+dx,y=ey+dy+(i?-.14:.14)*brows;
    e.g.setAttribute('transform','translate('+round(x)+','+round(y)+') rotate('+round(slant)+') scale('+round(width)+',1)');
-   const path=eyePath(5.6*open,smile);
+   const path=eyePath(6.15*Math.max(.3,open),clamp(smile));
    e.rim.setAttribute('d',path);e.iris.setAttribute('d',path);
    attrs(e.shine,{cy:round(-1.65*open-1.01*smile),opacity:round(1-smile*.72)});
    attrs(e.brow,{transform:'translate(0,'+round(-brows-(open-1)*4)+')',opacity:round(clamp(.46+Math.abs(brows)*.28))});
   }
  }
- const target=()=>[...PHASE[phase],mq?.matches?0:energy,...FACE[expression]];
+ const target=()=>[...PHASE[phase],...FACE[expression]];
  function stopFrame(){if(frame!==null)cancel?.(frame);frame=null;}
- function instant(){stopFrame();current=target();paint();}
+ function instant(){stopFrame();current=to=target();velocity=current.map(()=>0);paint();}
+ // Retarget in flight without resetting velocity, e.g. when a reply is interrupted.
+ function advance(ts){
+  const time=Math.max(0,ts-start);
+  if(time>=RIBBON_MORPH_MS){current=to;velocity=to.map(()=>0);return false;}
+  const decay=Math.exp(-RESPONSE*time);
+  current=from.map((value,i)=>{
+   const delta=value-to[i],sum=startVelocity[i]+RESPONSE*delta;
+   return to[i]+(delta+sum*time)*decay;
+  });
+  velocity=from.map((value,i)=>{
+   const delta=value-to[i],sum=startVelocity[i]+RESPONSE*delta;
+   return (startVelocity[i]-RESPONSE*sum*time)*decay;
+  });
+  return true;
+ }
  function step(ts){
   frame=null;if(dead)return;
-  const t=clamp((ts-start)/Math.max(1,duration)),e=t*t*(3-2*t);
-  current=from.map((v,i)=>v+(to[i]-v)*e);paint();
-  if(t<1&&request)frame=request(step);
+  const running=advance(ts);paint();
+  if(running&&request)frame=request(step);
  }
  function update({phase:nextPhase,expression:nextExpression,level}={}){
   if(dead)return;
   nextPhase=Object.hasOwn(PHASE,nextPhase)?nextPhase:phase;
   nextExpression=Object.hasOwn(FACE,nextExpression)?nextExpression:expression;
-  level=nextPhase==='speaking'&&!mq?.matches&&Number.isFinite(level)?clamp(level):0;
-  const changed=nextPhase!==phase||nextExpression!==expression;
-  if(!changed&&Math.abs(level-energy)<.015)return;
-  if(phase==='speaking'&&nextPhase!=='speaking')current=current.map((v,i)=>i===3?0:v);
-  phase=nextPhase;expression=nextExpression;energy=level;to=target();
+  const nextEnergy=nextPhase==='speaking'&&!mq?.matches&&Number.isFinite(level)?Math.round(clamp(level)*32)/32:0;
+  if(nextEnergy!==energy){energy=nextEnergy;paintEnergy();}
+  if(nextPhase===phase&&nextExpression===expression)return;
+  const time=now();if(frame!==null)advance(time);
+  phase=nextPhase;expression=nextExpression;
   if(mq?.matches||!request){instant();return;}
-  if(changed||frame===null){from=current;start=now();duration=changed?390:90;}
+  from=current;startVelocity=velocity;to=target();start=time;
   if(frame===null)frame=request(step);
  }
- const motionChange=()=>{if(mq?.matches)energy=0;instant();};
+ const motionChange=()=>{if(mq?.matches)energy=0;paintedEnergy=-1;instant();};
  mq?.addEventListener?.('change',motionChange);
  if(!mq?.addEventListener)mq?.addListener?.(motionChange);
  paint();
