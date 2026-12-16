@@ -41,3 +41,12 @@ configuration, and at least one additional fixed real-season evaluation.
 Use `--synthetic` for a plumbing smoke test. Even a large synthetic metric
 improvement never qualifies for public use. The pilot does not claim improved
 real-match results until independently tested on actual licensed seasons.
+
+## Fixed-season diagnostic (not qualified)
+
+- Data: [openfootball/football.json](https://github.com/openfootball/football.json/tree/254520874b77d916d77ce64888e7889963b4efc6), which declares its data public domain. Source files: `2023-24/en.1.json` and `2024-25/en.1.json` at that exact revision.
+- Historical evaluation used match-date buckets encoded as UTC midnight **only as day labels**, disregarding upstream clock times without a verified zone. Availability was conservatively modelled as the next seventh day, not represented as a measured result-publication time. This assumption does not affect the split: the entire 2023–24 season predates the frozen 2024-08-01 cutoff by over two months.
+- The parser's source values were `date`, `team1`, `team2`, and `score.ft` (mapped to stable team names by the source). There are 380 training matches and 380 holdout matches across 36 weekly buckets.
+- Model covered 272 holdout fixtures; 108 used the same empirical baseline for both methods because Ipswich, Leicester or Southampton did not appear in training. No match was omitted.
+- Full holdout log loss: 1.065023 (model + fallback) vs 1.083155 (baseline). Multiclass Brier: 0.645047 vs 0.657070. Paired weekly bootstrap 95% log-loss difference interval: [-0.044585, +0.010654]. It crosses zero; **not qualified**.
+- Machine verification used the exact optional 1.13.2 wheel, importing only the Dixon–Coles model module in an isolated smoke environment with the numerical stack already installed. The ordinary full wheel-only dependency install was blocked by upstream `socks` availability in that environment. No deployments or production dependencies changed.
