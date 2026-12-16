@@ -90,6 +90,51 @@ def beyond_cutoff(row, url, cutoff):
     return False
 
 
+
+_WIRE = re.compile(
+    r"^(?:by\s+(?:(?:[a-z.'-]+\s+){0,5})|[a-z][a-z ,.'-]{0,55}\s*\()"
+    r"(reuters|associated press|agence france-presse|afp|ap)(?=\b)",
+    re.I,
+)
+_WIRE_HOSTS = {"reuters.com":"reuters","apnews.com":"ap","afp.com":"afp"}
+_NUMERIC = re.compile(r"(?<!\w)[+-]?\d+(?:[.,]\d+)*(?:\s*%)?")
+_NEGATIONS = frozenset({"no","not","never","none","without","failed","denied","cannot","нет","не","без","отказался","değil","yok"})
+
+
+def _story_signature(title, excerpt, outlet):
+    words=re.findall(r"\w+",excerpt.casefold())
+    shingles={tuple(words[i:i+5]) for i in range(len(words)-4)}
+    marker=_WIRE.match(excerpt)
+    wire=_WIRE_HOSTS.get(outlet)
+    if marker and not wire:
+        prefix=marker.group(1).casefold()
+        wire={"associated press":"ap","agence france-presse":"afp"}.get(prefix,prefix)
+    figures={re.sub(r"\s+","",number) for number in _NUMERIC.findall(excerpt)}
+    tokens=set(words)
+    return (tokens,shingles,set(re.findall(r"\w+",title.casefold())),
+            wire,figures,tokens&_NEGATIONS)
+
+
+def _copied_story(current, prior):
+    words, shingles, titles, wire, figures, negatives = current
+    old_words, old_shingles, old_titles, old_wire, old_figures, old_negatives = prior
+    # Even very similar reports might be material corrections. Different
+    # figures or polarity are kept; conservatism matters more than recall.
+    if (figures and old_figures and figures != old_figures) or negatives != old_negatives:
+        return False
+    literal=min(len(shingles),len(old_shingles))
+    if literal>=7 and len(shingles&old_shingles)/literal>=.80:
+        return True
+    smaller=min(len(words),len(old_words))
+    shared=len(words&old_words)
+    if smaller>=15 and shared/len(words|old_words)>=.90:
+        return True
+    # Attribution is supporting evidence only; the agency carries many stories.
+    return bool(wire and wire==old_wire and smaller>=12 and min(len(titles),len(old_titles))>=5
+                and len(titles&old_titles)/len(titles|old_titles)>=.75
+                and shared/len(words|old_words)>=.45)
+
+
 def evidence_rows(search_result, now=None, *, cutoff=None):
     from desktop.web_search import public_url
     now = now or datetime.now(timezone.utc)
@@ -111,8 +156,8 @@ def evidence_rows(search_result, now=None, *, cutoff=None):
         excerpt = " ".join(str(row.get("snippet") or "").split())[:500]
         if not title or len(excerpt)<12 or excerpt.casefold() in excerpts:
             continue
-        fingerprint=set(re.findall(r"\w+",excerpt.casefold()))
-        if len(fingerprint)>=15 and any(len(fingerprint&old)/len(fingerprint|old)>=.9 for old in fingerprints):
+        fingerprint=_story_signature(title,excerpt,outlet)
+        if any(_copied_story(fingerprint,old) for old in fingerprints):
             continue
         fingerprints.append(fingerprint)
         seen.add(outlet)
@@ -244,14 +289,29 @@ def news_report(text, sources):
             "unknowns":[field({"text":v},"text",360,1) for v in obj["unknowns"]]}
 
 
-def setup_deepalpha(app, *, session_for, same_origin, json_response, origin, web_search, generate, authorize_model):
+def setup_deepalpha(app, *, session_for, same_origin, json_response, origin, web_search, generate, authorize_model, news_discovery=None):
     import hashlib
+    import os
+    from desktop.deepalpha_news_leads import GdeltLeads, discovery_link
     from desktop.web_search import SearchUnavailable
     from desktop.mission_schema import MissionError
     slots=set()
     recent={}
     global_runs=deque()
     daily_runs=deque()
+    if news_discovery is None and os.getenv("VELIA_DEEPALPHA_GDELT_LOOKUP")=="1":
+        news_discovery=GdeltLeads()
+
+    async def discover(question, rows, cutoff):
+        link=discovery_link(question)
+        if not link:
+            return {}
+        extra={"news_discovery_url":link}
+        if news_discovery is not None:
+            leads=await news_discovery.discover(question,{r["url"] for r in rows},cutoff)
+            if leads:
+                extra["news_leads"]=leads
+        return extra
 
     async def handle(request):
         def error(code,status):
@@ -310,7 +370,17 @@ def setup_deepalpha(app, *, session_for, same_origin, json_response, origin, web
                 return error("deepalpha_unavailable",503)
             # Only search the public event question. No account, rules, URL or quote.
             scope="event_news" if news else "forecast"
-            rows=evidence_rows(await asyncio.wait_for(web_search.search(prepared["question"],scope=scope),16),now)
+            try:
+                rows=evidence_rows(await asyncio.wait_for(web_search.search(prepared["question"],scope=scope),16),now)
+            except (SearchUnavailable,TimeoutError):
+                extra=await discover(prepared["question"],[],now)
+                # A provider outage is not an evidence verdict. Let the browser show the discovery option.
+                if not extra:
+                    raise
+                return json_response({"ok":True,"sources":[],"as_of":now.isoformat(timespec="seconds"),
+                    "primary_unavailable":True, **extra, **(
+                        {"news":{"status":"insufficient","claims":[],"unknowns":[]}} if news else
+                        {"forecast":empty_report(),"market_quote":prepared["quote"],"market_url":prepared["url"]})},200)
             public=[{k:r[k] for k in ("id","title","url","published_at","date_basis")} for r in rows]
             if news:
                 digest={"status":"insufficient","claims":[],"unknowns":[]}
@@ -322,7 +392,8 @@ def setup_deepalpha(app, *, session_for, same_origin, json_response, origin, web
                         digest=news_report(await asyncio.wait_for(generate("velia-flash",messages,max_tokens=1500),60),rows)
                     except (ValueError,TypeError,TimeoutError,MissionError):
                         return error("deepalpha_model_unavailable",503)
-                return json_response({"ok":True,"news":digest,"sources":public,"as_of":now.isoformat(timespec="seconds")},200)
+                extra=await discover(prepared["question"],rows,now) if digest["status"]!="covered" else {}
+                return json_response({"ok":True,"news":digest,"sources":public,"as_of":now.isoformat(timespec="seconds"),**extra},200)
             deadline=datetime.fromisoformat(prepared["deadline"]).replace(tzinfo=timezone.utc)
             if datetime.now(timezone.utc)>=deadline:
                 return error("deepalpha_deadline",422)
@@ -337,9 +408,10 @@ def setup_deepalpha(app, *, session_for, same_origin, json_response, origin, web
                     result=report(generated,rows,now=now,deadline=deadline,question=prepared["question"],rules=prepared["rules"])
                 except (ValueError,TypeError,TimeoutError,MissionError):
                     return error("deepalpha_model_unavailable",503)
+            extra=await discover(prepared["question"],rows,now) if result["status"] in {"insufficient_evidence","conflicting_evidence"} else {}
             if datetime.now(timezone.utc)>=deadline:
                 return error("deepalpha_deadline",422)
-            return json_response({"ok":True,"forecast":result,"sources":public,
+            return json_response({"ok":True,"forecast":result,"sources":public,**extra,
                                   "as_of":now.isoformat(timespec="seconds"),"market_quote":prepared["quote"],
                                   "market_url":prepared["url"]},200)
         except (SearchUnavailable,TimeoutError):

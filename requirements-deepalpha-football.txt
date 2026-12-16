@@ -1,0 +1,2 @@
+# Offline football lab only; not a production or transitive lock.
+penaltyblog==1.13.2

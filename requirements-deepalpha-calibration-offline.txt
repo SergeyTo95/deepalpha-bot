@@ -1,0 +1,2 @@
+# Optional sandbox only. Do not add to gateway or production Docker requirements.
+venn-abers==1.5.4

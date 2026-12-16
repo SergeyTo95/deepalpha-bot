@@ -54,6 +54,25 @@ function sourceCaption(source){
  const shown=d&&Number.isFinite(d.getTime())&&d.toISOString().startsWith(date)?d.toLocaleDateString('ru-RU',{timeZone:'UTC'}):null;
  return [host,shown?(source.date_basis==='url'?'дата в ссылке: ':'')+shown:'дата не указана'].filter(Boolean).join(' · ');
 }
+function appendDiscovery(output,result){
+ if(result.primary_unavailable)output.append(el('p','Основной поиск временно недоступен. Источники не проверены.','feature-notice'));
+ let link;
+ try{const url=new URL(result.news_discovery_url);if(url.origin==='https://api.gdeltproject.org'&&
+  url.pathname==='/api/v2/doc/doc'&&!url.username&&!url.password)link=url.href;}catch{}
+ if(!link)return;
+ const block=el('details');block.open=true;
+ block.append(el('summary','Проверить дополнительные публикации'),
+  el('p','Это ссылки для самостоятельной проверки, не подтверждения исхода. Они не влияют на прогноз.','field-hint'));
+ const leads=Array.isArray(result.news_leads)?result.news_leads.slice(0,4):[];
+ if(leads.length){
+  const list=el('ul');
+  for(const lead of leads){if(typeof lead?.title!=='string'||typeof lead.url!=='string')continue;
+   const li=el('li');li.append(anchor(lead.url,lead.title));list.append(li);}
+  block.append(list);
+ }
+ const attribution=el('p');attribution.append(anchor(link,'Открыть поиск публикаций'),document.createTextNode(' · Источник: '),
+  anchor('https://www.gdeltproject.org/','The GDELT Project'));block.append(attribution);output.append(block);
+}
 const messages={
  deepalpha_deadline:'Укажи будущие дату и время, к которым должен определиться исход.',
  deepalpha_invalid_event:'Проверь вопрос, условия и ссылку. Подойдут ссылки на событие или рынок на polymarket.com.',
@@ -175,6 +194,7 @@ function mountForecast(root,{signal,account,isCurrent,draft={}}){
         li.append(anchor(source.url,'['+source.id+'] '+source.title),el('p',sourceCaption(source),'field-hint'));list.append(li);}
       const details=el('details');details.append(el('summary','Источники ('+sources.length+')'),list);output.append(details);
     }
+    appendDiscovery(output,result);
     const ref=marketReference(result.market_url||'');if(ref){const line=el('p');line.append(anchor(ref,'Ссылка, которую ты указал'));output.append(line);}
     const stamp=new Date(result.as_of);if(Number.isFinite(stamp.getTime()))
       output.append(el('p','На '+stamp.toLocaleString('ru-RU',{timeZone:'UTC'})+' UTC. Оценка может измениться с новыми данными.','field-hint'));
@@ -237,6 +257,7 @@ function mountNews(root,{account,signal,isCurrent,draft}){
       const list=el('ul');for(const s of sources){const row=el('li');row.append(anchor(s.url,'['+s.id+'] '+s.title),el('p',sourceCaption(s),'field-hint'));list.append(row);}
       const details=el('details');details.append(el('summary','Источники ('+sources.length+')'),list);output.append(details);
     }
+    appendDiscovery(output,result);
     const stamp=new Date(result.as_of);
     if(Number.isFinite(stamp.getTime()))output.append(el('p','Проверено '+stamp.toLocaleString('ru-RU',{timeZone:'UTC'})+' UTC','field-hint'));
     say('Разбор готов.');output.hidden=false;title.focus({preventScroll:true});title.scrollIntoView({block:'start'});
