@@ -16,9 +16,14 @@ ACCOUNT=hashlib.sha256((ORIGIN+":42").encode()).hexdigest()[:24]
 STAMP=datetime.now(timezone.utc).date().isoformat()
 EVIDENCE=[{"title":"Public source A","snippet":"Agency has committed to a schedule.","url":"https://example.com/article","published_at":STAMP},
           {"title":"Public source B","snippet":"A procedural delay remains possible.","url":"https://example.net/article","published_at":STAMP}]
-MODEL={"status":"estimated","yes":62,"range":{"low":58,"high":66},"summary":"Some support","uncertainty":"The decision is pending","arguments":[
-    {"side":"yes","text":"First factor","source":1,"evidence":"Agency has committed to a schedule."},
-    {"side":"no","text":"Second factor","source":2,"evidence":"A procedural delay remains possible."}]}
+QUESTION="Will the stated event happen?"
+RULES="Yes only if the official decision is published."
+MODEL={"settlement":{"match":"exact","question_excerpt":QUESTION,"rule_excerpt":RULES},"status":"estimated","yes":62,"range":{"low":58,"high":66},"summary":"Some support","uncertainty":"The decision is pending","arguments":[
+    {"side":"yes","text":"First factor","source":1,"relation":"direct","evidence":"Agency has committed to a schedule."},
+    {"side":"no","text":"Second factor","source":2,"relation":"direct","evidence":"A procedural delay remains possible."}]}
+
+def evaluated(raw,sources,**options):
+    return report(raw,sources,question=QUESTION,rules=RULES,**options)
 
 def payload(**patch):
     today=datetime.now(timezone.utc)
@@ -33,9 +38,9 @@ def test_inputs_and_output_validation():
                 "https://polymarket.com@evil.org/event/a","https://polymarket.com/private"):
         with pytest.raises(ValueError):
             request_data(payload(url=url),now)
-    refused=report(json.dumps({**MODEL,"arguments":[MODEL["arguments"][0]]}),evidence_rows({"results":EVIDENCE}))
+    refused=evaluated(json.dumps({**MODEL,"arguments":[MODEL["arguments"][0]]}),evidence_rows({"results":EVIDENCE}))
     assert refused["yes"] is None and refused["summary"]==""
-    assert report(json.dumps(MODEL),evidence_rows({"results":EVIDENCE}))["yes"]==62
+    assert evaluated(json.dumps(MODEL),evidence_rows({"results":EVIDENCE}))["yes"]==60
 
 def app_with(rows, calls):
     async def session(request):
@@ -72,9 +77,9 @@ async def check_forecast_route():
         res=await client.post(PATH,json=payload(),headers=headers)
         assert res.status==200
         body=await res.json()
-        assert body["forecast"]["yes"]==62 and body["market_quote"]==57
+        assert body["forecast"]["yes"]==60 and body["market_quote"]==57
         assert len(body["sources"])==2
-        assert body["forecast"]["range"]=={"low":52,"high":72}
+        assert body["forecast"]["range"]=={"low":45,"high":75}
         assert body["sources"][0]["date_basis"]=="metadata"
         assert (await client.post(PATH,json=payload(),headers=headers)).status==429
     assert calls==["Will the stated event happen?", "velia-flash"]
@@ -95,14 +100,14 @@ async def check_one_outlet():
 def test_grounding_duplicate_keys_and_stale_near_term_refuse_forecast():
     now=datetime.now(timezone.utc)
     sources=evidence_rows({"results":[{**x,"published_at":"2004-01-01"} for x in EVIDENCE]},now)
-    assert report(json.dumps(MODEL),sources,now=now,deadline=now+timedelta(days=6))["yes"] is None
-    assert report(json.dumps(MODEL),sources,now=now,deadline=now+timedelta(days=60))["yes"]==62
+    assert evaluated(json.dumps(MODEL),sources,now=now,deadline=now+timedelta(days=6))["yes"] is None
+    assert evaluated(json.dumps(MODEL),sources,now=now,deadline=now+timedelta(days=60))["yes"]==60
     invented={**MODEL,"arguments":[MODEL["arguments"][0],{**MODEL["arguments"][1],"evidence":"Unseen and invented quote"}]}
-    assert report(json.dumps(invented),sources)["yes"] is None
+    assert evaluated(json.dumps(invented),sources)["yes"] is None
     with pytest.raises(ValueError):
-        report(json.dumps(MODEL).replace('"yes": 62','"yes": 62, "yes": 99'),sources)
+        evaluated(json.dumps(MODEL).replace('"yes": 62','"yes": 62, "yes": 99'),sources)
     for state in ("resolved","conflicting_evidence"):
-        dismissed=report(json.dumps({**MODEL,"status":state}),sources)
+        dismissed=evaluated(json.dumps({**MODEL,"status":state}),sources)
         assert dismissed["yes"] is None and dismissed["status"]==state
 
 def test_evidence_collapses_subdomains_and_identical_reports():
@@ -158,3 +163,48 @@ async def check_news_route():
         assert result["news"]["claims"][0]["sources"]==[1,2]
         assert "forecast" not in result and "market_quote" not in result
     assert calls==["An unrelated public event"]
+
+
+def test_wrong_settlement_or_context_only_refuses_number():
+    sources=evidence_rows({"results":EVIDENCE})
+    for settlement in ({**MODEL["settlement"],"match":"different"},
+                       {**MODEL["settlement"],"rule_excerpt":"An unrelated contract settles at noon."}):
+        assert evaluated(json.dumps({**MODEL,"settlement":settlement}),sources)["yes"] is None
+    assert evaluated(json.dumps({**MODEL,"arguments":[{**arg,"relation":"context"} for arg in MODEL["arguments"]]}),sources)["yes"] is None
+
+
+def test_known_future_publications_cannot_enter_model_context():
+    cutoff=datetime(2026,12,16,10,0,tzinfo=timezone.utc)
+    rows=[{**EVIDENCE[0],"published_at":"2026-12-16T12:01:00+02:00"},
+          {**EVIDENCE[1],"published_at":"2026-12-16T11:59:00+02:00"},
+          {**EVIDENCE[0],"url":"https://other.org/2026/12/17/story","published_at":None}]
+    assert [source["url"] for source in evidence_rows({"results":rows},cutoff)]==[EVIDENCE[1]["url"]]
+
+def test_deadline_expiring_during_model_refuses_stale_result(monkeypatch):
+    from desktop import deepalpha_forecast
+    now=datetime.now(timezone.utc).replace(second=0,microsecond=0)
+    deadline=now+timedelta(minutes=2)
+    pending=iter((now,now,deadline))
+    class ControlledClock(datetime):
+        @classmethod
+        def now(cls,tz):
+            return next(pending)
+    monkeypatch.setattr(deepalpha_forecast,"datetime",ControlledClock)
+    calls=[]
+    async def check():
+        async with TestClient(TestServer(app_with(EVIDENCE,calls))) as client:
+            res=await client.post(PATH,json=payload(deadline=deadline.strftime("%Y-%m-%dT%H:%M")),
+                headers={**HEADERS,"X-Fixture":"1"})
+            assert res.status==422
+            assert (await res.json())["error"]=="deepalpha_deadline"
+    asyncio.run(check())
+    assert calls==[QUESTION,"velia-flash"]
+
+
+def test_search_preserves_intraday_cutoff_instead_of_hiding_future_date():
+    from desktop.web_search import forecast_source_date
+    now=datetime(2026,12,16,11,0,tzinfo=timezone.utc)
+    publication=forecast_source_date({"publishedDate":"2026-12-16T14:30:00+03:00"},
+        today=now.date(),retain_time=True,exclude_future=False)
+    assert publication=="2026-12-16T11:30:00+00:00"
+    assert evidence_rows({"results":[{**EVIDENCE[0],"published_at":publication}]},now)==[]

@@ -24,7 +24,7 @@ MAX_RESPONSE = 256 * 1024
 HEALTH_DOMAINS = ("nhs.uk", "cdc.gov", "nhlbi.nih.gov", "niddk.nih.gov", "nice.org.uk", "who.int")
 
 
-def forecast_source_date(row, *, today=None):
+def forecast_source_date(row, *, today=None, retain_time=False, exclude_future=True):
     """Explicit publication dates only: never substitute crawl or retrieval time."""
     today = today or datetime.now(timezone.utc).date()
     for key in ("published_at", "published_date", "publishedDate", "datePublished", "page_age", "date"):
@@ -35,7 +35,15 @@ def forecast_source_date(row, *, today=None):
             stamp = date.fromisoformat(raw[:10])
         except ValueError:
             continue
-        if stamp <= today:
+        if stamp <= today or not exclude_future:
+            if retain_time and len(raw)>10:
+                try:
+                    timestamp=datetime.fromisoformat(raw.upper())
+                    if timestamp.tzinfo is None:
+                        timestamp=timestamp.replace(tzinfo=timezone.utc)
+                    return timestamp.astimezone(timezone.utc).isoformat(timespec="seconds")
+                except ValueError:
+                    continue
             return stamp.isoformat()
     return None
 
@@ -321,7 +329,7 @@ class WebSearch:
                 seen_titles.add(title_key)
                 selected.append({"title": title, "url": url, "snippet": snippet})
                 if scope in {"forecast", "event_news"}:
-                    published = forecast_source_date(row)
+                    published = forecast_source_date(row, retain_time=True, exclude_future=False)
                     if published:
                         selected[-1]["published_at"] = published
                 if len(selected) == (6 if scope in {"forecast", "event_news"} else 3):

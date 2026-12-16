@@ -25,6 +25,10 @@ export function deepAlphaIntent(value){
  const clean=value.normalize('NFKC').trim();
  const m=clean.match(/^(?:(?:велия|velia)[,\s]+)?(?:deepalpha|дипальфа)[,:\s]+(?:(?:проанализируй|разбери|analyze)\s+)?(https:\/\/(?:www\.)?polymarket\.com\/(?:[a-z]{2}\/)?(?:event|market)\/[a-z0-9-]{1,200}(?:\/[a-z0-9-]{1,200})?\/?)(?:[?#]\S*)?$/iu);
  if(m)return {url:m[1]};
+ const onlyLink=clean.match(/^(https:\/\/(?:www\.)?polymarket\.com\/(?:[a-z]{2}\/)?(?:event|market)\/[a-z0-9-]{1,200}(?:\/[a-z0-9-]{1,200})?\/?)(?:[?#]\S*)?$/iu);
+ if(onlyLink)return {url:onlyLink[1]};
+ const marketRequest=clean.match(/^(?:(?:велия|velia)[,\s]+)?(?:deepalpha|дипальфа)[,:\s]+(?:прогноз\s+(?:на|по)|(?:найди|проверь|разбери)\s+рынок|forecast\s+(?:for|on))\s+(.{5,280})$/iu);
+ if(marketRequest&&!/^https?:\/\//iu.test(marketRequest[1]))return {marketQuery:marketRequest[1]};
  const news=clean.match(/^(?:(?:велия|velia)[,\s]+)?(?:deepalpha|дипальфа)[,:\s]+(?:новости(?:\s+про)?|разбери(?:\s+новости(?:\s+про)?)?|news(?:\s+about)?)\s+(.{8,280})$/iu);
  return news&&!/^https?:\/\//iu.test(news[1])?{topic:news[1]}:null;
 }

@@ -8,7 +8,11 @@ const pct=n=>new Intl.NumberFormat('ru-RU',{maximumFractionDigits:2}).format(n)+
 const localMinute=d=>new Date(d.getTime()-d.getTimezoneOffset()*60000).toISOString().slice(0,16);
 export function deadlineToUtc(v){
  if(typeof v!=='string'||!/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}$/u.test(v))return '';
- const d=new Date(v);return Number.isFinite(d.getTime())&&localMinute(d)===v?d.toISOString().slice(0,16):'';
+ const d=new Date(v);if(!Number.isFinite(d.getTime())||localMinute(d)!==v)return '';
+ // A repeated clock hour has two valid UTC instants. Never pick one silently.
+ const shift=new Date(d.getTime()+86400000).getTimezoneOffset()-d.getTimezoneOffset();
+ if(shift>0&&localMinute(new Date(d.getTime()+shift*60000))===v)return '';
+ return d.toISOString().slice(0,16);
 }
 export function marketReference(value){
  try{const u=new URL(value.trim());
@@ -16,6 +20,21 @@ export function marketReference(value){
     /^\/(?:[a-z]{2}\/)?(?:event|market)\/[a-z0-9-]{1,200}(?:\/[a-z0-9-]{1,200})?\/?$/u.test(u.pathname))
       return 'https://polymarket.com'+u.pathname.replace(/\/$/u,'');
  }catch{}return '';
+}
+export function marketReferenceKind(value){
+ const ref=marketReference(value);
+ if(!ref)return '';
+ const parts=new URL(ref).pathname.split('/').filter(Boolean);
+ if(/^[a-z]{2}$/u.test(parts[0]))parts.shift();
+ return parts[0]==='market'||parts.length===3?'market':'event';
+}
+// The lower scenario bound, not just the point estimate, must clear the all-in price.
+// These ceilings don't use user-entered chart quotes and never imply an executable price.
+export function forecastPriceLimits(forecast){
+ const {yes,range,status}=forecast||{};
+ if(status!=='estimated'||![yes,range?.low,range?.high].every(Number.isInteger)||
+    !(0<=range.low&&range.low<yes&&yes<range.high&&range.high<=100))return null;
+ return {yes:range.low,no:100-range.high};
 }
 const states={resolved:'По источникам, исход уже определился.',
  conflicting_evidence:'Источники расходятся по ключевым фактам. Пока не показываем число.',
@@ -61,42 +80,53 @@ function mountForecast(root,{signal,account,isCurrent,draft={}}){
  rules.required=true;rules.minLength=25;rules.maxLength=1600;rules.rows=3;rules.placeholder='При каких условиях исход будет «Да»? Кто подтверждает результат?';
  deadline.type='datetime-local';deadline.required=true;deadline.min=localMinute(new Date(Date.now()+60000));
  quote.type='number';quote.min='0';quote.max='100';quote.step='any';quote.inputMode='decimal';
- const market=el('details'),linkBox=el('p',undefined,'field-hint');market.open=Boolean(url.value);
+ const market=el('details'),linkBox=el('p',undefined,'field-hint');market.open=Boolean(url.value)||Boolean(draft.marketQuery);
+ const typed=typeof draft.marketQuery==='string'?draft.marketQuery:'';
+ if(typed)card.append(el('p','Запрос: '+typed,'feature-notice'),el('p','По одному названию нельзя подтвердить рынок и условия. Найди нужный рынок на Polymarket и перенеси точный вопрос и правила.','field-hint'));
  market.append(el('summary','Добавить ссылку Polymarket'),label('Ссылка на Polymarket (необязательно)',url),linkBox);
  const optional=el('details');optional.append(el('summary','Сравнить с котировкой Polymarket'),label('Котировка «Да», % (необязательно)',quote),
-   el('p','Вводится вручную и не влияет на прогноз.','field-hint'));
+   el('p','Это ориентир, а не подтверждённая цена покупки с комиссиями. На сам прогноз не влияет.','field-hint'));
  const localHint='Время устройства · '+(Intl.DateTimeFormat().resolvedOptions().timeZone||'местное время');
  const dateHint=el('p',localHint,'field-hint');dateHint.id='deepalpha-deadline-hint';deadline.setAttribute('aria-describedby',dateHint.id);
  const dateField=label('Крайний срок исхода',deadline);dateField.append(dateHint);
  const status=el('p',undefined,'feature-notice');status.setAttribute('role','status');status.hidden=true;
  const announce=text=>{status.textContent=text;status.hidden=!text;};
+ const verified=el('input');verified.type='checkbox';verified.required=true;
+ const confirmation=el('label',undefined,'feature-check');confirmation.append(verified,document.createTextNode(' Вопрос, правила и срок относятся к одному и тому же рынку'));
  const send=el('button','Получить ИИ-прогноз','feature-primary');send.type='submit';
  const output=el('section',undefined,'feature-card');output.hidden=true;
  const showLink=()=>{const ref=marketReference(url.value);linkBox.replaceChildren();
-   if(ref)linkBox.append(anchor(ref,'Открыть событие и посмотреть правила'));
+   if(ref){
+    const event=marketReferenceKind(ref)==='event';
+    linkBox.append(anchor(ref,event?'Открыть страницу события':'Открыть ссылку на рынок'),document.createTextNode(event
+      ?' · На странице может быть несколько рынков. Скопируй вопрос и правила нужного.'
+      :' · Проверь точный вопрос и правила. Ввод ниже не подставляется автоматически.'));
+   }
    else if(url.value.trim())linkBox.textContent='Нужна ссылка на событие или рынок на polymarket.com.';
    linkBox.hidden=!url.value.trim();url.setCustomValidity(url.value.trim()&&!ref?'Проверь ссылку на событие Polymarket.':'');
  };
  url.addEventListener('input',showLink);showLink();
  deadline.addEventListener('input',()=>{const utc=deadlineToUtc(deadline.value);
-   dateHint.textContent=utc?localHint+' · '+utc.replace('T',' ')+' UTC':localHint;
+   dateHint.textContent=utc?localHint+' · '+utc.replace('T',' ')+' UTC':deadline.value
+      ?'Это время не существует или повторяется в часовом поясе устройства. Сверь срок с правилами рынка.':localHint;
  });
  f.addEventListener('invalid',e=>{if(e.target===quote)optional.open=true;if(e.target===url)market.open=true;},true);
  for(const input of [question,rules,deadline])input.addEventListener('input',()=>input.setCustomValidity(''));
- f.append(market,label('Вопрос рынка',question),label('Условие исхода «Да»',rules),dateField,optional,send);
- card.append(el('h3','ИИ-прогноз по Polymarket'),
-  el('p','Укажи вопрос, условие исхода и срок. DeepAlpha найдёт источники и даст оценку, если данных достаточно.'),
-  f,status,el('p','В поиск отправляется только вопрос рынка. Без ставок и списаний.','field-hint'));
+ f.append(market,label('Вопрос рынка',question),label('Условие исхода «Да»',rules),dateField,confirmation,optional,send);
+ card.prepend(el('h3','ИИ-прогноз по Polymarket'),
+  el('p','Укажи вопрос, условие исхода и срок. Например, победа за 90 минут и проход дальше считаются по разным правилам.'));
+ card.append(f,status,el('p','В поиск отправляется только вопрос рынка. Без ставок и списаний.','field-hint'));
  root.append(card,output);
- const controls=[url,question,rules,deadline,quote];
+ const controls=[url,question,rules,deadline,quote,verified];
+ for(const input of [url,question,rules,deadline])input.addEventListener('input',()=>{verified.checked=false;});
  for(const input of controls)input.addEventListener('input',()=>{if(!output.hidden){
   output.hidden=true;output.replaceChildren();announce('Поля изменились. Запусти новый прогноз.');
  }});
  f.onsubmit=async e=>{
-   e.preventDefault();if(send.disabled||!valid())return;
+   e.preventDefault();if(send.disabled||!valid()||!verified.checked)return;
    const utc=deadlineToUtc(deadline.value);
    if(!utc||new Date(utc+'Z').getTime()<=Date.now()){
-    deadline.setCustomValidity('Выбери будущее время.');deadline.reportValidity();return;
+    deadline.setCustomValidity('Выбери однозначное будущее время по правилам рынка.');deadline.reportValidity();return;
    }
    if(question.value.trim().length<12||rules.value.trim().length<25){
     const input=question.value.trim().length<12?question:rules;
@@ -115,9 +145,21 @@ function mountForecast(root,{signal,account,isCurrent,draft={}}){
     const metric=(name,value,note)=>{const box=el('div',undefined,'feature-card');
       box.append(el('h4',name),el('strong',value));if(note)box.append(el('p',note,'field-hint'));return box;};
     comparison.append(metric('Оценка DeepAlpha: «Да»',read.estimate||'Нет численного прогноза',
-      read.range?'Сценарный диапазон: '+read.range+'. Не статистический интервал.':null));
+      read.range?'Сценарный диапазон: '+read.range+'. Точность на истории пока не подтверждена.':null));
     if(read.market)comparison.append(metric('Котировка Polymarket: «Да»',read.market,'Указано тобой · не оценка ИИ'));
     output.append(comparison);
+    const scope=el('details');scope.append(el('summary','Какой исход оценён'),el('p',data.rules),
+      el('p','Срок из формы: '+data.deadline.replace('T',' ')+' UTC.','field-hint'));output.append(scope);
+    const decision=el('div',undefined,'feature-card'),limits=forecastPriceLimits(forecast);
+    decision.append(el('h4','Решение по цене: пока пропустить'),
+      el('p',limits?'Нет подтверждённой цены покупки и комиссий. Ручная котировка не заменяет их.'
+        :'Нет достаточно обоснованного диапазона для сравнения с ценой.'));
+    if(limits){
+      if(limits.yes>0)decision.append(el('p','«Да»: сравнивать только с полной ценой ниже '+pct(limits.yes)+' от выплаты.'));
+      if(limits.no>0)decision.append(el('p','«Нет»: сравнивать только с полной ценой ниже '+pct(limits.no)+' от выплаты.'));
+      decision.append(el('p','Это пороги по сценарному диапазону, а не вероятность выигрыша или гарантия преимущества.','field-hint'));
+    }
+    output.append(decision);
     if(read.state)output.append(el('p',read.state));
     if(read.estimate&&forecast.summary)output.append(el('p',forecast.summary));
     if(forecast.uncertainty)output.append(el('h4','Что может изменить оценку'),el('p',forecast.uncertainty));
@@ -133,7 +175,7 @@ function mountForecast(root,{signal,account,isCurrent,draft={}}){
         li.append(anchor(source.url,'['+source.id+'] '+source.title),el('p',sourceCaption(source),'field-hint'));list.append(li);}
       const details=el('details');details.append(el('summary','Источники ('+sources.length+')'),list);output.append(details);
     }
-    const ref=marketReference(result.market_url||'');if(ref){const line=el('p');line.append(anchor(ref,'Событие на Polymarket'));output.append(line);}
+    const ref=marketReference(result.market_url||'');if(ref){const line=el('p');line.append(anchor(ref,'Ссылка, которую ты указал'));output.append(line);}
     const stamp=new Date(result.as_of);if(Number.isFinite(stamp.getTime()))
       output.append(el('p','На '+stamp.toLocaleString('ru-RU',{timeZone:'UTC'})+' UTC. Оценка может измениться с новыми данными.','field-hint'));
     const edit=el('button','Изменить событие');edit.type='button';edit.onclick=()=>question.focus();output.append(edit);
@@ -215,5 +257,5 @@ export function mountDeepAlphaForecast(root,opts){
   news.setAttribute('aria-pressed',String(mode==='news'));forecast.setAttribute('aria-pressed',String(mode==='forecast'));
   (mode==='forecast'?mountForecast:mountNews)(host,{...opts,signal:active.signal});
  }
- news.onclick=()=>pick('news');forecast.onclick=()=>pick('forecast');pick(opts.draft?.url?'forecast':'news');
+ news.onclick=()=>pick('news');forecast.onclick=()=>pick('forecast');pick(opts.draft?.topic?'news':'forecast');
 }
