@@ -258,6 +258,11 @@ export async function mountPulse(parent,{pulse,webPush,notebook,toast,signal,dra
     else if(legacy)await openResource(legacy);
     else inbox.scrollIntoView?.({block:'start'});
   }
+  if(typeof draft.itemId==='string'){
+    const target=pulse.state().items.find(item=>item.item_id===draft.itemId);
+    if(target)focusReminder(target);
+    else toast('Это напоминание больше не найдено. Открыла список.');
+  }
   if(draft.title||draft.schedule||draft.resource)edit(draft);
   try{const entries=await notebook.load();if(signal.aborted)return;const today=localDate(),visits=entries.filter(p=>p.kind==='visit'&&p.date===today&&p.status==='planned');if(visits.length)visitsToday.append(button('Выезды сегодня · '+visits.length,()=>openVisits(today)));}catch{}
 }

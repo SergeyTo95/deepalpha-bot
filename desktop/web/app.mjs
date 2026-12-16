@@ -6,7 +6,7 @@ import {setupFeatureMenu} from "./feature-menu.mjs";
 import {EXTERNAL_MODEL, externalModelMessages, mountExternalModelSettings} from './external-models.mjs';
 import {setupClientUpdates} from './client-updates.mjs';
 import {setupWebPush} from './web-push.mjs';
-import {setupPulse,wantsPulse,pulseWhen,pulseDateReply,pulseMessageContext,localParts} from './pulse.mjs';
+import {setupPulse,wantsPulse,pulseWhen,pulseContinuation,pulseMessageContext,localParts} from './pulse.mjs';
 import {runPulseCommand} from './pulse-agent.mjs';
 import {visitSummary} from './visits.mjs';
 import {wantsMap,wantsPlaceHistory,runMapAgent,mapMessageContext} from './map-agent.mjs';
@@ -902,7 +902,19 @@ function messageNode(message, index) {
       run:async action=>{if(busy)throw Error('Дождись завершения текущего действия.');guard();setBusy(true);abort=controller;try{await action();}finally{if(abort===controller){abort=null;setBusy(false);}if(profile?.account===owner)render();}}}));
   }
   if(message.mapData){const controller=new AbortController();mapViews.push(controller);const view=mapResultNode(message.mapData,{signal:controller.signal,autoOpen:!busy&&!message.pending&&index===current().messages.length-1,toast,openPlaces:draft=>features.open('map',draft),openReminder:draft=>features.open('pulse',{...draft,resource:{kind:'chat',id:current().id}})});if(view)article.append(view);}
-  if(message.pulseIds?.length||message.pulseDraft){const box=document.createElement('section');box.className='chat-pulse-result';for(const id of (message.pulseIds||[]).slice(0,12)){const item=pulse.state().items.find(p=>p.item_id===id);if(item){const p=document.createElement('p');p.textContent=item.title+' · '+pulseWhen(item);box.append(p);}}const b=document.createElement('button');b.type='button';b.textContent=message.pulseDraft?'Уточнить напоминание':'Открыть Пульс';b.onclick=()=>features.open('pulse',message.pulseDraft||{});box.append(b);article.append(box);}
+  if(profile&&message.role==='assistant'&&(message.pulseResult||message.pulseIds?.length||message.pulseDraft)){
+    const box=document.createElement('section');box.className='chat-pulse-result';
+    const ids=Array.isArray(message.pulseIds)?message.pulseIds.slice(0,12).filter(id=>typeof id==='string'&&/^[0-9a-f-]{36}$/u.test(id)):[];
+    for(const id of ids){
+      const item=pulse.state().items.find(p=>p.item_id===id);
+      if(item){const p=document.createElement('p');p.textContent=item.title+' · '+pulseWhen(item);box.append(p);}
+    }
+    const b=document.createElement('button');b.type='button';
+    b.textContent=message.pulseDraft?'Уточнить в напоминаниях':ids.length===1?'Открыть напоминание':'Открыть напоминания';
+    const owner=profile.account;
+    b.onclick=()=>{if(profile?.account===owner)features.open('pulse',message.pulseDraft||(ids.length===1?{itemId:ids[0]}:{}));};
+    box.append(b);article.append(box);
+  }
   if(message.role==='user'&&!wantsPulse(message.content)&&/(?:надо бы|нужно будет|обещал[аи]?).{0,100}(?:завтра|сегодня|пятниц|понедельник|вторник|сред|четверг|суббот|воскрес)/iu.test(message.content)){const b=document.createElement('button');b.type='button';b.textContent='Напомнить об этом';b.onclick=()=>features.open('pulse',{title:message.content.slice(0,500),resource:{kind:'chat',id:current().id}});article.append(b);}
   if(message.fileNames?.length){const files=document.createElement('div');files.className='message-files';message.fileNames.forEach((name,i)=>{const id=message.attachmentIds?.[i],available=!!fileTools.get(id),item=document.createElement(available?'button':'span');item.textContent=shortFileName(name,24);item.title=name;item.setAttribute('aria-label',name);if(available){item.type='button';item.onclick=()=>{const original=fileTools.get(id);if(original)fileTools.previewFile(original).catch(()=>toast('Не удалось открыть файл.'));else toast('Оригинал больше не доступен в этой сессии. Прикрепи файл заново.');};}else item.title=name+' — оригинал недоступен в этой сессии.';files.append(item);});article.append(files);}
   if (message.role === 'assistant' && !message.pending) {
@@ -1733,18 +1745,20 @@ async function runNotebookCommand(command,text,voiceTurn){
   if(profile?.account===owner&&reply&&voiceTurn){voice.update(reply);voice.complete(reply);}
 }
 async function runPulseChat(text,voiceTurn){
+  const last=current()?.messages?.at(-1),continuation=pulseContinuation(last,text);
+
   const owner=profile.account;let chat=current();
   if(!chat){chat={id:crypto.randomUUID(),title:'Пульс · напоминания',messages:[],updated:Date.now()};chats.unshift(chat);currentId=chat.id;}
   else if(chat.remote){chat={...chat,id:crypto.randomUUID(),remote:false,messages:chat.messages.slice(-100)};chats.unshift(chat);currentId=chat.id;}
   const user={role:'user',content:text,sentAt:Date.now(),requestId:crypto.randomUUID()},answer={role:'assistant',content:'',pending:true,model,sentAt:Date.now(),local:true};chat.messages.push(user,answer);setAgentMode(false,true);$('prompt').value='';resizePrompt();setBusy(true);abort=new AbortController();render();await save();
   const guard=()=>{abort?.signal.throwIfAborted();if(profile?.account!==owner)throw new DOMException('Account changed','AbortError');};
-  try{let draftContext=chat.pulseDraft;
+  try{let draftContext=continuation?last.pulseDraft:null;
     if(!draftContext&&/^(?:напомни|remind)/iu.test(text)&&/(?:этому|этого|этом|this).{0,20}(?:мест|объект|визит|place|visit)/iu.test(text)){
       const previous=chat.messages.filter(m=>m.role==='assistant'&&m.mapData&&!m.failed).at(-1)?.mapData,rows=previous?.visitPlan?.rows||[],places=(previous?.display||[]).map(id=>previous.places.find(p=>p.ref===id));
       const ref=/визит|visit/iu.test(text)&&rows.length===1?{kind:'visit',id:rows[0].visitId}:places.length===1&&places[0]?.savedId?{kind:'place',id:places[0].savedId}:null;
       if(ref&&(await notebook.load()).some(p=>p.id===ref.id))draftContext={resource:ref};guard();
     }
-    const result=await runPulseCommand({text,user,history:chat.messages.filter(m=>m!==answer),pending:draftContext,pulse,model,request,signal:abort.signal,language:profile.language,guard,persist:()=>save()});guard();answer.content=result.reply;answer.pulseIds=result.ids;answer.pulseDraft=result.draft;chat.pulseDraft=result.draft||null;answer.finish='stop';answer.pending=false;chat.updated=Date.now();render();save();if(voiceTurn){voice.update(result.reply);voice.complete(result.reply);}if(result.open){setBusy(false);await features.open('pulse');}}
+    const result=await runPulseCommand({text:continuation||text,user,history:chat.messages.filter(m=>m!==answer),pending:draftContext,pulse,model,request,signal:abort.signal,language:profile.language,guard,persist:()=>save()});guard();answer.content=result.reply;answer.pulseIds=result.ids;answer.pulseDraft=result.draft;answer.pulseSuggestion=result.suggestion;answer.pulseResult=true;chat.pulseDraft=result.draft||null;answer.finish='stop';answer.pending=false;chat.updated=Date.now();render();save();if(voiceTurn){voice.update(result.reply);voice.complete(result.reply);}if(result.open){setBusy(false);await features.open('pulse');}}
   catch(error){if(profile?.account===owner){if(error.draft){answer.pulseDraft=error.draft;chat.pulseDraft=error.draft;}answer.content=error.name==='AbortError'?'Операция остановлена. Проверь Пульс перед повтором.':error.message;answer.failed=true;answer.pending=false;render();save();if(voiceTurn)voice.failure(false,answer.content);}}
   finally{abort=null;setBusy(false);if(profile?.account===owner)render();}
 }
@@ -2083,6 +2097,12 @@ async function generate(retry = false, voiceTurn = false) {
     if(voiceTurn)voice.backgroundAccepted('Открыла команду Велии.');
     return;
   }
+  if(!retry&&!nutritionTurn&&!agentMode&&!selectedFiles.length&&model!==EXTERNAL_MODEL&&!current()?.externalModel&&
+     (wantsPulse(requestedText)||pulseContinuation(current()?.messages?.at(-1),requestedText))){
+    if(!profile){openAuth();return;}
+    if(current()?.coordinatorChat)currentId=null;
+    await runPulseChat(requestedText.trim(),voiceTurn);return;
+  }
   const coordinator=!retry&&!nutritionTurn&&!agentMode&&!selectedFiles.length&&model!==EXTERNAL_MODEL&&!current()?.externalModel&&coordinatorIntent(requestedText);
   if(coordinator){
     if(!profile){openAuth();return;}
@@ -2090,7 +2110,7 @@ async function generate(retry = false, voiceTurn = false) {
   }
   // The overview is account data, never context for a later model request.
   if(current()?.coordinatorChat){if(retry)return;currentId=null;}
-  if(!retry&&!nutritionTurn&&!agentMode&&!selectedFiles.length&&model!==EXTERNAL_MODEL&&!current()?.externalModel&&wantsSecretaryDraft(requestedText)){
+  if(!retry&&!nutritionTurn&&!agentMode&&!selectedFiles.length&&model!==EXTERNAL_MODEL&&!current()?.externalModel&&!wantsPulse(requestedText)&&wantsSecretaryDraft(requestedText)){
     if(!profile){openAuth();return;}
     if(!profile.models.includes(model)){toast(apiError(profile.pro_locked_reason||'pro_tokens_required'));return;}
     await runSecretaryDraftChat(requestedText.trim(),voiceTurn);return;
@@ -2248,7 +2268,8 @@ async function generate(retry = false, voiceTurn = false) {
     await runFinanceChat(text,voiceTurn);return;
   }
   if(current())current().financePending=false;
-  if(!nutritionTurn&&!retry&&!selectedFiles.length&&(wantsPulse(text)||current()?.pulseDraft&&pulseDateReply(text))){if(!profile){openAuth();return;}await runPulseChat(text,voiceTurn);return;}
+
+  if(!nutritionTurn&&!retry&&!selectedFiles.length&&(wantsPulse(text)||pulseContinuation(current()?.messages?.at(-1),text))){if(!profile){openAuth();return;}await runPulseChat(text,voiceTurn);return;}
   const noteCommand=!nutritionTurn&&!retry&&!selectedFiles.length&&!wantsPlaceHistory(text,current()?.messages||[])&&notebookCommand(text);
   if(noteCommand&&(noteCommand.kind!=='map'||!noteCommand.query)){if(!profile){openAuth();return;}await runNotebookCommand(noteCommand,text,voiceTurn);return;}
   if (profile && !profile.models.includes(model)) {

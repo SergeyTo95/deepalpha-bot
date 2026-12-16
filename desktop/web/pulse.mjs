@@ -4,10 +4,24 @@ export function localParts(at=Date.now(),timezone=deviceTimeZone()){
   const fields=Object.fromEntries(new Intl.DateTimeFormat('en',{timeZone:timezone,year:'numeric',month:'2-digit',day:'2-digit',hour:'2-digit',minute:'2-digit',hourCycle:'h23'}).formatToParts(at).map(p=>[p.type,p.value]));return {date:fields.year+'-'+fields.month+'-'+fields.day,time:fields.hour+':'+fields.minute};
 }
 export function pulseWhen(item){const at=item.action_at??item.due_at;if(at==null)return item.state==='waiting'?'После выполнения предыдущего шага':'Ожидает отметки выполнения';return new Intl.DateTimeFormat('ru',{timeZone:item.timezone,dateStyle:'medium',timeStyle:at%60?'medium':'short'}).format(at*1000)+' · '+item.timezone;}
-export function wantsPulse(text){return /^(?:(?:велия|velia)[,\s]+)?(?:напомни(?:ть)?(?=\s|$)|пульс(?=$|[.!?])|remind\b|напоминани[ея]\s*[:—-]|(?:покажи|открой|собери|какие|что).{0,25}(?:напоминани|пульс)|(?:отложи|перенеси|отмени|заверши|отметь).{0,40}напоминани|show.{0,20}reminders|open pulse)/iu.test(text.trim());}
+export function pulseCommandText(text){
+  return String(text??'').trim().replace(/^(?:велия|velia)[,\s]+/iu,'')
+    .replace(/^(?:секретарь|secretary)[, :–—-]+/iu,'')
+    .replace(/^(?:(?:можешь(?: ли ты)?|пожалуйста)[, ]+|could you |please )(?=(?:напомни(?:ть)?|remind)(?:\s|$))/iu,'');
+}
+export function wantsPulse(text){return /^(?:напомни(?:ть)?(?=\s|$)|пульс(?=$|[.!?])|remind\b|напоминани[ея]\s*[:—-]|(?:покажи|открой|собери|какие|что).{0,25}(?:напоминани|пульс)|(?:отложи|перенеси|отмени|заверши|отметь).{0,40}напоминани|show.{0,20}reminders|open pulse)/iu.test(pulseCommandText(text));}
+export function pulseContinuation(message,text,now=Date.now()){
+  if(message?.role!=='assistant'||!message.pulseDraft||!Number.isFinite(message.sentAt)||now<message.sentAt||now-message.sentAt>10*60000)return null;
+  const reply=text.trim().replace(/[.!?]+$/u,'').trim();
+  if(pulseDateReply(reply))return reply;
+  if(/^(?:да|давай|верно|подтверждаю|yes|correct)$/iu.test(reply)&&/^20\d{2}-\d{2}-\d{2}$/u.test(message.pulseSuggestion||'')){
+    return message.pulseSuggestion;
+  }
+  return null;
+}
 const weekdays=['понедельник','вторник','среду','четверг','пятницу','субботу','воскресенье'];
 export function reminderDraft(input,{now=Date.now(),timezone=deviceTimeZone(),pending}={}){
-  let text=input.trim().replace(/^(?:велия|velia)[,\s]+/iu,'');
+  let text=pulseCommandText(input);
   if(!pending&&!/^(?:напомни(?:ть)?\s+(?:мне\s+)?|remind\s+(?:me\s+)?)/iu.test(text))return null;
   text=text.replace(/^(?:напомни(?:ть)?\s+(?:мне\s+)?|remind\s+(?:me\s+)?)/iu,'');
   if(/если|после|каждые\s+\d|до тех пор|when|after|until|if\b/iu.test(text))return null;

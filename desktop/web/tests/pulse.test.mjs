@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {reminderDraft,readyDraft,wantsPulse,setupPulse,pulseAttention,pulseDateReply,pulseMessageContext,pulseWhen} from '../pulse.mjs';
+import {reminderDraft,readyDraft,wantsPulse,setupPulse,pulseAttention,pulseDateReply,pulseContinuation,pulseMessageContext,pulseWhen} from '../pulse.mjs';
 import {runPulseCommand} from '../pulse-agent.mjs';
 const instant=Date.parse('2026-11-08T21:30:00Z'),timezone='Europe/Istanbul';
 function draft(text,pending){return reminderDraft(text,{now:instant,timezone,pending});}
@@ -121,4 +121,44 @@ test('unconfirmed reads keep the unread indicator',async()=>{
     await assert.rejects(api.read(notice.id),/not confirmed/);
     assert.equal(api.state().notifications[0].status,'unread');
   }finally{globalThis.document=previousDocument;}
+});
+
+test('ordinary chat understands an explicit polite Secretary reminder',async()=>{
+  const f=fixture(),noModel=async()=>{throw Error('unexpected model');};
+  const text='Велия, Секретарь, можешь напомнить завтра в 10 проверить отчёт?';
+  assert.equal(wantsPulse(text),true);
+  assert.equal(wantsPulse('Секретарь, скинь задачи из отчёта'),false);
+  const result=await runPulseCommand({text,user:{},pulse:f.pulse,now:instant,request:noModel});
+  assert.equal(result.ids.length,1);
+  assert.equal(f.calls.length,1);
+  assert.equal(f.calls[0].schedule.time,'10:00');
+});
+
+test('missing date offers a concrete guess but never saves until a fresh answer',async()=>{
+  const f=fixture(),noModel=async()=>{throw Error('unexpected model');};
+  const proposal=await runPulseCommand({text:'Секретарь, напомни в 10 проверить отчёт',user:{},pulse:f.pulse,now:instant,request:noModel});
+  assert.match(proposal.reply,/проверить отчёт.*сегодня в 10:00\?/u);
+  assert.equal(f.calls.length,0);
+  assert.equal(readyDraft(proposal.draft),false);
+  const message={role:'assistant',sentAt:instant,pulseDraft:proposal.draft,pulseSuggestion:proposal.suggestion};
+  assert.equal(pulseContinuation(message,'да',instant+11*60000),null);
+  assert.equal(pulseContinuation({...message,pulseSuggestion:null},'да',instant+1000),null);
+  assert.equal(pulseContinuation({role:'assistant',content:'Другой ответ'},'да',instant+1000),null);
+  assert.equal(pulseContinuation(message,'завтра!',instant+1000),'завтра');
+  const date=pulseContinuation(message,'Да.',instant+1000);
+  assert.equal(date,'2026-11-09');
+  await runPulseCommand({text:date,user:{},pending:proposal.draft,pulse:f.pulse,now:instant,request:noModel});
+  assert.equal(f.calls.length,1);
+  assert.equal(f.calls[0].schedule.date,date);
+});
+
+test('different time choices stay a draft and do not trigger the model or save',async()=>{
+  const f=fixture(),noModel=async()=>{throw Error('unexpected model');};
+  const proposal=await runPulseCommand({text:'Напомни завтра в 10 или в 11 проверить отчёт',user:{},pulse:f.pulse,now:instant,request:noModel});
+  assert.match(proposal.reply,/в 10 или в 11\?/u);
+  assert.equal(proposal.draft.schedule.time,'');
+  assert.equal(f.calls.length,0);
+  const choice=await runPulseCommand({text:'в 11',user:{},pending:proposal.draft,pulse:f.pulse,now:instant,request:noModel});
+  assert.equal(choice.ids.length,1);
+  assert.equal(f.calls[0].schedule.time,'11:00');
 });
