@@ -93,7 +93,12 @@ def view(course, now, *, summary=False):
     value.update({key: course.get(key, default) for key, default in DEFAULTS.items()})
     value.update(progress=sum(bool(row.get("independent")) for row in course["stats"].values()),
                  total=len(course.get("topics", [])), next=next_topic(course, now))
-    if not summary:
+    if summary:
+        activity = course.get("activity") or {}
+        value["exercise_pending"] = bool(activity)
+        topic_id = activity.get("topic_id") or (value["next"] or {}).get("id")
+        value["next_title"] = next((row["title"] for row in course.get("topics", []) if row["id"] == topic_id), None)
+    else:
         if source := course.get("source"):
             value["source"] = {"name": source["name"], "kind": source["kind"],
                                "pages": [row["page"] for row in source["sections"] if row["page"]]}

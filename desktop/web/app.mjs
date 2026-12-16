@@ -33,7 +33,7 @@ import {coordinatorIntent,selectProject,coordinatorRead,overviewText,mountCoordi
 import {exportResearchBrief,mountResearchBrief,readResearchBrief,requestResearchBrief} from './researcher-brief.mjs';
 import {draftSecretaryTasks,secretaryLocalDay} from './secretary-draft-flow.mjs';
 import {mountSecretaryDraft} from './secretary-draft-card.mjs';
-import {tutorIntent} from './tutor.mjs';
+import {tutorIntent,tutorResumeIntent} from './tutor.mjs';
 import {collaborationClient,pendingCollaborationInvite,clearCollaborationInvite} from './collaboration.mjs';
 import {wantsProjectCheck} from './project-checks.mjs';
 import {setupFeatures, featureRequest, chatSpecialty} from "./features.mjs";
@@ -2081,6 +2081,16 @@ async function generate(retry = false, voiceTurn = false) {
     if(!profile){openAuth();return;}
     if(!profile.models.includes('velia-flash')){toast('Исследователь пока недоступен для этого аккаунта.');return;}
     await runResearcherChat(requestedText.trim(),research.topic,voiceTurn);return;
+  }
+  const resumeStudy=!retry&&!nutritionTurn&&!agentMode&&!selectedFiles.length&&model!==EXTERNAL_MODEL&&!current()?.externalModel&&tutorResumeIntent(requestedText);
+  if(resumeStudy){
+    if(!profile){openAuth();return;}
+    const composer=$('prompt'),original=composer.value,owner=profile.account;
+    await features.open('tutor',resumeStudy);
+    if(profile?.account!==owner)return;
+    if(composer.value===original){composer.value='';resizePrompt();}
+    if(voiceTurn)voice.backgroundAccepted(resumeStudy.language==='ru'?'Открыла раздел обучения.':'Study is open.');
+    return;
   }
   const canNavigate=!retry&&!nutritionTurn&&!agentMode&&!selectedFiles.length&&model!==EXTERNAL_MODEL;
   const deepAlphaDraft=canNavigate?deepAlphaIntent(requestedText):null;

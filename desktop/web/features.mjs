@@ -319,13 +319,14 @@ export function setupFeatures({notebook,pulse,webPush,openPulseResource=()=>{},o
     document.getElementById('sidebar').classList.remove('open'); document.getElementById('scrim').hidden = true; document.getElementById('menu').setAttribute('aria-expanded','false'); nav.querySelectorAll('button').forEach(b=>{if(b.dataset.section===name)b.setAttribute('aria-current','page');});
     const head = node('div', undefined, 'feature-header'), heading=node('div');
     if(name==='agentix')head.classList.add('agentix-page-header');
-    const study = name==='tutor'?tutorCopy(tutorLocale()):null;
+    const studyLocale=name==='tutor'?tutorLocale(draft.resumeLanguage||(draft.resume?draft.language:undefined)):null;
+    const study=studyLocale?tutorCopy(studyLocale):null;
     if(!study)heading.append(node('span',name==='agentix'?'VELIA / AGENTIX':'VELIA','feature-eyebrow'));
     const friendlyTitles={today:'Мой день',workbench:'Выполнить работу',shared:'Совместная работа',autopilot:'Задачи и поручения',medical:'Здоровье',agents:'ИИ-помощники',agentix:'Создание приложений',pulse:'Напоминания',map:'Места и маршруты',profile:'Мой профиль',plugins:'Подключения',balance:'Тариф и токены'};
     heading.append(node('h1',study?.title||(name==='deepalpha'&&draft.portfolio?'Анализ портфеля по CSV':friendlyTitles[name])||SECTIONS.find(s=>s[0]===name)?.[1]||'VELIA'),
       node('p',study?.description||(name==='today'?'Дела, сроки и решения в одном месте.':name==='workbench'?'Документы, презентации, таблицы и отчёты.':name==='deepalpha'&&draft.portfolio?'Сравнение активов, стресс-тест и риск портфеля.':descriptions[name])));
     head.append(heading,button(study?.back||'К диалогу',close));
-    if(study)head.lang=tutorLocale();
+    if(study)head.lang=studyLocale;
     const title=heading.querySelector('h1');title.tabIndex=-1;root.append(head);title.focus({preventScroll:true});
     const body = node('div',undefined,'feature-body');body.dataset.feature=name;body.classList.add('velia-section'); root.append(body); const loading=node('p','Загрузка…','feature-empty'); loading.setAttribute('role','status'); body.append(loading);
     try {
@@ -348,7 +349,7 @@ export function setupFeatures({notebook,pulse,webPush,openPulseResource=()=>{},o
       if(name==='tutor'){
         body.replaceChildren();
         await mountTutor(body,{account:secretaryAccount(),currentAccount:secretaryAccount,modelRequest:secretaryModel,
-          reminder:tutorReminder,preferredLanguage:tutorLanguage?.(),signal:controller.signal,draft,toast,open});
+          reminder:tutorReminder,preferredLanguage:tutorLanguage?.(),locale:studyLocale,signal:controller.signal,draft,toast,open});
         return;
       }
       if(name==='shared'){

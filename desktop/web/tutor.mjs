@@ -34,6 +34,34 @@ export function tutorIntent(value){
 }
 export const tutorCommand=value=>tutorIntent(value)?.goal||null;
 
+// Explicit resume, distinct from creating a new course or discussing the topic.
+const resumePatterns=[
+  ['ru',/^(?:(?:велия|velia)[, ]+)?(?:(?:репетитор)[, :]+)?(?:продолжи(?:м|ть)? (?:мой )?(?:урок|обучение|занятие|курс|учёбу|учебу)|где (?:мы |я )?остановили(?:сь|ся) в (?:учёбе|учебе|обучении))(?:[ :]+(.+))?$/iu],
+  ['en',/^(?:velia[, ]+)?(?:tutor[, :]+)?(?:resume|continue) (?:my )?(?:lesson|course|studies|study session)(?:[ :]+(.+))?$/iu],
+];
+export function tutorResumeIntent(value){
+  if(typeof value!=='string'||value.length>500||/[\x00-\x1f]/u.test(value.trim()))return null;
+  const input=value.trim().replace(/[?!.]+$/u,'');
+  const role=input.match(/^(?:(?:велия|velia)[, ]+)?(репетитор|tutor)$/iu);
+  if(role)return {resume:true,title:'',language:/^tutor$/iu.test(role[1])?'en':'ru'};
+  for(const [language,pattern] of resumePatterns){
+    const match=input.match(pattern);if(!match)continue;
+    let title=(match[1]||'').trim();
+    for(const [a,b] of [['«','»'],['"','"'],['“','”'],["'","'"]]){
+      if(title.startsWith(a)&&title.endsWith(b)&&title.length>1){title=title.slice(1,-1).trim();break;}
+    }
+    return {resume:true,title,language};
+  }
+  return null;
+}
+const courseTitle=value=>value.normalize('NFKC').toLowerCase().replace(/\s+/gu,' ').trim();
+export function resumeCourse(items,title=''){
+  const courses=items.filter(item=>typeof item?.goal==='string'&&typeof item.id==='string');
+  const requested=courseTitle(title), exact=requested?courses.filter(item=>courseTitle(item.goal)===requested):courses;
+  return exact.length===1?{courseId:exact[0].id}:{choices:exact.length?exact:courses,missing:!!requested&&!exact.length};
+}
+
+
 export function tutorJSON(value,message=tutorCopy('ru').incomplete){
   try{
     const parsed=JSON.parse(value.trim().replace(/^```(?:json)?\s*/iu,'').replace(/\s*```$/u,''));
@@ -415,7 +443,28 @@ export async function mountTutor(parent,{account,currentAccount,modelRequest,ope
     }
     region.append(map);
   }
-  if(draft.courseId){
+  function resumeChoices(choices,missing){
+    region.replaceChildren();
+    region.append($('h2',missing?copy.resumeMissing:copy.resumeChoose));
+    if(!choices.length)region.append($('p',copy.resumeEmpty,'feature-empty'));
+    for(const item of choices){
+      const card=$('article',null,'feature-card tutor-course');
+      card.append(localText('h3',item.goal,undefined,item.language),$('small',item.total?copy.progress(item.progress,item.total):copy.diagnostic));
+      const label=item.exercise_pending?copy.resumeExercise:item.next?.kind==='review'?copy.reviewTitle:item.next_title?copy.next:null;
+      if(label)card.append(localText('p',[label,item.next_title].filter(Boolean).join(' · '),undefined,item.language));
+      card.append(go(copy.continue,()=>open('tutor',{courseId:item.id,resumeLanguage:draft.language})));
+      region.append(card);
+    }
+    region.append(go(choices.length?copy.all:copy.create,()=>open('tutor')));
+  }
+  if(draft.resume===true){
+    const {courses}=await call();
+    const result=resumeCourse(courses,draft.title);
+    if(result.courseId){
+      course=(await call('/'+encodeURIComponent(result.courseId))).course;
+      drawCourse();
+    }else resumeChoices(result.choices,result.missing);
+  }else if(draft.courseId){
     course=(await call('/'+encodeURIComponent(draft.courseId))).course;drawCourse();
   }else addList((await call()).courses);
 }

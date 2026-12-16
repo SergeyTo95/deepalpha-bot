@@ -74,6 +74,10 @@ def test_tutor_saves_progress_with_account_and_revision_checks(tmp_path):
             await apply("activity", {**lesson, "topic_id":"2"}, status=409)
             await apply("activity", lesson)
             assert "hint" not in state["activity"]
+            summary = (await call())[1]["courses"][0]
+            assert summary["next_title"] == "Наклон" and summary["exercise_pending"] is True
+            assert all(key not in summary for key in ("activity", "evidence", "questions", "source"))
+
             await apply("hint")
             assert state["activity"]["hint_used"] and state["activity"]["hint"] == lesson["hint"]
             grade = {"answer":"Наклон равен 2.", "result":"correct","quote":"Наклон равен 2","feedback":"Правильное отношение."}
@@ -90,6 +94,8 @@ def test_tutor_saves_progress_with_account_and_revision_checks(tmp_path):
             assert (await call("/"+id+"/grade",request))[1]["course"]["revision"] == state["revision"]
             assert len(state["evidence"]) == 2 and state["progress"] == 1
             assert state["next"] == {"id":"2","kind":"lesson"}
+            summary = (await call())[1]["courses"][0]
+            assert summary["next_title"] == "Предел" and summary["exercise_pending"] is False
             assert state["stats"]["1"]["due_at"] == now[0] + DAY
 
             now[0] += DAY + 1
