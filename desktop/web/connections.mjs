@@ -371,6 +371,8 @@ const GOOGLE_READ_TOOLS = new Set(["drive_search","drive_read","sheets_read","gm
 
 function directDriveReadTitle(text) {
   const value=String(text||"").trim();
+  const english=value.match(/^(?:please\s+)?(?:find|open|read|show)\s+(?:(?:my|the)\s+)?Google\s+Docs\s+document\s+(?:named\s+|titled\s+)?["“]([^"”\r\n]{1,200})["”](?:\s+(?:and\s+)?(?:show|read|display)\s+(?:me\s+)?(?:its|the)\s+content(?:s)?)?[.!?]?$/iu);
+  if(english)return english[1];
   const location=String.raw`(?:(?:на|в)\s+(?:мо[её]м\s+)?(?:Google\s+Drive|Google\s+Docs|гугл[ -]диске|диске\s+Google))`;
   const suffix=String.raw`(?:,?\s+и\s+(?:открой\s+его\s+и\s+)?(?:покажи|прочитай)\s+(?:его\s+)?содержимое|,\s*открой\s+его\s+и\s+покажи\s+содержимое)?\.?(?:\s+Новый документ не создавай\.?)?$`;
   const action=String.raw`(?:найди|открой|прочитай|покажи)\s+`;
@@ -417,7 +419,8 @@ function googleReadReceipt(result) {
     throw new Error("Google Drive не подтвердил результат чтения.");
   return data;
 }
-async function readDriveByTitle(title,status,signal,onToolResult,selectedId=null,onDriveChoices=()=>{},anyFile=false,onDrivePreview=()=>{}) {
+async function readDriveByTitle(title,status,signal,onToolResult,selectedId=null,onDriveChoices=()=>{},anyFile=false,onDrivePreview=()=>{},content="") {
+  const reply=(en,ru)=>gmailReply(content,en,ru);
   // New read-only operation IDs are safe even when a previous read failed.
   const run=crypto.randomUUID();
   const call=async(name,args,step)=>{
@@ -444,7 +447,7 @@ async function readDriveByTitle(title,status,signal,onToolResult,selectedId=null
         (options.length?"\n\n"+options.join("\n")+"\n\nНапиши номер нужного документа, например: «Открой первый документ».":"\n\nПришли прямую ссылку на документ.")+
         "\nНичего не создавала и не изменяла.";
     }
-    if(!matches.length)return "Google Drive не вернул документ с таким точным названием в результатах поиска подключённого аккаунта.";
+    if(!matches.length)return reply("Google Drive did not find a document with that exact title in the connected account.","Google Drive не нашёл документ с таким точным названием в подключённом аккаунте.");
     selectedFile=matches[0];id=selectedFile.id;
   }
   const receipt=await call("drive_read",{file_id:id},1);
@@ -461,6 +464,8 @@ async function readDriveByTitle(title,status,signal,onToolResult,selectedId=null
   if(receipt.unsupported_preview===true)return "Нашла файл "+driveLiteral(file.name)+". Этот формат пока нельзя прочитать внутри Велии.\n\n[Открыть оригинал]("+link+")";
   if(typeof receipt.text!=="string")throw new Error("Google Drive не подтвердил содержимое выбранного файла.");
   const literal=driveLiteral(receipt.text);
+  if(googleReplyLanguage(content)==="en")
+    return "I read the "+(file.mimeType==="application/vnd.google-apps.document"?"document":"file "+driveLiteral(file.name))+" in Google Drive.\n\n[Open file]("+link+")\n\n"+(literal||(receipt.no_extractable_text?"No extractable text.":"(empty document)"))+(receipt.truncated?"\n\nOnly the available portion is shown.":"");
   return "Прочитала "+(file.mimeType==="application/vnd.google-apps.document"?"документ":"файл "+driveLiteral(file.name))+" в Google Drive.\n\n[Открыть документ]("+link+")\n\nСодержимое, полученное от Google:\n\n"+(literal||(receipt.no_extractable_text?"Не удалось извлечь текст: возможно, это скан или файл без текстового слоя.":"(пустой документ)"))+(receipt.truncated?"\n\nПоказана только доступная часть файла.":"");
 }
 
@@ -498,6 +503,88 @@ function budgetRows(data){
   if(!Number.isSafeInteger(income)||!Number.isSafeInteger(expense)||!Number.isSafeInteger(income-expense))return null;
   return {income,expense,entries,next:data.values.length+1};
 }
+const calendarMonthsEN='january february march april may june july august september october november december'.split(' ');
+const calendarMonthsRU='января февраля марта апреля мая июня июля августа сентября октября ноября декабря'.split(' ');
+const calendarReadEN=/^(?:please )?(?:check (?:my )?(?:availability|free time) in google calendar|am i free in google calendar) on ([a-z]+) (\d{1,2}),? (\d{4}),? (?:between (\d{1,2}(?::\d{2})?\s*(?:am|pm)) and (\d{1,2}(?::\d{2})?\s*(?:am|pm))|from (\d{1,2}(?::\d{2})?\s*(?:am|pm)) to (\d{1,2}(?::\d{2})?\s*(?:am|pm)))[.!?]?$/iu;
+const calendarReadRU=/^(?:пожалуйста,? )?(?:проверь (?:мо[юеё] )?(?:доступность|занятость|свободное время)|свободен ли я|свободна ли я) в (?:google calendar|гугл-календаре|календаре google) (\d{1,2}) ([а-яё]+) (\d{4})(?: года)?[,]? с (\d{1,2}(?::\d{2})?) до (\d{1,2}(?::\d{2})?)[.!?]?$/iu;
+function calendarWall(v,zone){
+  const probe=Date.UTC(v[0],v[1]-1,v[2],v[3],v[4]);
+  const f=new Intl.DateTimeFormat('en-GB',{timeZone:zone,year:'numeric',month:'2-digit',day:'2-digit',hour:'2-digit',minute:'2-digit',hourCycle:'h23'});
+  const project=t=>{const b=Object.fromEntries(f.formatToParts(t).map(x=>[x.type,+x.value]));return [b.year,b.month,b.day,b.hour,b.minute];};
+  const offsets=new Set([-36,-12,0,12,36].map(h=>{const t=probe+h*3600000,p=project(t);return Date.UTC(p[0],p[1]-1,p[2],p[3],p[4])-t;}));
+  const candidates=[...offsets].map(o=>probe-o).filter(t=>project(t).every((x,i)=>x===v[i]));
+  return candidates.length===1?candidates[0]:NaN;
+}
+function calendarClock(value){
+  const m=/^(\d{1,2})(?::(\d{2}))?\s*(am|pm)?$/iu.exec(value);if(!m)return null;
+  const h=+m[1],n=+(m[2]||0);if(n>59||m[3]&&(h<1||h>12)||!m[3]&&h>23)return null;
+  return [m[3]?h%12+(m[3].toLowerCase()==='pm'?12:0):h,n];
+}
+export function directCalendarAvailability(text,zone=Intl.DateTimeFormat().resolvedOptions().timeZone||'UTC'){
+  const v=String(text||"").trim().replace(/\s+/gu,' ').toLowerCase(),e=calendarReadEN.exec(v),r=calendarReadRU.exec(v);
+  if(!e&&!r)return null;
+  const month=e?calendarMonthsEN.indexOf(e[1])+1:calendarMonthsRU.indexOf(r[2])+1,day=+(e?e[2]:r[1]),year=+(e?e[3]:r[3]);
+  const a=calendarClock(e?(e[4]||e[6]):r[4]),b=calendarClock(e?(e[5]||e[7]):r[5]);
+  if(!month||year<1900||!a||!b)return {clarify:true};
+  try{
+    const from=calendarWall([year,month,day,...a],zone),to=calendarWall([year,month,day,...b],zone);
+    if(!(to>from))return {clarify:true};
+    return {time_min:new Date(from).toISOString(),time_max:new Date(to).toISOString(),time_zone:zone};
+  }catch{return {clarify:true};}
+}
+async function readCalendarAvailability(context,args,content){
+  const reply=(en,ru)=>gmailReply(content,en,ru);
+  const unknown=()=>reply("Google Calendar did not confirm availability for that time window.","Google Calendar не подтвердил доступность в этом интервале.");
+  const time=value=>typeof value==="string"&&/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:\d{2})$/u.test(value)?Date.parse(value):NaN;
+  let data;try{data=await directGoogleRead(context,"calendar_freebusy",args,0,crypto.randomUUID());}
+  catch(e){if(e.name==="AbortError")throw e;return unknown();}
+  const start=time(args.time_min),end=time(args.time_max);
+  if(data.truncated!==false||time(data.time_min)!==start||time(data.time_max)!==end||data.time_zone!==args.time_zone||!Array.isArray(data.busy))return unknown();
+  const intervals=data.busy.map(x=>[time(x?.start),time(x?.end)]);
+  if(intervals.some(([a,b])=>!(a<b&&b>start&&a<end)))return unknown();
+  const locale=googleReplyLanguage(content)==="en"?"en-GB":"ru-RU";
+  const day=new Intl.DateTimeFormat(locale,{timeZone:args.time_zone,dateStyle:"long"}).format(start);
+  const formatter=new Intl.DateTimeFormat(locale,{timeZone:args.time_zone,hour:"2-digit",minute:"2-digit",hourCycle:"h23"});
+  const period=(a,b)=>formatter.format(a)+"–"+formatter.format(b);
+  const label=day+", "+period(start,end)+" ("+args.time_zone+")";
+  if(!intervals.length)return reply("No busy intervals in your primary Google Calendar: "+label+".","В основном Google Calendar нет занятых интервалов: "+label+".");
+  const lines=intervals.sort((a,b)=>a[0]-b[0]).map(([a,b])=>"- "+period(Math.max(a,start),Math.min(b,end)));
+  return reply("Busy intervals in your primary Google Calendar: "+label+".","Занятые интервалы в основном Google Calendar: "+label+".")+"\n\n"+lines.join("\n");
+}
+
+function namedBudgetRead(text){
+  const value=String(text||"").trim();
+  const en=value.match(/^(?:please\s+)?(?:find|open|read)\s+(?:(?:my|the)\s+)?Google\s+Sheets\s+spreadsheet\s+(?:named\s+|titled\s+)?["“]([^"”\r\n]{1,200})["”]\s+and\s+calculate\s+(?:the\s+)?total\s+profit[.!?]?$/iu);
+  if(en)return en[1];
+  const ru=value.match(/^(?:пожалуйста,?\s+)?(?:найди|открой|прочитай)\s+(?:мою\s+)?таблицу\s+(?:(?:в\s+)?Google\s+Sheets\s+)?(?:с\s+названием\s+)?[«"“]([^»"”\r\n]{1,200})[»"”]\s+и\s+(?:рассчитай|посчитай|покажи)\s+(?:общую|итоговую)\s+прибыль[.!?]?$/iu);
+  return ru?.[1]||null;
+}
+async function directGoogleRead({status,signal,onToolResult},name,args,step,runId){
+  const result=await connectionRequest("google","call",{
+    connection_id:status.connection_id,request_id:runId,run_id:runId,
+    operation_id:runId+":"+step,name,arguments:args,
+  },signal);
+  onToolResult(name,result);
+  return googleReadReceipt(result);
+}
+async function readNamedBudget(context,title,content){
+  const reply=(en,ru)=>gmailReply(content,en,ru),run=crypto.randomUUID();
+  const found=await directGoogleRead(context,"drive_search",{query:title,exact_name:true},0,run);
+  if(!Array.isArray(found.files)||found.nextPageToken||found.incompleteSearch)
+    return reply("Google Drive did not return a complete list. No total was calculated.","Google Drive вернул неполный список. Итог не рассчитан.");
+  const matches=[...new Set(found.files.filter(f=>f?.name===title&&f.mimeType==="application/vnd.google-apps.spreadsheet"&&typeof f.id==="string"&&/^[A-Za-z0-9_-]{1,200}$/.test(f.id)).map(f=>f.id))];
+  if(matches.length!==1)return matches.length?
+    reply("Several spreadsheets have this exact title. Rename one or use a unique title.","Нашлось несколько таблиц с таким названием. Укажи уникальное название.") :
+    reply("The spreadsheet was not found in the connected Google account.","Таблица не найдена в подключённом аккаунте Google.");
+  const id=matches[0], data=await directGoogleRead(context,"sheets_read",{spreadsheet_id:id,range:"A:C",unformatted:true},1,run);
+  const totals=data.majorDimension==="ROWS"&&typeof data.range==="string"?budgetRows(data):null;
+  if(!totals||totals.entries.length===0)return reply("I could not verify a complete budget with Project, Income and Expenses columns. No total was calculated.","Не удалось подтвердить полный бюджет со столбцами «Проект», «Доход», «Расход». Итог не рассчитан.");
+  const fmt=v=>new Intl.NumberFormat(googleReplyLanguage(content)==="en"?"en":"ru",{useGrouping:false,maximumFractionDigits:2}).format(v/100);
+  const href="https://docs.google.com/spreadsheets/d/"+id+"/edit";
+  return reply("Total profit: "+fmt(totals.income-totals.expense)+"\n\nIncome: "+fmt(totals.income)+". Expenses: "+fmt(totals.expense)+".\n\n[Open spreadsheet]("+href+")",
+    "Общая прибыль: "+fmt(totals.income-totals.expense)+"\n\nДоход: "+fmt(totals.income)+". Расход: "+fmt(totals.expense)+".\n\n[Открыть таблицу]("+href+")");
+}
+
 async function appendNamedBudget({spec,status,user,signal,persist,progress,onToolResult}){
   const run=crypto.randomUUID();
   const call=async(name,args,step,write=false)=>{
@@ -589,6 +676,18 @@ export async function runCloudAgent({
   }
   if(target&&!permitted.length)return "Инструменты Google "+(target==="tasks"?"Tasks":"Contacts")+" пока недоступны в подключённом аккаунте.";
   const catalog = new Map(permitted.map((tool) => [tool.name, tool]));
+  const availability=provider==="google"?directCalendarAvailability(user.content):null;
+  if(availability){
+    if(availability.clarify)return reply("Please check the day, time window and your device time zone.","Проверь дату, интервал и часовой пояс устройства.");
+    if(!catalog.has("calendar_freebusy"))return reply("Calendar availability is not enabled for the connected account.","Проверка занятости не доступна в этом подключении Google Calendar.");
+    return readCalendarAvailability({status,signal,onToolResult},availability,user.content);
+  }
+  const budgetTitle=provider==="google"?namedBudgetRead(user.content):null;
+  if(budgetTitle){
+    if(!["drive_search","sheets_read"].every(name=>catalog.has(name)))
+      return reply("Reading this budget requires Google Sheets and Drive access.","Для чтения бюджета нужны Google Sheets и Drive.");
+    return readNamedBudget({status,signal,onToolResult},budgetTitle,user.content);
+  }
   const budget=provider==="google"&&!allowedTools?namedBudgetAppend(user.content):null;
   if(budget){
     if(!["drive_search","sheets_read","sheets_write"].every(name=>catalog.has(name)))throw new Error("Для изменения бюджета нужны инструменты Google Sheets и Drive.");
@@ -597,7 +696,7 @@ export async function runCloudAgent({
   if(directReadId||directReadTitle){
     if(!catalog.has("drive_read")||(!directReadId&&!catalog.has("drive_search")))throw new Error(reply("This tool is not available in the connected account.","Этот инструмент недоступен в подключённом аккаунте."));
     progress("Велия читает документ в Google Drive…");
-    return readDriveByTitle(directReadTitle,status,signal,onToolResult,directReadId,onDriveChoices,driveAnyFile(user.content,directReadTitle),onDrivePreview);
+    return readDriveByTitle(directReadTitle,status,signal,onToolResult,directReadId,onDriveChoices,driveAnyFile(user.content,directReadTitle),onDrivePreview,user.content);
   }
   const summary = permitted.map((tool) => ({
     name: tool.name,

@@ -909,3 +909,17 @@ def test_docs_append_existing_only_revision_and_readback(mode):
         assert sum(path.endswith(':batchUpdate') for _,path,_ in calls)==(0 if mode in ('duplicate','ambiguous') else 1)
         assert not any(method=='POST' and path=='/v1/documents' for method,path,_ in calls)
     asyncio.run(scenario())
+
+
+@pytest.mark.parametrize('response',[{}, {'busy':[None]}, {'busy':[{'start':'unknown','end':'unknown'}]}])
+def test_missing_or_invalid_calendar_windows_are_not_reported_as_free(response):
+    args={'time_min':'2027-01-01T09:00:00Z','time_max':'2027-01-01T18:00:00Z','time_zone':'Europe/Istanbul'}
+    with pytest.raises(FigmaError) as error:
+        execute('calendar_freebusy',args,{'calendars':{'primary':response}})
+    assert error.value.code=='connection_calendar_availability_unavailable'
+
+
+def test_sheets_read_unformatted_explicitly_requested_for_calculations():
+    _, calls=execute('sheets_read',{'spreadsheet_id':'budget-1','range':'A:C','unformatted':True},
+        {'range':'Sheet1!A1:C1000','majorDimension':'ROWS','values':[['Project','Income','Expenses'],['A',1500,500]]})
+    assert calls==[('GET','/v4/spreadsheets/budget-1/values/A%3AC',None,{'valueRenderOption':'UNFORMATTED_VALUE'})]

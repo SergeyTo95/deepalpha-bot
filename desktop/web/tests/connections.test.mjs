@@ -539,3 +539,73 @@ test("English append existing Google Docs uses the exact title and text, without
     assert.ok(answer.includes("https://docs.google.com/document/d/verified-doc/edit"));
   }finally{globalThis.fetch=previous;}
 });
+
+const screenshotDocs='Find my Google Docs document named "VELIA Google Verification Report" and show its contents';
+const screenshotSheets='Find my Google Sheets spreadsheet "VELIA Verification Budget" and calculate the total profit';
+const screenshotCalendar='Check my availability in Google Calendar on December 17, 2026, between 10 AM and 6 PM';
+
+async function screenshotGoogle(content,tools,answer){
+  const prev=globalThis.fetch,calls=[];
+  globalThis.fetch=async(url,options)=>{
+    if(url.endsWith('/verify'))return Response.json({ok:true,connection_id:'google-screenshot-fixture'});
+    if(url.endsWith('/tools'))return Response.json({ok:true,tools:tools.map(name=>({name,description:name,inputSchema:{type:'object'}}))});
+    assert.ok(url.endsWith('/call'),url);
+    const data=JSON.parse(options.body);calls.push(data);
+    return Response.json({ok:true,isError:false,text:JSON.stringify(answer(data.name,data.arguments))});
+  };
+  try{
+    assert.equal(cloudProvider(content),'google');
+    const user={role:'user',content,requestId:'google-screenshot'};
+    const result=await runCloudAgent({provider:'google',model:'velia-flash',user,history:[user],
+      signal:new AbortController().signal,progress:()=>{},persist:async()=>{},
+      request:async()=>{throw Error("These exact read-only requests must not call the model planner");}});
+    assert.equal(user.connectionAttempted,undefined);
+    return {result,calls};
+  }finally{globalThis.fetch=prev;}
+}
+
+test('Sasha screenshot: named Google Docs direct exact search then read, English',async()=>{
+  const mime='application/vnd.google-apps.document';
+  const {result,calls}=await screenshotGoogle(screenshotDocs,['drive_search','drive_read','docs_create'],(name,args)=>{
+    if(name==='drive_search'){
+      assert.deepEqual(args,{query:'VELIA Google Verification Report',exact_document:true});
+      return {files:[{id:'report-1',name:args.query,mimeType:mime}]};
+    }
+    assert.equal(name,'drive_read');assert.deepEqual(args,{file_id:'report-1'});
+    return {file:{id:'report-1',name:'VELIA Google Verification Report',mimeType:mime},text:'Verified fixture text.'};
+  });
+  assert.match(result,/I read the document/);assert.match(result,/Verified fixture text/);assert.equal(calls.length,2);
+});
+
+test('Sasha screenshot: named Sheets total calculated from raw cells, no write',async()=>{
+  const {result,calls}=await screenshotGoogle(screenshotSheets,['drive_search','sheets_read','sheets_write'],(name,args)=>{
+    if(name==='drive_search')return{files:[{id:'budget-1',name:args.query,mimeType:'application/vnd.google-apps.spreadsheet'}]};
+    assert.equal(name,'sheets_read');assert.deepEqual(args,{spreadsheet_id:'budget-1',range:'A:C',unformatted:true});
+    return{range:"'Sheet 1'!A1:C1000",majorDimension:'ROWS',values:[['Project','Income','Expenses'],['Project A',1500,500],['Project B',2000,700]]};
+  });
+  assert.match(result,/Total profit: 2300/);assert.equal(calls.length,2);
+});
+
+test('named Sheets ambiguous match does not read arbitrary data',async()=>{
+  const {result,calls}=await screenshotGoogle(screenshotSheets,['drive_search','sheets_read'],(name,args)=>{
+    assert.equal(name,'drive_search');
+    return {files:['id1','id2'].map(id=>({id,name:args.query,mimeType:'application/vnd.google-apps.spreadsheet'}))};
+  });
+  assert.match(result,/Several spreadsheets/);assert.equal(calls.length,1);
+});
+
+test('Sasha screenshot: Calendar direct availability validates full receipt',async()=>{
+  const {directCalendarAvailability}=await import('../connections.mjs');
+  assert.deepEqual(directCalendarAvailability(screenshotCalendar,'Europe/Istanbul'),{
+    time_min:'2026-12-17T07:00:00.000Z',time_max:'2026-12-17T15:00:00.000Z',time_zone:'Europe/Istanbul'});
+  assert.deepEqual(directCalendarAvailability(screenshotCalendar.replace('December 17','February 30'),'Europe/Istanbul'),{clarify:true});
+  assert.deepEqual(directCalendarAvailability('Check my availability in Google Calendar on November 1, 2026 between 1:30 AM and 4 PM','America/New_York'),{clarify:true});
+  for(const pass of [true,false]){
+    const {result,calls}=await screenshotGoogle(screenshotCalendar,['calendar_freebusy'],(name,args)=>{
+      assert.equal(name,'calendar_freebusy');
+      return {...args,busy:[],truncated:!pass};
+    });
+    assert.match(result,pass?/No busy intervals.*10:00–18:00/:/did not confirm availability/);
+    assert.equal(calls.length,1);
+  }
+});

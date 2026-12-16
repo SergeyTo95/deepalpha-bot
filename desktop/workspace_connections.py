@@ -57,7 +57,7 @@ GOOGLE_TOOLS=[
  tool('drive_search','Find files by name on Google Drive; exact_document selects exact Google Docs titles',{'query':S,'exact_document':{'type':'boolean'},'exact_name':{'type':'boolean'}},['query']),
  tool('drive_read','Read supported Drive documents, spreadsheets and bounded photo previews',{'file_id':S},['file_id']),
  tool('sheets_create','Create a spreadsheet with rows. Safe formulas are supported.',{'title':S,'rows':ROWS},['title','rows']),
- tool('sheets_read','Read cells from a spreadsheet',{'spreadsheet_id':S,'range':S},['spreadsheet_id','range']),
+ tool('sheets_read','Read cells from a spreadsheet',{'spreadsheet_id':S,'range':S,'unformatted':{'type':'boolean'}},['spreadsheet_id','range']),
  tool('sheets_write','Write cells in an existing spreadsheet',{'spreadsheet_id':S,'range':S,'rows':ROWS},['spreadsheet_id','range','rows']),
  tool('docs_create','Create a Google document with text',{'title':S,'text':S},['title','text']),
  tool('docs_append','Append literal text to one existing Google document by exact title. Never creates a document.',{'title':{'type':'string','maxLength':200},'text':S},['title','text']),
@@ -748,7 +748,11 @@ class WorkspaceConnector(FigmaConnector):
         if name in {'sheets_read','sheets_write'}:
             sid=identifier(a,'spreadsheet_id');target=text(a,'range',200)
             path='/v4/spreadsheets/'+sid+'/values/'+quote(target,safe='')
-            if name=='sheets_read':return await api(c,'GET',path)
+            if name=='sheets_read':
+                if 'unformatted' in a and type(a['unformatted']) is not bool:
+                    raise FigmaError('connection_invalid_arguments')
+                if a.get('unformatted'):return await api(c,'GET',path,params={'valueRenderOption':'UNFORMATTED_VALUE'})
+                return await api(c,'GET',path)
             return await api(c,'PUT',path,params={'valueInputOption':'USER_ENTERED'},data={'values':rows(a)})
         if name=='docs_create':
             content=text(a,'text')
@@ -901,9 +905,17 @@ class WorkspaceConnector(FigmaConnector):
             primary=next(iter(calendars.values()))
             if not isinstance(primary,dict) or primary.get('errors'):
                 raise FigmaError('connection_calendar_availability_unavailable',502)
-            windows=primary.get('busy',[])
-            if not isinstance(windows,list):raise FigmaError('connection_unavailable',503)
-            return {'busy':[{'start':w.get('start'),'end':w.get('end')} for w in windows[:100] if isinstance(w,dict)],
+            windows=primary.get('busy')
+            error='connection_calendar_availability_unavailable'
+            if not isinstance(windows,list):raise FigmaError(error,502)
+            for window in windows[:100]:
+                if not isinstance(window,dict):raise FigmaError(error,502)
+                try:
+                    if calendar_instant(window.get('start'))>=calendar_instant(window.get('end')):
+                        raise ValueError()
+                except (ValueError,FigmaError):
+                    raise FigmaError(error,502) from None
+            return {'busy':[{'start':w['start'],'end':w['end']} for w in windows[:100]],
                     'time_min':first,'time_max':last,'time_zone':zone or str(result.get('timeZone') or '')[:100],
                     'truncated':len(windows)>100}
         if name=='calendar_event_create':
