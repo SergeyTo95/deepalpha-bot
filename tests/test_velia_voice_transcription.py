@@ -27,7 +27,8 @@ def test_free_account_guard(monkeypatch):
 def test_authenticated_bounded_transcription_rejects_origin_bad_audio_and_overload(monkeypatch,caplog):
     async def scenario():
         calls=[]
-        async def transcribe(data,mime,language,*,prompt):
+        async def transcribe(data,mime,language,*,prompt,filter_noise):
+            assert filter_noise is True
             calls.append((data,mime,language,prompt))
             return 'Нет, 125,5 рублей'
         monkeypatch.setattr(stt,'transcribe',transcribe)
@@ -111,6 +112,11 @@ def test_provider_multipart_fixed_model_url_no_redirects_and_bounded_results(mon
         assert await stt.transcribe(b'OggS','audio/ogg','tr',prompt=stt.WEB_VOICE_PROMPTS['tr'])=='hello'
         hinted={field[0]['name']:field[2] for field in seen[-1][1]['data']._fields}
         assert hinted['prompt']==stt.WEB_VOICE_PROMPTS['tr']
+        assert await stt.transcribe(b'OggS','audio/ogg','tr',filter_noise=True)=='hello'
+        filtered={field[0]['name']:field[2] for field in seen[-1][1]['data']._fields}
+        assert filtered['response_format']=='verbose_json'
+        assert await stt.transcribe(b'OggS','audio/ogg','tr',timestamps=True)=={'text':'hello','segments':[]}
+
         Response.status=502
         with pytest.raises(RuntimeError):await stt.transcribe(b'OggS','audio/ogg','tr')
         Response.status=429
@@ -120,3 +126,17 @@ def test_provider_multipart_fixed_model_url_no_redirects_and_bounded_results(mon
         monkeypatch.setattr(Content,'iter_chunked',too_large)
         with pytest.raises(RuntimeError):await stt.transcribe(b'OggS','audio/ogg','tr')
     asyncio.run(scenario())
+
+def test_noise_gate_requires_all_segments_with_both_indicators():
+    noisy = {"no_speech_prob": 0.93, "avg_logprob": -1.7}
+    assert stt.all_segments_non_speech([noisy, noisy])
+    for value in [None, [], [noisy, {}], [noisy, {"no_speech_prob": 0.88, "avg_logprob": -0.9}],
+                  [{"no_speech_prob": 1.1, "avg_logprob": -2}], [{"no_speech_prob": 0.9, "avg_logprob": float("-inf")}]]:
+        assert not stt.all_segments_non_speech(value)
+
+
+def test_timed_segments_only_include_valid_public_speech_fields():
+    valid={"start":0.1,"end":1.3,"text":" первая реплика ","speaker":"unsupported","tokens":[1,2]}
+    noise={"start":1.4,"end":2.0,"text":"invented","no_speech_prob":.95,"avg_logprob":-1.7}
+    assert stt.timed_segments([valid, noise, {"start":-1,"end":3,"text":"bad"}])==[
+        {"start":0.1,"end":1.3,"text":"первая реплика"}]

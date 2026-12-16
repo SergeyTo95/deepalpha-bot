@@ -136,7 +136,7 @@ test('ordinary chat understands an explicit polite Secretary reminder',async()=>
 
 test('missing date offers a concrete guess but never saves until a fresh answer',async()=>{
   const f=fixture(),noModel=async()=>{throw Error('unexpected model');};
-  const proposal=await runPulseCommand({text:'Секретарь, напомни в 10 проверить отчёт',user:{},pulse:f.pulse,now:instant,request:noModel});
+  const proposal=await runPulseCommand({text:'Секретарь, напомни в 10 проверить отчёт',user:{},pulse:f.pulse,now:instant,pending:{timezone},request:noModel});
   assert.match(proposal.reply,/проверить отчёт.*сегодня в 10:00\?/u);
   assert.equal(f.calls.length,0);
   assert.equal(readyDraft(proposal.draft),false);

@@ -292,7 +292,17 @@ export function setupVoice({send, busy, toast, onPresentation=()=>{}, mountPortr
     streamOpened:stream=>smart?.attach(stream),
     streamClosed:()=>smart?.detach(),
     changed:recording=>{record.textContent=recording?'Отправить реплику':'Записать реплику';record.disabled=micMuted||pending||!!currentUtterance||captureBusy&&!recording;if(recording&&active&&!micMuted)status(smart?'Слушаю тебя…':'Говори. Нажми «Отправить реплику», когда закончишь.','listening');},
-    ready:text=>{captureBusy=false;const at=recordingStopAt;recordingStopAt=null;if(!active||micMuted)return;showTranscript({final:text});acceptTurn(text,epoch,at===null?null:{kind:'record_stop',at});},
+    ready:text=>{
+      captureBusy=false;const at=recordingStopAt;recordingStopAt=null;
+      if(!active||micMuted)return;
+      if(!hasRecognizedSpeech(text)){
+        showTranscript({});
+        status('Не разобрала речь. Повтори реплику.','listening');
+        if(smart)later(epoch,350);
+        return;
+      }
+      showTranscript({final:text});acceptTurn(text,epoch,at===null?null:{kind:'record_stop',at});
+    },
     error:code=>{captureBusy=false;if(!active)return;if(smart){fallBackSmart();return;}status(({permission:'Разреши микрофон в настройках сайта.',too_long:'Запись длиннее 45 секунд. Повтори реплику короче.',too_large:'Запись слишком большая. Повтори реплику короче.',limit:'Лимит распознавания исчерпан. Попробуй позже.',empty:'Запись пуста. Повтори реплику.',timeout:'Распознавание задержалось. Повтори запись.',unavailable:'Сервис распознавания сейчас недоступен.'})[code]||'Не удалось распознать запись. Повтори реплику.','listening');}
   });
   function finishCapturedTurn(){

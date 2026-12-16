@@ -44,7 +44,8 @@ function reflect(idx) {
 export function voiceFeatures(input) {
   const tail=input.subarray(Math.max(0,input.length-WINDOW));
   const samples=new Float32Array(WINDOW);
-  samples.set(tail,WINDOW-tail.length);
+  const padding=WINDOW-tail.length;
+  samples.set(tail,padding);
   let mean=0, variance=0;
   for(const v of samples)mean+=v;
   mean/=WINDOW;
@@ -55,16 +56,28 @@ export function voiceFeatures(input) {
   const values=new Float32Array(MEL*TIME), windowed=new Float64Array(N);
   const re=new Float64Array(N), im=new Float64Array(N), power=new Float64Array(BINS);
   let max=-Infinity;
-  for(let frame=0;frame<TIME;frame++){
-    const start=frame*HOP-N/2;
-    for(let k=0;k<N;k++)windowed[k]=samples[reflect(start+k)]*hann[k];
-    magnitudePower(windowed,re,im,power);
+  function write(frame){
     for(let m=0;m<MEL;m++){
       const {from,rates}=filters[m];let sum=0;
       for(let j=0;j<rates.length;j++)sum+=power[from+j]*rates[j];
       const value=Math.log10(Math.max(1e-10,sum));
       values[m*TIME+frame]=value;max=Math.max(max,value);
     }
+  }
+  // Every full window in left padding is the same after normalization.
+  // Reuse its exact spectrum, including the reflected first frame.
+  let frame=0;
+  const prefix=padding>N/2?Math.min(TIME,1+Math.floor((padding-N/2)/HOP)):0;
+  if(prefix){
+    for(let k=0;k<N;k++)windowed[k]=samples[0]*hann[k];
+    magnitudePower(windowed,re,im,power);write(0);
+    for(let m=0;m<MEL;m++)values.fill(values[m*TIME],m*TIME+1,m*TIME+prefix);
+    frame=prefix;
+  }
+  for(;frame<TIME;frame++){
+    const start=frame*HOP-N/2;
+    for(let k=0;k<N;k++)windowed[k]=samples[reflect(start+k)]*hann[k];
+    magnitudePower(windowed,re,im,power);write(frame);
   }
   for(let i=0;i<values.length;i++)values[i]=(Math.max(values[i],max-8)+4)/4;
   return values;

@@ -59,6 +59,7 @@ import {openArtifact,closeInvalidArtifact} from "./artifacts.mjs";
 import {wantsFinance,financeFollowup,financeRangeFollowup,runFinanceAgent} from './finance.mjs';
 import {wantsCrm,crmFollowup,runCrmAgent} from './crm.mjs';
 import {wantsMeeting,prepareMeeting,meetingReport,meetingChunks,transcribeMeeting} from './meetings.mjs';
+import {diarizeRecording,labelSpeakerSegments,wantsSpeakerSplit} from './voice-speakers.mjs';
 import {meetingControls} from './meeting-ui.mjs';
 import {memoryCommand,memorySource,memoryDraft,recallMemoryAnswer} from './memory.mjs';
 import {wantsMiniApp,wantsMiniAppEdit,appClarification,prepareMiniApp} from './mini-apps.mjs';
@@ -836,7 +837,7 @@ function messageNode(message, index) {
   const content = document.createElement("div");
   content.className = "message-content";
   if(message.researcherResult||message.coordinatorView&&!message.pending){content.textContent='';}
-  else if (message.fileCompareTurn||message.secretaryTurn||message.researcherTurn||message.coordinatorTurn) {content.textContent=message.content;content.classList.add('file-compare-text');}
+  else if (message.fileCompareTurn||message.secretaryTurn||message.researcherTurn||message.coordinatorTurn||message.speakerTranscript) {content.textContent=message.content;content.classList.add('file-compare-text');}
   else if (message.role === "user") content.textContent = message.content;
   else
     content.innerHTML = message.content
@@ -854,7 +855,7 @@ function messageNode(message, index) {
       openProject:id=>{if(active())features.open('projects',id?{projectId:id}:{});},
       openWork:(projectId,item)=>{if(active())item.kind==='mission'?features.open('autopilot',{tab:'missions',missionId:item.id}):features.open('secretary',{projectId,itemId:item.id});}});
   }
-  if(message.role==="assistant"&&!message.pending&&!message.fileCompareTurn&&!message.secretaryTurn&&!message.researcherTurn&&!message.coordinatorTurn){
+  if(message.role==="assistant"&&!message.pending&&!message.fileCompareTurn&&!message.secretaryTurn&&!message.researcherTurn&&!message.coordinatorTurn&&!message.speakerTranscript){
     const controller=new AbortController();mapViews.push(controller);
     mountGenUI(content,message.content,{signal:controller.signal});
   }
@@ -864,7 +865,7 @@ function messageNode(message, index) {
       const img=document.createElement('img');img.src='data:image/jpeg;base64,'+jpeg;img.alt=String(name||'Фото Google Drive').slice(0,200);img.style.maxWidth='100%';img.style.maxHeight='360px';img.style.objectFit='contain';article.append(img);
     }
   }
-  if(message.role==="assistant"&&!message.pending&&!message.fileCompareTurn&&!message.secretaryTurn&&!message.researcherTurn&&!message.coordinatorTurn)mountDiagramButtons(content,fileTools.downloadText);
+  if(message.role==="assistant"&&!message.pending&&!message.fileCompareTurn&&!message.secretaryTurn&&!message.researcherTurn&&!message.coordinatorTurn&&!message.speakerTranscript)mountDiagramButtons(content,fileTools.downloadText);
   if(message.secretaryDraft&&!message.pending&&!message.failed&&profile){
     const owner=profile.account,chat=current();
     mountSecretaryDraft(article,{draft:message.secretaryDraft,owner,notebook,
@@ -1829,7 +1830,25 @@ async function runMeetingChat(text,voiceTurn,retryInput=null){
     if(files.length){
       if(files.length!==1)throw Error('Для одного протокола прикрепи одну аудиозапись или одну расшифровку TXT, MD, SRT, VTT.');
       const file=files[0];title=file.name;
-      if(file.type.startsWith('audio/')){answer.content='Распознаю запись встречи…';render();const result=await transcribeMeeting(file,{signal});guard();source=result.text;audio=true;}
+      if(file.type.startsWith('audio/')){
+        const split=wantsSpeakerSplit(text,files);
+        answer.content='Распознаю запись встречи…';render();
+        const result=await transcribeMeeting(file,{signal,speakers:split});guard();source=result.text;audio=true;
+        if(split){
+          let labeled=null;
+          if(result.segments?.length){
+            answer.content='Разделяю голоса на этом устройстве. При первом запуске браузер загружает около 46 МБ.';render();
+            try{labeled=labelSpeakerSegments(result,await diarizeRecording(file,result.duration_seconds,signal));}
+            catch{guard();}
+            guard();
+          }
+          Object.assign(user,{meetingSource:source,meetingAudio:audio,meetingTitle:title});clearFiles();
+          answer.content=labeled||'Не удалось надёжно разделить говорящих. Разметка работает на отдельных записях от 2 до 75 секунд. Вот расшифровка без меток:\n\n'+source;
+          answer.speakerTranscript=true;answer.pending=false;answer.finish='stop';chat.updated=Date.now();await save();guard();render();
+          if(voiceTurn)voice.complete(labeled?'Разметка говорящих в чате.':'Расшифровка без меток в чате.');
+          return;
+        }
+      }
       else{if(!/\.(txt|md|srt|vtt)$/iu.test(file.name)||file.size>120000)throw Error('Прикрепи расшифровку TXT, MD, SRT или VTT до 30 000 символов.');source=await file.text();guard();}
     }else{
       const marker=text.match(/(?:расшифровка|транскрипт|transcript)\s*[:：]\s*([\s\S]+)/iu);

@@ -72,10 +72,11 @@ export function meetingEmail(result){
 }
 
 const AUDIO_ERRORS={meeting_audio_too_large:'Запись должна быть не больше 15 МБ.',meeting_audio_too_long:'Запись длиннее 20 минут. Раздели её на части или прикрепи готовую расшифровку.',meeting_rate_limit:'Лимит распознавания сейчас исчерпан. Прикрепи готовую расшифровку или попробуй позже.',meeting_transcription_unavailable:'Распознавание записей сейчас недоступно. Можно прикрепить текстовую расшифровку.',meeting_invalid_audio:'Не удалось прочитать аудиозапись. Проверь файл или прикрепи готовую расшифровку.'};
-export async function transcribeMeeting(file,{signal,language=''}){
+export async function transcribeMeeting(file,{signal,language='',speakers=false}){
   if(!file.type.startsWith('audio/')||file.size>15*1024*1024)throw Error(AUDIO_ERRORS.meeting_audio_too_large);
   const lang=/^[a-z]{2}$/u.test(language)?language:'';
-  const response=await fetch('/web-api/v1/meetings/transcribe'+(lang?'?language='+lang:''),{method:'POST',credentials:'same-origin',signal,headers:{'Content-Type':file.type,'X-Velia-Request':'1'},body:file});
+  const params=new URLSearchParams();if(lang)params.set('language',lang);if(speakers)params.set('speakers','1');
+  const response=await fetch('/web-api/v1/meetings/transcribe'+(params.size?'?'+params:''),{method:'POST',credentials:'same-origin',signal,headers:{'Content-Type':file.type,'X-Velia-Request':'1'},body:file});
   const data=await response.json();if(!response.ok||data.ok!==true)throw Error(response.status===401?'Войди в Велию для обработки встречи.':AUDIO_ERRORS[data.error]||'Не удалось распознать запись.');
   meetingChunks(data.text);return data;
 }

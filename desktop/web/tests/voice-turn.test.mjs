@@ -15,6 +15,13 @@ test('clips are left-padded, and only the last eight seconds are used',()=>{
  const long=new Float32Array(WINDOW+12);long[0]=1;long.set(padded,12);
  assert.deepEqual(voiceFeatures(tail),voiceFeatures(long));
 });
+test('optimizing constant padding is exact at chunk and reflection boundaries',()=>{
+ for(const length of [1,511,512,16000,32000,WINDOW-201,WINDOW-200,WINDOW-199]){
+   const tail=Float32Array.from({length},(_,i)=>.28*Math.sin(i/25)-.11*Math.cos(i/17));
+   const full=new Float32Array(WINDOW);full.set(tail,WINDOW-length);
+   assert.deepEqual(voiceFeatures(tail),voiceFeatures(full),'length '+length);
+ }
+});
 test('a single high-scoring click is not accepted as speech',()=>{
  assert.equal(lastSpeechFrame([0,.99,.1,.25]),-1);
  assert.equal(lastSpeechFrame([0,.8,.8,.8,.1,.99,.1]),3);

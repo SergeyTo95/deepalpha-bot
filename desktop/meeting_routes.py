@@ -69,10 +69,17 @@ def setup_meeting_routes(app,*,session_for,same_origin,json_response):
                 duration=await audio_duration(bytes(audio),mime)
                 if duration>MAX_SECONDS:return json_response({'ok':False,'error':'meeting_audio_too_long'},400)
                 history.append(time.monotonic());histories[session.user_id]=history
-                text=await stt.transcribe(bytes(audio),mime,language,timeout=90,max_text=30000)
+                split=request.query.get('speakers')=='1' and 2 <= duration <= 75
+                if split:
+                    response=await stt.transcribe(bytes(audio),mime,language,timeout=90,max_text=30000,timestamps=True)
+                    text=response["text"];segments=response["segments"]
+                else:
+                    text=await stt.transcribe(bytes(audio),mime,language,timeout=90,max_text=30000)
+                    segments=[]
                 if not text:raise ValueError()
             return json_response({'ok':True,'text':text,'duration_seconds':round(duration,2),
-                                  'warning':'transcription_requires_review','speaker_identification':False})
+                                  'warning':'transcription_requires_review','speaker_identification':False,
+                                  **({'segments':segments} if request.query.get('speakers')=='1' else {})})
         except AuthenticationUnavailable:return json_response({'ok':False,'error':'authentication_unavailable'},503)
         except (ValueError,UnicodeError):return json_response({'ok':False,'error':'meeting_invalid_audio'},400)
         except stt.TranscriptionLimited:return json_response({'ok':False,'error':'meeting_rate_limit'},429)

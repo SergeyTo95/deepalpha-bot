@@ -593,6 +593,11 @@ def setup_web_routes(app, *, origin, upstream, authenticate, allowed, valid_sess
 
     voice_turn_assets = {
         "voice-turn-worker.mjs": "text/javascript",
+        "voice-speaker-worker.mjs": "text/javascript",
+        "voice-speaker-runtime.wasm": "application/wasm",
+        "voice-speaker-segment.onnx": "application/octet-stream",
+        "voice-speaker-embedding.onnx": "application/octet-stream",
+        "voice-speaker-LICENSES.txt": "text/plain",
         "voice-turn-worklet.mjs": "text/javascript",
         "signature-pcm-worklet.mjs": "text/javascript",
         "voice-turn-runtime.mjs": "text/javascript",
@@ -621,7 +626,7 @@ def setup_web_routes(app, *, origin, upstream, authenticate, allowed, valid_sess
         "velia-mascot.mjs", "velia-ribbon-shape.mjs",
         "file-compare.mjs", "file-compare-evidence.mjs",
         "secretary-drafts.mjs", "secretary-draft-flow.mjs", "secretary-draft-card.mjs",
-        "researcher-intent.mjs", "researcher-brief.mjs", "project-coordinator.mjs", "velia-team.mjs",
+        "researcher-intent.mjs", "researcher-brief.mjs", "project-coordinator.mjs", "velia-team.mjs", "voice-speakers.mjs",
     }
 
     async def asset(request):
@@ -646,7 +651,7 @@ def setup_web_routes(app, *, origin, upstream, authenticate, allowed, valid_sess
                 f"connect-src 'self' {origin.replace('https://', 'wss://', 1)}; font-src 'self'; object-src 'none'; "
                 "base-uri 'none'; frame-ancestors 'none'; form-action 'self'",
             "Permissions-Policy": "camera=(), microphone=(self), geolocation=(self)"})
-        if name == "voice-turn-worker.mjs":
+        if name in {"voice-turn-worker.mjs", "voice-speaker-worker.mjs"}:
             # Authorize WebAssembly only inside this scoped worker, not the page.
             response.headers["Content-Security-Policy"] = (
                 "default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; connect-src 'self'; "
