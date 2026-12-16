@@ -621,6 +621,7 @@ def setup_web_routes(app, *, origin, upstream, authenticate, allowed, valid_sess
         "velia-mascot.mjs", "velia-ribbon-shape.mjs",
         "file-compare.mjs", "file-compare-evidence.mjs",
         "secretary-drafts.mjs", "secretary-draft-flow.mjs", "secretary-draft-card.mjs",
+        "researcher-intent.mjs", "researcher-brief.mjs",
     }
 
     async def asset(request):

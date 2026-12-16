@@ -258,7 +258,7 @@ class WebSearch:
     async def search(self, question, *, scope="general"):
         if not self.available:
             raise SearchUnavailable()
-        if scope not in {"general", "official_health", "forecast", "event_news", "market_discovery"}:
+        if scope not in {"general", "official_health", "forecast", "event_news", "market_discovery", "public_research"}:
             raise SearchUnavailable()
         query = " ".join(question.split()[:50])[:400].strip()
         if not query:
@@ -269,7 +269,7 @@ class WebSearch:
             endpoint = "https://api.tavily.com/search"
             kwargs["json"] = {"api_key": self.api_key, "query": query, "search_depth": "basic",
                 "max_results": 6, "include_answer": False, "include_raw_content": False, "auto_parameters": False}
-            if scope in {"forecast", "event_news"}:
+            if scope in {"forecast", "event_news", "public_research"}:
                 kwargs["json"]["include_published_date"] = True
             if scope == "event_news":
                 kwargs["json"]["topic"] = "news"
@@ -341,13 +341,13 @@ class WebSearch:
                 seen.add(identity)
                 seen_titles.add(title_key)
                 selected.append({"title": title, "url": url, "snippet": snippet})
-                if scope in {"forecast", "event_news"}:
+                if scope in {"forecast", "event_news", "public_research"}:
                     published = forecast_source_date(row, retain_time=True, exclude_future=False)
                     if published:
                         selected[-1]["published_at"] = published
-                if len(selected) == (6 if scope in {"forecast", "event_news"} else 3):
+                if len(selected) == (6 if scope in {"forecast", "event_news", "public_research"} else 3):
                     break
-            if not selected and scope!="market_discovery":
+            if not selected and scope not in {"market_discovery", "public_research"}:
                 raise SearchUnavailable()
             return {"results": selected, "retrieved_at": datetime.now(timezone.utc).isoformat(timespec="seconds")}
         except (ClientError, TimeoutError, OSError, ValueError, TypeError, AttributeError):

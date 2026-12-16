@@ -2289,3 +2289,11 @@ dialog::backdrop {
 .secretary-draft-controls button[hidden]{display:none}
 .secretary-draft-controls button:disabled{opacity:.5}
 .secretary-draft-card>p{margin:8px 0;color:var(--muted);font-size:13px}
+
+.researcher-brief{padding:clamp(12px,3vw,18px);border:1px solid var(--border);border-radius:13px;overflow-wrap:anywhere}
+.researcher-claim{padding:9px 0;border-bottom:1px solid var(--border)}
+.researcher-claim h4{margin:0;font-size:13px}
+.researcher-brief .researcher-claim p{margin:4px 0}
+.researcher-claim summary{min-height:36px;padding-block:5px;cursor:pointer}
+.researcher-brief blockquote{margin:4px 0;padding-inline-start:10px}
+.researcher-brief .field-hint{margin-top:10px}

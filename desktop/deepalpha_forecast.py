@@ -337,6 +337,7 @@ def setup_deepalpha(app, *, session_for, same_origin, json_response, origin, web
     from desktop.deepalpha_news_leads import GdeltLeads, discovery_link
     from desktop.web_search import SearchUnavailable
     from desktop.mission_schema import MissionError
+    from desktop import researcher_brief
     slots=set()
     recent={}
     global_runs=deque()
@@ -370,6 +371,7 @@ def setup_deepalpha(app, *, session_for, same_origin, json_response, origin, web
         if not generate or not web_search or not web_search.available:
             return error("deepalpha_unavailable",503)
         now=datetime.now(timezone.utc)
+        research=request.path==researcher_brief.PATH
         try:
             body=bytearray()
             async for part in request.content.iter_chunked(2048):
@@ -378,7 +380,9 @@ def setup_deepalpha(app, *, session_for, same_origin, json_response, origin, web
                     return error("request_too_large",413)
             data=json.loads(body)
             news=isinstance(data,dict) and data.get("mode")=="news"
-            if news:
+            if research:
+                prepared=researcher_brief.prepare(data)
+            elif news:
                 if set(data)!={"mode","topic","language","account"}:
                     raise ValueError()
                 prepared={"question":field(data,"topic",280,8),
@@ -388,7 +392,7 @@ def setup_deepalpha(app, *, session_for, same_origin, json_response, origin, web
         except ForecastError as exc:
             return error(exc.code,exc.status)
         except (ValueError,TypeError):
-            return error("deepalpha_invalid_event",422)
+            return error("researcher_public_topic_required" if research else "deepalpha_invalid_event",422)
         owner=hashlib.sha256((origin+":"+str(session.user_id)).encode()).hexdigest()[:24]
         if data.get("account")!=owner:
             return error("account_changed",409)
@@ -412,10 +416,12 @@ def setup_deepalpha(app, *, session_for, same_origin, json_response, origin, web
             if permission:
                 return error("deepalpha_unavailable",503)
             # Only search the public event question. No account, rules, URL or quote.
-            scope="event_news" if news else "forecast"
+            scope="public_research" if research else "event_news" if news else "forecast"
             try:
                 rows=evidence_rows(await asyncio.wait_for(web_search.search(prepared["question"],scope=scope),16),now)
             except (SearchUnavailable,TimeoutError):
+                if research:
+                    return error("researcher_search_unavailable",503)
                 extra=await discover(prepared["question"],[],now)
                 # A provider outage is not an evidence verdict. Let the browser show the discovery option.
                 if not extra:
@@ -425,6 +431,17 @@ def setup_deepalpha(app, *, session_for, same_origin, json_response, origin, web
                         {"news":{"status":"insufficient","claims":[],"unknowns":[]}} if news else
                         {"forecast":empty_report(),"market_quote":prepared["quote"],"market_url":prepared["url"]})},200)
             public=[{k:r[k] for k in ("id","title","url","published_at","date_basis")} for r in rows]
+            if research:
+                brief={"claims":[],"questions":[]}
+                if rows:
+                    context={**prepared,"as_of":now.isoformat(timespec="seconds"),
+                             "sources":[{k:r[k] for k in ("id","title","excerpt","published_at","date_basis")} for r in rows]}
+                    messages=[{"role":"system","content":researcher_brief.SYSTEM},{"role":"user","content":json.dumps(context,ensure_ascii=False)}]
+                    try:
+                        brief=researcher_brief.parse_brief(await asyncio.wait_for(generate("velia-flash",messages,max_tokens=1200),55),rows)
+                    except (ValueError,TypeError,TimeoutError,MissionError):
+                        return error("researcher_answer_unavailable",503)
+                return json_response({"ok":True,"research":brief,"sources":public,"as_of":now.isoformat(timespec="seconds")},200)
             if news:
                 digest={"status":"insufficient","claims":[],"unknowns":[]}
                 if rows:
@@ -500,3 +517,4 @@ def setup_deepalpha(app, *, session_for, same_origin, json_response, origin, web
     setup_market_lookup(app,session_for=session_for,same_origin=same_origin,
         json_response=json_response,origin=origin,web_search=web_search)
     app.router.add_post(PATH,handle)
+    app.router.add_post(researcher_brief.PATH,handle)

@@ -28,6 +28,8 @@ import {
 } from "./core.mjs";
 import {secretaryCommand} from './secretary.mjs';
 import {wantsSecretaryDraft} from './secretary-drafts.mjs';
+import {researcherIntent} from './researcher-intent.mjs';
+import {exportResearchBrief,mountResearchBrief,readResearchBrief,requestResearchBrief} from './researcher-brief.mjs';
 import {draftSecretaryTasks,secretaryLocalDay} from './secretary-draft-flow.mjs';
 import {mountSecretaryDraft} from './secretary-draft-card.mjs';
 import {tutorIntent} from './tutor.mjs';
@@ -820,7 +822,8 @@ function messageNode(message, index) {
   }
   const content = document.createElement("div");
   content.className = "message-content";
-  if (message.fileCompareTurn||message.secretaryTurn) {content.textContent=message.content;content.classList.add('file-compare-text');}
+  if(message.researcherResult){content.textContent='';}
+  else if (message.fileCompareTurn||message.secretaryTurn||message.researcherTurn) {content.textContent=message.content;content.classList.add('file-compare-text');}
   else if (message.role === "user") content.textContent = message.content;
   else
     content.innerHTML = message.content
@@ -829,7 +832,8 @@ function messageNode(message, index) {
         ? '<div class="thinking" aria-label="Велия готовит ответ"><span></span><span></span><span></span></div>'
         : "";
   article.append(content);
-  if(message.role==="assistant"&&!message.pending&&!message.fileCompareTurn&&!message.secretaryTurn){
+  if(message.researcherResult)mountResearchBrief(content,message.researcherResult);
+  if(message.role==="assistant"&&!message.pending&&!message.fileCompareTurn&&!message.secretaryTurn&&!message.researcherTurn){
     const controller=new AbortController();mapViews.push(controller);
     mountGenUI(content,message.content,{signal:controller.signal});
   }
@@ -839,7 +843,7 @@ function messageNode(message, index) {
       const img=document.createElement('img');img.src='data:image/jpeg;base64,'+jpeg;img.alt=String(name||'Фото Google Drive').slice(0,200);img.style.maxWidth='100%';img.style.maxHeight='360px';img.style.objectFit='contain';article.append(img);
     }
   }
-  if(message.role==="assistant"&&!message.pending&&!message.fileCompareTurn&&!message.secretaryTurn)mountDiagramButtons(content,fileTools.downloadText);
+  if(message.role==="assistant"&&!message.pending&&!message.fileCompareTurn&&!message.secretaryTurn&&!message.researcherTurn)mountDiagramButtons(content,fileTools.downloadText);
   if(message.secretaryDraft&&!message.pending&&!message.failed&&profile){
     const owner=profile.account,chat=current();
     mountSecretaryDraft(article,{draft:message.secretaryDraft,owner,notebook,
@@ -1967,6 +1971,37 @@ async function runSecretaryDraftChat(text,voiceTurn){
   }
 }
 
+async function runResearcherChat(text,topic,voiceTurn){
+  const owner=profile.account;let chat=current();
+  if(!chat?.researcherChat){
+    chat={id:crypto.randomUUID(),title:'Исследователь · '+topic.slice(0,58),messages:[],updated:Date.now(),researcherChat:true,missionPrivate:true};
+    chats=[chat,...chats].slice(0,100);currentId=chat.id;
+  }
+  const user={role:'user',content:text,sentAt:Date.now()};
+  const answer={role:'assistant',content:'Ищу открытые источники по теме…',model:'velia-flash',pending:true,local:true,researcherTurn:true,sentAt:Date.now()};
+  chat.messages.push(user,answer);chat.updated=Date.now();
+  const controller=new AbortController();abort=controller;setBusy(true);render();
+  const signal=AbortSignal.any([controller.signal,AbortSignal.timeout(82000)]);
+  const isCurrent=()=>profile?.account===owner&&current()===chat;
+  try{
+    const language=/[а-яё]/iu.test(topic)?'ru':/[ıİğüşöç]|\b(?:nedir|nasıl|göre)\b/iu.test(topic)?'tr':'en';
+    const result=await requestResearchBrief({topic,account:owner,language,request,signal});signal.throwIfAborted();
+    if(!isCurrent())return;
+    answer.researcherResult=result;
+    answer.content=exportResearchBrief(result);answer.finish='stop';
+    if($('prompt').value.trim()===text)$('prompt').value='';
+    if(voiceTurn)voice.complete(readResearchBrief(result).claims.length?'Разбор готов. В чате есть выдержки и ссылки.':'Не нашла достаточно данных. В чате можно посмотреть, какие ссылки нашлись.');
+  }catch(error){
+    if(!isCurrent())return;
+    answer.content=controller.signal.aborted?'Поиск остановлен.':signal.aborted?'Разбор не успел завершиться.':error.message||'Разбор не получился.';
+    answer.failed=true;
+    if(voiceTurn)voice.failure(false,answer.content);
+  }finally{
+    if(abort===controller){abort=null;setBusy(false);resizePrompt();}
+    if(isCurrent()){answer.pending=false;chat.updated=Date.now();render();await save();}
+  }
+}
+
 async function generate(retry = false, voiceTurn = false) {
   if(clientUpdates.stale()&&!voiceTurn){toast('Доступно обновление. Скопируй черновик и обнови страницу кнопкой выше.');return;}
   if (busy || !ready) return;
@@ -1976,6 +2011,12 @@ async function generate(retry = false, voiceTurn = false) {
     if(!profile){openAuth();return;}
     if(!profile.models.includes(model)){toast(apiError(profile.pro_locked_reason||'pro_tokens_required'));return;}
     await runSecretaryDraftChat(requestedText.trim(),voiceTurn);return;
+  }
+  const research=!retry&&!nutritionTurn&&!agentMode&&!selectedFiles.length&&model!==EXTERNAL_MODEL&&!current()?.externalModel&&researcherIntent(requestedText);
+  if(research){
+    if(!profile){openAuth();return;}
+    if(!profile.models.includes('velia-flash')){toast('Исследователь пока недоступен для этого аккаунта.');return;}
+    await runResearcherChat(requestedText.trim(),research.topic,voiceTurn);return;
   }
   const canNavigate=!retry&&!nutritionTurn&&!agentMode&&!selectedFiles.length&&model!==EXTERNAL_MODEL;
   const deepAlphaDraft=canNavigate?deepAlphaIntent(requestedText):null;
@@ -2153,7 +2194,7 @@ async function generate(retry = false, voiceTurn = false) {
   if(backgroundAgent&&!profile?.background_agent){toast(apiError('background_agent_unavailable'));return;}
   if (!retry && !text) return;
   let chat = current();
-  if((chat?.fileCompareChat||chat?.secretaryDraftChat)&&!retry&&selectedFiles.length){chat=null;currentId=null;}
+  if((chat?.fileCompareChat||chat?.secretaryDraftChat||chat?.researcherChat)&&!retry&&selectedFiles.length){chat=null;currentId=null;}
   const foregroundTask=!nutritionTurn&&!agentMode&&!connectedTurn&&!specialty&&missions.list().some(activeMission);
   if(foregroundTask&&chat?.remote){chat={...chat,id:crypto.randomUUID(),remote:false,title:chat.title,updated:Date.now(),messages:chat.messages.slice(-80),missionPrivate:true};chats.unshift(chat);currentId=chat.id;}
   if(mapTurn&&chat?.remote){chat={...chat,id:crypto.randomUUID(),remote:false,updated:Date.now(),messages:chat.messages.slice(-100),mapChat:true};chats.unshift(chat);currentId=chat.id;}
