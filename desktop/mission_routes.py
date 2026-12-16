@@ -230,6 +230,23 @@ def setup_mission_routes(app,*,session_for,same_origin,json_response,upstream,up
                            origin=origin, session_key=SESSION, body_key=BODY, require_project=owned_project,
                            json_response=json_response)
 
+    async def coordinator_projects(request):
+        configured()
+        status,value=await upstream('GET','/mobile-api/v1/projects',token=request[SESSION].access)
+        require(status==200 and value.get('ok') is True,'mission_project_unavailable',503)
+        projects=[{'id':p['id'],'title':p['passport']['title']} for p in value.get('projects',[])
+                  if isinstance(p,dict) and ID.fullmatch(str(p.get('id','')))
+                  and isinstance(p.get('passport'),dict) and isinstance(p['passport'].get('title'),str)]
+        return json_response({'ok':True,'projects':projects,'partial':value.get('next_offset') is not None})
+
+    async def project_overview(request):
+        from desktop.project_overview import snapshot
+        configured()
+        project_id=request.match_info['project_id']
+        passport=await owned_project(request,project_id)
+        result=await asyncio.to_thread(snapshot,store,request[SESSION].user_id,project_id,passport,secretary_store is not None)
+        return json_response({'ok':True,'overview':result})
+
     async def deadline(request):
         configured();data=request[BODY];require(set(data)=={'revision','due_at'})
         due_at=data['due_at']
@@ -465,6 +482,8 @@ def setup_mission_routes(app,*,session_for,same_origin,json_response,upstream,up
     app.router.add_post('/web-api/v1/missions/inbox/{notice_id}/read',read_notice)
     app.router.add_post('/web-api/v1/missions/submit',submit)
     app.router.add_get('/web-api/v1/missions/project/{project_id}/brief',project_brief)
+    app.router.add_get('/web-api/v1/missions/coordinator/projects',coordinator_projects)
+    app.router.add_get('/web-api/v1/missions/coordinator/project/{project_id}',project_overview)
     app.router.add_patch('/web-api/v1/missions/project/{project_id}/brief',project_brief)
     app.router.add_post('/web-api/v1/missions/detach-chat',detach_chat)
     app.router.add_post('/web-api/v1/missions/{mission_id}/answer',answer)

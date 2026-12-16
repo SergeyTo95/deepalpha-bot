@@ -29,6 +29,7 @@ import {
 import {secretaryCommand} from './secretary.mjs';
 import {wantsSecretaryDraft} from './secretary-drafts.mjs';
 import {researcherIntent} from './researcher-intent.mjs';
+import {coordinatorIntent,selectProject,coordinatorRead,overviewText,mountCoordinator} from './project-coordinator.mjs';
 import {exportResearchBrief,mountResearchBrief,readResearchBrief,requestResearchBrief} from './researcher-brief.mjs';
 import {draftSecretaryTasks,secretaryLocalDay} from './secretary-draft-flow.mjs';
 import {mountSecretaryDraft} from './secretary-draft-card.mjs';
@@ -62,7 +63,7 @@ import {memoryCommand,memorySource,memoryDraft,recallMemoryAnswer} from './memor
 import {wantsMiniApp,wantsMiniAppEdit,appClarification,prepareMiniApp} from './mini-apps.mjs';
 import {validateAppState,appSummary} from './mini-app-core.mjs';
 import {miniAppNode} from './mini-app-ui.mjs';
-import {setupMissionClient,wantsMission,shouldRouteMission,activeMission} from './missions.mjs';
+import {missionRequest,setupMissionClient,wantsMission,shouldRouteMission,activeMission} from './missions.mjs';
 import {wantsGame,wantsGameRevision} from './game-preview.mjs';
 import {mountMissionCard} from './mission-ui.mjs';
 import {mergeMissionMessages,missionMessageContext,missionHistoryMetadata} from './task-results.mjs';
@@ -822,8 +823,8 @@ function messageNode(message, index) {
   }
   const content = document.createElement("div");
   content.className = "message-content";
-  if(message.researcherResult){content.textContent='';}
-  else if (message.fileCompareTurn||message.secretaryTurn||message.researcherTurn) {content.textContent=message.content;content.classList.add('file-compare-text');}
+  if(message.researcherResult||message.coordinatorView&&!message.pending){content.textContent='';}
+  else if (message.fileCompareTurn||message.secretaryTurn||message.researcherTurn||message.coordinatorTurn) {content.textContent=message.content;content.classList.add('file-compare-text');}
   else if (message.role === "user") content.textContent = message.content;
   else
     content.innerHTML = message.content
@@ -833,7 +834,15 @@ function messageNode(message, index) {
         : "";
   article.append(content);
   if(message.researcherResult)mountResearchBrief(content,message.researcherResult);
-  if(message.role==="assistant"&&!message.pending&&!message.fileCompareTurn&&!message.secretaryTurn&&!message.researcherTurn){
+  if(message.coordinatorView&&!message.pending&&profile){
+    const chat=current(),owner=profile.account;
+    const active=()=>!busy&&profile?.account===owner&&current()===chat&&chat?.messages.includes(message);
+    const load=id=>{if(active())loadCoordinator(chat,message,{id});};
+    mountCoordinator(content,{view:message.coordinatorView,choose:load,refresh:load,
+      openProject:id=>{if(active())features.open('projects',id?{projectId:id}:{});},
+      openWork:(projectId,item)=>{if(active())item.kind==='mission'?features.open('autopilot',{tab:'missions',missionId:item.id}):features.open('secretary',{projectId,itemId:item.id});}});
+  }
+  if(message.role==="assistant"&&!message.pending&&!message.fileCompareTurn&&!message.secretaryTurn&&!message.researcherTurn&&!message.coordinatorTurn){
     const controller=new AbortController();mapViews.push(controller);
     mountGenUI(content,message.content,{signal:controller.signal});
   }
@@ -843,7 +852,7 @@ function messageNode(message, index) {
       const img=document.createElement('img');img.src='data:image/jpeg;base64,'+jpeg;img.alt=String(name||'Фото Google Drive').slice(0,200);img.style.maxWidth='100%';img.style.maxHeight='360px';img.style.objectFit='contain';article.append(img);
     }
   }
-  if(message.role==="assistant"&&!message.pending&&!message.fileCompareTurn&&!message.secretaryTurn&&!message.researcherTurn)mountDiagramButtons(content,fileTools.downloadText);
+  if(message.role==="assistant"&&!message.pending&&!message.fileCompareTurn&&!message.secretaryTurn&&!message.researcherTurn&&!message.coordinatorTurn)mountDiagramButtons(content,fileTools.downloadText);
   if(message.secretaryDraft&&!message.pending&&!message.failed&&profile){
     const owner=profile.account,chat=current();
     mountSecretaryDraft(article,{draft:message.secretaryDraft,owner,notebook,
@@ -2002,11 +2011,66 @@ async function runResearcherChat(text,topic,voiceTurn){
   }
 }
 
+async function loadCoordinator(chat,answer,{title='',id=null,text='',voiceTurn=false}={}){
+  const owner=profile.account,controller=new AbortController();
+  const isCurrent=()=>profile?.account===owner&&current()===chat;
+  const options={account:owner,request:missionRequest,signal:AbortSignal.any([controller.signal,AbortSignal.timeout(20000)])};
+  const previous=answer.coordinatorView;
+  answer.pending=true;answer.content='Читаю записи проекта…';delete answer.failed;
+  abort=controller;setBusy(true);render();
+  try{
+    let chosen=id,view;
+    if(!chosen){
+      const list=await coordinatorRead('/projects',options);
+      if(!isCurrent())return;
+      view=selectProject(list.projects,title,list.partial);chosen=view.id;
+    }
+    if(chosen){
+      const result=await coordinatorRead('/project/'+encodeURIComponent(chosen),options);
+      if(result.overview?.project?.id!==chosen||!Array.isArray(result.overview.open)||!Array.isArray(result.overview.done))throw Error('Invalid project');
+      view={overview:result.overview};
+    }
+    if(!isCurrent())return;
+    answer.coordinatorView=view;
+    answer.content=view.overview?overviewText(view.overview):'Выбери проект для сводки.';
+    answer.finish='stop';
+    if(text&&$('prompt').value.trim()===text)$('prompt').value='';
+    if(voiceTurn)voice.complete(view.overview?'Сводка проекта готова в чате.':view.projects.length?'Выбери проект в чате.':'Не нашла доступных проектов.');
+  }catch{
+    if(!isCurrent())return;
+    answer.content=controller.signal.aborted?'Чтение остановлено.':'Не удалось прочитать записи проекта. Попробуй ещё раз.';
+    if(previous){answer.coordinatorView=previous;toast(answer.content);answer.content=previous.overview?overviewText(previous.overview):'Выбери проект для сводки.';}
+    else answer.failed=true;
+    if(voiceTurn)voice.failure(false,answer.content);
+  }finally{
+    if(abort===controller){abort=null;setBusy(false);resizePrompt();}
+    if(isCurrent()){answer.pending=false;chat.updated=Date.now();render();await save();}
+  }
+}
+
+async function runCoordinatorChat(text,{title},voiceTurn){
+  let chat=current();
+  if(!chat?.coordinatorChat){
+    chat={id:crypto.randomUUID(),title:'Координатор проектов',messages:[],updated:Date.now(),coordinatorChat:true,missionPrivate:true};
+    chats=[chat,...chats].slice(0,100);currentId=chat.id;
+  }
+  const answer={role:'assistant',content:'',local:true,coordinatorTurn:true,sentAt:Date.now()};
+  chat.messages.push({role:'user',content:text,sentAt:Date.now()},answer);
+  await loadCoordinator(chat,answer,{title,text,voiceTurn});
+}
+
 async function generate(retry = false, voiceTurn = false) {
   if(clientUpdates.stale()&&!voiceTurn){toast('Доступно обновление. Скопируй черновик и обнови страницу кнопкой выше.');return;}
   if (busy || !ready) return;
   const nutritionTurn=current()?.nutritionCenter===true;
   const requestedText=retry?(current()?.messages?.filter(m=>m.role==='user').at(-1)?.content||''):$('prompt').value;
+  const coordinator=!retry&&!nutritionTurn&&!agentMode&&!selectedFiles.length&&model!==EXTERNAL_MODEL&&!current()?.externalModel&&coordinatorIntent(requestedText);
+  if(coordinator){
+    if(!profile){openAuth();return;}
+    await runCoordinatorChat(requestedText.trim(),coordinator,voiceTurn);return;
+  }
+  // The overview is account data, never context for a later model request.
+  if(current()?.coordinatorChat){if(retry)return;currentId=null;}
   if(!retry&&!nutritionTurn&&!agentMode&&!selectedFiles.length&&model!==EXTERNAL_MODEL&&!current()?.externalModel&&wantsSecretaryDraft(requestedText)){
     if(!profile){openAuth();return;}
     if(!profile.models.includes(model)){toast(apiError(profile.pro_locked_reason||'pro_tokens_required'));return;}
