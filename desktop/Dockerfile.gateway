@@ -32,6 +32,8 @@ RUN /opt/velia-web-build/node_modules/.bin/esbuild /opt/velia-web/app.mjs \
       --bundle --minify --charset=utf8 --format=esm --external:/web/* --outfile=/opt/velia-web/dist/app.mjs \
     && /opt/velia-web-build/node_modules/.bin/esbuild /opt/velia-web/check-page.mjs \
       --minify --charset=utf8 --format=esm --outfile=/opt/velia-web/dist/check-page.mjs \
+    && /opt/velia-web-build/node_modules/.bin/esbuild /opt/velia-web/deepalpha-public.mjs \
+      --minify --charset=utf8 --format=esm --outfile=/opt/velia-web/dist/deepalpha-public.mjs \
     && /opt/velia-web-build/node_modules/.bin/esbuild /opt/velia-web/style.css \
       --minify --charset=utf8 --outfile=/opt/velia-web/dist/style.css \
     && /opt/velia-web-build/node_modules/.bin/esbuild /opt/velia-web/velia-sw.js \
@@ -197,7 +199,11 @@ COPY desktop/scripts/probe-live-flash.mjs /app/desktop/scripts/probe-live-flash.
 COPY desktop/src/config.mjs desktop/src/proxy.mjs desktop/src/engineering-policy.json /app/desktop/src/
 USER velia
 RUN test -r /opt/velia/voice/irina.onnx && test -r /opt/velia/voice/irina.onnx.json
-RUN test -s /app/desktop/web/voice-turn-worker.mjs \
+RUN test -s /app/desktop/web/deepalpha-public.mjs \
+    && test -s /app/desktop/web/deepalpha-journal.html \
+    && test -s /app/desktop/web/deepalpha-journal.json \
+    && node --check /app/desktop/web/deepalpha-public.mjs \
+    && test -s /app/desktop/web/voice-turn-worker.mjs \
     && test -s /app/desktop/web/voice-turn-worklet.mjs \
     && test -s /app/desktop/web/voice-turn-runtime.wasm
 RUN node /opt/velia-qualification/harness/node_modules/@deepseek-ai/dsh/lib/bin.js --version
