@@ -2,8 +2,8 @@
 const NS='http://www.w3.org/2000/svg';
 let instance=0;
 const STEPS=44, PI=Math.PI;
-export const RIBBON_MORPH_MS=240;
-const RESPONSE=.028;
+export const RIBBON_MORPH_MS=540;
+const RESPONSE=.0125;
 const clamp=(n)=>Math.max(0,Math.min(1,n));
 const round=n=>Math.round(n*100)/100;
 const V=[[27,34],[31,49],[43,71],[56,92],[68,102],[81,93],[96,72],[106,47],[111,28]];
@@ -11,9 +11,9 @@ const PHASE={idle:[0,0,91],listening:[1,0,70],thinking:[0,1,69],speaking:[0,0,91
 // Left and right aperture, slant, eye smile, width, gaze offset, brow.
 const FACE={
  neutral:[1,1,0,0,0,1,0,0,0],
- happy:[.65,.65,-5,5,.72,1.08,0,-1.2,1],
- focused:[.77,.77,12,-12,0,.95,0,.65,-.6],
- surprised:[1.33,1.33,0,0,0,1.13,0,-1.5,2.1],
+ happy:[.79,.76,-4,4,.50,1.04,0,-.75,.65],
+ focused:[.86,.84,8,-8,0,.98,0,.45,-.3],
+ surprised:[1.23,1.22,0,0,0,1.07,0,-1.1,1.5],
  doubtful:[.8,1.12,13,-8,0,1,2,0,1.45],
  compassionate:[.91,.91,-11,11,.25,.95,0,1.2,.15],
 };
@@ -114,7 +114,7 @@ export function createRibbonShape(root){
   if(energy===paintedEnergy)return;
   paintedEnergy=energy;
   const motion=mq?.matches?0:energy;
-  if(floating.style)floating.style.transform=motion?'rotate('+round(motion*2.3)+'deg) scale('+round(1+motion*.042)+')':'none';
+  if(floating.style)floating.style.transform=motion?'rotate('+round(motion*1.1)+'deg) scale('+round(1+motion*.025)+')':'none';
  }
  function paint(){
   let [c,d,ey,l,r,sl,sr,smile,width,dx,dy,brows]=current;

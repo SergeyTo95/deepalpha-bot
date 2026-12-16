@@ -36,6 +36,37 @@ export function mascotPresentation({phase='idle',busy=false,section='chat',agent
   return {phase:shape,expression,reaction,label,level:shape==='speaking'&&Number.isFinite(level)?Math.min(1,Math.max(0,level)):0};
 }
 
+// The badge and accessibility status are immediate; only the character poses
+// wait for a stable turn. A short synth buffer or retry shouldn't flip the body.
+const poseHold=Object.freeze({idle:320,listening:240,thinking:680,speaking:150});
+export function createMascotPoseController(paint,{setTimer=setTimeout,clearTimer=clearTimeout}={}){
+  const neutralPose={phase:'idle',expression:'neutral',level:0};
+  let shown=neutralPose,latest=neutralPose,pending=null,timer=null;
+  const equal=(a,b)=>a&&b&&a.phase===b.phase&&a.expression===b.expression;
+  const cancel=()=>{if(timer!==null)clearTimer(timer);timer=null;pending=null;};
+  const render=()=>paint({...shown,level:shown.phase==='speaking'&&latest.phase==='speaking'?latest.level:0});
+  return {
+    update(view){
+      latest=view;
+      if(equal(view,shown))cancel();
+      else if(!equal(view,pending)){
+        cancel();pending={phase:view.phase,expression:view.expression};
+        const requested=pending,delay=view.phase===shown.phase?180:
+          shown.phase==='speaking'&&view.phase==='thinking'?950:(poseHold[view.phase]??320);
+        timer=setTimer(()=>{
+          // A retargeted callback cannot override the newest request.
+          if(requested!==pending)return;
+          timer=null;pending=null;shown=requested;render();
+        },delay);
+      }
+      render();
+    },
+    reset(){
+      cancel();shown=latest=neutralPose;render();
+    },
+  };
+}
+
 // Vector reaction marks stay legible even if the device has no emoji font.
 const marks=Object.freeze({
   '♫':'M5 10V4l7-2v6 M5 10c0 1.4-4 2.5-4 .6 0-1.2 2.3-2 4-1.7 M12 8c0 1.4-4 2.5-4 .6 0-1.2 2.3-2 4-1.7',
@@ -62,14 +93,18 @@ function addPortrait(root){
   svg.append(ink);reaction.append(svg);
   const shape=createRibbonShape(art);
   root.replaceChildren(art,reaction);
-  return {update(view){
-    if(root.dataset.phase!==view.phase)root.dataset.phase=view.phase;
+  const pose=createMascotPoseController(view=>{
+    if(root.dataset.pose!==view.phase)root.dataset.pose=view.phase;
     if(root.dataset.expression!==view.expression)root.dataset.expression=view.expression;
+    shape.update(view);
+  });
+  return {reset:pose.reset,update(view){
+    if(root.dataset.phase!==view.phase)root.dataset.phase=view.phase;
     const path=marks[view.reaction]||'';
     if(ink.getAttribute('d')!==path)ink.setAttribute('d',path);
     reaction.hidden=!path;
     if(root.title!==view.label){root.title=view.label;root.setAttribute('aria-label',view.label);}
-    shape.update(view);
+    pose.update(view);
   }};
 }
 
@@ -81,11 +116,12 @@ export function mountVeliaMascot({bar,featureView}={}){
   let compact;
   try{compact=addPortrait(top);}catch{return {voice:noop,busy:noop,agent:noop,mountVoice:noop};}
   const label=bar.querySelector('.space-label');bar.insertBefore(top,label);bar.classList.add('has-velia-mascot');
-  let modal=null,voiceRoot=null,phase='idle',section='chat',busy=false,agent=false,level=0;
+  let modal=null,voiceRoot=null,activePortrait=null,phase='idle',section='chat',busy=false,agent=false,level=0;
   const render=()=>{
     const view=mascotPresentation({phase,section,busy,agent,level});
-    if(voiceRoot?.closest('dialog')?.open)modal?.update(view);
-    else compact.update(view);
+    const visible=voiceRoot?.closest('dialog')?.open&&modal?modal:compact;
+    if(visible!==activePortrait){activePortrait?.reset();activePortrait=visible;}
+    visible.update(view);
   };
   const onSection=()=>{
     const next=featureView&&!featureView.hidden?featureView.querySelector(':scope > .feature-body[data-feature]')?.dataset.feature||'chat':'chat';

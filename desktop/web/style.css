@@ -2236,7 +2236,7 @@ dialog::backdrop {
 }
 .velia-mascot-eyes{transform-box:fill-box;transform-origin:center}
 @media(prefers-reduced-motion:no-preference){
- .velia-mascot[data-phase=idle] .velia-mascot-eyes{animation:velia-mascot-blink 7.3s ease-in-out infinite}
+ .velia-mascot[data-pose=idle] .velia-mascot-eyes{animation:velia-mascot-blink 7.3s ease-in-out infinite}
  @keyframes velia-mascot-blink{0%,71%,75%,100%{transform:scaleY(1)}73%{transform:scaleY(.18)}}
 }
 .velia-mascot-reaction svg{display:block;width:9px;height:9px}
@@ -2245,5 +2245,5 @@ dialog::backdrop {
 /* Only the speech tilt changes on the frequent level events. */
 .velia-ribbon-pose{transform-box:view-box;transform-origin:50% 54%}
 @media(prefers-reduced-motion:no-preference){
- .velia-mascot[data-phase=speaking] .velia-ribbon-pose{transition:transform 59ms linear}
+ .velia-mascot[data-phase=speaking][data-pose=speaking] .velia-ribbon-pose{transition:transform 119ms ease-out}
 }

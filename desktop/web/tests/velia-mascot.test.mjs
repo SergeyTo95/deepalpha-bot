@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {mascotPresentation} from '../velia-mascot.mjs';
+import {mascotPresentation,createMascotPoseController} from '../velia-mascot.mjs';
 import {voiceMascotPhase} from '../voice.mjs';
 
 test('mascot shows emotion from product category, not user emotion or conversation',()=>{
@@ -45,7 +45,7 @@ test('reduced motion keeps distinct shapes and expressions without scheduling an
  art.destroy();assert.ok(svg.removed);
 });
 
-test('ribbon retargets in flight, settles within 240ms, and sound levels do not redraw paths',async()=>{
+test('ribbon retargets in flight, settles within its natural motion window, and sound levels do not redraw paths',async()=>{
  const {createRibbonShape,RIBBON_MORPH_MS}=await import('../velia-ribbon-shape.mjs');
  let clock=0,id=0,shapeWrites=0;
  const queued=new Map(),doc={defaultView:{matchMedia:()=>({matches:false}),performance:{now:()=>clock},
@@ -67,4 +67,30 @@ test('ribbon retargets in flight, settles within 240ms, and sound levels do not 
  assert.match(pose.style.transform,/rotate/);assert.equal(shapeWrites,before);assert.equal(queued.size,0);
  view.update({phase:'idle',expression:'neutral'});assert.equal(pose.style.transform,'none');
  view.destroy();assert.equal(queued.size,0);
+});
+
+test('short buffers never pull the ribbon into a different pose, but sound motion stops immediately',()=>{
+ let now=0,seq=0;
+ const pending=new Map(),poses=[];
+ const clock={setTimer(fn,ms){pending.set(++seq,[now+ms,fn]);return seq;},
+  clearTimer(id){pending.delete(id);}};
+ const art=createMascotPoseController(p=>poses.push(p),clock);
+ function advance(ms){
+  const end=now+ms;
+  for(const [id,[at,fn]] of [...pending].sort(([,a],[,b])=>a[0]-b[0])){
+   if(at>end)break;
+   if(pending.delete(id)){now=at;fn();}
+  }
+  now=end;
+ }
+ const send=(phase,level=0)=>art.update(mascotPresentation({phase,level}));
+ send('listening');advance(239);assert.equal(poses.at(-1).phase,'idle');
+ advance(1);assert.equal(poses.at(-1).phase,'listening');
+ send('thinking');advance(400);assert.equal(poses.at(-1).phase,'listening');
+ send('speaking',.8);advance(150);assert.equal(poses.at(-1).phase,'speaking');assert.equal(poses.at(-1).level,.8);
+ send('thinking');assert.equal(poses.at(-1).level,0);
+ advance(450);assert.equal(poses.at(-1).phase,'speaking');
+ send('speaking',.3);advance(750);assert.equal(poses.at(-1).phase,'speaking');assert.equal(poses.at(-1).level,.3);
+ send('thinking');advance(950);assert.equal(poses.at(-1).phase,'thinking');
+ send('listening');art.reset();advance(1000);assert.equal(poses.at(-1).phase,'idle');
 });
