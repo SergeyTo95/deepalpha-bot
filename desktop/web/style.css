@@ -2259,3 +2259,11 @@ dialog::backdrop {
 @media(prefers-reduced-motion:no-preference){
  .velia-mascot[data-phase=speaking][data-pose=speaking] .velia-ribbon-pose{transition:transform 119ms ease-out}
 }
+
+/* File comparison reports: plaintext evidence and direct local page controls. */
+.file-compare-shortcut{min-height:36px;padding:6px 10px;border:1px solid var(--border);border-radius:9px;color:var(--text);background:var(--surface)}
+.message .file-compare-text{white-space:pre-wrap;overflow-wrap:anywhere}
+.file-compare-sources{margin-block:12px;overflow-wrap:anywhere}
+.file-compare-sources summary{min-height:40px;padding-block:8px;cursor:pointer}
+.file-compare-sources button{min-height:40px;padding:6px 10px;border:1px solid var(--border);border-radius:9px}
+.file-compare-sources p,.file-compare-sources span{font-size:12px;color:var(--muted)}

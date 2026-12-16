@@ -36,6 +36,7 @@ import {prepareFile, fileSize, shortFileName, imageAnalysisMode, setupFileTools}
 import {isSpreadsheet, workbookAttachment} from "./table-tools.mjs";
 import {searchHistory} from "./history-search.mjs";
 import {pdfReferences, readablePdfReferences} from "./pdf-preview.mjs";
+import {checkComparisonFiles,comparePdfFile,formatFileComparison,runFileComparison,wantsFileComparison} from "./file-compare.mjs";
 import {mountDiagramButtons} from "./diagram-preview.mjs";
 import {canExtractLocalText} from "./document-tools.mjs";
 import {setupVoice} from "./voice.mjs";
@@ -214,6 +215,19 @@ function filePreview(){
     button.onclick=()=>{menu.open=false;fileTools.compareFiles(selectedFiles[0].file,selectedFiles[1].file);};bar.append(button);
   }
   menu.append(bar);target.append(menu);
+  if(selectedFiles.length>=2&&selectedFiles.length<=3&&selectedFiles.every(item=>comparePdfFile(item.file))){
+    const compare=document.createElement('button');compare.type='button';compare.className='file-compare-shortcut';
+    compare.textContent='Сравнить PDF';
+    compare.title='Текст PDF передаётся модели только после отправки запроса';
+    compare.onclick=()=>{
+      if(busy)return;
+      const prompt=$('prompt'),prior=prompt.value.trim();
+      if(!prior)prompt.value='Сравни прикреплённые PDF. Выдели ключевые различия и укажи страницы.';
+      else if(!wantsFileComparison(prior,selectedFiles.map(item=>item.file)))prompt.value='Сравни прикреплённые PDF: '+prior;
+      resizePrompt();prompt.focus();
+    };
+    target.append(compare);
+  }
 }
 function addFiles(files) {
   if (busy) return;
@@ -744,7 +758,8 @@ function messageNode(message, index) {
   }
   const content = document.createElement("div");
   content.className = "message-content";
-  if (message.role === "user") content.textContent = message.content;
+  if (message.fileCompareTurn) {content.textContent=message.content;content.classList.add('file-compare-text');}
+  else if (message.role === "user") content.textContent = message.content;
   else
     content.innerHTML = message.content
       ? renderMarkdown(readablePdfReferences(mapReplyText(splitGenUI(message.content,{pending:message.pending}).text,message.mapData)), {highlight: !message.pending})
@@ -752,7 +767,7 @@ function messageNode(message, index) {
         ? '<div class="thinking" aria-label="Велия готовит ответ"><span></span><span></span><span></span></div>'
         : "";
   article.append(content);
-  if(message.role==="assistant"&&!message.pending){
+  if(message.role==="assistant"&&!message.pending&&!message.fileCompareTurn){
     const controller=new AbortController();mapViews.push(controller);
     mountGenUI(content,message.content,{signal:controller.signal});
   }
@@ -762,7 +777,27 @@ function messageNode(message, index) {
       const img=document.createElement('img');img.src='data:image/jpeg;base64,'+jpeg;img.alt=String(name||'Фото Google Drive').slice(0,200);img.style.maxWidth='100%';img.style.maxHeight='360px';img.style.objectFit='contain';article.append(img);
     }
   }
-  if(message.role==="assistant"&&!message.pending)mountDiagramButtons(content,fileTools.downloadText);
+  if(message.role==="assistant"&&!message.pending&&!message.fileCompareTurn)mountDiagramButtons(content,fileTools.downloadText);
+  if(message.fileCompareRefs?.length&&profile){
+    const sources=document.createElement('details');sources.className='file-compare-sources';
+    const heading=document.createElement('summary');heading.textContent='Открыть страницы PDF';sources.append(heading);
+    const list=document.createElement('div');list.className='feature-actions';
+    let hasLocal=false;
+    for(const {name,page,id} of message.fileCompareRefs.slice(0,16)){
+      if(typeof name!=='string'||!Number.isInteger(page)||page<1||page>12||typeof id!=='string')continue;
+      const original=fileTools.get(id);
+      const link=document.createElement(original?'button':'span');
+      link.textContent=name+' · стр. '+page;
+      if(original){
+        hasLocal=true;link.type='button';
+        link.onclick=()=>{const file=fileTools.get(id);if(file)fileTools.previewFile(file,page).catch(()=>toast('Не удалось открыть эту страницу.'));else toast('Прикрепи оригинальный PDF заново.');};
+      }
+      list.append(link);
+    }
+    sources.append(list);
+    if(!hasLocal){const hint=document.createElement('p');hint.textContent='Номера страниц сохранены. Сам PDF доступен только в сессии, где его прикрепили.';sources.append(hint);}
+    article.append(sources);
+  }
   if(message.taskEvent){article.dataset.taskEvent=message.taskEvent;article.dataset.missionId=message.missionId;}
   const latestTaskEvent=message.missionId?current().messages.findLast(m=>m.missionId===message.missionId&&m.taskEvent)?.taskEvent:null;
   if((!latestTaskEvent||message.taskEvent===latestTaskEvent)&&profile&&typeof message.missionId==='string'&&/^[0-9a-f-]{36}$/u.test(message.missionId)){
@@ -1797,6 +1832,55 @@ async function generateExternal(retry, voiceTurn) {
   }
 }
 
+async function runPdfComparisonChat(text,voiceTurn){
+  const owner=profile.account,selection=selectedFiles.slice(),files=selection.map(item=>item.file),selected=model;
+  try{checkComparisonFiles(files,text);}
+  catch(e){toast(e.message);if(voiceTurn)voice.backgroundAccepted(e.message);return;}
+  // A local-only chat keeps these excerpts out of remote chat history, and
+  // cannot inherit a connected account conversation or a Browser Agent mode.
+  let chat=current();
+  if(!chat?.fileCompareChat){
+    chat={id:crypto.randomUUID(),title:'Сравнение PDF',messages:[],updated:Date.now(),fileCompareChat:true,missionPrivate:true};
+    chats=[chat,...chats].slice(0,100);currentId=chat.id;
+  }
+  const attachmentIds=files.map(()=>crypto.randomUUID());
+  files.forEach((file,i)=>fileTools.remember(attachmentIds[i],file));
+  const user={role:'user',content:text,fileNames:files.map(file=>file.name),attachmentIds,sentAt:Date.now()},
+    answer={role:'assistant',model:selected,local:true,fileCompareTurn:true,pending:true,content:'Читаю страницы PDF…',sentAt:Date.now()};
+  chat.messages.push(user,answer);chat.updated=Date.now();
+  const controller=new AbortController();abort=controller;setBusy(true);render();
+  const signal=AbortSignal.any([controller.signal,AbortSignal.timeout(95000)]);
+  const currentAccount=()=>profile?.account===owner&&current()?.id===chat.id;
+  const guard=()=>{signal.throwIfAborted();if(!currentAccount())throw new DOMException('Account changed','AbortError');};
+  try{
+    const result=await runFileComparison({text,files,model:selected,request,signal,progress:label=>{
+      guard();answer.content=label;$('generation-status').textContent=label;render();
+    }});
+    guard();
+    answer.content=formatFileComparison(result.report,result.docs);answer.finish='stop';
+    const refs=new Map();
+    for(const claim of result.report.claims)for(const ref of claim.refs){
+      const i=result.docs.findIndex(d=>d.id===ref.docId);
+      if(i<0)continue;
+      const key=attachmentIds[i]+':'+ref.page;
+      refs.set(key,{id:attachmentIds[i],page:ref.page,name:files[i].name});
+    }
+    answer.fileCompareRefs=[...refs.values()].slice(0,16);
+    if(selection.length===selectedFiles.length&&selection.every((item,i)=>item===selectedFiles[i]))clearFiles();
+    if($('prompt').value.trim()===text)$('prompt').value='';
+    if(voiceTurn)voice.complete(result.report.claims.length?'Сравнение готово. В чате есть выводы, цитаты и страницы.':'В этих файлах не нашла достаточно данных для сравнения.');
+  }catch(error){
+    if(!currentAccount())return;
+    answer.content=controller.signal.aborted?'Сравнение остановлено.':signal.aborted?
+      'Сравнение не успело завершиться. Сократи документы и попробуй снова.':error.message||'Сравнение не удалось.';
+    answer.failed=true;
+    if(voiceTurn)voice.failure(false,answer.content);
+  }finally{
+    if(abort===controller){abort=null;$('generation-status').textContent='';setBusy(false);resizePrompt();}
+    if(currentAccount()){answer.pending=false;chat.updated=Date.now();render();await save();}
+  }
+}
+
 async function generate(retry = false, voiceTurn = false) {
   if(clientUpdates.stale()&&!voiceTurn){toast('Доступно обновление. Скопируй черновик и обнови страницу кнопкой выше.');return;}
   if (busy || !ready) return;
@@ -1842,6 +1926,12 @@ async function generate(retry = false, voiceTurn = false) {
     if(composer.value===original){composer.value='';resizePrompt();}
     if(voiceTurn) voice.backgroundAccepted('Открыла секретаря. Выбери проект.');
     return;
+  }
+  if(!retry&&!nutritionTurn&&!agentMode&&model!==EXTERNAL_MODEL&&!current()?.externalModel&&
+    wantsFileComparison(requestedText,selectedFiles.map(item=>item.file))){
+    if(!profile){openAuth();return;}
+    if(!profile.models.includes(model)){toast(apiError(profile.pro_locked_reason||'pro_tokens_required'));return;}
+    await runPdfComparisonChat(requestedText.trim(),voiceTurn);return;
   }
   if (model === EXTERNAL_MODEL) {
     await generateExternal(retry, voiceTurn);
@@ -1972,6 +2062,7 @@ async function generate(retry = false, voiceTurn = false) {
   if(backgroundAgent&&!profile?.background_agent){toast(apiError('background_agent_unavailable'));return;}
   if (!retry && !text) return;
   let chat = current();
+  if(chat?.fileCompareChat&&!retry&&selectedFiles.length){chat=null;currentId=null;}
   const foregroundTask=!nutritionTurn&&!agentMode&&!connectedTurn&&!specialty&&missions.list().some(activeMission);
   if(foregroundTask&&chat?.remote){chat={...chat,id:crypto.randomUUID(),remote:false,title:chat.title,updated:Date.now(),messages:chat.messages.slice(-80),missionPrivate:true};chats.unshift(chat);currentId=chat.id;}
   if(mapTurn&&chat?.remote){chat={...chat,id:crypto.randomUUID(),remote:false,updated:Date.now(),messages:chat.messages.slice(-100),mapChat:true};chats.unshift(chat);currentId=chat.id;}

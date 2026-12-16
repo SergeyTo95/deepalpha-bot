@@ -619,6 +619,7 @@ def setup_web_routes(app, *, origin, upstream, authenticate, allowed, valid_sess
         "agentix-developer-center.mjs", "google-localization.mjs",
         "signature-pcm-channel.mjs", "tron-checkout.mjs", "voice-turn-live.mjs",
         "velia-mascot.mjs", "velia-ribbon-shape.mjs",
+        "file-compare.mjs", "file-compare-evidence.mjs",
     }
 
     async def asset(request):
