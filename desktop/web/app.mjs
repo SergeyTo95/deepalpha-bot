@@ -36,7 +36,7 @@ import {prepareFile, fileSize, shortFileName, imageAnalysisMode, setupFileTools}
 import {isSpreadsheet, workbookAttachment} from "./table-tools.mjs";
 import {searchHistory} from "./history-search.mjs";
 import {pdfReferences, readablePdfReferences} from "./pdf-preview.mjs";
-import {checkComparisonFiles,comparePdfFile,formatFileComparison,runFileComparison,wantsFileComparison} from "./file-compare.mjs";
+import {checkComparisonFiles,comparePdfFile,formatFileComparison,isComparisonDigest,restoreComparisonPdf,runFileComparison,wantsFileComparison} from "./file-compare.mjs";
 import {mountDiagramButtons} from "./diagram-preview.mjs";
 import {canExtractLocalText} from "./document-tools.mjs";
 import {setupVoice} from "./voice.mjs";
@@ -741,6 +741,65 @@ function drawHistory(items, filter) {
     $("history").append(row);
   }
 }
+function fileComparisonReport(message,article){
+  const owner=profile.account,chat=current(),block=document.createElement('section');
+  block.className='file-compare-report';
+  const allowed=()=>article.isConnected&&profile?.account===owner&&current()===chat&&chat?.messages.includes(message);
+  const button=(label,handler)=>{
+    const node=document.createElement('button');node.type='button';node.textContent=label;node.onclick=handler;return node;
+  };
+  const report=button('Скачать отчёт',()=>{
+    if(allowed())fileTools.downloadText('Сравнение PDF · VELIA\n\n'+message.content+'\n','VELIA-PDF-report.txt','text/plain');
+  });
+  report.className='file-compare-download';block.append(report);
+  const refs=new Map();
+  for(const ref of (Array.isArray(message.fileCompareRefs)?message.fileCompareRefs.slice(0,48):[])){
+    if(!ref||typeof ref.name!=='string'||typeof ref.id!=='string'||!Number.isInteger(ref.page)||ref.page<1||ref.page>12)continue;
+    const source=refs.get(ref.id)||{name:ref.name,hash:isComparisonDigest(ref.fingerprint)?ref.fingerprint:null,pages:new Set()};
+    source.pages.add(ref.page);refs.set(ref.id,source);
+  }
+  if(!refs.size)return block;
+  const sources=document.createElement('details');sources.className='file-compare-sources';
+  const heading=document.createElement('summary');heading.textContent='Открыть страницы PDF';sources.append(heading);
+  for(const [id,{name,hash,pages}] of refs){
+    const row=document.createElement('section'),nameLabel=document.createElement('strong'),list=document.createElement('div');
+    row.className='file-compare-source-row';nameLabel.textContent=name;list.className='file-compare-page-links';
+    const status=document.createElement('p');status.setAttribute('role','status');status.hidden=true;
+    const field=document.createElement('input');field.type='file';field.accept='application/pdf,.pdf';field.hidden=true;
+    const restore=button('Подключить оригинал',()=>{if(allowed())field.click();});
+    restore.setAttribute('aria-label','Подключить оригинал '+name);
+    const openPage=page=>{
+      if(!allowed())return;
+      const file=fileTools.get(id);
+      if(file)fileTools.previewFile(file,page).catch(()=>toast('Не удалось открыть эту страницу.'));
+      else {refresh();say('Нужен оригинал PDF.');}
+    };
+    const say=label=>{status.hidden=!label;status.textContent=label;};
+    function refresh(){
+      const available=!!fileTools.get(id);
+      restore.hidden=available||!hash;list.replaceChildren();
+      for(const page of Array.from(pages).sort((a,b)=>a-b)){
+        const short='Стр. '+page,node=available?button(short,()=>openPage(page)):document.createElement('span');
+        node.textContent=short;if(available)node.setAttribute('aria-label',name+' · стр. '+page);
+        list.append(node);
+      }
+      if(!available&&!hash)say('Номер страницы сохранён. Для старого отчёта нужно открыть исходный PDF отдельно.');
+    }
+    field.onchange=async()=>{
+      const candidate=field.files?.[0];field.value='';
+      if(!candidate||!allowed()||restore.disabled)return;
+      restore.disabled=true;say('Сверяю оригинал на устройстве…');
+      try{
+        const same=await restoreComparisonPdf(candidate,hash);
+        if(!allowed())return;
+        fileTools.remember(id,same);refresh();say('Оригинал подключён. Можно открыть страницы.');
+      }catch(error){if(allowed())say(error.message);}
+      finally{restore.disabled=false;}
+    };
+    row.append(nameLabel,list,restore,field,status);sources.append(row);refresh();
+  }
+  block.append(sources);return block;
+}
 function messageNode(message, index) {
   const article = document.createElement("article");
   article.className = "message " + message.role;
@@ -778,25 +837,8 @@ function messageNode(message, index) {
     }
   }
   if(message.role==="assistant"&&!message.pending&&!message.fileCompareTurn)mountDiagramButtons(content,fileTools.downloadText);
-  if(message.fileCompareRefs?.length&&profile){
-    const sources=document.createElement('details');sources.className='file-compare-sources';
-    const heading=document.createElement('summary');heading.textContent='Открыть страницы PDF';sources.append(heading);
-    const list=document.createElement('div');list.className='feature-actions';
-    let hasLocal=false;
-    for(const {name,page,id} of message.fileCompareRefs.slice(0,16)){
-      if(typeof name!=='string'||!Number.isInteger(page)||page<1||page>12||typeof id!=='string')continue;
-      const original=fileTools.get(id);
-      const link=document.createElement(original?'button':'span');
-      link.textContent=name+' · стр. '+page;
-      if(original){
-        hasLocal=true;link.type='button';
-        link.onclick=()=>{const file=fileTools.get(id);if(file)fileTools.previewFile(file,page).catch(()=>toast('Не удалось открыть эту страницу.'));else toast('Прикрепи оригинальный PDF заново.');};
-      }
-      list.append(link);
-    }
-    sources.append(list);
-    if(!hasLocal){const hint=document.createElement('p');hint.textContent='Номера страниц сохранены. Сам PDF доступен только в сессии, где его прикрепили.';sources.append(hint);}
-    article.append(sources);
+  if(message.fileCompareTurn&&!message.pending&&!message.failed&&message.content&&profile){
+    article.append(fileComparisonReport(message,article));
   }
   if(message.taskEvent){article.dataset.taskEvent=message.taskEvent;article.dataset.missionId=message.missionId;}
   const latestTaskEvent=message.missionId?current().messages.findLast(m=>m.missionId===message.missionId&&m.taskEvent)?.taskEvent:null;
@@ -1863,9 +1905,9 @@ async function runPdfComparisonChat(text,voiceTurn){
       const i=result.docs.findIndex(d=>d.id===ref.docId);
       if(i<0)continue;
       const key=attachmentIds[i]+':'+ref.page;
-      refs.set(key,{id:attachmentIds[i],page:ref.page,name:files[i].name});
+      refs.set(key,{id:attachmentIds[i],page:ref.page,name:files[i].name,fingerprint:result.docs[i].fingerprint});
     }
-    answer.fileCompareRefs=[...refs.values()].slice(0,16);
+    answer.fileCompareRefs=[...refs.values()].slice(0,48);
     if(selection.length===selectedFiles.length&&selection.every((item,i)=>item===selectedFiles[i]))clearFiles();
     if($('prompt').value.trim()===text)$('prompt').value='';
     if(voiceTurn)voice.complete(result.report.claims.length?'Сравнение готово. В чате есть выводы, цитаты и страницы.':'В этих файлах не нашла достаточно данных для сравнения.');

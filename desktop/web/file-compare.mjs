@@ -4,6 +4,26 @@ import {parseFileCompare} from './file-compare-evidence.mjs';
 const LIMIT_MB=8;
 const PAGE_LIMIT=12;
 const TOTAL_CHARS=22000;
+const digestPattern=/^[a-f0-9]{64}$/u;
+export const isComparisonDigest=value=>typeof value==='string'&&digestPattern.test(value);
+async function comparisonDigest(bytes){
+ if(!globalThis.crypto?.subtle)return null;
+ try{
+  const hash=new Uint8Array(await crypto.subtle.digest('SHA-256',bytes));
+  return Array.from(hash,value=>value.toString(16).padStart(2,'0')).join('');
+ }catch{return null;}
+}
+/** Browser-only verification of the original, before reopening old page links. */
+export async function restoreComparisonPdf(file,expected){
+ if(!isComparisonDigest(expected))throw Error('Для этого отчёта отпечаток исходного PDF не сохранился.');
+ if(!file||file.size<6||file.size>LIMIT_MB*1024*1024)throw Error('Выбери исходный PDF размером до 8 МБ.');
+ if(await file.slice(0,5).text()!=='%PDF-')throw Error('Выбери исходный PDF, а не файл другого формата.');
+ const actual=await comparisonDigest(await file.arrayBuffer());
+ if(!actual)throw Error('В этом браузере не удалось сверить файл.');
+ if(actual!==expected)throw Error('Это другой PDF. Нужен тот же файл, что был в сравнении.');
+ return file.type==='application/pdf'?file:new File([file],file.name,{type:'application/pdf',lastModified:file.lastModified});
+}
+
 export const comparePdfFile=file=>file?.type==='application/pdf'&&/\.pdf$/iu.test(file.name);
 export function wantsFileComparison(text,files){
  if(!files?.some(comparePdfFile))return false;
@@ -42,6 +62,8 @@ export async function readComparePages(files,{signal,load=loadPdfEngine}={}){
   signal?.throwIfAborted();
   need(await file.slice(0,5).text()==='%PDF-','Один из файлов не похож на PDF.');
   const data=new Uint8Array(await file.arrayBuffer());signal?.throwIfAborted();
+  // PDF.js may transfer this buffer to its worker, so fingerprint it first.
+  const fingerprint=await comparisonDigest(data);signal?.throwIfAborted();
   const task=engine.getDocument({data,isEvalSupported:false,useWasm:false,disableFontFace:true,useSystemFonts:true});
   let cleanup=null;
   const close=()=>cleanup??=(Promise.resolve().then(()=>task.destroy()).catch(()=>{}));
@@ -64,7 +86,7 @@ export async function readComparePages(files,{signal,load=loadPdfEngine}={}){
     }finally{p.cleanup?.();}
    }
    need(pages.length,'В одном из PDF нет читаемого текстового слоя. Для сканов нужен распознанный текст; OCR в сравнении не запускается.');
-   docs.push({id,name,pages,missing});
+   docs.push({id,name,pages,missing,fingerprint});
   }finally{signal?.removeEventListener('abort',onAbort);await close();}
  }
  return docs;
@@ -91,7 +113,7 @@ export async function runFileComparison({text,files,model,request,signal,progres
  const report=parseFileCompare(raw,docs);
  need(report&&report.claims.every(c=>c.refs.every(ref=>ref.quote.length>=12)),
   'Не удалось сверить ссылки с PDF. Ответ не показан, чтобы не выдать непроверенное сравнение.');
- return {report,docs:docs.map(({id,name,missing})=>({id,name,missing}))};
+ return {report,docs:docs.map(({id,name,missing,fingerprint})=>({id,name,missing,fingerprint}))};
 }
 
 export function formatFileComparison(report,docs){

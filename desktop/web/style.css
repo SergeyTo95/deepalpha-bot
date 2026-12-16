@@ -2267,3 +2267,9 @@ dialog::backdrop {
 .file-compare-sources summary{min-height:40px;padding-block:8px;cursor:pointer}
 .file-compare-sources button{min-height:40px;padding:6px 10px;border:1px solid var(--border);border-radius:9px}
 .file-compare-sources p,.file-compare-sources span{font-size:12px;color:var(--muted)}
+.file-compare-download{margin-top:10px;min-height:42px;padding:7px 12px;border:1px solid var(--border);border-radius:9px}
+.file-compare-source-row{padding:10px 0;border-top:1px solid var(--border);min-width:0}
+.file-compare-page-links{display:flex;flex-wrap:wrap;gap:6px;margin:6px 0}
+.file-compare-page-links span{display:inline-block;padding:4px 7px}
+.file-compare-source-row p{margin:6px 0 0}
+.file-compare-source-row [hidden]{display:none}

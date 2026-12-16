@@ -21,6 +21,15 @@ sent to the selected model; no web search, original PDF upload, filenames,
 unrelated chat history, output to external services, new service, new fee,
 or separate agents with paid model calls. Comparison results and cited
 excerpts live in the existing device-local protected chat history; the
-originals are available for clickable previews in the current browser
-session only. Do not use test mocks to claim live supplier quality or
-price per review: billing follows the existing selected model's rules.
+originals remain in memory only. A successful report has a one-click plain
+text download with its citations. For comparisons made with this update,
+the local history stores a SHA-256 fingerprint for each cited PDF. After a
+reload, choose the original again for that document; the browser verifies
+the bytes locally, accepts an identical file even if renamed, and then
+reopens the stored physical page. The fingerprint, the original and the
+local report download do not go to a service; restoring links never calls
+the model. Older reports without a fingerprint retain their page numbers
+but cannot use this reattachment flow.
+
+Do not use test mocks to claim live supplier quality or price per review:
+billing follows the existing selected model's rules.

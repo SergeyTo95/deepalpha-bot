@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {checkComparisonFiles,readComparePages,runFileComparison,wantsFileComparison} from '../file-compare.mjs';
+import {checkComparisonFiles,isComparisonDigest,readComparePages,restoreComparisonPdf,runFileComparison,wantsFileComparison} from '../file-compare.mjs';
 
 const files=[new File(['%PDF- example'], 'A.pdf',{type:'application/pdf'}),new File(['%PDF- example'],'B.pdf',{type:'application/pdf'})];
 const query='Разбери эти три файла, сравни варианты и собери отчёт.';
@@ -58,4 +58,17 @@ test('an aborted extraction releases the PDF worker without dispatching inferenc
  }),destroy:async()=>destroyed++};}});
  await assert.rejects(readComparePages(files,{signal:controller.signal,load}),{name:'AbortError'});
  assert.equal(destroyed,1);
+});
+
+test('only byte-identical originals restore old links, even if renamed; fingerprint stays local',async()=>{
+ const f=fixture([[[text[0]]], [[],[text[1]]]]),calls=[];
+ const result=await runFileComparison({text:query,files,model:'velia-flash',load:f.load,
+  request:async(path,body)=>{calls.push(body);return sse(valid);}});
+ const d=result.docs[0].fingerprint;assert.ok(isComparisonDigest(d));
+ assert.equal(JSON.stringify(calls[0]).includes(d),false);
+ const same=new File([files[0]],'renamed.pdf',{type:''});
+ assert.equal((await restoreComparisonPdf(same,d)).type,'application/pdf');
+ const edited=new File(['%PDF- different'],'A.pdf',{type:'application/pdf'});
+ await assert.rejects(restoreComparisonPdf(edited,d),/другой PDF/);
+ await assert.rejects(restoreComparisonPdf(same,null),/отпечаток/);
 });
