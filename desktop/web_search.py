@@ -258,7 +258,7 @@ class WebSearch:
     async def search(self, question, *, scope="general"):
         if not self.available:
             raise SearchUnavailable()
-        if scope not in {"general", "official_health", "forecast", "event_news"}:
+        if scope not in {"general", "official_health", "forecast", "event_news", "market_discovery"}:
             raise SearchUnavailable()
         query = " ".join(question.split()[:50])[:400].strip()
         if not query:
@@ -273,6 +273,9 @@ class WebSearch:
                 kwargs["json"]["include_published_date"] = True
             if scope == "event_news":
                 kwargs["json"]["topic"] = "news"
+            if scope == "market_discovery":
+                kwargs["json"]["include_domains"] = ["polymarket.com"]
+                kwargs["json"]["include_domains_mode"] = "restrict"
             if scope == "official_health":
                 kwargs["json"]["include_domains"] = list(HEALTH_DOMAINS)
                 kwargs["json"]["include_domains_mode"] = "restrict"
@@ -291,6 +294,8 @@ class WebSearch:
         if scope == "official_health" and self.provider != "tavily":
             scoped_query = query + " (" + " OR ".join("site:" + domain for domain in HEALTH_DOMAINS) + ")"
             (kwargs.get("json") or kwargs["params"])["q"] = scoped_query
+        if scope == "market_discovery" and self.provider != "tavily":
+            (kwargs.get("json") or kwargs["params"])["q"] = query + " site:polymarket.com"
         try:
             async with ClientSession(timeout=ClientTimeout(total=15, connect=5, sock_read=10),
                     cookie_jar=DummyCookieJar()) as client:
@@ -314,6 +319,14 @@ class WebSearch:
                 if not isinstance(row, dict):
                     continue
                 url = public_url(row.get("url") or row.get("link"))
+                if scope=="market_discovery":
+                    if url and (urlsplit(url).hostname or "").lower() in {"polymarket.com","www.polymarket.com"}:
+                        if url not in seen:
+                            selected.append({"url":url})
+                            seen.add(url)
+                    if len(selected)>=6:
+                        break
+                    continue
                 title = text(row.get("title") or row.get("name"), 160)
                 snippet = text(row.get("content") or row.get("snippet") or row.get("description"), 900 if scope == "official_health" else 500)
                 if not url or not title or not snippet:
@@ -334,7 +347,7 @@ class WebSearch:
                         selected[-1]["published_at"] = published
                 if len(selected) == (6 if scope in {"forecast", "event_news"} else 3):
                     break
-            if not selected:
+            if not selected and scope!="market_discovery":
                 raise SearchUnavailable()
             return {"results": selected, "retrieved_at": datetime.now(timezone.utc).isoformat(timespec="seconds")}
         except (ClientError, TimeoutError, OSError, ValueError, TypeError, AttributeError):

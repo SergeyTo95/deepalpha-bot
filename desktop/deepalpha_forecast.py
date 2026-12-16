@@ -33,10 +33,11 @@ def request_data(data, now):
     if deadline <= now:
         raise ForecastError("deepalpha_deadline",422)
     if result["url"]:
-        url = urlsplit(result["url"])
-        if url.scheme != "https" or url.netloc not in {"polymarket.com","www.polymarket.com"} or not MARKET.fullmatch(url.path):
+        from desktop.deepalpha_indexed_links import canonical_polymarket_link
+        link=canonical_polymarket_link(result["url"])
+        if not link:
             raise ValueError()
-        result["url"] = "https://polymarket.com" + url.path.rstrip("/")
+        result["url"]=link["url"]
     quote = data.get("quote")
     if quote is not None and (type(quote) not in (int,float) or not 0 <= quote <= 100):
         raise ValueError()
@@ -467,4 +468,7 @@ def setup_deepalpha(app, *, session_for, same_origin, json_response, origin, web
             feed_slots.discard(source)
 
     app.router.add_post("/web-api/v1/deepalpha/official-feed/{source}",handle_official)
+    from desktop.deepalpha_market_lookup import setup_market_lookup
+    setup_market_lookup(app,session_for=session_for,same_origin=same_origin,
+        json_response=json_response,origin=origin,web_search=web_search)
     app.router.add_post(PATH,handle)

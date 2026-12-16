@@ -604,7 +604,7 @@ def setup_web_routes(app, *, origin, upstream, authenticate, allowed, valid_sess
 
     deepalpha_assets = {
         "deepalpha-risk.mjs": "text/javascript",
-        "deepalpha-history.mjs": "text/javascript", "deepalpha-settlement.mjs": "text/javascript",
+        "deepalpha-link.mjs": "text/javascript", "deepalpha-history.mjs": "text/javascript", "deepalpha-settlement.mjs": "text/javascript",
         "deepalpha-journal.json": "application/json", "deepalpha-journal.html": "text/html",
         "deepalpha-public.mjs": "text/javascript",
         "deepalpha-forecast.mjs": "text/javascript", "deepalpha-portfolio.mjs": "text/javascript",

@@ -1,3 +1,5 @@
+import {marketReference,marketReferenceKind} from './deepalpha-link.mjs';
+export {marketReference,marketReferenceKind} from './deepalpha-link.mjs';
 import {renderPublicJournal} from './deepalpha-public.mjs';
 import {mountSettlementRuleCard} from './deepalpha-settlement.mjs';
 import {snapshotKey,readSnapshot,writeSnapshot,forgetSnapshot,comparisonDetails} from './deepalpha-history.mjs';
@@ -16,20 +18,6 @@ export function deadlineToUtc(v){
  const shift=new Date(d.getTime()+86400000).getTimezoneOffset()-d.getTimezoneOffset();
  if(shift>0&&localMinute(new Date(d.getTime()+shift*60000))===v)return '';
  return d.toISOString().slice(0,16);
-}
-export function marketReference(value){
- try{const u=new URL(value.trim());
-  if(u.protocol==='https:'&&['polymarket.com','www.polymarket.com'].includes(u.host)&&!u.username&&!u.password&&
-    /^\/(?:[a-z]{2}\/)?(?:event|market)\/[a-z0-9-]{1,200}(?:\/[a-z0-9-]{1,200})?\/?$/u.test(u.pathname))
-      return 'https://polymarket.com'+u.pathname.replace(/\/$/u,'');
- }catch{}return '';
-}
-export function marketReferenceKind(value){
- const ref=marketReference(value);
- if(!ref)return '';
- const parts=new URL(ref).pathname.split('/').filter(Boolean);
- if(/^[a-z]{2}$/u.test(parts[0]))parts.shift();
- return parts[0]==='market'||parts.length===3?'market':'event';
 }
 // The lower scenario bound, not just the point estimate, must clear the all-in price.
 // These ceilings don't use user-entered chart quotes and never imply an executable price.
@@ -151,6 +139,61 @@ function mountPublicJournal(root,opts){
  const link=el('a','Открыть общедоступную страницу');link.href='/web/deepalpha-journal.html';card.append(link);
  root.append(card);renderPublicJournal(card,opts);
 }
+function mountMarketFinder(root,{signal,isCurrent,account,draft,onSelect}){
+ const card=el('section',undefined,'feature-card'),form=el('form',undefined,'feature-form');
+ const query=el('input');query.required=true;query.minLength=5;query.maxLength=240;
+ query.placeholder='Например: сегодня Арсенал против Ливерпуля';
+ query.value=typeof draft==='string'?draft.slice(0,240):'';
+ const search=el('button','Найти рынок','feature-primary');search.type='submit';
+ const status=el('p');status.setAttribute('role','status');
+ const choices=el('div');
+ form.append(label('Какое событие найти?',query),search);
+ card.append(el('h3','Поиск рынка по событию'),el('p','Подбирает ссылки по запросу. Новости и прогноз запускаются отдельно. Указывай только публичное событие.','field-hint'),form,status,choices);
+ root.append(card);
+ const active=()=>!signal.aborted&&isCurrent()&&root.isConnected;
+ function manualHint(){choices.append(el('p','Можно уточнить запрос: добавь дату, команды или турнир. Если ссылка уже есть, вставь её ниже.','field-hint'));}
+ form.onsubmit=async e=>{
+  e.preventDefault();if(!active()||search.disabled)return;
+  const request=query.value.trim();if(request.length<5)return;
+  if(marketReference(request)){onSelect(marketReference(request),{focus:true});status.textContent='Ссылка перенесена в форму прогноза.';return;}
+  choices.replaceChildren();status.textContent='Ищу ссылки на рынки…';search.disabled=query.disabled=true;
+  try{
+   const response=await fetch('/web-api/v1/deepalpha/find-market',{method:'POST',credentials:'same-origin',cache:'no-store',signal,
+    headers:{'Content-Type':'application/json','X-Velia-Request':'1'},
+    body:JSON.stringify({query:request,timezone:Intl.DateTimeFormat().resolvedOptions().timeZone||'UTC',account})});
+   const data=await response.json();if(!active())return;
+   if(!response.ok||!data.ok){
+    status.textContent=response.status===429?'Подожди немного перед новым поиском.':response.status===422?
+     'Укажи публичное событие и однозначную дату. Не добавляй личные данные.':'Автопоиск пока недоступен.';
+    manualHint();return;
+   }
+   const seen=new Set(),links=(Array.isArray(data.candidates)?data.candidates:[]).slice(0,6).flatMap(v=>{
+    const link=marketReference(v?.url||'');
+    if(!link||seen.has(link)||typeof v.label!=='string')return [];
+    seen.add(link);return [{...v,url:link}];
+   });
+   status.textContent=links.length?(links.length===1?'Найдена одна ссылка.':'Выбери подходящий вариант.'):'Подходящих ссылок не нашлось.';
+   if(!links.length){manualHint();return;}
+   if(/^\d{4}-\d{2}-\d{2}$/u.test(data.target_date||''))choices.append(el('p','Дата поиска: '+data.target_date+' по времени устройства.','field-hint'));
+   choices.append(el('p','Подсказки из поискового индекса. Статус, дата и правила рынка не подтверждены.','field-hint'));
+   const list=el('ul');for(const link of links){
+    const row=el('li'),use=el('button','Выбрать ссылку');use.type='button';
+    use.onclick=()=>onSelect(link.url,{focus:true});
+    const key=link.label.toLowerCase();
+    const caption=/(?:^| )(?:regulation|regular time|90 min)(?: |$)/u.test(key)?'Основное время (по адресу)':
+     /(?:^| )(?:qualify|qualification|advance|progress)(?: |$)/u.test(key)?'Проход дальше (по адресу)':
+     /(?:^| )(?:total|totals|over under)(?: |$)/u.test(key)?'Тотал (по адресу)':
+     link.kind==='outcome'?'Вариант исхода':link.kind==='market'?'Ссылка на рынок':'Страница события';
+    row.append(el('p',caption+': '+link.label.slice(0,160)),anchor(link.url,'Открыть на Polymarket'),document.createTextNode(' '),use);list.append(row);
+   }
+   choices.append(list);
+   if(links.length===1&&onSelect(links[0].url,{onlyIfBlank:true}))status.textContent='Единственная найденная ссылка добавлена в форму. Сверь правила перед прогнозом.';
+  }catch(err){if(active()&&err.name!=='AbortError'){status.textContent='Связь с поиском прервалась.';manualHint();}}
+  finally{if(active())search.disabled=query.disabled=false;}
+ };
+ // The explicit DeepAlpha command is itself search consent. Opening the tab never requests anything.
+ if(query.value.length>=5)queueMicrotask(()=>{if(active())form.requestSubmit();});
+}
 function mountForecast(root,{signal,account,isCurrent,draft={}}){
  const valid=()=>!signal.aborted&&isCurrent()&&root.isConnected;
  const card=el('section',undefined,'feature-card'),f=el('form',undefined,'feature-form');
@@ -161,8 +204,6 @@ function mountForecast(root,{signal,account,isCurrent,draft={}}){
  deadline.type='datetime-local';deadline.required=true;deadline.min=localMinute(new Date(Date.now()+60000));
  quote.type='number';quote.min='0';quote.max='100';quote.step='any';quote.inputMode='decimal';
  const market=el('details'),linkBox=el('p',undefined,'field-hint');market.open=Boolean(url.value)||Boolean(draft.marketQuery);
- const typed=typeof draft.marketQuery==='string'?draft.marketQuery:'';
- if(typed)card.append(el('p','Запрос: '+typed,'feature-notice'),el('p','По одному названию нельзя подтвердить рынок и условия. Найди нужный рынок на Polymarket и перенеси точный вопрос и правила.','field-hint'));
  market.append(el('summary','Добавить ссылку Polymarket'),label('Ссылка на Polymarket (необязательно)',url),linkBox);
  const optional=el('details');optional.append(el('summary','Сравнить с котировкой Polymarket'),label('Котировка «Да», % (необязательно)',quote),
    el('p','Это ориентир, а не подтверждённая цена покупки с комиссиями. На сам прогноз не влияет.','field-hint'));
@@ -196,6 +237,20 @@ function mountForecast(root,{signal,account,isCurrent,draft={}}){
  card.prepend(el('h3','ИИ-прогноз по Polymarket'),
   el('p','Укажи вопрос, условие исхода и срок. Например, победа за 90 минут и проход дальше считаются по разным правилам.'));
  card.append(f,status,el('p','В поиск отправляется только вопрос рынка. Без ставок и списаний.','field-hint'));
+ mountMarketFinder(root,{signal,isCurrent,account,draft:draft.marketQuery,onSelect:(candidate,{focus=false,onlyIfBlank=false}={})=>{
+  if(onlyIfBlank&&(url.value||question.value||rules.value||deadline.value||quote.value))return false;
+  if(candidate!==marketReference(url.value)){
+   question.value=rules.value=deadline.value=quote.value='';
+   deadline.dispatchEvent(new Event('input'));
+   question.dispatchEvent(new Event('input'));
+   rules.dispatchEvent(new Event('input'));
+   url.value=candidate;
+   url.dispatchEvent(new Event('input'));
+  }
+  market.open=true;
+  if(focus)question.focus();
+  return true;
+ }});
  root.append(card,output);
  appendOfficial(root,{signal,isCurrent});
  const controls=[url,question,rules,deadline,quote,verified];

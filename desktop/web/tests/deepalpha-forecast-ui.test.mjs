@@ -48,3 +48,20 @@ test('bare exact link and spoken-style market prompts open the forecast instead 
  assert.deepEqual(deepAlphaIntent('Велия, DeepAlpha прогноз на футбол: А против Б сегодня'),{marketQuery:'футбол: А против Б сегодня'});
  assert.equal(deepAlphaIntent('Сегодня футбол команды А и Б'),null);
 });
+
+test('explicit spoken market selection routes to market finder, not news or ordinary chat',async()=>{
+ const {deepAlphaIntent}=await import('../intelligence-home.mjs');
+ assert.deepEqual(deepAlphaIntent('Велия, Дип Альфа прогноз на сегодня Арсенал против Ливерпуля'),{marketQuery:'сегодня Арсенал против Ливерпуля'});
+ assert.deepEqual(deepAlphaIntent('Найди на Полимаркете выборы в Польше'),{marketQuery:'выборы в Польше'});
+ assert.equal(deepAlphaIntent('сегодня Арсенал против Ливерпуля'),null);
+});
+
+test('marketSlug identifies a distinct outcome even when Polymarket uses an event link',async()=>{
+ const {deepAlphaIntent}=await import('../intelligence-home.mjs');
+ const link='https://polymarket.com/event/epl-season?marketSlug=top-two-arsenal';
+ assert.equal(marketReference(link+'&outcomeIndex=0&utm_source=example'),link);
+ assert.equal(marketReferenceKind(link),'market');
+ assert.equal(marketReference(link+'&marketSlug=wrong'),'');
+ assert.equal(marketReference('https://polymarket.com/event/epl-season/top-two-arsenal?marketSlug=wrong'),'');
+ assert.deepEqual(deepAlphaIntent('Deep Alpha разбери '+link+'&tracking=x'),{url:link});
+});

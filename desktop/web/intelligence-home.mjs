@@ -1,3 +1,4 @@
+import {marketReference} from './deepalpha-link.mjs';
 // Explicit, local navigation. No model call, permission expansion or paid-model switch.
 const destinations=Object.freeze({
  'мой день':'today','сегодня':'today','today':'today','my day':'today',
@@ -23,13 +24,13 @@ export function navigationIntent(value){
 export function deepAlphaIntent(value){
  if(typeof value!=='string'||value.length>520)return null;
  const clean=value.normalize('NFKC').trim();
- const m=clean.match(/^(?:(?:велия|velia)[,\s]+)?(?:deepalpha|дипальфа)[,:\s]+(?:(?:проанализируй|разбери|analyze)\s+)?(https:\/\/(?:www\.)?polymarket\.com\/(?:[a-z]{2}\/)?(?:event|market)\/[a-z0-9-]{1,200}(?:\/[a-z0-9-]{1,200})?\/?)(?:[?#]\S*)?$/iu);
- if(m)return {url:m[1]};
- const onlyLink=clean.match(/^(https:\/\/(?:www\.)?polymarket\.com\/(?:[a-z]{2}\/)?(?:event|market)\/[a-z0-9-]{1,200}(?:\/[a-z0-9-]{1,200})?\/?)(?:[?#]\S*)?$/iu);
- if(onlyLink)return {url:onlyLink[1]};
- const marketRequest=clean.match(/^(?:(?:велия|velia)[,\s]+)?(?:deepalpha|дипальфа)[,:\s]+(?:прогноз\s+(?:на|по)|(?:найди|проверь|разбери)\s+рынок|forecast\s+(?:for|on))\s+(.{5,280})$/iu);
+ const command=clean.match(/^(?:(?:велия|velia)[,\s]+)?(?:deep\s*alpha|дип\s*альфа)[,:\s]+(?:(?:проанализируй|разбери|analyze)\s+)?(https:\/\/\S+)$/iu);
+ const link=marketReference(command?command[1]:clean);if(link)return {url:link};
+ const marketRequest=clean.match(/^(?:(?:велия|velia)[,\s]+)?(?:deep\s*alpha|дип\s*альфа)[,:\s]+(?:прогноз\s+(?:на|по)|(?:найди|проверь|разбери)\s+рынок|forecast\s+(?:for|on))\s+(.{5,280})$/iu);
  if(marketRequest&&!/^https?:\/\//iu.test(marketRequest[1]))return {marketQuery:marketRequest[1]};
- const news=clean.match(/^(?:(?:велия|velia)[,\s]+)?(?:deepalpha|дипальфа)[,:\s]+(?:новости(?:\s+про)?|разбери(?:\s+новости(?:\s+про)?)?|news(?:\s+about)?)\s+(.{8,280})$/iu);
+ const venue=clean.match(/^(?:(?:велия|velia)[,\s]+)?(?:найди|покажи)\s+(?:на\s+)?(?:polymarket|поли?маркет(?:е)?)[,:\s]+(.{5,240})$/iu);
+ if(venue&&!/^https?:\/\//iu.test(venue[1]))return {marketQuery:venue[1]};
+ const news=clean.match(/^(?:(?:велия|velia)[,\s]+)?(?:deep\s*alpha|дип\s*альфа)[,:\s]+(?:новости(?:\s+про)?|разбери(?:\s+новости(?:\s+про)?)?|news(?:\s+about)?)\s+(.{8,280})$/iu);
  return news&&!/^https?:\/\//iu.test(news[1])?{topic:news[1]}:null;
 }
 const el=(tag,text,cls)=>{const n=document.createElement(tag);if(text!==undefined)n.textContent=text;if(cls)n.className=cls;return n;};
