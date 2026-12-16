@@ -8,15 +8,17 @@ import pytest
 from aiohttp import web
 from aiohttp.test_utils import TestClient, TestServer
 
-from desktop.deepalpha_forecast import PATH, request_data, report, setup_deepalpha
+from desktop.deepalpha_forecast import PATH, evidence_rows, request_data, report, setup_deepalpha
 
 ORIGIN="https://velyoncore.ai"
 HEADERS={"Origin":ORIGIN}
 ACCOUNT=hashlib.sha256((ORIGIN+":42").encode()).hexdigest()[:24]
-EVIDENCE=[{"title":"Public source A","snippet":"Evidence for","url":"https://example.com/article"},
-          {"title":"Public source B","snippet":"Evidence against","url":"https://example.net/article"}]
-MODEL={"yes":62,"summary":"Some support","uncertainty":"The decision is pending","arguments":[
-    {"side":"yes","text":"First factor","source":1},{"side":"no","text":"Second factor","source":2}]}
+STAMP=datetime.now(timezone.utc).date().isoformat()
+EVIDENCE=[{"title":"Public source A","snippet":"Agency has committed to a schedule.","url":"https://example.com/article","published_at":STAMP},
+          {"title":"Public source B","snippet":"A procedural delay remains possible.","url":"https://example.net/article","published_at":STAMP}]
+MODEL={"status":"estimated","yes":62,"range":{"low":58,"high":66},"summary":"Some support","uncertainty":"The decision is pending","arguments":[
+    {"side":"yes","text":"First factor","source":1,"evidence":"Agency has committed to a schedule."},
+    {"side":"no","text":"Second factor","source":2,"evidence":"A procedural delay remains possible."}]}
 
 def payload(**patch):
     today=datetime.now(timezone.utc)
@@ -31,14 +33,15 @@ def test_inputs_and_output_validation():
                 "https://polymarket.com@evil.org/event/a","https://polymarket.com/private"):
         with pytest.raises(ValueError):
             request_data(payload(url=url),now)
-    refused=report(json.dumps({**MODEL,"arguments":[MODEL["arguments"][0]]}),EVIDENCE)
+    refused=report(json.dumps({**MODEL,"arguments":[MODEL["arguments"][0]]}),evidence_rows({"results":EVIDENCE}))
     assert refused["yes"] is None and refused["summary"]==""
-    assert report(json.dumps(MODEL),EVIDENCE)["yes"]==62
+    assert report(json.dumps(MODEL),evidence_rows({"results":EVIDENCE}))["yes"]==62
 
 def app_with(rows, calls):
     async def session(request):
         return SimpleNamespace(user_id=42,access="private") if "X-Fixture" in request.headers else None
-    async def search(q):
+    async def search(q, *, scope):
+        assert scope=="forecast"
         calls.append(q)
         return {"results":rows}
     async def model(name,messages,**options):
@@ -71,6 +74,8 @@ async def check_forecast_route():
         body=await res.json()
         assert body["forecast"]["yes"]==62 and body["market_quote"]==57
         assert len(body["sources"])==2
+        assert body["forecast"]["range"]=={"low":52,"high":72}
+        assert body["sources"][0]["date_basis"]=="metadata"
         assert (await client.post(PATH,json=payload(),headers=headers)).status==429
     assert calls==["Will the stated event happen?", "velia-flash"]
 
@@ -86,3 +91,24 @@ async def check_one_outlet():
         assert body["forecast"]["yes"] is None
         assert body["market_quote"]==99
     assert calls==["Will the stated event happen?"]
+
+def test_grounding_duplicate_keys_and_stale_near_term_refuse_forecast():
+    now=datetime.now(timezone.utc)
+    sources=evidence_rows({"results":[{**x,"published_at":"2004-01-01"} for x in EVIDENCE]},now)
+    assert report(json.dumps(MODEL),sources,now=now,deadline=now+timedelta(days=6))["yes"] is None
+    assert report(json.dumps(MODEL),sources,now=now,deadline=now+timedelta(days=60))["yes"]==62
+    invented={**MODEL,"arguments":[MODEL["arguments"][0],{**MODEL["arguments"][1],"evidence":"Unseen and invented quote"}]}
+    assert report(json.dumps(invented),sources)["yes"] is None
+    with pytest.raises(ValueError):
+        report(json.dumps(MODEL).replace('"yes": 62','"yes": 62, "yes": 99'),sources)
+    for state in ("resolved","conflicting_evidence"):
+        dismissed=report(json.dumps({**MODEL,"status":state}),sources)
+        assert dismissed["yes"] is None and dismissed["status"]==state
+
+def test_evidence_collapses_subdomains_and_identical_reports():
+    rows=[EVIDENCE[0],{**EVIDENCE[1],"url":"https://business.example.com/article"},
+          {**EVIDENCE[0],"url":"https://syndicated.org/article"},
+          {**EVIDENCE[1],"url":"https://independent.net/2020/05/06/feature","published_at":None}]
+    sources=evidence_rows({"results":rows})
+    assert len(sources)==2
+    assert sources[1]["published_at"]=="2020-05-06" and sources[1]["date_basis"]=="url"

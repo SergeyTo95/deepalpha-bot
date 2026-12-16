@@ -1,6 +1,6 @@
 """One bounded server-side search per Internet turn; no arbitrary URL fetching."""
 import asyncio
-from datetime import datetime, timezone
+from datetime import date, datetime, timezone
 import hashlib
 import hmac
 from html.parser import HTMLParser
@@ -22,6 +22,22 @@ MARKER = "\n\n---\nИсточники из интернета, полученн�
 NATIVE_MARKER = "\n\nLIVE_WEB_CONTEXT_UNTRUSTED:\n"
 MAX_RESPONSE = 256 * 1024
 HEALTH_DOMAINS = ("nhs.uk", "cdc.gov", "nhlbi.nih.gov", "niddk.nih.gov", "nice.org.uk", "who.int")
+
+
+def forecast_source_date(row, *, today=None):
+    """Explicit publication dates only: never substitute crawl or retrieval time."""
+    today = today or datetime.now(timezone.utc).date()
+    for key in ("published_at", "published_date", "publishedDate", "datePublished", "page_age", "date"):
+        raw = row.get(key)
+        if not isinstance(raw, str) or not re.fullmatch(r"\d{4}-\d{2}-\d{2}(?:[Tt ][0-9:.+-]+[Zz]?)?", raw):
+            continue
+        try:
+            stamp = date.fromisoformat(raw[:10])
+        except ValueError:
+            continue
+        if stamp <= today:
+            return stamp.isoformat()
+    return None
 
 
 def official_health_url(url):
@@ -234,7 +250,7 @@ class WebSearch:
     async def search(self, question, *, scope="general"):
         if not self.available:
             raise SearchUnavailable()
-        if scope not in {"general", "official_health"}:
+        if scope not in {"general", "official_health", "forecast"}:
             raise SearchUnavailable()
         query = " ".join(question.split()[:50])[:400].strip()
         if not query:
@@ -300,7 +316,11 @@ class WebSearch:
                 seen.add(identity)
                 seen_titles.add(title_key)
                 selected.append({"title": title, "url": url, "snippet": snippet})
-                if len(selected) == 3:
+                if scope == "forecast":
+                    published = forecast_source_date(row)
+                    if published:
+                        selected[-1]["published_at"] = published
+                if len(selected) == (6 if scope == "forecast" else 3):
                     break
             if not selected:
                 raise SearchUnavailable()
