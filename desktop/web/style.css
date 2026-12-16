@@ -2273,3 +2273,19 @@ dialog::backdrop {
 .file-compare-page-links span{display:inline-block;padding:4px 7px}
 .file-compare-source-row p{margin:6px 0 0}
 .file-compare-source-row [hidden]{display:none}
+
+.secretary-draft-card{margin-top:12px;padding:clamp(12px,3vw,18px);border:1px solid var(--border);border-radius:13px;overflow-wrap:anywhere}
+.secretary-draft-card fieldset{padding:0;border:0;margin:0;min-width:0}
+.secretary-draft-card legend{font-weight:700;margin-bottom:8px}
+.secretary-draft-task{border-top:1px solid var(--border);padding:8px 0}
+.secretary-draft-task label{display:grid;grid-template-columns:20px minmax(0,1fr);align-items:start;gap:9px;min-height:42px;cursor:pointer}
+.secretary-draft-task input{width:18px;height:18px;margin:3px 0;accent-color:var(--strong)}
+.secretary-draft-task small{display:block;color:var(--muted);margin-top:3px}
+.secretary-draft-task details{padding-inline-start:29px}
+.secretary-draft-task summary{cursor:pointer;padding:6px 0;color:var(--soft)}
+.secretary-draft-task blockquote{margin:4px 0 6px;color:var(--muted)}
+.secretary-draft-controls{display:flex;flex-wrap:wrap;gap:6px}
+.secretary-draft-controls button{min-height:44px;padding:7px 10px;border:1px solid var(--border);border-radius:9px}
+.secretary-draft-controls button[hidden]{display:none}
+.secretary-draft-controls button:disabled{opacity:.5}
+.secretary-draft-card>p{margin:8px 0;color:var(--muted);font-size:13px}
