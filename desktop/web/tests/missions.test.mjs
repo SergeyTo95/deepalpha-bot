@@ -124,3 +124,16 @@ test('explicit missions, local document exports and intentional mission context 
   assert.equal(shouldRouteMission('Создай документ в Google Docs',{provider:'google',retry:true}),false);
   assert.equal(shouldRouteMission('Добавь данные',{pending:true}),true);
 });
+
+test('a long ordinary comparison stays in chat, but an explicit background task does not',()=>{
+ const ru='Сравни поезд и автобус для поездки между Антальей и Измиром по комфорту, времени и удобству с багажом. Ответь в двух предложениях прямо здесь.';
+ const en='Compare the train and bus for a weekend trip, including comfort, travel time, and how easy it is to carry luggage. Give two sentences here.';
+ for(const query of [ru,en]){
+  assert.ok(query.length>=120);
+  assert.equal(shouldRouteMission(query),false,query);
+  assert.equal(shouldRouteMission(query,{hasFiles:true}),false,query);
+ }
+ for(const query of ['Сравни эти два варианта в фоне и подготовь отчёт','Compare the train and bus in the background and prepare a report']){
+  assert.equal(shouldRouteMission(query),true,query);
+ }
+});

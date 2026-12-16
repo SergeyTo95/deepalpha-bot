@@ -844,7 +844,9 @@ span[data-icon] {
 }
 .message-actions {
   display: flex;
-  gap: 7px;
+  flex-wrap: wrap;
+  min-width: 0;
+  gap: 5px 7px;
   align-items: center;
   margin-top: 12px;
   color: var(--muted);
@@ -1772,6 +1774,16 @@ dialog::backdrop {
 
 .document-export select {font:inherit;font-size:12px;color:var(--muted);background:transparent;border:0;max-width:180px;cursor:pointer;}
 .document-export option {color:var(--text);background:var(--bg);}
+/* Long/localized actions remain reachable on narrow chat screens. */
+.message-actions .document-export,.message-actions>button{min-width:0;max-width:100%}
+.message-actions>button{text-align:start;overflow-wrap:anywhere}
+.message-actions .icon{flex:none}
+@media(max-width:560px){
+ .message-actions{gap:2px 5px}
+ .message-actions>button,.message-actions .document-export select{min-height:42px}
+ .message-actions .document-export select{max-width:min(132px,100%)}
+}
+
 
 .connection-icon svg { width: 20px; height: 20px; fill: currentColor; display: block; }
 @media(max-width:480px) { .connection-icon svg { width: 17px; height: 17px; } }
