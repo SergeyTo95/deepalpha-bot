@@ -39,6 +39,7 @@ import {pdfReferences, readablePdfReferences} from "./pdf-preview.mjs";
 import {mountDiagramButtons} from "./diagram-preview.mjs";
 import {canExtractLocalText} from "./document-tools.mjs";
 import {setupVoice} from "./voice.mjs";
+import {mountVeliaMascot} from "./velia-mascot.mjs";
 import {polishVoiceReply} from "./voice-text.mjs";
 import {setupBackgroundTasks, taskAcknowledgement} from "./background-tasks.mjs";
 import {setupAutoloop, parseAutoloop} from './autoloop.mjs';
@@ -282,7 +283,9 @@ async function saveIncomePlan(plan) {
   if (profile?.account === owner) toast(saved ? 'План сохранён в истории этого браузера.' :
     'План открыт. Сохранение на устройстве недоступно. Его можно скачать в меню диалога.');
 }
+const mascot=mountVeliaMascot({bar:document.querySelector('.topbar-left'),featureView:$('feature-view')});
 const voice = setupVoice({
+  onPresentation:mascot.voice,mountPortrait:mascot.mountVoice,
   accountLanguage:()=>profile?.language||'', busy:()=>busy, toast, modelName:()=>MODELS[model],
   interrupt:()=>{if(interruptibleVoiceRequest===abort)abort?.abort();},
   send:text=>{if(agentMode&&model==='velia-flash')setAgentMode(false);$("prompt").value=text;return generate(false, true);},
@@ -615,6 +618,7 @@ function setAgentMode(value, preserveChat=false) {
     save();
   }
   agentMode = enabled;
+  mascot.agent(enabled);
   const button = $("agent-toggle");
   button.hidden = !profile?.browser_agent;
   button.classList.toggle("active", enabled);
@@ -1061,6 +1065,7 @@ function scrollDown(force = false) {
 }
 function setBusy(value) {
   busy = value;
+  mascot.busy(value);
   $("send").hidden = value;
   $("stop").hidden = !value;
   $("prompt").disabled = value;

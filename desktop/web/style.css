@@ -2216,3 +2216,28 @@ dialog::backdrop {
 .deepalpha-layout .deepalpha-journal-counts dd{margin:3px 0 0;font-size:21px;font-weight:700}
 .deepalpha-layout .deepalpha-journal-table{width:100%;border-collapse:collapse;font-size:13px}
 .deepalpha-layout .deepalpha-journal-table :is(th,td){text-align:start;padding:7px 8px;border-bottom:1px solid var(--border);vertical-align:top}
+
+/* VELIA lives in the existing header and inside the existing voice dialog. */
+.topbar-left.has-velia-mascot{gap:10px;min-width:0}
+.topbar-left.has-velia-mascot .space-label{min-width:0}
+.velia-mascot{position:relative;isolation:isolate;pointer-events:none;user-select:none}
+.velia-mascot-compact{width:46px;height:46px;flex:0 0 46px;display:grid;place-items:center}
+.velia-mascot-art{display:block;width:100%;height:100%}
+.velia-mascot-art>svg,.velia-mascot-art>canvas{display:block;width:100%;height:100%}
+.velia-mascot-reaction{position:absolute;right:-1px;bottom:2px;display:grid;place-items:center;min-width:15px;height:15px;padding-inline:2px;border:1px solid var(--border);border-radius:6px;background:var(--surface);color:var(--text);font:700 10px/1 system-ui,sans-serif}
+.velia-mascot-reaction[hidden]{display:none}
+.voice-orb.velia-mascot-call{width:clamp(122px,34vw,164px);height:clamp(122px,34vw,164px);border:0;background:none;margin:13px auto 3px}
+.voice-dialog[data-phase] .voice-orb.velia-mascot-call{animation:none;box-shadow:none}
+.velia-mascot-call .velia-mascot-reaction{right:9px;bottom:12px;min-width:25px;height:25px;font-size:15px;border-radius:9px}
+@media(max-width:420px){
+ .topbar-left.has-velia-mascot{gap:6px}
+ .topbar-left.has-velia-mascot .space-label{display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+ .topbar-left.has-velia-mascot .space-label .status-dot{display:inline-block;margin-inline-end:5px}
+}
+.velia-mascot-eyes{transform-box:fill-box;transform-origin:center}
+@media(prefers-reduced-motion:no-preference){
+ .velia-mascot[data-phase=idle] .velia-mascot-eyes{animation:velia-mascot-blink 7.3s ease-in-out infinite}
+ @keyframes velia-mascot-blink{0%,71%,75%,100%{transform:scaleY(1)}73%{transform:scaleY(.18)}}
+}
+.velia-mascot-reaction svg{display:block;width:9px;height:9px}
+.velia-mascot-call .velia-mascot-reaction svg{width:14px;height:14px}

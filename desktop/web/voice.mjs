@@ -195,13 +195,27 @@ export function voiceLatencyEvent(latency,{now,requested,clock}) {
     first_audio_ms:Math.round(now-start.at)};
 }
 
-export function setupVoice({send, busy, toast, interrupt = () => {}, modelName = () => 'VELIA FLASH', accountLanguage = () => ''}) {
+// The existing voice status also says 'listening' while a manual recorder
+// awaits a button press. The portrait must never claim the mic is on then.
+export function voiceMascotPhase(phase,{dialogOpen=false,active=false,muted=false,capturing=false,nativeOpen=false,working=false}={}){
+  if(phase==='speaking')return phase;
+  if(!dialogOpen)return 'idle';
+  if(phase==='listening')return active&&!muted&&(capturing||nativeOpen)?'listening':'idle';
+  if(phase==='thinking')return working?'thinking':'connecting';
+  return phase==='paused'||phase==='error'?phase:'idle';
+}
+
+export function setupVoice({send, busy, toast, onPresentation=()=>{}, mountPortrait=()=>{}, interrupt = () => {}, modelName = () => 'VELIA FLASH', accountLanguage = () => ''}) {
   const Recognition = window.SpeechRecognition || window.webkitSpeechRecognition;
   const synth = window.speechSynthesis;
   let recognition = null, active = false, pending = false, epoch = 0, timer = null, speechEpoch = 0, recognitionFailures = 0, micMuted=false;
   let speechTimer = null, currentUtterance = null, deferredAnswer = null, waitingTimer = null, cancelRecognitionTurn=()=>{}, speechPaused = false, resumeWhenVisible=false;
   let catalogLoaded=false,catalogRequest=null,signatureOnly=false,signatureReady=false,remoteVoices=[],remoteAudio=null,remoteAbort=null,remoteURL=null,remoteStream=null,releasePlaybackStatus=null;
   const audioJobs=new Set();
+  let portraitLevelTimer=null;
+  const showPortrait=(phase,level=0)=>{try{onPresentation(phase,level);}catch{}};
+  const stopPortraitLevel=()=>{clearInterval(portraitLevelTimer);portraitLevelTimer=null;};
+
   const preparedPlayer=createPreparedAudioPlayer();let playbackSerial=0,channelEnabled=false,answerChannel=null,readyMs=1000,playingPart=null;
   let recordingStopAt=null,latency=null,speechFlow=null,deviceFallback=null,recordingMode=!Recognition,recordingEnabled=false,captureBusy=false;
   let recognitionHintsEnabled=true, smartAllowed=false, smartPreferred=true, smart=null, smartStarting=false;
@@ -259,6 +273,7 @@ export function setupVoice({send, busy, toast, interrupt = () => {}, modelName =
   const transcript=node('p','','voice-transcript');transcript.hidden=true;transcript.setAttribute('aria-label','Распознанная реплика');
   const showTranscript=({final='',interim=''})=>{transcript.textContent=[final,interim].filter(Boolean).join(' ');transcript.hidden=!transcript.textContent;transcript.dataset.interim=String(!!interim);};
   const orb = node('div', 'V', 'voice-orb'); orb.setAttribute('aria-hidden','true');
+  try{mountPortrait(orb);}catch{}
   const close = node('button','×','voice-close');close.setAttribute('aria-label','Закрыть разговор');
   const reconnect=node('button','Повторить подключение','voice-reconnect');reconnect.hidden=true;reconnect.onclick=()=>begin();
   const mute=node('button','Микрофон','voice-mute');mute.hidden=true;mute.setAttribute('aria-pressed','false');
@@ -317,6 +332,7 @@ export function setupVoice({send, busy, toast, interrupt = () => {}, modelName =
     clearTimeout(speechTimer);
     cancelAudio();
     synth?.cancel();
+    showPortrait('idle');
     if(requestPending)interrupt();
     if(busy())status('Завершаю текущий ответ…','thinking');
     listen();
@@ -333,7 +349,7 @@ export function setupVoice({send, busy, toast, interrupt = () => {}, modelName =
     for(const b of speechTests) b.disabled=!canSpeak();
   }
   async function loadCatalog(){if(catalogRequest)return catalogRequest;catalogRequest=(async()=>{try{const response=await fetch('/web-api/v1/voice/voices',{credentials:'same-origin',cache:'no-store',signal:AbortSignal.timeout(5000)});if(!response.ok)return;const data=await response.json();catalogLoaded=true;signatureOnly=data.signature_only===true;signatureReady=data.signature_ready===true;if(signatureOnly){voiceURI=SIGNATURE_VOICE;rate=1;deviceFallback=null;}smartAllowed=data.turn_preview===true&&canRecord()&&liveTurnSupported();channelEnabled=data.channel===true;recordingEnabled=data.transcription===true&&canRecord();refreshSmartSettings();syncInputControls();if(!Recognition&&recordingEnabled&&!active)status('Нажми «Записать реплику», чтобы начать.','idle');remoteVoices=Array.isArray(data.voices)?data.voices.filter(v=>isRemoteVoice(v.voiceURI)):[];refreshVoices();}catch{}finally{catalogRequest=null;}})();return catalogRequest;}
-  function releasePlayback(){playbackSerial++;playingPart=null;releasePlaybackStatus?.();releasePlaybackStatus=null;remoteStream?.cancel();remoteStream=null;preparedPlayer.release();remoteAudio=null;if(remoteURL){URL.revokeObjectURL(remoteURL);remoteURL=null;}}
+  function releasePlayback(){stopPortraitLevel();playbackSerial++;playingPart=null;releasePlaybackStatus?.();releasePlaybackStatus=null;remoteStream?.cancel();remoteStream=null;preparedPlayer.release();remoteAudio=null;if(remoteURL){URL.revokeObjectURL(remoteURL);remoteURL=null;}}
   let signatureContext=null;
   const signatureChannel=signaturePCMChannel();
   let signatureWorkletReady=false;
@@ -489,7 +505,9 @@ export function setupVoice({send, busy, toast, interrupt = () => {}, modelName =
       const first=!audible;
       audible=true;
       clearTimeout(startTimer);
-      if(token!==speechEpoch||!active||document.hidden||speechPaused)return;
+      if(token!==speechEpoch||document.hidden||speechPaused)return;
+      showPortrait('speaking',.18);
+      if(!active)return;
       const now=performance.now();
       if(first&&speechFlow){
         speechFlow.segments++;
@@ -507,6 +525,8 @@ export function setupVoice({send, busy, toast, interrupt = () => {}, modelName =
       const valid=()=>token===speechEpoch&&currentUtterance===utterance&&delivery===playbackSerial;
       utterance.lang=language;utterance.rate=rate;utterance.pitch=1;utterance.volume=1;utterance.voice=voice;
       utterance.onstart=()=>{if(valid())speaking(voice?.voiceURI||'');};
+      utterance.onboundary=()=>{if(valid()&&!document.hidden&&!speechPaused)showPortrait('speaking',.38);};
+      utterance.onresume=()=>{if(valid()&&!document.hidden&&!speechPaused)speaking(voice?.voiceURI||'');};
       utterance.onend=()=>{if(valid())done();};
       utterance.onerror=()=>{if(valid())fail();};
       currentUtterance=utterance;
@@ -542,8 +562,24 @@ export function setupVoice({send, busy, toast, interrupt = () => {}, modelName =
       if(!audio)throw Error('tts_unavailable');
       if(audio.pcm){
         if(!await signatureContextRunning(signatureContext)){audio.cancel();throw Error('audio_context_unavailable');}
-        const player=createAdaptivePCMPlayer(signatureContext,{worklet:signatureWorkletReady,onPlaying:()=>{if(live())speaking(uri);},onBuffering:()=>{if(live()&&active)status('Велия готовит ответ…','thinking');}});
-        remoteStream={cancel:()=>{player.cancel();audio.cancel();},pause:()=>{void signatureContext.suspend().catch(()=>{});},resume:()=>{void signatureContext.resume().catch(()=>{});}};
+        // Sample only the already-playing Velvet output, never microphone audio.
+        // A parallel, unconnected analyser cannot delay, monitor or change the audible path.
+        let meter=null,samples=null;
+        try{meter=signatureContext.createAnalyser();meter.fftSize=512;samples=new Float32Array(meter.fftSize);}catch{meter=null;}
+        let isAudible=false;
+        const sample=()=>{
+          if(!meter||!live()||!isAudible||document.hidden||speechPaused||signatureContext.state!=='running')return;
+          try{
+            meter.getFloatTimeDomainData(samples);let sum=0;
+            for(const x of samples)sum+=x*x;
+            showPortrait('speaking',Math.min(1,5*Math.sqrt(sum/samples.length)));
+          }catch{}
+        };
+        const startMeter=()=>{stopPortraitLevel();if(meter&&!document.hidden)portraitLevelTimer=setInterval(sample,50);};
+        const player=createAdaptivePCMPlayer(signatureContext,{worklet:signatureWorkletReady,tap:meter,
+          onPlaying:()=>{if(live()){isAudible=true;speaking(uri);startMeter();}},
+          onBuffering:()=>{if(live()){isAudible=false;stopPortraitLevel();if(active)status('Велия готовит ответ…','thinking');else showPortrait('idle');}}});
+        remoteStream={cancel:()=>{stopPortraitLevel();player.cancel();audio.cancel();},pause:()=>{stopPortraitLevel();void signatureContext.suspend().catch(()=>{});},resume:()=>{void signatureContext.resume().then(()=>{if(live()&&isAudible){speaking(uri);startMeter();}}).catch(()=>{});}};
         await audio.consume(player);
         player.finish();
         if(live()&&playingPart){playingPart.generated=true;onGenerated();primeNext();}
@@ -561,7 +597,9 @@ export function setupVoice({send, busy, toast, interrupt = () => {}, modelName =
       const player=remoteAudio;
       const valid=()=>live()&&remoteAudio===player&&delivery===playbackSerial;
       releasePlaybackStatus=trackPlaybackStatus(player,{valid,speaking:()=>speaking(uri),buffering:()=>{
-        if(active&&!document.hidden&&!speechPaused)status('Велия готовит ответ…','thinking');
+        if(!document.hidden&&!speechPaused){
+          if(active)status('Велия готовит ответ…','thinking');else showPortrait('idle');
+        }
       }});
       player.onended=()=>{
         if(!valid())return;
@@ -590,11 +628,15 @@ export function setupVoice({send, busy, toast, interrupt = () => {}, modelName =
     nativeInput.hidden=!Recognition||!recordingMode;
     nativeInput.disabled=pending||!!currentUtterance;
   }
-  const status = (text, phase='idle') => {if(active&&micMuted&&phase==='listening'){text='Микрофон выключен. Нажми «Включить микрофон», чтобы продолжить.';phase='paused';}state.textContent=text;dialog.dataset.phase=phase;reconnect.hidden=active||phase!=='error';mute.hidden=!active;interruptButton.hidden=!active||!(pending||currentSpeech||currentUtterance||speechPaused);syncInputControls();};
+  const status = (text, phase='idle') => {if(active&&micMuted&&phase==='listening'){text='Микрофон выключен. Нажми «Включить микрофон», чтобы продолжить.';phase='paused';}state.textContent=text;dialog.dataset.phase=phase;reconnect.hidden=active||phase!=='error';mute.hidden=!active;interruptButton.hidden=!active||!(pending||currentSpeech||currentUtterance||speechPaused);syncInputControls();
+    const presentation=voiceMascotPhase(phase,{dialogOpen:dialog.open,active,muted:micMuted,capturing:capture.recording,
+      nativeOpen:!recordingMode&&!!recognition,working:pending||!!currentSpeech||!!currentUtterance||captureBusy});
+    if(presentation!=='speaking')showPortrait(presentation);
+  };
   const save=()=>{try {localStorage.setItem('velia-voice-mode',voiceURI?'manual':'auto');localStorage.setItem('velia-voice-uri',voiceURI);localStorage.setItem('velia-voice-rate',String(rate));}catch{}};
   let streamText='',streamCursor=0,streamQueue=[],streamDone=false,streamBlocked=false,completedSpeech=[],currentSpeech='';
   function stop(){signatureChannel.close();stopSignatureKeepWarm();smartStarting=false;closeSmart();reportFlow('cancelled');speechFlow=null;deviceFallback=null;capture.cancel();captureBusy=false;showTranscript({});resumeWhenVisible=false;micMuted=false;mute.textContent='Микрофон';mute.setAttribute('aria-pressed','false');speechPaused=false;resumeSpeech.hidden=true;recognitionFailures=0;recordingStopAt=null;latency=null;cancelAudio();streamText='';streamCursor=0;streamQueue=[];streamDone=false;streamBlocked=false;completedSpeech=[];currentSpeech='';clearTimeout(waitingTimer);cancelRecognitionTurn();deferredAnswer=null;active=false;pending=false;epoch++;speechEpoch++;clearTimeout(timer);clearTimeout(speechTimer);currentUtterance=null;const old=recognition;recognition=null;old?.abort();synth?.cancel();status('Разговор завершён.');}
-  close.onclick=()=>{stop();dialog.close();};dialog.addEventListener('cancel',stop);dialog.addEventListener('close',stop);
+  close.onclick=()=>{stop();dialog.close();showPortrait('idle');};dialog.addEventListener('cancel',stop);dialog.addEventListener('close',stop);
   function later(token, delay=0){clearTimeout(timer);timer=setTimeout(()=>{if(active&&token===epoch)listen();},delay);}
   function listen(){
     if(!active||pending||recognition||currentUtterance||speechPaused||captureBusy||document.hidden)return;
@@ -675,7 +717,7 @@ export function setupVoice({send, busy, toast, interrupt = () => {}, modelName =
     prepareMedia();
     if(!canSpeak()){if(resume){active=false;status('Озвучивание недоступно. Ответ сохранён в диалоге.','error');}else toast('Озвучивание недоступно в этом браузере.');return;}
     const token=++speechEpoch, conversation=epoch, chunks=speechChunks(text);let index=0;synth?.cancel();
-    const next=()=>{if(token!==speechEpoch)return;clearTimeout(speechTimer);currentUtterance=null;if(index>=chunks.length){if(resume&&active&&conversation===epoch){status('Подключаю микрофон…','thinking');later(conversation);}return;}
+    const next=()=>{if(token!==speechEpoch)return;clearTimeout(speechTimer);currentUtterance=null;if(index>=chunks.length){if(resume&&active&&conversation===epoch){status('Подключаю микрофон…','thinking');later(conversation);}else showPortrait('idle');return;}
       const part=chunks[index++];
       if(resume)status('Велия готовит ответ…','thinking');
       const fail=()=>{if(token!==speechEpoch)return;clearTimeout(speechTimer);speechEpoch++;cancelAudio();currentUtterance=null;active=false;synth?.cancel();status('Озвучивание прервалось. Полный ответ сохранён в диалоге.','error');};
@@ -786,6 +828,7 @@ export function setupVoice({send, busy, toast, interrupt = () => {}, modelName =
   }
   document.addEventListener('visibilitychange',()=>{
     if(!document.hidden&&resumeWhenVisible&&dialog.open){resumeWhenVisible=false;begin();return;}
+    if(document.hidden){stopPortraitLevel();showPortrait('idle');}
     if(!active)return;
     if(document.hidden){if(pending){synth?.pause?.();remoteAudio?.pause();remoteStream?.pause?.();return;}stop();resumeWhenVisible=dialog.open;status('Разговор приостановлен: страница была свёрнута.');}
     else {signatureKeepWarmTick();remoteStream?.resume?.();synth?.resume?.();remoteAudio?.play().catch(()=>failure(true));if(deferredAnswer!==null){const answer=deferredAnswer;deferredAnswer=null;complete(answer);}else if(pending)update(streamText);pumpStream();}

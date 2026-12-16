@@ -1,0 +1,110 @@
+// Original VELIA character. Presentation only: no access to prompts, camera,
+// microphone, permissions, user identity, or any network/API.
+import {createRibbonShape} from './velia-ribbon-shape.mjs';
+
+const neutral = ['neutral','', 'Велия рядом'];
+const categories=Object.freeze({
+  chat:neutral, voice:['focused','♫','Голосовой разговор'],
+  agent:['focused','✧','Режим Agent'], agents:['focused','✧','ИИ-помощники'],
+  work:['focused','✓','Работа'], workbench:['focused','✓','Работа'],
+  projects:['focused','✦','Проекты'], autopilot:['focused','✓','Задачи и поручения'],
+  deepalpha:['doubtful','↗','DeepAlpha'], finance:['focused','↗','Финансы'],
+  research:['focused','⌕','Исследования'], map:['surprised','⌖','Места и маршруты'],
+  medical:['compassionate','♡','Здоровье'], tutor:['happy','☺','Обучение'],
+  notes:['happy','✎','Заметки'], memory:['focused','✧','Память'],
+  pulse:['happy','◷','Напоминания'], today:['happy','◷','Мой день'],
+  studio:['happy','☺','Студия'], agentix:['happy','✦','Agentix'],
+  plugins:['focused','⊞','Подключения'], guardian:['focused','◇','Безопасность'],
+  shared:['happy','✦','Совместная работа'], secretary:['focused','✓','Секретарь'],
+  balance:['neutral','◇','Тариф и токены'], profile:['neutral','✧','Профиль'],
+});
+const phaseReactions=Object.freeze({
+  connecting:['focused','…','Велия подключает голос'],
+  listening:['focused','◌','Велия слушает'],
+  thinking:['focused','…','Велия готовит ответ'],
+  speaking:['happy','♫','Велия говорит'],
+  paused:['neutral','Ⅱ','Разговор на паузе'],
+  error:['doubtful','!','Голосовой разговор требует внимания'],
+});
+export function mascotPresentation({phase='idle',busy=false,section='chat',agent=false,level=0}={}){
+  const voice=Object.hasOwn(phaseReactions,phase)?phase:null;
+  const category=section==='chat'&&agent?'agent':section;
+  const [expression,reaction,label]=voice?phaseReactions[voice]:busy?phaseReactions.thinking:
+    (Object.hasOwn(categories,category)?categories[category]:neutral);
+  const shape=voice==='speaking'||voice==='listening'||voice==='thinking'?voice:
+    !voice&&busy?'thinking':'idle';
+  return {phase:shape,expression,reaction,label,level:shape==='speaking'&&Number.isFinite(level)?Math.min(1,Math.max(0,level)):0};
+}
+
+// Vector reaction marks stay legible even if the device has no emoji font.
+const marks=Object.freeze({
+  '♫':'M5 10V4l7-2v6 M5 10c0 1.4-4 2.5-4 .6 0-1.2 2.3-2 4-1.7 M12 8c0 1.4-4 2.5-4 .6 0-1.2 2.3-2 4-1.7',
+  '✧':'M7 1l1.5 4.5L13 7 8.5 8.5 7 13 5.5 8.5 1 7 5.5 5.5z',
+  '✦':'M7 1l1.5 4.5L13 7 8.5 8.5 7 13 5.5 8.5 1 7 5.5 5.5z',
+  '✓':'M2 7l3 3 7-7', '↗':'M2 11L11 2 M5 2h6v6',
+  '⌕':'M9.5 9.5l3 3 M11 6.3a4.7 4.7 0 1 1-9.4 0 4.7 4.7 0 0 1 9.4 0z',
+  '⌖':'M7 1v3m0 6v3M1 7h3m6 0h3 M10 7a3 3 0 1 1-6 0 3 3 0 0 1 6 0z',
+  '♡':'M7 12S1 8.5 1 5c0-3 4-3.9 6-.9C9 1.1 13 2 13 5c0 3.5-6 7-6 7z',
+  '✎':'M2 12l1-4 7-7 3 3-7 7-4 1z M8 3l3 3',
+  '◷':'M12 7a5 5 0 1 1-10 0 5 5 0 0 1 10 0z M7 4v3l2 1',
+  '⊞':'M2 2h10v10H2z M7 4v6m-3-3h6', '◇':'M7 1l6 6-6 6-6-6z',
+  '◌':'M11 7a4 4 0 1 1-8 0 4 4 0 0 1 8 0z M7 7h.01',
+  '…':'M3 7h.01M7 7h.01M11 7h.01','Ⅱ':'M5 3v8m4-8v8','!':'M7 2v6m0 3h.01',
+  '☺':'M5 5h.01M9 5h.01M4 8q3 4 6 0',
+});
+function addPortrait(root){
+  const doc=root.ownerDocument, art=doc.createElement('span'),reaction=doc.createElement('span');
+  art.className='velia-mascot-art';art.setAttribute('aria-hidden','true');
+  reaction.className='velia-mascot-reaction';reaction.setAttribute('aria-hidden','true');
+  const svg=doc.createElementNS('http://www.w3.org/2000/svg','svg'),ink=doc.createElementNS(svg.namespaceURI,'path');
+  svg.setAttribute('viewBox','0 0 14 14');ink.setAttribute('fill','none');ink.setAttribute('stroke','currentColor');
+  ink.setAttribute('stroke-width','1.3');ink.setAttribute('stroke-linecap','round');ink.setAttribute('stroke-linejoin','round');
+  svg.append(ink);reaction.append(svg);
+  const shape=createRibbonShape(art);
+  root.replaceChildren(art,reaction);
+  return {update(view){
+    if(root.dataset.phase!==view.phase)root.dataset.phase=view.phase;
+    if(root.dataset.expression!==view.expression)root.dataset.expression=view.expression;
+    const path=marks[view.reaction]||'';
+    if(ink.getAttribute('d')!==path)ink.setAttribute('d',path);
+    reaction.hidden=!path;
+    if(root.title!==view.label){root.title=view.label;root.setAttribute('aria-label',view.label);}
+    shape.update(view);
+  }};
+}
+
+export function mountVeliaMascot({bar,featureView}={}){
+  const noop=()=>{};
+  if(!bar)return {voice:noop,busy:noop,agent:noop,mountVoice:noop};
+  const doc=bar.ownerDocument,top=doc.createElement('div');
+  top.id='velia-mascot';top.className='velia-mascot velia-mascot-compact';top.setAttribute('role','img');
+  let compact;
+  try{compact=addPortrait(top);}catch{return {voice:noop,busy:noop,agent:noop,mountVoice:noop};}
+  const label=bar.querySelector('.space-label');bar.insertBefore(top,label);bar.classList.add('has-velia-mascot');
+  let modal=null,voiceRoot=null,phase='idle',section='chat',busy=false,agent=false,level=0;
+  const render=()=>{
+    const view=mascotPresentation({phase,section,busy,agent,level});
+    if(voiceRoot?.closest('dialog')?.open)modal?.update(view);
+    else compact.update(view);
+  };
+  const onSection=()=>{
+    const next=featureView&&!featureView.hidden?featureView.querySelector(':scope > .feature-body[data-feature]')?.dataset.feature||'chat':'chat';
+    if(next!==section){section=next;render();}
+  };
+  if(featureView){
+    const observer=new MutationObserver(onSection);
+    // Inspect only public section identifiers, never descendant chat/content.
+    observer.observe(featureView,{attributes:true,attributeFilter:['hidden'],childList:true});
+    onSection();
+  }
+  render();
+  return {
+    mountVoice(root){
+      try{modal=addPortrait(root);}catch{return;}
+      voiceRoot=root;root.classList.add('velia-mascot','velia-mascot-call');render();
+    },
+    voice(next,value=0){phase=next;level=value;render();},
+    busy(value){busy=Boolean(value);render();},
+    agent(value){agent=Boolean(value);render();},
+  };
+}

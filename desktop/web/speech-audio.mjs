@@ -92,14 +92,14 @@ export function pcm16ToFloat(bytes) {
  for(let i=0;i<out.length;i++)out[i]=view.getInt16(i*2,true)/32768;
  return out;
 }
-export function createPCMPlayer(context,{onPlaying=()=>{},onBuffering=()=>{}}={}) {
+export function createPCMPlayer(context,{onPlaying=()=>{},onBuffering=()=>{},tap=null}={}) {
  let cursor=0,stopped=false,started=false,firstTimer=null,waiters=[],sources=new Set();
  const resolve=()=>{if(!sources.size){for(const done of waiters)done();waiters=[];}};
  function push(bytes){
    if(stopped||!bytes.byteLength)return;
    const samples=pcm16ToFloat(bytes),buffer=context.createBuffer(1,samples.length,48000);
    buffer.copyToChannel(samples,0);
-   const source=context.createBufferSource();source.buffer=buffer;source.connect(context.destination);
+   const source=context.createBufferSource();source.buffer=buffer;source.connect(context.destination);if(tap)try{source.connect(tap);}catch{}
    const now=context.currentTime;
    if(cursor<=now){cursor=now+.08;started=false;}
    const start=cursor;cursor+=buffer.duration;sources.add(source);
@@ -118,18 +118,18 @@ export function signatureBufferReady(seconds,elapsed,final=false){
  // is comfortably ahead of real time. Slow streams keep the original gate.
  return final ? seconds>0 : elapsed>=0.35&&(seconds>=2.4&&seconds>=1.20*elapsed+0.5||seconds>=1.6&&seconds>=1.6*elapsed+0.8);
 }
-export function createSignatureWorkletPlayer(context,{onPlaying,onBuffering}){
+export function createSignatureWorkletPlayer(context,{onPlaying,onBuffering,tap=null}){
  const node=new AudioWorkletNode(context,'velia-signature-pcm',{numberOfInputs:0,numberOfOutputs:1,outputChannelCount:[1]});
  let settled=false,resolve;const drained=new Promise(r=>resolve=r);
  const end=()=>{if(settled)return;settled=true;node.disconnect();node.port.close();resolve();};
  node.port.onmessage=e=>{if(settled)return;if(e.data==='playing')onPlaying();else if(e.data==='buffering')onBuffering();else if(e.data==='ended')end();};
- node.connect(context.destination);
+ node.connect(context.destination);if(tap)try{node.connect(tap);}catch{}
  return {push(bytes){if(settled)return;const samples=pcm16ToFloat(bytes);node.port.postMessage({type:'push',samples},[samples.buffer]);},finish(){if(!settled)node.port.postMessage({type:'finish'});},cancel(){end();},drain(){return drained;}};
 }
-export function createAdaptivePCMPlayer(context,{onPlaying=()=>{},onBuffering=()=>{},now=()=>performance.now(),worklet=false}={}){
+export function createAdaptivePCMPlayer(context,{onPlaying=()=>{},onBuffering=()=>{},now=()=>performance.now(),worklet=false,tap=null}={}){
  let player;
- if(worklet&&context.sampleRate===48000)try{player=createSignatureWorkletPlayer(context,{onPlaying,onBuffering});}catch{}
- player??=createPCMPlayer(context,{onPlaying,onBuffering});
+ if(worklet&&context.sampleRate===48000)try{player=createSignatureWorkletPlayer(context,{onPlaying,onBuffering,tap});}catch{}
+ player??=createPCMPlayer(context,{onPlaying,onBuffering,tap});
  let waiting=[],bytes=0,first=null,started=false,stopped=false;
  function flush(final=false){
    if(stopped||started||first===null||!signatureBufferReady(bytes/96000,(now()-first)/1000,final))return;
