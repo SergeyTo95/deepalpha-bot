@@ -1,7 +1,7 @@
 import {marketReference,marketReferenceKind} from './deepalpha-link.mjs';
 export {marketReference,marketReferenceKind} from './deepalpha-link.mjs';
 import {renderPublicJournal} from './deepalpha-public.mjs';
-import {mountSettlementRuleCard} from './deepalpha-settlement.mjs';
+import {mountSettlementPaste,mountSettlementRuleCard} from './deepalpha-settlement.mjs';
 import {snapshotKey,readSnapshot,writeSnapshot,forgetSnapshot,comparisonDetails} from './deepalpha-history.mjs';
 const el=(tag,text,cls)=>{const n=document.createElement(tag);if(text!==undefined)n.textContent=text;if(cls)n.className=cls;return n;};
 const label=(title,input)=>{const n=el('label',undefined,'feature-input');n.append(el('span',title),input);return n;};
@@ -233,11 +233,19 @@ function mountForecast(root,{signal,account,isCurrent,draft={}}){
  });
  f.addEventListener('invalid',e=>{if(e.target===quote)optional.open=true;if(e.target===url)market.open=true;},true);
  for(const input of [question,rules,deadline])input.addEventListener('input',()=>input.setCustomValidity(''));
- f.append(market,label('Вопрос рынка',question),label('Условие исхода «Да»',rules),dateField,confirmation,optional,send);
+ f.append(market,label('Вопрос рынка',question));
+ const pasted=mountSettlementPaste(f,{onUse:original=>{
+  if(!valid()||rules.disabled)return false;
+  rules.value=original;rules.dispatchEvent(new Event('input'));rules.focus();return true;
+ }});
+ let currentRef=marketReference(url.value);
+ url.addEventListener('input',()=>{const next=marketReference(url.value);if(next!==currentRef){currentRef=next;pasted.reset();}});
+ f.append(label('Условие исхода «Да»',rules),dateField,confirmation,optional,send);
  card.prepend(el('h3','ИИ-прогноз по Polymarket'),
   el('p','Укажи вопрос, условие исхода и срок. Например, победа за 90 минут и проход дальше считаются по разным правилам.'));
  card.append(f,status,el('p','В поиск отправляется только вопрос рынка. Без ставок и списаний.','field-hint'));
  mountMarketFinder(root,{signal,isCurrent,account,draft:draft.marketQuery,onSelect:(candidate,{focus=false,onlyIfBlank=false}={})=>{
+  if(send.disabled)return false;
   if(onlyIfBlank&&(url.value||question.value||rules.value||deadline.value||quote.value))return false;
   if(candidate!==marketReference(url.value)){
    question.value=rules.value=deadline.value=quote.value='';
@@ -271,7 +279,7 @@ function mountForecast(root,{signal,account,isCurrent,draft={}}){
    const data={url:marketReference(url.value),question:question.value.trim(),rules:rules.value.trim(),deadline:utc,
     quote:quote.value===''?null:Number(quote.value),account,language:(document.documentElement.lang||'ru').slice(0,2)};
    output.hidden=true;output.replaceChildren();announce('Ищу источники и готовлю прогноз…');
-   send.disabled=true;f.setAttribute('aria-busy','true');for(const input of controls)input.disabled=true;
+   send.disabled=true;f.setAttribute('aria-busy','true');for(const input of controls)input.disabled=true;pasted.setBusy(true);
    try{
     let key=null,prior=null;
     try{key=await snapshotKey(data);if(key)prior=readSnapshot(account,key,localStorage);}catch{}
@@ -303,6 +311,15 @@ function mountForecast(root,{signal,account,isCurrent,draft={}}){
     if(read.state)output.append(el('p',read.state));
     if(read.estimate&&forecast.summary)output.append(el('p',forecast.summary));
     if(forecast.uncertainty)output.append(el('h4','Что может изменить оценку'),el('p',forecast.uncertainty));
+    const stress=forecast.countercheck,stressSource=sources.find(s=>s.id===stress?.source);
+    if(read.estimate&&stressSource&&[stress?.text,stress?.evidence,stress?.trigger].every(x=>typeof x==='string'&&x.trim())){
+      const check=el('section',undefined,'feature-card');
+      const citation=el('p','Источник: ');citation.append(anchor(stressSource.url,'['+stressSource.id+'] '+stressSource.title));
+      check.append(el('h4','А если Велия ошибается?'),el('p',stress.text),
+        el('blockquote',stress.evidence),citation,
+        el('p','Повод пересмотреть прогноз: '+stress.trigger));
+      output.append(check);
+    }
     const args=Array.isArray(forecast.arguments)?forecast.arguments:[];
     for(const [side,heading] of [['yes','За «Да»'],['no','За «Нет»'],['unclear','Что остаётся неясным']]){
       const items=args.filter(i=>i?.side===side);if(!items.length)continue;
@@ -323,7 +340,7 @@ function mountForecast(root,{signal,account,isCurrent,draft={}}){
     const edit=el('button','Изменить событие');edit.type='button';edit.onclick=()=>question.focus();output.append(edit);
     announce('Разбор готов.');output.hidden=false;title.focus({preventScroll:true});title.scrollIntoView({block:'start'});
    }catch(err){if(valid()&&err.name!=='AbortError')announce(err.message);}
-   finally{if(valid()){f.removeAttribute('aria-busy');send.disabled=false;for(const input of controls)input.disabled=false;}}
+   finally{if(valid()){f.removeAttribute('aria-busy');send.disabled=false;for(const input of controls)input.disabled=false;pasted.setBusy(false);}}
  };
 }
 
@@ -390,7 +407,7 @@ function mountNews(root,{account,signal,isCurrent,draft}){
 }
 export function mountDeepAlphaForecast(root,opts){
  const nav=el('div',undefined,'feature-actions'), host=el('div');
- const news=el('button','Разбор новостей'), forecast=el('button','Прогноз по Polymarket'),journal=el('button','Публичный журнал');
+ const news=el('button','Разбор новостей'), forecast=el('button','Прогноз по Polymarket'),journal=el('button','Табло точности');
  nav.setAttribute('role','group');nav.setAttribute('aria-label','Режим DeepAlpha');
  news.type=forecast.type=journal.type='button';nav.append(news,forecast,journal);root.append(nav,host);
  let active=null,mode=null;

@@ -11,6 +11,10 @@ For a forecast, the reviewed local JSON payload has keys `kind: "forecast"`,
 `id` (short lower-case identifier), `created_at` (whole-second UTC with Z),
 `question`, `criteria` (exact Yes/No settlement conditions),
 `resolve_not_before` and `probability_bps` (integer 0–10000, e.g. 6250 = 62.50%).
+If a preselected event was reviewed but has no defensible numerical estimate,
+add a first-party `kind: "abstention"` receipt with the same identifying,
+question, criteria and timing fields; replace `probability_bps` with public
+`reason`. The ID stays reserved and the entry never receives a settlement.
 A separate resolution receipt has `kind: "settlement"`, matching `id`,
 `created_at`, `outcome` (`yes`, `no` or `void`) and reviewed public `reason`.
 Settlement is allowed once and not before the declared bound. The first
@@ -39,3 +43,22 @@ if you need to detect replacement or truncation. A checkpoint proves consistency
 with that known prefix; it does not establish the time of later entries.
 
 Tests use isolated synthetic fixtures only. The public manifest never includes them.
+
+## Publishing and reading the accuracy scoreboard
+
+Choose public benchmark events before evaluating them. Use one durable ID per
+exact outcome; publish both numeric forecasts and abstentions before the result
+is known. Do not submit old resolved events, backdate entries, omit inconvenient
+results, or use production-user content. Save a timestamped public release record
+or independently timestamped checksum as close to publication as possible.
+After the earliest allowed settlement, append the outcome using the event's
+public settlement source, with enough detail in the reason to audit. Unresolved
+forecasts stay open and a void is recorded as such, not silently discarded.
+
+The browser verifies the journal hash chain before calculating Brier loss and
+observed YES frequency grouped by predicted probability. Only settled binary
+outcomes are scored. Counts also show pending, void and abstained entries; this
+covers the published editorial series, not all user requests or all markets.
+Fewer than 30 resolved numeric forecasts are called out as insufficient to judge
+accuracy. The display never starts a news search or publishes anything. Start
+empty and add real reviewed entries through the append procedure, not fixtures.

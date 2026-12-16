@@ -52,7 +52,7 @@ def verify(manifest, *, checkpoint=None):
         raise ValueError("Invalid journal length")
     previous, last_time = GENESIS, None
     heads = [GENESIS]
-    forecasts, resolved = {}, set()
+    forecasts, resolved, abstentions = {}, set(), set()
     for index, entry in enumerate(entries, 1):
         check_keys(entry, "sequence previous_sha256 receipt_sha256 payload")
         if type(entry["sequence"]) is not int or entry["sequence"] != index or entry["previous_sha256"] != previous:
@@ -63,6 +63,8 @@ def verify(manifest, *, checkpoint=None):
         forecast = payload.get("kind") == "forecast"
         if forecast:
             check_keys(payload, "kind id created_at question criteria resolve_not_before probability_bps")
+        elif payload.get("kind") == "abstention":
+            check_keys(payload, "kind id created_at question criteria resolve_not_before reason")
         elif payload.get("kind") == "settlement":
             check_keys(payload, "kind id created_at outcome reason")
         else:
@@ -74,16 +76,22 @@ def verify(manifest, *, checkpoint=None):
         if last_time is not None and now < last_time:
             raise ValueError("Receipt times must not go backwards")
         last_time = now
-        if forecast:
-            if eid in forecasts:
+        if forecast or payload["kind"] == "abstention":
+            if eid in forecasts or eid in abstentions:
                 raise ValueError("Forecast cannot be edited or replaced")
             public_text(payload["question"], 250)
             public_text(payload["criteria"], 800)
-            bps = payload["probability_bps"]
             lower = timestamp(payload["resolve_not_before"])
-            if type(bps) is not int or not 0 <= bps <= 10000 or lower <= now:
-                raise ValueError("Invalid probability or resolution bound")
-            forecasts[eid] = lower
+            if lower <= now:
+                raise ValueError("Invalid resolution bound")
+            if forecast:
+                bps = payload["probability_bps"]
+                if type(bps) is not int or not 0 <= bps <= 10000:
+                    raise ValueError("Invalid probability")
+                forecasts[eid] = lower
+            else:
+                public_text(payload["reason"], 400)
+                abstentions.add(eid)
         else:
             if eid not in forecasts or eid in resolved or now < forecasts[eid]:
                 raise ValueError("Unknown, already resolved, or premature settlement")
@@ -104,7 +112,7 @@ def verify(manifest, *, checkpoint=None):
                 or heads[sequence] != digest):
             raise ValueError("Trusted checkpoint mismatch or truncated journal")
     return {"entries": len(entries), "forecasts": len(forecasts),
-            "settlements": len(resolved), "head_sha256": previous}
+            "settlements": len(resolved), "abstentions": len(abstentions), "head_sha256": previous}
 
 
 def append(manifest, payload):

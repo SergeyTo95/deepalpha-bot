@@ -20,7 +20,7 @@ QUESTION="Will the stated event happen?"
 RULES="Yes only if the official decision is published."
 MODEL={"settlement":{"match":"exact","question_excerpt":QUESTION,"rule_excerpt":RULES},"status":"estimated","yes":62,"range":{"low":58,"high":66},"summary":"Some support","uncertainty":"The decision is pending","arguments":[
     {"side":"yes","text":"First factor","source":1,"relation":"direct","evidence":"Agency has committed to a schedule."},
-    {"side":"no","text":"Second factor","source":2,"relation":"direct","evidence":"A procedural delay remains possible."}]}
+    {"side":"no","text":"Second factor","source":2,"relation":"direct","evidence":"A procedural delay remains possible."}],"countercheck":{"argument":2,"trigger":"The agency publishes a notice moving the scheduled decision."}}
 
 def evaluated(raw,sources,**options):
     return report(raw,sources,question=QUESTION,rules=RULES,**options)
@@ -78,6 +78,8 @@ async def check_forecast_route():
         assert res.status==200
         body=await res.json()
         assert body["forecast"]["yes"]==60 and body["market_quote"]==57
+        assert body["forecast"]["countercheck"]["source"]==2
+        assert body["forecast"]["countercheck"]["evidence"]==EVIDENCE[1]["snippet"]
         assert len(body["sources"])==2
         assert body["forecast"]["range"]=={"low":45,"high":75}
         assert body["sources"][0]["date_basis"]=="metadata"
@@ -260,3 +262,21 @@ def test_official_feed_is_explicit_auth_scoped_and_does_not_call_forecast_servic
             assert res.status==200 and (await res.json())["leads"][0]["title"]=="Official headline"
     asyncio.run(check())
     assert fetched==["ecb"] and calls==[]
+
+
+def test_countercheck_requires_a_grounded_direct_opposing_argument_and_qualitative_trigger():
+    sources=evidence_rows({"results":EVIDENCE})
+    valid=evaluated(json.dumps(MODEL),sources)["countercheck"]
+    assert valid=={"source":2,"text":"Second factor","evidence":EVIDENCE[1]["snippet"],
+                   "trigger":MODEL["countercheck"]["trigger"]}
+    for patch in (
+        {"countercheck":None},
+        {"countercheck":{"argument":True,"trigger":valid["trigger"]}},
+        {"countercheck":{"argument":1,"trigger":valid["trigger"]}},
+        {"countercheck":{"argument":2,"trigger":"The probability drops to 12 percent."}},
+        {"countercheck":{"argument":2,"trigger":"The outcome drops to 12% once announced."}},
+        {"arguments":[MODEL["arguments"][0],{**MODEL["arguments"][1],"relation":"context"}]},
+        {"arguments":[MODEL["arguments"][0],{**MODEL["arguments"][1],"evidence":"This quotation is invented for test."}]},
+        {"yes":50,"range":{"low":40,"high":60}},
+    ):
+        assert "countercheck" not in evaluated(json.dumps({**MODEL,**patch}),sources)

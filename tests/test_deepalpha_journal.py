@@ -22,10 +22,11 @@ def settlement():
             "outcome":"yes","reason":"Synthetic local fixture."}
 
 
-def test_empty_public_manifest():
+def test_public_manifest_is_valid_without_fixture_records():
     public = _read(Path(__file__).resolve().parents[1] / "desktop/web/deepalpha-journal.json")
-    assert public == EMPTY
-    assert verify(public)["forecasts"] == 0
+    assert verify(public)["entries"] == len(public["entries"])
+    assert all(not row["payload"]["id"].startswith(("fixture-", "synthetic-"))
+               for row in public["entries"])
 
 
 def test_append_receipts_preserve_known_prefix():
@@ -69,3 +70,16 @@ def test_digest_tampering_and_file_exclusivity(tmp_path):
     target.write_text('{"entries":[],"entries":[]}')
     with pytest.raises(ValueError, match="Duplicate"):
         _read(target)
+
+
+def test_first_party_abstention_is_a_fixed_decision_not_a_scored_forecast():
+    without_number = {k:v for k,v in authored().items() if k != "probability_bps"}
+    manifest = append(EMPTY, {**without_number, "kind":"abstention", "reason":"Sources disagree."})
+    assert verify(manifest)["abstentions"] == 1
+    assert verify(manifest)["forecasts"] == 0
+    with pytest.raises(ValueError, match="cannot be edited"):
+        append(manifest, authored())
+    with pytest.raises(ValueError, match="Unknown"):
+        append(manifest, settlement())
+    with pytest.raises(ValueError, match="fields"):
+        append(EMPTY, {**authored(), "kind":"abstention", "reason":"Sources disagree."})

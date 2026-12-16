@@ -78,3 +78,57 @@ export function mountSettlementRuleCard(target,input){
  target.append(panel);
  return panel;
 }
+
+const YES_MARKER=/(?:^|[.!?]\s+|\n)\s*(?:(?:this\s+|the\s+)?(?:market|contract)(?:\s+will)?\s+(?:resolves?|settles?)\s+(?:to\s+)?["'“‘«]?yes["'”’»]?\s+(?:if|when)\b|(?:(?:(?:этот\s+)?рынок\s+)?(?:будет\s+рассчитан(?:о)?\s+как|разрешится\s+как|считается)\s+)?["'“‘«]?(?:да|yes)["'”’»]?\s*[:,]?\s*(?:если|когда)(?!\p{L}))/gimu;
+const REGULATION_CUE=/(?:\b(?:regulation(?:\s+time)?|regular\s+time|90\s+minutes?)\b|основн(?:ое|ом)\s+врем\p{L}*|90\s+минут)/iu;
+const QUALIFICATION_CUE=/(?:\b(?:to\s+(?:qualify|advance)|qualif(?:y|ies|ication)|advances?\s+to|progress(?:es)?\s+to)\b|проход\s+дальше|выход\s+в\s+(?:следующ\p{L}+|финал|полуфинал)|пройд[её]т\s+(?:дальше|в\s+следующ\p{L}+))/iu;
+
+export function previewSettlementText(input){
+ const original=typeof input==='string'?input.trim():'';
+ if(original.length<25||original.length>1600)return null;
+ const parsed=readSettlementRule(original);
+ const matches=[...original.matchAll(YES_MARKER)];
+ // Retain the entire marked paragraph: a later qualifier may change the rule.
+ const start=matches.length===1?matches[0].index+matches[0][0].search(/[^\s.!?]/u):-1;
+ const candidate=start>=0?original.slice(start).split(/\r?\n\s*\r?\n/u,1)[0].trim():null;
+ return {original,yes:candidate&&candidate.length<=850?candidate:null,parsed,
+  mixedFootball:REGULATION_CUE.test(original)&&QUALIFICATION_CUE.test(original)};
+}
+
+export function mountSettlementPaste(target,{onUse}){
+ const doc=target.ownerDocument;
+ const node=(tag,value)=>{const n=doc.createElement(tag);if(value!==undefined)n.textContent=value;return n;};
+ const panel=node('details'),field=node('textarea'),label=node('label'),actions=node('div'),result=node('div'),status=node('p');
+ const check=node('button','Посмотреть условия'),apply=node('button','Перенести полный текст в форму');
+ label.className='feature-input';label.append(node('span','Полный текст правил рынка'),field);
+ field.rows=3;field.placeholder='Вставь полный текст Rules с выбранного рынка';
+ check.type=apply.type='button';apply.disabled=true;actions.className='feature-actions';
+ actions.append(check,apply);status.setAttribute('role','status');
+ panel.append(node('summary','Вставить условия рынка'),
+  node('p','Подсказка по твоему тексту в браузере. Не запускает поиск, не проверяет рынок и не подтверждает правила за тебя.'),label,actions,status,result);
+ let current=null,busy=false;
+ function invalidate(){current=null;apply.disabled=true;result.replaceChildren();status.textContent='';}
+ field.addEventListener('input',invalidate);
+ check.onclick=()=>{
+  if(busy)return;
+  invalidate();current=previewSettlementText(field.value);
+  if(!current){status.textContent='Вставь от 25 до 1600 символов. Если правила длиннее, сверяй их на странице рынка вручную.';return;}
+  const original=node('p',current.original),literal=node('p',current.yes||'Не нашли одно однозначное условие. Сверь полный текст.');
+  for(const n of [original,literal]){n.style.whiteSpace='pre-wrap';n.style.overflowWrap='anywhere';}
+  result.append(node('h4','Исходный текст'),original,node('h4','Буквальная формулировка «Да»'),literal);
+  const {deadline,football,threshold}=current.parsed;
+  result.append(node('h4','Фраза о сроке из текста'),
+   node('p',deadline?'«'+deadline.clause+'»':'Однозначный срок с часовым поясом не распознан. Введи его вручную по правилам.'));
+  if(deadline)result.append(node('p','Это цитата, а не подтверждённый срок. Сверь, к чему относится дата, и заполни поле вручную.'));
+  if(threshold)result.append(node('h4','Граница в тексте'),node('p','«'+threshold.clause+'» · равенство '+(threshold.included?'включено':'не включено')));
+  if(current.mixedFootball)result.append(node('h4','Проверь, какой исход выбран'),
+   node('p','Текст упоминает основное время и проход дальше. Это разные исходы: победа за 90 минут и выход в следующий этап. Не выбираем один автоматически.'));
+  else if(football)result.append(node('h4',football.kind==='regulation'?'Основное время':'Проход дальше'),node('p','«'+football.clause+'»'));
+  apply.disabled=false;status.textContent='Сверь подсказки с оригиналом.';
+ };
+ apply.onclick=()=>{if(!busy&&current&&current.original===field.value.trim()&&onUse(current.original)!==false)
+   status.textContent='Полный текст перенесён. Сверь вопрос и срок и подтверди условия отдельно.';};
+ target.append(panel);
+ return {setBusy(value){busy=value;field.disabled=check.disabled=value;apply.disabled=value||!current;},
+  reset(){field.value='';panel.open=false;invalidate();}};
+}
