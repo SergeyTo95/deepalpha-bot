@@ -52,7 +52,7 @@ export async function requestDeepAlpha(data,{signal,fetcher=fetch}={}){
   (response.status===401?'Войди в Велию, чтобы получить прогноз.':'Не удалось сформировать прогноз.')), {status:response.status});
  return result;
 }
-export function mountDeepAlphaForecast(root,{signal,account,isCurrent,draft={}}){
+function mountForecast(root,{signal,account,isCurrent,draft={}}){
  const valid=()=>!signal.aborted&&isCurrent()&&root.isConnected;
  const card=el('section',undefined,'feature-card'),f=el('form',undefined,'feature-form');
  const url=el('input'),question=el('input'),rules=el('textarea'),deadline=el('input'),quote=el('input');
@@ -141,4 +141,79 @@ export function mountDeepAlphaForecast(root,{signal,account,isCurrent,draft={}})
    }catch(err){if(valid()&&err.name!=='AbortError')announce(err.message);}
    finally{if(valid()){f.removeAttribute('aria-busy');send.disabled=false;for(const input of controls)input.disabled=false;}}
  };
+}
+
+const newsStates={
+ insufficient:'Пока не нашлось достаточно публикаций по этому событию.',
+ developing:'Картина ещё складывается. Часть сообщений не подтверждена независимо.',
+ conflicting:'Есть противоречия между сообщениями.',
+ covered:'Найдены факты с подтверждением из нескольких источников.',
+};
+function mountNews(root,{account,signal,isCurrent,draft}){
+ const form=el('form',undefined,'feature-form'), card=el('section',undefined,'feature-card');
+ const query=el('input');query.required=true;query.minLength=8;query.maxLength=280;
+ query.placeholder='Например: что известно о последнем решении ЕЦБ?';query.value=draft?.topic||'';
+ const submit=el('button','Разобрать новости','feature-primary');submit.type='submit';
+ const status=el('p',undefined,'feature-notice');status.setAttribute('role','status');status.hidden=true;
+ const output=el('section',undefined,'feature-card');output.hidden=true;
+ const valid=()=>!signal.aborted&&isCurrent()&&root.isConnected;
+ const say=value=>{status.textContent=value;status.hidden=!value;};
+ form.append(label('Какое событие разобрать?',query),submit);
+ card.append(el('h3','Разбор события по новостям'),
+  el('p','Можно без ссылки на Polymarket. Отделю подтверждённое от сообщений и спорных деталей.'),form,status,
+  el('p','Тема отправляется в поиск. Не добавляй личные данные.','field-hint'));
+ root.append(card,output);
+ query.addEventListener('input',()=>{query.setCustomValidity('');if(!output.hidden){output.hidden=true;output.replaceChildren();say('Тема изменилась. Запусти новый разбор.');}});
+ form.onsubmit=async e=>{
+  e.preventDefault();if(!valid()||submit.disabled)return;
+  const topic=query.value.trim();
+  if(topic.length<8){query.setCustomValidity('Укажи событие подробнее.');query.reportValidity();return;}
+  output.hidden=true;output.replaceChildren();query.disabled=submit.disabled=true;form.setAttribute('aria-busy','true');say('Ищу публикации и сверяю сообщения…');
+  try{
+    const result=await requestDeepAlpha({mode:'news',topic,account,language:(document.documentElement.lang||'ru').slice(0,2)},{signal});
+    if(!valid())return;
+    const news=result.news||{},sources=Array.isArray(result.sources)?result.sources:[];
+    const title=el('h3',topic);title.tabIndex=-1;
+    const claims=Array.isArray(news.claims)?news.claims:[];
+    output.append(title,el('p',Object.hasOwn(newsStates,news.status)?newsStates[news.status]:newsStates.insufficient));
+    for(const [kind,heading] of [['confirmed','Что подтверждено'],['reported','Что сообщают'],['disputed','Что спорно']]){
+      const selected=claims.filter(c=>c?.kind===kind);
+      if(!selected.length)continue;
+      const list=el('ul');
+      for(const c of selected){const item=el('li',c.text);
+        for(const id of c.sources||[]){const ref=sources.find(s=>s.id===id);
+          if(ref)item.append(document.createTextNode(' '),anchor(ref.url,'['+ref.id+'] '+sourceCaption(ref)));}
+        list.append(item);
+      }
+      output.append(el('h4',heading),list);
+    }
+    if(news.unknowns?.length){
+      const list=el('ul');for(const u of news.unknowns)list.append(el('li',u));
+      output.append(el('h4','Что ещё неизвестно'),list);
+    }
+    if(sources.length){
+      const list=el('ul');for(const s of sources){const row=el('li');row.append(anchor(s.url,'['+s.id+'] '+s.title),el('p',sourceCaption(s),'field-hint'));list.append(row);}
+      const details=el('details');details.append(el('summary','Источники ('+sources.length+')'),list);output.append(details);
+    }
+    const stamp=new Date(result.as_of);
+    if(Number.isFinite(stamp.getTime()))output.append(el('p','Проверено '+stamp.toLocaleString('ru-RU',{timeZone:'UTC'})+' UTC','field-hint'));
+    say('Разбор готов.');output.hidden=false;title.focus({preventScroll:true});title.scrollIntoView({block:'start'});
+  }catch(err){if(valid()&&err.name!=='AbortError')say(err.message);}
+  finally{if(valid()){query.disabled=submit.disabled=false;form.removeAttribute('aria-busy');}}
+ };
+}
+export function mountDeepAlphaForecast(root,opts){
+ const nav=el('div',undefined,'feature-actions'), host=el('div');
+ const news=el('button','Разбор новостей'), forecast=el('button','Прогноз по Polymarket');
+ nav.setAttribute('role','group');nav.setAttribute('aria-label','Режим DeepAlpha');
+ news.type=forecast.type='button';nav.append(news,forecast);root.append(nav,host);
+ let active=null,mode=null;
+ const clear=()=>active?.abort();opts.signal.addEventListener('abort',clear,{once:true});
+ function pick(next){
+  if(opts.signal.aborted||mode===next)return;
+  clear();mode=next;active=new AbortController();host.replaceChildren();
+  news.setAttribute('aria-pressed',String(mode==='news'));forecast.setAttribute('aria-pressed',String(mode==='forecast'));
+  (mode==='forecast'?mountForecast:mountNews)(host,{...opts,signal:active.signal});
+ }
+ news.onclick=()=>pick('news');forecast.onclick=()=>pick('forecast');pick(opts.draft?.url?'forecast':'news');
 }

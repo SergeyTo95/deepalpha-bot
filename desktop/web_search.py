@@ -250,7 +250,7 @@ class WebSearch:
     async def search(self, question, *, scope="general"):
         if not self.available:
             raise SearchUnavailable()
-        if scope not in {"general", "official_health", "forecast"}:
+        if scope not in {"general", "official_health", "forecast", "event_news"}:
             raise SearchUnavailable()
         query = " ".join(question.split()[:50])[:400].strip()
         if not query:
@@ -261,6 +261,10 @@ class WebSearch:
             endpoint = "https://api.tavily.com/search"
             kwargs["json"] = {"api_key": self.api_key, "query": query, "search_depth": "basic",
                 "max_results": 6, "include_answer": False, "include_raw_content": False, "auto_parameters": False}
+            if scope in {"forecast", "event_news"}:
+                kwargs["json"]["include_published_date"] = True
+            if scope == "event_news":
+                kwargs["json"]["topic"] = "news"
             if scope == "official_health":
                 kwargs["json"]["include_domains"] = list(HEALTH_DOMAINS)
                 kwargs["json"]["include_domains_mode"] = "restrict"
@@ -316,11 +320,11 @@ class WebSearch:
                 seen.add(identity)
                 seen_titles.add(title_key)
                 selected.append({"title": title, "url": url, "snippet": snippet})
-                if scope == "forecast":
+                if scope in {"forecast", "event_news"}:
                     published = forecast_source_date(row)
                     if published:
                         selected[-1]["published_at"] = published
-                if len(selected) == (6 if scope == "forecast" else 3):
+                if len(selected) == (6 if scope in {"forecast", "event_news"} else 3):
                     break
             if not selected:
                 raise SearchUnavailable()

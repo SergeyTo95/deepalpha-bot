@@ -20,3 +20,10 @@ test('shows user quote independently, never a forecast number on conflict',()=>{
  assert.match(forecastComparison({status:'resolved'},null).state,/уже определился/);
  assert.equal(forecastComparison({yes:null},false).market,null);
 });
+
+test('DeepAlpha chat can prefill a topic without calling search',async()=>{
+ const {deepAlphaIntent}=await import('../intelligence-home.mjs');
+ assert.deepEqual(deepAlphaIntent('DeepAlpha новости про решение ЕЦБ'),{topic:'решение ЕЦБ'});
+ assert.deepEqual(deepAlphaIntent('Велия, DeepAlpha разбери https://polymarket.com/event/sample'),{url:'https://polymarket.com/event/sample'});
+ assert.equal(deepAlphaIntent('Новости про решение ЕЦБ'),null);
+});

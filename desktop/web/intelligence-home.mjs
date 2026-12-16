@@ -24,7 +24,9 @@ export function deepAlphaIntent(value){
  if(typeof value!=='string'||value.length>520)return null;
  const clean=value.normalize('NFKC').trim();
  const m=clean.match(/^(?:(?:велия|velia)[,\s]+)?(?:deepalpha|дипальфа)[,:\s]+(?:(?:проанализируй|разбери|analyze)\s+)?(https:\/\/(?:www\.)?polymarket\.com\/(?:[a-z]{2}\/)?(?:event|market)\/[a-z0-9-]{1,200}(?:\/[a-z0-9-]{1,200})?\/?)(?:[?#]\S*)?$/iu);
- return m?{url:m[1]}:null;
+ if(m)return {url:m[1]};
+ const news=clean.match(/^(?:(?:велия|velia)[,\s]+)?(?:deepalpha|дипальфа)[,:\s]+(?:новости(?:\s+про)?|разбери(?:\s+новости(?:\s+про)?)?|news(?:\s+about)?)\s+(.{8,280})$/iu);
+ return news&&!/^https?:\/\//iu.test(news[1])?{topic:news[1]}:null;
 }
 const el=(tag,text,cls)=>{const n=document.createElement(tag);if(text!==undefined)n.textContent=text;if(cls)n.className=cls;return n;};
 const button=(label,fn)=>{const n=el('button',label);n.type='button';n.onclick=fn;return n;};

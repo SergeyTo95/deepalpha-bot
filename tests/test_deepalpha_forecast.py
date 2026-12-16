@@ -112,3 +112,49 @@ def test_evidence_collapses_subdomains_and_identical_reports():
     sources=evidence_rows({"results":rows})
     assert len(sources)==2
     assert sources[1]["published_at"]=="2020-05-06" and sources[1]["date_basis"]=="url"
+
+
+def test_news_does_not_turn_single_source_claim_into_a_confirmed_fact():
+    from desktop.deepalpha_forecast import news_report
+    sources=evidence_rows({"results":EVIDENCE})
+    result=news_report(json.dumps({"status":"covered","unknowns":[],
+      "claims":[{"kind":"confirmed","text":"The agency published a proposed schedule.","citations":[
+        {"source":1,"evidence":EVIDENCE[0]["snippet"]},
+        {"source":2,"evidence":"This quote was not found in the source."}]}]}),sources)
+    assert result["status"]=="developing"
+    assert result["claims"][0]["kind"]=="reported"
+    assert result["claims"][0]["sources"]==[1]
+
+
+def test_news_route_runs_without_market_link_rules_deadline_or_quote():
+    asyncio.run(check_news_route())
+
+
+async def check_news_route():
+    calls=[]
+    async def session(_):
+        return SimpleNamespace(user_id=42,access="private")
+    async def search(q,*,scope):
+        assert scope=="event_news"
+        calls.append(q)
+        return {"results":EVIDENCE}
+    async def model(name,messages,**options):
+        data=json.loads(messages[-1]["content"])
+        assert "quote" not in data and "deadline" not in data
+        return json.dumps({"status":"covered","unknowns":["Final date."],"claims":[
+          {"kind":"confirmed","text":"The agency has issued a short schedule update.","citations":[
+            {"source":1,"evidence":EVIDENCE[0]["snippet"]},{"source":2,"evidence":EVIDENCE[1]["snippet"]}]}]})
+    async def permission(*args):
+        return None
+    app=web.Application()
+    setup_deepalpha(app,session_for=session,same_origin=lambda r:r.headers.get("Origin")==ORIGIN,
+        json_response=lambda value,status:web.json_response(value,status=status),origin=ORIGIN,
+        web_search=SimpleNamespace(search=search,available=True),generate=model,authorize_model=permission)
+    async with TestClient(TestServer(app)) as client:
+        res=await client.post(PATH,json={"mode":"news","topic":"An unrelated public event","language":"en","account":ACCOUNT},headers=HEADERS)
+        assert res.status==200
+        result=await res.json()
+        assert result["news"]["status"]=="covered"
+        assert result["news"]["claims"][0]["sources"]==[1,2]
+        assert "forecast" not in result and "market_quote" not in result
+    assert calls==["An unrelated public event"]
