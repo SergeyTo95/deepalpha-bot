@@ -1,3 +1,4 @@
+import {commandSelection,teamIntent} from './velia-team.mjs';
 import {mountStarter} from './starter.mjs';
 import {navigationIntent,deepAlphaIntent} from './intelligence-home.mjs';
 import {splitGenUI,mountGenUI} from "./genui.mjs";
@@ -425,7 +426,18 @@ async function openLinkedChat(link){
   if(!chat)throw Error('Этот локальный чат доступен на устройстве, где он был создан.');
   await openChat(chat);
 }
-const features = setupFeatures({collab,openLinkedChat,collectLocalHistory,closeInvite,externalModelSettings: (parent, signal) => {
+const features = setupFeatures({collab,openLinkedChat,collectLocalHistory,closeInvite,
+prepareTeamCommand:async ({command,edit})=>{
+  if(busy)return;
+  if(agentMode||model===EXTERNAL_MODEL||current()?.nutritionCenter){toast('Эти помощники доступны в обычном чате Велии.');return;}
+  const prompt=$('prompt');
+  if(prompt.value.trim()){
+    try{await copyText(command);toast('Команда скопирована. Твой черновик остался на месте.');}
+    catch{toast('Сначала освободи поле, чтобы вставить команду. Черновик сохранён.');}
+    return;
+  }
+  prompt.value=command;resizePrompt();prompt.focus();prompt.setSelectionRange(...commandSelection(command,edit));
+},externalModelSettings: (parent, signal) => {
   const owner = profile?.account;
   if (!profile?.external_models) return;
   return mountExternalModelSettings(parent, {
@@ -2064,6 +2076,13 @@ async function generate(retry = false, voiceTurn = false) {
   if (busy || !ready) return;
   const nutritionTurn=current()?.nutritionCenter===true;
   const requestedText=retry?(current()?.messages?.filter(m=>m.role==='user').at(-1)?.content||''):$('prompt').value;
+  if(!retry&&!nutritionTurn&&!agentMode&&!selectedFiles.length&&model!==EXTERNAL_MODEL&&!current()?.externalModel&&teamIntent(requestedText)){
+    const prompt=$('prompt'),original=prompt.value;
+    await features.open('velia-team');
+    if(prompt.value===original){prompt.value='';resizePrompt();}
+    if(voiceTurn)voice.backgroundAccepted('Открыла команду Велии.');
+    return;
+  }
   const coordinator=!retry&&!nutritionTurn&&!agentMode&&!selectedFiles.length&&model!==EXTERNAL_MODEL&&!current()?.externalModel&&coordinatorIntent(requestedText);
   if(coordinator){
     if(!profile){openAuth();return;}
