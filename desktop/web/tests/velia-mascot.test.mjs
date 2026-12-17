@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {mascotPresentation,createMascotPoseController,ambientExpressions,chooseAmbient,ambientGesture} from '../velia-mascot.mjs';
+import {mascotPresentation,createMascotPoseController,ambientExpressions,chooseAmbient,ambientGesture,createAmbientLoop} from '../velia-mascot.mjs';
 import {voiceMascotPhase} from '../voice.mjs';
 
 test('mascot shows emotion from product category, not user emotion or conversation',()=>{
@@ -142,4 +142,31 @@ test('the ribbon tips articulate separately and return smoothly to rest',async()
  const wave=ribbonTips('wave',.32);
  assert.deepEqual(wave.slice(0,2),[0,0]);assert.notEqual(wave[2],0);
  assert.ok(Math.abs(ribbonTips('bloom',.5299)[0]-ribbonTips('bloom',.5301)[0])<.06);
+});
+
+test('ambient reactions start within a second, cycle repeatedly, and resume after a blocked interval',()=>{
+ let now=0,seq=0,enabled=true;
+ const scheduled=new Map(),seen=[];
+ const loop=createAmbientLoop({eligible:()=>enabled,random:()=>.5,paint:frame=>seen.push([now,frame?.[2]]),
+  setTimer(fn,delay){scheduled.set(++seq,[now+delay,fn]);return seq;},clearTimer(id){scheduled.delete(id);}});
+ function advance(target){
+  for(;;){
+   const next=[...scheduled].sort((a,b)=>a[1][0]-b[1][0])[0];
+   if(!next||next[1][0]>target)break;
+   const [id,[at,fn]]=next;now=at;scheduled.delete(id);fn();
+  }
+  now=target;
+ }
+ loop.sync();loop.sync();
+ assert.equal(scheduled.size,1);
+ advance(975);assert.ok(seen[0][1]);advance(33000);
+ const gestures=seen.filter(x=>x[1]);
+ assert.deepEqual(gestures.map(x=>x[0]),[975,16975,32975]);
+ assert.notEqual(gestures[0][1],gestures[1][1]);
+ assert.notEqual(gestures[1][1],gestures[2][1]);
+ enabled=false;loop.sync();
+ assert.equal(seen.at(-1)[1],undefined);assert.equal(scheduled.size,0);
+ advance(60000);assert.equal(seen.filter(x=>x[1]).length,3);
+ enabled=true;loop.sync();advance(73900);
+ assert.equal(seen.filter(x=>x[1]).length,4);
 });
