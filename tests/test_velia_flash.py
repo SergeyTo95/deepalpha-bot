@@ -496,3 +496,24 @@ def test_voice_fast_path_is_short_and_feminine(enabled, monkeypatch):
     assert "'поняла'" in system
     assert "1 to 2 short spoken sentences" in system
     assert "Never use a numbered clarification questionnaire" in system
+
+
+def test_voice_provider_timing_reports_headers_and_real_visible_text_without_content(enabled, monkeypatch, caplog):
+    import re
+    caplog.set_level("INFO", logger=flash.__name__)
+    session=StreamSession()
+    monkeypatch.setattr(flash.requests,"Session",lambda:session)
+    monkeypatch.setattr(flash._VOICE_CONTEXT,"enabled",True,raising=False)
+    # Ignore an empty delta; log only numeric durations from provider headers
+    # to the first real visible fragment, never content or request ID.
+    def events(*args,**kwargs):
+        for content,finish in [(" ",None),("Секретный пример","stop")]:
+            yield "data: "+json.dumps({"choices":[{"delta":{"content":content},"finish_reason":finish}]})
+        yield "data: [DONE]"
+    monkeypatch.setattr(StreamResponse,"iter_lines",events)
+    emitted=[]
+    result=flash.generate([{"role":"user","content":"Тест"}],request_id="private-test-id",on_delta=emitted.append)
+    assert result["ok"] and emitted==[" ","Секретный пример"]
+    observed=[r.getMessage() for r in caplog.records if r.getMessage().startswith("VELIA_FLASH_VOICE_PROVIDER ")]
+    assert len(observed)==1
+    assert re.fullmatch(r"VELIA_FLASH_VOICE_PROVIDER headers_ms=\d+ headers_to_text_ms=\d+ first_text_ms=\d+ outcome=complete",observed[0])

@@ -336,6 +336,9 @@ def _generate_once(messages, *, request_id="", on_delta=None):
     if not history:
         return error("empty_message", request_id)
     started = time.monotonic()
+    profile_voice = bool(getattr(_VOICE_CONTEXT, "enabled", False)) and callable(on_delta)
+    provider_started = provider_headers = provider_text = None
+    stream_outcome = "error"
     session = requests.Session()
     session.trust_env = False
     session.headers.update({"Authorization": "Bearer " + os.environ["VELIA_FLASH_API_KEY"],
@@ -405,9 +408,13 @@ def _generate_once(messages, *, request_id="", on_delta=None):
         remaining = timeout - (time.monotonic() - started)
         if remaining <= 0:
             raise requests.Timeout()
+        if profile_voice:
+            provider_started = time.monotonic()
         response = session.post(endpoint() + "/v1/chat/completions", json=payload,
                                 timeout=(5, remaining), allow_redirects=False,
                                 stream=True)
+        if profile_voice:
+            provider_headers = time.monotonic()
         try:
             if response.status_code != 200:
                 raise ValueError("flash_provider_error")
@@ -458,6 +465,8 @@ def _generate_once(messages, *, request_id="", on_delta=None):
                     ready = pending[:-held] if held else pending
                     pending = pending[-held:] if held else ""
                     if ready:
+                        if profile_voice and provider_text is None and ready.strip():
+                            provider_text = time.monotonic()
                         on_delta(ready)
                 if choice.get("finish_reason"):
                     finish_reason = str(choice["finish_reason"])
@@ -465,7 +474,10 @@ def _generate_once(messages, *, request_id="", on_delta=None):
             if not text or finish_reason not in {"stop", "length"}:
                 return error("flash_invalid_response", request_id)
             if pending:
+                if profile_voice and provider_text is None and pending.strip():
+                    provider_text = time.monotonic()
                 on_delta(pending)
+            stream_outcome = "complete"
             return {"ok": True, "text": text, "provider": PROVIDER,
                     "model": MODEL, "request_id": request_id, "usage": usage,
                     "estimated_cost_usd": 0.0, "fallback_used": False,
@@ -477,7 +489,15 @@ def _generate_once(messages, *, request_id="", on_delta=None):
     except (requests.RequestException, ValueError, TypeError, KeyError, IndexError):
         return error("flash_provider_error", request_id)
     finally:
-        session.close()
+        try:
+            if profile_voice and provider_started is not None:
+                def span(start, end):
+                    return max(0, round((end-start)*1000)) if start is not None and end is not None else -1
+                logger.info("VELIA_FLASH_VOICE_PROVIDER headers_ms=%d headers_to_text_ms=%d first_text_ms=%d outcome=%s",
+                            span(provider_started, provider_headers), span(provider_headers, provider_text),
+                            span(provider_started, provider_text), stream_outcome)
+        finally:
+            session.close()
 
 
 _RETRIABLE_STREAM_ERRORS = {
