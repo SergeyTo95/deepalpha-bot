@@ -94,6 +94,46 @@ function todayKey(date,zone){
  try{return new Intl.DateTimeFormat('en-CA',{timeZone:zone,dateStyle:'short'}).format(date);}
  catch{return new Intl.DateTimeFormat('en-CA',{timeZone:'UTC',dateStyle:'short'}).format(date);}
 }
+const dayMillis=86400000;
+const isoDay=value=>new Date(value).toISOString().slice(0,10);
+function calendarDayFormatter(zone){
+ const format=new Intl.DateTimeFormat('en-CA',{timeZone:zone,year:'numeric',month:'2-digit',day:'2-digit'});
+ return instant=>{
+  const parts=format.formatToParts(instant);
+  const get=type=>parts.find(x=>x.type===type)?.value;
+  return get('year')+'-'+get('month')+'-'+get('day');
+ };
+}
+export function companyCalendarAnchor(instant,zone){return calendarDayFormatter(zone)(instant);}
+export function companyCalendarShift(day,amount){
+ if(!/^\d{4}-\d{2}-\d{2}$/u.test(day))throw Error('Некорректная дата.');
+ const date=Date.parse(day+'T00:00:00Z');
+ if(!Number.isFinite(date)||isoDay(date)!==day)throw Error('Некорректная дата.');
+ return isoDay(date+amount*dayMillis);
+}
+export function companyCalendarWeek(records,zone,anchor,filter={}){
+ const weekDay=new Date(companyCalendarShift(anchor,0)+'T00:00:00Z').getUTCDay();
+ const first=companyCalendarShift(anchor,-((weekDay+6)%7));
+ const days=Array.from({length:7},(_,i)=>({day:companyCalendarShift(first,i),entries:[],confirmed:0}));
+ const localDay=calendarDayFormatter(zone);
+ for(const row of records){
+  if(!row.due_at||!Object.hasOwn(STATUSES,row.status)||!Object.hasOwn(TYPES,row.kind)
+    ||(filter.kind&&row.kind!==filter.kind)
+    ||(filter.assignee==='unassigned'?Boolean(row.assignee):filter.assignee&&row.assignee!==filter.assignee))continue;
+  const start=Date.parse(row.due_at);if(!Number.isFinite(start))continue;
+  const booking=row.kind==='booking';
+  const last=booking&&Number.isInteger(row.duration_min)&&row.duration_min>0&&row.duration_min<=720
+      ?start+row.duration_min*60000:start;
+  const beginDay=localDay(start),endDay=localDay(last>start?last-1:last);
+  for(const cell of days){
+   if(cell.day<beginDay||cell.day>endDay)continue;
+   cell.entries.push({row,start,last,continues:cell.day!==beginDay,continuesAfter:cell.day!==endDay});
+   if(booking&&row.status==='doing')cell.confirmed++;
+  }
+ }
+ for(const cell of days)cell.entries.sort((a,b)=>Number(b.continues)-Number(a.continues)||a.start-b.start||a.row.title.localeCompare(b.row.title,'ru'));
+ return days;
+}
 export function companyBoard(records,clients,filters={}){
  const normalize=value=>String(value||'').normalize('NFKC').trim().toLocaleLowerCase('ru');
  const names=new Map(clients.map(x=>[x.id,x.name]));
@@ -194,7 +234,9 @@ export function mountCompanyWorkspace(root,{account,currentAccount,signal,isCurr
   catch(e){if(seq===viewSeq){workspace.replaceChildren();report(e);}}
  }
  function renderCompany(packet){
-  const company=packet.company,role=membershipRole(company),zone=company.timezone||'UTC';
+  const company=packet.company,role=membershipRole(company);
+  let zone=company.timezone||'UTC';
+  try{new Intl.DateTimeFormat('ru',{timeZone:zone});}catch{zone='UTC';}
   const records=Array.isArray(packet.records)?packet.records:[],members=Array.isArray(packet.members)?packet.members:[];
   const clients=Array.isArray(packet.clients)?packet.clients:[];
   const writable=['owner','manager','member'].includes(role),manages=['owner','manager'].includes(role);
@@ -290,6 +332,49 @@ export function mountCompanyWorkspace(root,{account,currentAccount,signal,isCurr
   board.append(field('Поиск по доске',boardFind),field('Тип записи на доске',kindFilter),field('Проект на доске',projectFilter),boardBody);
   board.ontoggle=()=>{if(board.open)renderBoard();};
 
+  const calendar=folds('Календарь команды'),calendarBody=el('div'),calendarNav=el('div',undefined,'feature-actions');
+  const now=()=>companyCalendarAnchor(Date.now(),zone);
+  let anchor=now();
+  const pick=input('date',anchor);
+  const assigned=select({'':'Вся команда',unassigned:'Без ответственного',...Object.fromEntries(members.map(m=>[m.id,m.name]))});
+  const what=select({'':'Брони и сроки',booking:'Только брони',task:'Только задачи',project:'Только проекты',deal:'Только сделки'});
+  const formatDay=(day)=>new Intl.DateTimeFormat('ru',{weekday:'short',day:'numeric',month:'short',timeZone:'UTC'}).format(new Date(day+'T00:00:00Z'));
+  const clock=(stamp)=>new Intl.DateTimeFormat('ru',{hour:'2-digit',minute:'2-digit',timeZone:zone}).format(stamp);
+  const renderCalendar=()=>{
+   const days=companyCalendarWeek(records,zone,anchor,{assignee:assigned.value,kind:what.value});
+   const label=el('h4',formatDay(days[0].day)+' – '+formatDay(days[6].day));label.setAttribute('aria-live','polite');
+   const rendered=[label];
+   for(const day of days){
+    const dayTitle=formatDay(day.day)+(day.day===now()?' · Сегодня':'')+(day.confirmed?' · Подтверждено: '+day.confirmed:'');
+    const group=folds(dayTitle);group.open=Boolean(day.entries.length)||day.day===now();
+    if(!day.entries.length)group.append(el('p','Нет записей в календаре компании.','field-hint'));
+    for(const event of day.entries){
+     const {row,start,last,continues,continuesAfter}=event;
+     const booking=row.kind==='booking';
+     const status=booking?({todo:'Черновик брони',doing:'Подтверждена',done:'Завершена'})[row.status]:STATUSES[row.status];
+     const hours=booking?(continues?'С начала дня':clock(start))+(last>start?' → '+(continuesAfter?'до конца дня':clock(last)):''):'Срок '+clock(start);
+     const member=members.find(m=>m.id===row.assignee),client=clients.find(c=>c.id===row.client_id);
+     const section=card(row.title);
+     section.append(el('p',[hours,status,member?.name||'Без ответственного',client?.name].filter(Boolean).join(' · ')));
+     if(writable&&row.revision!=null){
+      const edit=btn('Открыть запись',()=>{const form=recordForm(row);form.open=true;edit.replaceWith(form);});
+      section.append(edit);
+     }
+     group.append(section);
+    }
+    rendered.push(group);
+   }
+   calendarBody.replaceChildren(...rendered);
+  };
+  const navigate=(value)=>{try{anchor=companyCalendarShift(value,0);pick.value=anchor;renderCalendar();}catch(e){report(e);}};
+  calendarNav.append(btn('Предыдущая неделя',()=>navigate(companyCalendarShift(anchor,-7))),
+    btn('Текущая неделя',()=>navigate(now())),btn('Следующая неделя',()=>navigate(companyCalendarShift(anchor,7))));
+  pick.onchange=()=>{if(pick.value)navigate(pick.value);};assigned.onchange=what.onchange=renderCalendar;
+  calendar.append(el('p','Часовой пояс: '+zone+'. Только записи этой компании; личные календари и рабочие смены не учитываются.','field-hint'),
+    calendarNav,field('День недели для просмотра',pick),field('Сотрудник в календаре',assigned),
+    field('Показать в календаре',what),calendarBody);
+  calendar.ontoggle=()=>{if(calendar.open)renderCalendar();};
+
   const clientCard=card('Клиенты и контрагенты'),clientList=el('div');
   const clientFind=input('search','',{placeholder:'Имя или организация'}),archived=input('checkbox');
   const clientView=()=>{
@@ -366,7 +451,7 @@ export function mountCompanyWorkspace(root,{account,currentAccount,signal,isCurr
   const terms={company_created:'Создана компания',record_created:'Добавлена запись',record_updated:'Изменена запись',invite_created:'Создано приглашение',invite_revoked:'Отозвано приглашение',invite_accepted:'Принято приглашение',member_updated:'Изменена роль',member_removed:'Участник удалён'};
   const events=el('ul');for(const x of audit.slice(0,15))events.append(el('li',[shownDate(x.at,zone),x.name,terms[x.action]||({'company.created':'Создана компания','record.create':'Добавлена запись','record.update':'Изменена запись','invite.create':'Создано приглашение','invite.revoke':'Отозвано приглашение','invite.accepted':'Принято приглашение','member.role':'Изменена роль','member.remove':'Закрыт доступ','client.create':'Добавлен клиент','client.update':'Изменена карточка клиента'})[x.action]||x.action].filter(Boolean).join(' · ')));
   journal.append(audit.length?events:el('p','Пока нет действий.','field-hint'));
-  workspace.replaceChildren(header,briefCard,objects,board,clientCard,team,journal);
+  workspace.replaceChildren(header,briefCard,objects,board,calendar,clientCard,team,journal);
 
   function recordForm(row,draft){
    const details=folds(row?'Редактировать':'Добавить запись'),kind=select(labels,row?.kind||draft?.kind||'task'),

@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {spawnSync} from 'node:child_process';
-import {companyClient,companyBrief,companyError,validateCompanyDraft,companyBoard} from '../company.mjs';
+import {companyClient,companyBrief,companyError,validateCompanyDraft,companyBoard,companyCalendarAnchor,companyCalendarShift,companyCalendarWeek} from '../company.mjs';
 
 test('Company endpoint sends CSRF and immutable account on all writes, aborts stale response',async()=>{
  const account='0'.repeat(24);let active=account;
@@ -68,4 +68,34 @@ test('board filters by project, client name and stage without making up unknown 
  const only=companyBoard(records,[],{kind:'deal'});
  assert.equal(only.todo.length,0);assert.deepEqual(only.done.map(r=>r.id),['d']);
  assert.equal(companyBoard(records,[]).doing[0].id,'p');
+});
+
+
+test('company week starts Monday and renders overnight booking once on each occupied day',()=>{
+ const records=[
+  {id:'overnight',title:'Поздняя запись',kind:'booking',status:'doing',assignee:'a',due_at:'2026-12-20T20:30:00Z',duration_min:85},
+  {id:'midnight',title:'До полуночи',kind:'booking',status:'doing',assignee:'a',due_at:'2026-12-20T20:30:00Z',duration_min:30},
+  {id:'draft',title:'Запрос',kind:'booking',status:'todo',assignee:null,due_at:'2026-12-20T21:20:00Z',duration_min:55},
+  {id:'deadline',title:'Проект',kind:'project',status:'doing',assignee:'b',due_at:'2026-12-20T23:59:00Z'},
+  {id:'no-date',title:'Потом',kind:'task',status:'todo',assignee:'a'}];
+ const zone='Europe/Istanbul',sun=companyCalendarWeek(records,zone,'2026-12-20');
+ assert.equal(sun[0].day,'2026-12-14');
+ assert.deepEqual(sun[6].entries.map(e=>e.row.id).sort(),['midnight','overnight']);
+ const monday=companyCalendarWeek(records,zone,'2026-12-22')[0];
+ assert.equal(monday.day,'2026-12-21');
+ assert.deepEqual(monday.entries.map(x=>x.row.id),['overnight','draft','deadline']);
+ assert.equal(monday.entries[0].continues,true);assert.equal(monday.confirmed,1);
+ const drafts=companyCalendarWeek(records,zone,'2026-12-21',{assignee:'unassigned',kind:'booking'})[0];
+ assert.deepEqual(drafts.entries.map(x=>x.row.id),['draft']);assert.equal(drafts.confirmed,0);
+});
+
+test('calendar uses company day across DST and fractional offsets, not browser timezone',()=>{
+ assert.equal(companyCalendarAnchor(Date.parse('2026-12-22T18:20Z'),'Asia/Kathmandu'),'2026-12-23');
+ assert.equal(companyCalendarShift('2026-12-31',1),'2027-01-01');
+ assert.equal(companyCalendarShift('2028-02-28',1),'2028-02-29');
+ assert.throws(()=>companyCalendarShift('2026-02-30',1));
+ const row={id:'x',title:'DST',kind:'booking',status:'doing',due_at:'2026-03-08T06:30Z',duration_min:120};
+ const day=companyCalendarWeek([row],'America/New_York','2026-03-08')[6];
+ const time=new Intl.DateTimeFormat('en-GB',{timeZone:'America/New_York',hour:'2-digit',minute:'2-digit'});
+ assert.equal(time.format(day.entries[0].start),'01:30');assert.equal(time.format(day.entries[0].last),'04:30');
 });
