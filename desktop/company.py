@@ -293,13 +293,47 @@ class CompanyStore:
         payments[rid] = payment
         return self.payment_totals(payment)
 
+    @staticmethod
+    def record_view(row, member):
+        visible = {k:v for k,v in row.items() if k != "help"}
+        if row.get("help") and (member["role"] in ADMIN or
+                member["role"] in EDIT and row.get("assignee")==member["id"]):
+            visible["help"] = row["help"]
+        return visible
+
+    def work_action(self, doc, member, data, rid):
+        row = doc["records"].get(rid)
+        require(row, "company_record_not_found", 404)
+        role = member["role"]
+        assigned = row.get("assignee")==member["id"] and role in EDIT
+        change = choice(data.get("change"), {"start","finish","help","clear"})
+        require(assigned or change=="clear" and role in ADMIN, "company_forbidden", 403)
+        require(type(data.get("revision")) is int and data["revision"]==row["revision"],
+                "company_conflict", 409)
+        require(row["status"]!="done", "company_work_state", 409)
+        if change=="start":
+            require(row["kind"]=="task" and row["status"]=="todo", "company_work_state", 409)
+            row["status"] = "doing"
+        elif change=="finish":
+            require(row["kind"]=="task" and not row.get("help"), "company_work_state", 409)
+            row["status"] = "done"
+        elif change=="help":
+            note = clean(data.get("note"),400)
+            row["help"] = {"note":note,
+                           "at":datetime.fromtimestamp(self.clock(), timezone.utc).isoformat(timespec="seconds")}
+        else:
+            require(row.get("help"), "company_work_state", 409)
+            row.pop("help")
+        row["revision"] += 1
+        return self.record_view(row, member), "work."+change
+
     def view(self, account, cid, brief=False):
         actor = self.identity(account)
         with self.transaction() as cur:
             doc = self.read(cur, cid, actor=actor)
             require(actor in doc["members"], "company_not_found", 404)
             company = self.company(doc, actor)
-            records = list(doc["records"].values())
+            records = [self.record_view(row, doc["members"][actor]) for row in doc["records"].values()]
             if brief:
                 zone = ZoneInfo(doc["timezone"])
                 day = datetime.fromtimestamp(self.clock(), zone).date()
@@ -316,7 +350,8 @@ class CompanyStore:
             return {"company":company, "member_id":doc["members"][actor]["id"], "records":records, "clients":clients, "schedules":doc.get("schedules",{}), "members":[{k:m[k] for k in ("id","name","role")} for m in doc["members"].values()],
                     "audit":[e for e in doc["audit"] if company["role"] in ADMIN or
                              (not e["action"].startswith("payment.") and
-                              (company["role"] in EDIT or not e["action"].startswith("editorial.")))],
+                              (company["role"] in EDIT or not e["action"].startswith("editorial.")) and
+                              not e["action"].startswith("work."))],
                     **(self.finance_view(doc) if company["role"] in ADMIN else {}),
                     "invites":[{**i,"id":key} for key,i in doc["invites"].items()
                          if i["expires"] > self.clock()] if company["role"] in ADMIN else []}
@@ -478,6 +513,8 @@ class CompanyStore:
                         require(start >= other_end or other_start >= end, "company_booking_conflict", 409)
         saved = {**row,"title":title,"detail":detail,"status":status,"assignee":assignee,"due_at":due,
                  "duration_min":duration,"project_id":project_id,"client_id":client_id,"revision":row["revision"]+1}
+        if status=="done" or assignee!=row.get("assignee"):
+            saved.pop("help", None)
         doc["records"][saved["id"]] = saved
         return saved
 
@@ -568,7 +605,9 @@ class CompanyStore:
             require(member, "company_not_found", 404)
             role = member["role"]
             result = {}
-            if action.startswith("editorial."):
+            if action == "work.update":
+                result["record"], action = self.work_action(doc, member, data, item_id)
+            elif action.startswith("editorial."):
                 result["draft"], event = self.edit_editorial(doc, role, actor, name, data, item_id)
                 if event is None:
                     return result
@@ -581,7 +620,7 @@ class CompanyStore:
                     return result
             elif action.startswith("record."):
                 require(role in EDIT, "company_forbidden", 403)
-                result["record"] = self.record(doc, data, item_id)
+                result["record"] = self.record_view(self.record(doc, data, item_id), member)
             elif action.startswith("payment."):
                 require(role in ADMIN, "company_forbidden", 403)
                 result["payment"] = self.edit_payment(doc, action, data, item_id, name)
@@ -643,6 +682,7 @@ class CompanyStore:
                     self.q(cur, "DELETE FROM velia_company_members_v1 WHERE company=? AND actor=?", cid, key)
                     for rec in doc["records"].values():
                         if rec["assignee"] == item_id:
+                            rec.pop("help", None)
                             rec.update(assignee=None, revision=rec["revision"]+1,
                                 status="todo" if rec["kind"]=="booking" and rec["status"]=="doing" else rec["status"])
             self.audit(doc, name, action)
@@ -718,6 +758,7 @@ def setup_company(app, *, store, session_for, same_origin, json_response):
         ("GET",company,"view"), ("GET",company+"/brief","brief"),
         ("POST",company+"/booking-preview","booking"),
         ("POST",company+"/plans","plan.create"), ("POST",company+"/records","record.create"), ("PATCH",company+"/records"+item,"record.update"),
+        ("POST",company+"/records"+item+"/work","work.update"),
         ("GET",company+"/editorial","editorial.list"), ("POST",company+"/editorial","editorial.create"), ("PATCH",company+"/editorial"+item,"editorial.update"),
         ("POST",company+"/clients","client.create"), ("PATCH",company+"/clients"+item,"client.update"),
         ("POST",company+"/invites","invite.create"), ("DELETE",company+"/invites"+item,"invite.revoke"),

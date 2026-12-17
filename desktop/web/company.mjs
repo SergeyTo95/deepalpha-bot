@@ -45,6 +45,7 @@ export function companyError(status,code){
   company_client_invalid:'Этот клиент недоступен. Выбери активную карточку в этой компании.',
   company_client_not_found:'Карточка клиента недоступна в этой компании.',
   company_schedule_invalid:'Рабочий интервал должен начинаться раньше окончания в тот же день.',
+  company_work_state:'Статус уже изменился. Обнови раздел. Если задача ждёт помощи, сначала сними запрос.',
   company_editorial_missing:'Материал не найден.',
   company_editorial_state:'Статус уже изменился. Обнови контент-план.',
   company_plan_duplicate:'В плане есть одинаковые задачи. Оставь каждую только один раз.',
@@ -430,6 +431,26 @@ export function companyBrief(records,zone,today=new Date()){
   active:open.filter(r=>r.kind==='project')};
 }
 
+export function companyWorkday(records,memberId,zone,instant=Date.now()){
+ const stamp=Number(instant),day=companyCalendarAnchor(stamp,zone);
+ const groups={priority:[],upcoming:[],unscheduled:[],waiting:[]};
+ const urgent={late:0,today:1,future:2,unscheduled:3,draft:4};
+ for(const row of records){
+  if(!memberId||row.assignee!==memberId||row.status==='done'||!Object.hasOwn(TYPES,row.kind))continue;
+  const when=Date.parse(row.due_at||'');
+  const booking=row.kind==='booking',draft=booking&&row.status!=='doing';
+  const end=booking&&Number.isInteger(row.duration_min)&&row.duration_min>0?when+row.duration_min*60000:when;
+  const due=Number.isFinite(when)?companyCalendarAnchor(when,zone):null;
+  const timing=draft?'draft':!due?'unscheduled':end<stamp?'late':
+   due===day||booking&&when<=stamp&&stamp<=end?'today':'future';
+  const section=row.help?'waiting':timing==='today'||timing==='late'?'priority':
+   timing==='future'?'upcoming':'unscheduled';
+  groups[section].push({row,timing,when});
+ }
+ for(const list of Object.values(groups))list.sort((a,b)=>urgent[a.timing]-urgent[b.timing]||
+  (Number.isFinite(a.when)?a.when:Infinity)-(Number.isFinite(b.when)?b.when:Infinity)||a.row.title.localeCompare(b.row.title,'ru'));
+ return groups;
+}
 export function mountCompanyWorkspace(root,{account,currentAccount,signal,isCurrent=()=>true,request=companyClient(account,currentAccount),onUnauthorized=()=>{}}){
  const doc=root.ownerDocument;
  const el=(tag,text,css)=>{const n=doc.createElement(tag);if(text!==undefined)n.textContent=text;if(css)n.className=css;return n;};
@@ -444,7 +465,7 @@ export function mountCompanyWorkspace(root,{account,currentAccount,signal,isCurr
  const alive=()=>!signal?.aborted&&isCurrent()&&currentAccount()===account&&root.isConnected;
  const say=(value)=>{state.textContent=value;state.hidden=!value;};
  let listSeq=0,viewSeq=0,selected=null,busy=false;
- const showPayments=new Set(),dispatchPrefs=new Map();
+ const showPayments=new Set(),dispatchPrefs=new Map(),workdayOpen=new Map(),helpOpen=new Map();
  const call=(path,opts={})=>request(path,{...opts,signal});
  const report=(e)=>{if(!alive()||e.name==='AbortError')return;if(e.status===401)onUnauthorized();say(e.message||unknown);};
  const fillForm=(button,handler)=>{const f=el('form',undefined,'feature-form');
@@ -552,9 +573,6 @@ export function mountCompanyWorkspace(root,{account,currentAccount,signal,isCurr
     balance.append(btn('Перейти к учёту оплат',()=>{if(payments){payments.open=true;payments.scrollIntoView({block:'nearest'});}}));briefCard.append(balance);
    }
    briefCard.append(planForm());
-  }else if(writable){
-   actions.append(btn('Мои задачи',()=>briefResults('Мои открытые задачи',
-    records.filter(r=>r.kind==='task'&&r.status!=='done'&&packet.member_id&&r.assignee===packet.member_id),'На тебя нет открытых задач.')));
   }
   if(writable){
    const draft=folds('Описать дело Велии'),text=el('textarea'),result=el('div');
@@ -1226,8 +1244,82 @@ export function mountCompanyWorkspace(root,{account,currentAccount,signal,isCurr
   }
   const journal=card('Журнал действий'),audit=Array.isArray(packet.audit)?packet.audit:[];
   const terms={company_created:'Создана компания',record_created:'Добавлена запись',record_updated:'Изменена запись',invite_created:'Создано приглашение',invite_revoked:'Отозвано приглашение',invite_accepted:'Принято приглашение',member_updated:'Изменена роль',member_removed:'Участник удалён'};
-  const events=el('ul');for(const x of audit.slice(0,15))events.append(el('li',[shownDate(x.at,zone),x.name,terms[x.action]||({'company.created':'Создана компания','record.create':'Добавлена запись','record.update':'Изменена запись','invite.create':'Создано приглашение','invite.revoke':'Отозвано приглашение','invite.accepted':'Принято приглашение','member.role':'Изменена роль','member.remove':'Закрыт доступ','client.create':'Добавлен клиент','client.update':'Изменена карточка клиента','schedule.update':'Изменены рабочие часы','payment.set':'Изменена ожидаемая оплата','payment.receipt':'Учтено поступление','payment.reverse':'Сторнирована запись об оплате','payment.cost':'Обновлены прямые расходы','plan.create':'Подтверждён план задач','editorial.create':'Сохранён PR-черновик','editorial.edit':'Изменён PR-черновик','editorial.review':'PR-текст на согласовании','editorial.approve':'PR-текст согласован','editorial.return':'PR-текст возвращён в черновики'})[x.action]||x.action].filter(Boolean).join(' · ')));
+  const events=el('ul');for(const x of audit.slice(0,15))events.append(el('li',[shownDate(x.at,zone),x.name,terms[x.action]||({'company.created':'Создана компания','record.create':'Добавлена запись','record.update':'Изменена запись','invite.create':'Создано приглашение','invite.revoke':'Отозвано приглашение','invite.accepted':'Принято приглашение','member.role':'Изменена роль','member.remove':'Закрыт доступ','client.create':'Добавлен клиент','client.update':'Изменена карточка клиента','schedule.update':'Изменены рабочие часы','payment.set':'Изменена ожидаемая оплата','payment.receipt':'Учтено поступление','payment.reverse':'Сторнирована запись об оплате','payment.cost':'Обновлены прямые расходы','plan.create':'Подтверждён план задач','editorial.create':'Сохранён PR-черновик','editorial.edit':'Изменён PR-черновик','editorial.review':'PR-текст на согласовании','editorial.approve':'PR-текст согласован','editorial.return':'PR-текст возвращён в черновики','work.start':'Задача взята в работу','work.finish':'Задача завершена','work.help':'Добавлен запрос о помощи','work.clear':'Снят запрос о помощи'})[x.action]||x.action].filter(Boolean).join(' · ')));
   journal.append(audit.length?events:el('p','Пока нет действий.','field-hint'));
+  const myDay=writable&&packet.member_id?folds('Мой рабочий день'):null;
+  const requests=manages?records.filter(r=>r.status!=='done'&&r.help):
+   [];
+  const helpDesk=manages?folds('Запросы сотрудников о помощи'):null;
+  const changeWork=(row,change,guard,extra={})=>mutate(prefix+'/records/'+pathId(row.id)+'/work','POST',
+   {change,revision:row.revision,...extra},{guard});
+  const viewRow=row=>{
+   const link=recordLinks.get(row.id);if(link)jump(link.item);
+  };
+  if(myDay){
+   myDay.open=workdayOpen.get(company.id)??role==='member';
+   myDay.ontoggle=()=>workdayOpen.set(company.id,myDay.open);
+   const day=companyWorkday(records,packet.member_id,zone);
+   const timing={late:'Просрочено',today:'Сегодня',future:'Позже',unscheduled:'Без срока',draft:'Бронь не подтверждена'};
+   myDay.append(el('p','Только дела, назначенные тебе. Сроки и время выездов показаны по поясу компании: '+zone+'.','field-hint'));
+   if(!Object.values(day).some(xs=>xs.length))myDay.append(el('p','Пока нет назначенных тебе дел.','field-hint'));
+   for(const [key,title] of [['priority','Сегодня и просрочено'],['waiting','Жду помощи'],['upcoming','Следующие по сроку'],['unscheduled','Без срока и черновики']]){
+    const rows=day[key];
+    if(!rows.length)continue;
+    const lane=folds(title+' · '+rows.length);lane.open=key==='priority'||key==='waiting';
+    const entries=el('div'),more=btn('Показать все в этой группе',()=>{renderRows(rows);more.remove();});
+    function renderRows(items){
+     entries.replaceChildren();
+     for(const {row,timing:when} of items){
+      const entry=card(row.title);
+      entry.append(el('p',[timing[when],labels[row.kind],STATUSES[row.status],row.due_at&&shownDate(row.due_at,zone)].filter(Boolean).join(' · ')));
+      if(row.help)entry.append(el('p','Твой запрос: '+row.help.note));
+      const rowActions=el('div',undefined,'feature-actions');
+      rowActions.append(btn('Открыть дело',()=>viewRow(row)));
+      if(Number.isInteger(row.revision)){
+       if(row.kind==='task'){
+        if(row.status==='todo'&&!row.help){
+         const take=btn('Взять задачу в работу',()=>changeWork(row,'start',take));rowActions.append(take);
+        }
+        if(!row.help){
+         const done=btn('Завершить мою задачу',()=>changeWork(row,'finish',done));rowActions.append(done);
+        }
+       }
+       if(row.help){
+        const clear=btn('Снять мой запрос',()=>changeWork(row,'clear',clear));rowActions.append(clear);
+       }else{
+        const ask=btn('Попросить помощи',()=>{
+         const note=el('textarea');note.rows=2;note.required=true;note.maxLength=400;
+         const send=el('button','Добавить запрос руководителю','feature-primary'),cancel=btn('Отмена',()=>form.replaceWith(ask));
+         const form=fillForm(send,()=>{
+          if(note.value.trim())void changeWork(row,'help',send,{note:note.value.trim()});
+         });
+         form.append(field('Что мешает продолжить?',note),
+          el('p','Видно только тебе и руководителям в разделе «Компания». Сообщения за пределы Велии не отправляются.','field-hint'),send,cancel);
+         ask.replaceWith(form);note.focus();
+        });rowActions.append(ask);
+       }
+      }
+      entry.append(rowActions);entries.append(entry);
+     }
+    }
+    renderRows(rows.slice(0,8));lane.append(entries);if(rows.length>8)lane.append(more);myDay.append(lane);
+   }
+  }
+  if(helpDesk){
+   helpDesk.open=helpOpen.get(company.id)??Boolean(requests.length);
+   helpDesk.ontoggle=()=>helpOpen.set(company.id,helpDesk.open);
+   helpDesk.append(el('p','Здесь только запросы о помощи, которые сотрудники добавили сами. Велия не меняет сроки и не переназначает людей.','field-hint'));
+   if(!requests.length)helpDesk.append(el('p','Новых запросов о помощи нет.','field-hint'));
+   for(const row of [...requests].sort((a,b)=>a.help.at.localeCompare(b.help.at))){
+    const m=members.find(member=>member.id===row.assignee),item=card(row.title);
+    item.append(el('p',[m?.name,shownDate(row.help.at,zone),row.due_at?'срок '+shownDate(row.due_at,zone):null].filter(Boolean).join(' · ')),
+     el('p',row.help.note),btn('Открыть дело',()=>viewRow(row)));
+    if(Number.isInteger(row.revision)){
+     const done=btn('Помощь оказана',()=>changeWork(row,'clear',done));item.append(done);
+    }
+    helpDesk.append(item);
+   }
+  }
   function jump(target){
    if(!target?.isConnected||!alive())return;
    for(let node=target;node&&node!==workspace;node=node.parentElement)if(node.tagName==='DETAILS')node.open=true;
@@ -1239,6 +1331,8 @@ export function mountCompanyWorkspace(root,{account,currentAccount,signal,isCurr
   const short=el('div',undefined,'feature-actions');
   short.append(btn(writable?'Дела и задачи':'Дела компании',()=>jump(objects)),
    btn('Команда компании',()=>jump(team)),btn('Клиенты и контрагенты',()=>jump(clientCard)));
+  if(myDay)short.prepend(btn('Открыть мой рабочий день',()=>jump(myDay)));
+  if(helpDesk)short.prepend(btn('Кому нужна помощь'+(requests.length?' · '+requests.length:''),()=>jump(helpDesk)));
   const tools=folds('Все инструменты компании'),toolRow=el('div',undefined,'feature-actions');
   for(const [title,target] of [
    ['Доска работы',board],['Календарь команды',calendar],['Диспетчер выездов и броней',dispatch],
@@ -1259,7 +1353,7 @@ export function mountCompanyWorkspace(root,{account,currentAccount,signal,isCurr
    }
    start.append(list);
   }
-  workspace.replaceChildren(header,...(start?[start]:[]),briefCard,dispatch,objects,board,calendar,clientCard,shifts,...(payments?[payments]:[]),...(economics?[economics]:[]),editorial,...(contracts?[contracts]:[]),team,journal);
+  workspace.replaceChildren(header,...(start?[start]:[]),briefCard,...(myDay?[myDay]:[]),...(helpDesk?[helpDesk]:[]),dispatch,objects,board,calendar,clientCard,shifts,...(payments?[payments]:[]),...(economics?[economics]:[]),editorial,...(contracts?[contracts]:[]),team,journal);
 
   function recordForm(row,draft,companyClock=false){
    const dateValue=value=>companyClock?companyLocalValue(value,zone):localDate(new Date(value||NaN));

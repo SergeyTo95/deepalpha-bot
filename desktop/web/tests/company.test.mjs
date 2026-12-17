@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {spawnSync} from 'node:child_process';
-import {companyClient,companyBrief,companyError,validateCompanyDraft,companyBoard,companyCalendarAnchor,companyCalendarShift,companyCalendarWeek,companyMinorAmount,companyPlanDate,companyPlanCandidate,companyPlanTitles,companyDispatchDay,companyEditorialText,companyContractDiff,companyContractReport,companyEconomicsPoints,companyEconomicsScenario,companyEconomicsSummary,companyGettingStarted} from '../company.mjs';
+import {companyClient,companyBrief,companyError,validateCompanyDraft,companyBoard,companyCalendarAnchor,companyCalendarShift,companyCalendarWeek,companyMinorAmount,companyPlanDate,companyPlanCandidate,companyPlanTitles,companyDispatchDay,companyEditorialText,companyContractDiff,companyContractReport,companyEconomicsPoints,companyEconomicsScenario,companyEconomicsSummary,companyGettingStarted,companyWorkday} from '../company.mjs';
 
 test('Company endpoint sends CSRF and immutable account on all writes, aborts stale response',async()=>{
  const account='0'.repeat(24);let active=account;
@@ -244,4 +244,23 @@ test('Company quick start points to real steps for the selected industry and rol
  assert.deepEqual(companyGettingStarted('cleaning','owner',{hasRecords:true,hasPeople:true,hasSchedules:true}),[]);
  assert.equal(companyGettingStarted('__proto__','owner')[0].kind,'project');
  assert.deepEqual(companyGettingStarted('venture','__proto__'),[]);
+});
+
+test('Company employee workday sorts own tasks in company time without implying draft bookings are confirmed',()=>{
+ const r=(id,kind,due_at,attrs={})=>({id,title:id,kind,due_at,assignee:'m',status:'todo',...attrs});
+ const now=Date.parse('2030-06-03T22:10:00Z'),zone='Europe/Istanbul';
+ const list=[
+  r('late','task','2030-06-03T20:00:00Z'),r('deadline today','task','2030-06-04T12:00:00Z'),
+  r('overnight','booking','2030-06-03T20:30:00Z',{status:'doing',duration_min:135}),
+  r('another day','task','2030-06-05T12:00:00Z'),r('stopped','task','2030-06-04T12:00:00Z',{help:{note:'Access'}}),
+  r('draft','booking','2030-06-03T20:00:00Z'),r('no date','deal',null),
+  r('another member','task','2030-06-04T12:00:00Z',{assignee:'a'}),
+  r('done','task','2030-06-04T12:00:00Z',{status:'done'}),
+ ];
+ const out=companyWorkday(list,'m',zone,now);
+ assert.deepEqual(out.priority.map(x=>[x.row.id,x.timing]),[['late','late'],['overnight','today'],['deadline today','today']]);
+ assert.deepEqual(out.waiting.map(x=>x.row.id),['stopped']);
+ assert.deepEqual(out.upcoming.map(x=>x.row.id),['another day']);
+ assert.deepEqual(out.unscheduled.map(x=>[x.row.id,x.timing]),[['no date','unscheduled'],['draft','draft']]);
+ assert.ok(Object.values(companyWorkday(list,null,zone,now)).every(x=>x.length===0));
 });

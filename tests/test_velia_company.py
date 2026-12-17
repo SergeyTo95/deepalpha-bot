@@ -17,7 +17,7 @@ def test_company_routes_multiple_accounts(tmp_path):
         app = web.Application()
         users = {"o":SimpleNamespace(user_id=1,name="Owner"),"m":SimpleNamespace(user_id=2,name="Worker"),
                  "v":SimpleNamespace(user_id=3,name="Viewer"),"x":SimpleNamespace(user_id=4,name="Outsider"),
-                 "a":SimpleNamespace(user_id=5,name="Manager")}
+                 "a":SimpleNamespace(user_id=5,name="Manager"),"b":SimpleNamespace(user_id=6,name="Worker Two")}
         async def session(request):
             return users.get(request.headers.get("X-Test-User"))
         setup_company(app, store=store, session_for=session,
@@ -72,6 +72,31 @@ def test_company_routes_multiple_accounts(tmp_path):
             worker=(await call("m","GET",base))
             assert worker["member_id"]==member["id"]
             assert {r["title"] for r in worker["records"] if r["assignee"]==worker["member_id"]}=={"Подготовить комплект","Проверить комплект"}
+            work=base+"/records/"+added["task_ids"][0]
+            h=work+"/work"
+            join=(await call("a","POST",base+"/invites",{"target":store.invite_code(store.account(6)),"role":"member"}))["invite"]
+            await call("b","POST","/invites/"+join["id"]+"/accept")
+            await call("o","POST",h,{"change":"start","revision":1},expected=403)
+            await call("b","POST",h,{"change":"help","revision":1,"note":"Чужое дело"},expected=403)
+            await call("x","POST",h,{"change":"help","revision":1,"note":"Чужая компания"},expected=404)
+            assert (await call("m","POST",h,{"change":"start","revision":1}))["record"]["status"]=="doing"
+            await call("m","POST",h,{"change":"help","revision":1,"note":"Не должно записаться"},expected=409)
+            note="Нужен доступ к смете для этой задачи"
+            helped=(await call("m","POST",h,{"change":"help","revision":2,"note":note}))["record"]
+            assert helped["help"]["note"]==note and helped["status"]=="doing"
+            for who in ("m","a","o"):
+                assert note in str((await call(who,"GET",base))["records"])
+            for who in ("b","v"):
+                assert note not in str(await call(who,"GET",base))
+                assert note not in str(await call(who,"GET",base+"/brief"))
+            patched=(await call("b","PATCH",work,{"revision":3,"title":"Подготовить комплект"}))["record"]
+            assert "help" not in patched
+            await call("m","POST",h,{"change":"finish","revision":4},expected=409)
+            await call("b","POST",h,{"change":"clear","revision":4},expected=403)
+            cleared=(await call("a","POST",h,{"change":"clear","revision":4}))["record"]
+            assert cleared["status"]=="doing" and "help" not in cleared
+            finished=(await call("m","POST",h,{"change":"finish","revision":5}))["record"]
+            assert finished["status"]=="done"
             money=base+"/payments/"+added["task_ids"][0]
             await call("o","PATCH",money,{"revision":0,"amount_minor":10000,"currency":"TRY"})
             await call("m","POST",money+"/cost",{"revision":1,"cost_minor":4000},expected=403)
