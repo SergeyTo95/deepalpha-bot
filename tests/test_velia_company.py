@@ -111,6 +111,28 @@ def test_company_routes_multiple_accounts(tmp_path):
             assert cleared["due_at"]==helped["due_at"]
             finished=(await call("m","POST",h,{"change":"finish","revision":6}))["record"]
             assert finished["status"]=="done" and "work_reply" not in finished
+            detail=base+"/records/"+added["task_ids"][1]
+            step_path=detail+"/work"
+            steps=["Открыть ведомость","Сверить третью строку"]
+            await call("o","POST",step_path,{"change":"steps","revision":1,"steps":steps},expected=403)
+            await call("m","POST",step_path,{"change":"steps","revision":1,"steps":["Шаг","шаг"]},expected=400)
+            await call("m","POST",step_path,{"change":"steps","revision":1,"steps":["Строка\nвторая"]},expected=400)
+            saved_steps=(await call("m","POST",step_path,{"change":"steps","revision":1,"steps":steps}))["record"]
+            assert [step["text"] for step in saved_steps["work_steps"]]==steps
+            assert saved_steps["status"]=="todo"
+            assert steps[0] in str(await call("a","GET",base))
+            for who in ("b","v"):
+                assert steps[0] not in str(await call(who,"GET",base))
+                assert steps[0] not in str(await call(who,"GET",base+"/brief"))
+            await call("m","POST",step_path,{"change":"steps","revision":2,"steps":["Перезапись"]},expected=409)
+            await call("m","POST",step_path,{"change":"step","revision":2,"index":True,"done":True},expected=400)
+            await call("m","POST",step_path,{"change":"step","revision":1,"index":0,"done":True},expected=409)
+            await call("b","POST",step_path,{"change":"step","revision":2,"index":0,"done":True},expected=403)
+            done_steps=(await call("m","POST",step_path,{"change":"step","revision":2,"index":0,"done":True}))["record"]
+            assert done_steps["work_steps"][0]["done"] is True and done_steps["status"]=="todo"
+            another=next(x["id"] for x in (await call("o","GET",base))["members"] if x["name"]=="Worker Two")
+            reassigned=(await call("o","PATCH",detail,{"revision":3,"assignee":another}))["record"]
+            assert "work_steps" not in reassigned
             money=base+"/payments/"+added["task_ids"][0]
             await call("o","PATCH",money,{"revision":0,"amount_minor":10000,"currency":"TRY"})
             await call("m","POST",money+"/cost",{"revision":1,"cost_minor":4000},expected=403)

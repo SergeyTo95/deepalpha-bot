@@ -295,7 +295,7 @@ class CompanyStore:
 
     @staticmethod
     def record_view(row, member):
-        private = {"help","work_reply"}
+        private = {"help","work_reply","work_steps"}
         visible = {k:v for k,v in row.items() if k not in private}
         if member["role"] in ADMIN or (member["role"] in EDIT and row.get("assignee")==member["id"]):
             visible.update({k:row[k] for k in private if row.get(k)})
@@ -306,7 +306,7 @@ class CompanyStore:
         require(row, "company_record_not_found", 404)
         role = member["role"]
         assigned = row.get("assignee")==member["id"] and role in EDIT
-        change = choice(data.get("change"), {"start","finish","help","clear","reply"})
+        change = choice(data.get("change"), {"start","finish","help","clear","reply","steps","step"})
         if change=="reply":
             require(role in ADMIN, "company_forbidden", 403)
         else:
@@ -326,6 +326,20 @@ class CompanyStore:
             row.pop("work_reply", None)
             row["help"] = {"note":note,
                            "at":datetime.fromtimestamp(self.clock(), timezone.utc).isoformat(timespec="seconds")}
+        elif change=="steps":
+            require(row["kind"]=="task" and not row.get("work_steps"), "company_work_state", 409)
+            values = data.get("steps")
+            require(isinstance(values,list) and 1<=len(values)<=6, "company_invalid")
+            texts = [clean(x,150) for x in values]
+            require(all(not any(ord(c)<32 for c in t) for t in texts)
+                    and len({t.casefold() for t in texts})==len(texts), "company_invalid")
+            row["work_steps"] = [{"text":t,"done":False} for t in texts]
+        elif change=="step":
+            values = row.get("work_steps", [])
+            require(row["kind"]=="task", "company_work_state", 409)
+            index, done = data.get("index"),data.get("done")
+            require(type(index) is int and 0<=index<len(values) and type(done) is bool, "company_invalid")
+            values[index]["done"] = done
         elif change=="reply":
             require(row.get("help") and any(m["id"]==row.get("assignee") and m["role"] in EDIT
                        for m in doc["members"].values()), "company_work_state", 409)
@@ -530,6 +544,8 @@ class CompanyStore:
         if status=="done" or assignee!=row.get("assignee"):
             saved.pop("help", None)
             saved.pop("work_reply", None)
+        if assignee!=row.get("assignee"):
+            saved.pop("work_steps", None)
         doc["records"][saved["id"]] = saved
         return saved
 
@@ -699,6 +715,7 @@ class CompanyStore:
                         if rec["assignee"] == item_id:
                             rec.pop("help", None)
                             rec.pop("work_reply", None)
+                            rec.pop("work_steps", None)
                             rec.update(assignee=None, revision=rec["revision"]+1,
                                 status="todo" if rec["kind"]=="booking" and rec["status"]=="doing" else rec["status"])
             self.audit(doc, name, action)
