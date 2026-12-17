@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {spawnSync} from 'node:child_process';
-import {companyClient,companyBrief,companyError,validateCompanyDraft,companyBoard,companyCalendarAnchor,companyCalendarShift,companyCalendarWeek,companyMinorAmount,companyPlanDate,companyPlanCandidate,companyPlanTitles,companyDispatchDay,companyEditorialText,companyContractDiff,companyContractReport} from '../company.mjs';
+import {companyClient,companyBrief,companyError,validateCompanyDraft,companyBoard,companyCalendarAnchor,companyCalendarShift,companyCalendarWeek,companyMinorAmount,companyPlanDate,companyPlanCandidate,companyPlanTitles,companyDispatchDay,companyEditorialText,companyContractDiff,companyContractReport,companyEconomicsPoints,companyEconomicsScenario,companyEconomicsSummary} from '../company.mjs';
 
 test('Company endpoint sends CSRF and immutable account on all writes, aborts stale response',async()=>{
  const account='0'.repeat(24);let active=account;
@@ -201,4 +201,32 @@ test('Company contract diff reconstructs new text without joining or dropping re
   }
   applied.push(...original.slice(cursor));assert.equal(applied.join('\n'),after);
  }
+});
+
+test('Company economics keeps adjustments exact and does not divide by zero',()=>{
+ assert.equal(companyEconomicsPoints('−12,25'),-1225);
+ assert.equal(companyEconomicsPoints('+10'),1000);
+ assert.equal(companyEconomicsPoints('-0'),0);
+ assert.throws(()=>companyEconomicsPoints('200,01'));
+ assert.throws(()=>companyEconomicsPoints('1e2'));
+ assert.throws(()=>companyEconomicsPoints('-100,01'));
+ assert.deepEqual(companyEconomicsScenario(10000,6000,1000,500),{
+  before:{revenue:10000,cost:6000,contribution:4000,margin:.4},
+  after:{revenue:11000,cost:6300,contribution:4700,margin:4700/11000},delta:700});
+ assert.equal(companyEconomicsScenario(1,0,5000,0).after.revenue,2);
+ assert.equal(companyEconomicsScenario(100,120,-10000,0).after.margin,null);
+ assert.equal(companyEconomicsScenario(100,120,0,0).before.contribution,-20);
+ assert.throws(()=>companyEconomicsScenario(100,null,0,0));
+});
+test('Company economics separates currencies and never treats unknown cost as zero',()=>{
+ const input={a:{currency:'TRY',expected_minor:10000,cost_minor:5000},b:{currency:'TRY',expected_minor:30000,cost_minor:10000},
+  c:{currency:'TRY',expected_minor:5000},d:{currency:'EUR',expected_minor:9000},
+  e:{currency:'USD',expected_minor:100,cost_minor:0}};
+ const copy=structuredClone(input);
+ const out=companyEconomicsSummary(input);
+ assert.deepEqual(out.TRY,{known:2,missing:1,revenue:40000,cost:15000,missingRevenue:5000,contribution:25000,margin:.625});
+ assert.equal(out.EUR.margin,null);
+ assert.equal(out.EUR.contribution,null);
+ assert.equal(out.USD.margin,1);
+ assert.deepEqual(input,copy);
 });

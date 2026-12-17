@@ -192,6 +192,43 @@ function companyPaymentAmount(value,currency){
 function companyPaymentText(value,currency){
  return currency==='JPY'?String(value):(Math.floor(value/100)+'.'+String(value%100).padStart(2,'0'));
 }
+const ECONOMICS_MAX_MINOR=1000000000000;
+const validEconomicsAmount=x=>Number.isSafeInteger(x)&&x>=0&&x<=ECONOMICS_MAX_MINOR;
+export function companyEconomicsPoints(raw){
+ const line=String(raw??'').trim().replace('−','-').replace(',','.');
+ const bad=()=>new Error('Укажи изменение от −100% до +200%, до двух знаков после запятой.');
+ if(!/^[+-]?\d{1,3}(?:\.\d{1,2})?$/u.test(line))throw bad();
+ const [whole,fraction='']=line.replace(/^[+-]/u,'').split('.');
+ const points=(Number(whole)*100+Number(fraction.padEnd(2,'0')))*(line.startsWith('-')?-1:1);
+ if(points<-10000||points>20000)throw bad();
+ return points||0;
+}
+export function companyEconomicsScenario(revenue,cost,pricePoints,costPoints){
+ if(!validEconomicsAmount(revenue)||revenue===0||!validEconomicsAmount(cost))
+  throw new Error('Для расчёта нужны ожидаемая выручка больше нуля и известные прямые расходы.');
+ if([pricePoints,costPoints].some(x=>!Number.isInteger(x)||x<-10000||x>20000))
+  throw new Error('Изменение должно быть от −100% до +200%.');
+ const scale=(value,points)=>Number((BigInt(value)*BigInt(10000+points)+5000n)/10000n);
+ const metrics=(revenue,cost)=>({revenue,cost,contribution:revenue-cost,margin:revenue>0?(revenue-cost)/revenue:null});
+ const before=metrics(revenue,cost),after=metrics(scale(revenue,pricePoints),scale(cost,costPoints));
+ return {before,after,delta:after.contribution-before.contribution};
+}
+export function companyEconomicsSummary(payments){
+ const summary={};
+ for(const current of Object.values(payments||{})){
+  if(!PAYMENT_CURRENCIES.includes(current?.currency)||!validEconomicsAmount(current.expected_minor)||current.expected_minor===0)continue;
+  const row=summary[current.currency]??={known:0,missing:0,revenue:0,cost:0,missingRevenue:0};
+  if(validEconomicsAmount(current.cost_minor)){
+   row.known++;row.revenue+=current.expected_minor;row.cost+=current.cost_minor;
+  }else{row.missing++;row.missingRevenue+=current.expected_minor;}
+ }
+ return Object.fromEntries(Object.entries(summary).map(([currency,row])=>[currency,
+  {...row,contribution:row.known?row.revenue-row.cost:null,margin:row.revenue?(row.revenue-row.cost)/row.revenue:null}]));
+}
+function companyEconomicsPercent(value){
+ return value==null?'не считается при нулевой выручке':new Intl.NumberFormat('ru',{style:'percent',maximumFractionDigits:1}).format(value);
+}
+
 export function companyDateFromLocal(value){
  if(!value)return null;
  const local=new Date(value);
@@ -487,6 +524,7 @@ export function mountCompanyWorkspace(root,{account,currentAccount,signal,isCurr
    actions.append(btn('Без ответственного',()=>briefResults('Задачи без ответственного',tasks.filter(r=>!r.assignee),'У всех задач есть ответственный.')),
     btn('Активные проекты',()=>briefResults('Активные проекты',brief.active,'Нет активных проектов.')));
    briefCard.append(el('p','Открытых задач: '+tasks.length+' · Просрочено: '+tasks.filter(r=>r.due_at&&Date.parse(r.due_at)<Date.now()).length,'field-hint'));
+   if(packet.payments)actions.append(btn('Открыть экономику работ',()=>{economics.open=true;economics.scrollIntoView({block:'nearest'});economics.querySelector('summary')?.focus();}));
    if(packet.payment_totals&&Object.keys(packet.payment_totals).length){
     const balance=el('div');balance.append(el('h4','Оплаты компании'));
     for(const [cur,total] of Object.entries(packet.payment_totals))balance.append(el('p',
@@ -949,6 +987,63 @@ export function mountCompanyWorkspace(root,{account,currentAccount,signal,isCurr
    }
    if(!records.length)payments.append(el('p','Сначала добавь работу, бронь или сделку, к которой относится оплата.','field-hint'));
   }
+  const economics=manages&&packet.payments?folds('Экономика работ'):null;
+  if(economics){
+   const history=folds('Сводка по прямым расходам'),byCurrency=companyEconomicsSummary(packet.payments);
+   if(!Object.keys(byCurrency).length)history.append(el('p','В учёте ещё нет ожидаемых оплат. Можно ввести пример вручную ниже.','field-hint'));
+   for(const [currency,totals] of Object.entries(byCurrency)){
+    const money=x=>companyPaymentAmount(x,currency),block=card(currency);
+    block.append(el('p','Расходы известны: '+totals.known+' из '+(totals.known+totals.missing)+' работ.'));
+    if(totals.known){
+     block.append(el('p','По работам с указанными расходами: выручка '+money(totals.revenue)+' · прямые расходы '+money(totals.cost)),
+      el('p','После прямых расходов: '+money(totals.contribution)+' · маржа: '+companyEconomicsPercent(totals.margin)));
+    }
+    if(totals.missing)block.append(el('p','В расчёт маржи не включено: '+totals.missing+' работ без расходов, ожидаемая выручка по ним '+money(totals.missingRevenue)+'.','field-hint'));
+    history.append(block);
+   }
+   const whatIf=card('Сценарий цены и расходов'),output=el('div'),warn=el('p',undefined,'field-hint');
+   warn.setAttribute('role','status');warn.hidden=true;
+   const choose=select({'':'Свои суммы',...Object.fromEntries(records.filter(r=>Object.hasOwn(packet.payments,r.id))
+     .map(r=>[r.id,r.title+' · '+packet.payments[r.id].currency]))},'');
+   const currency=select(Object.fromEntries(PAYMENT_CURRENCIES.map(c=>[c,c]))),expected=input('text','',{required:true,inputMode:'decimal',maxLength:16}),
+    cost=input('text','',{required:true,inputMode:'decimal',maxLength:16}),priceAdj=input('text','10',{required:true,inputMode:'decimal',maxLength:8}),
+    costAdj=input('text','0',{required:true,inputMode:'decimal',maxLength:8}),calc=el('button','Сравнить сценарий','feature-primary');
+   const status=text=>{warn.textContent=text;warn.hidden=!text;};
+   const reset=()=>{output.replaceChildren();status('');};
+   const form=fillForm(calc,()=>{
+    reset();
+    try{
+     const cur=currency.value;
+     const value=companyEconomicsScenario(companyMinorAmount(expected.value,cur),companyMinorAmount(cost.value,cur,true),
+      companyEconomicsPoints(priceAdj.value),companyEconomicsPoints(costAdj.value));
+     const money=x=>companyPaymentAmount(x,cur);
+     const show=(label,data)=>{
+      const panel=card(label);panel.append(el('p','Выручка: '+money(data.revenue)+' · прямые расходы: '+money(data.cost)),
+       el('p','После прямых расходов: '+money(data.contribution)+' · маржа: '+companyEconomicsPercent(data.margin)));return panel;
+     };
+     const caption=el('p','Изменение результата: '+(value.delta>0?'+':'')+money(value.delta));
+     caption.setAttribute('role','status');
+     output.append(caption,show('Исходные суммы',value.before),show('Сценарий',value.after),
+      el('p','Предполагаем, что объём продаж не изменится. Это не прогноз спроса и не чистая прибыль. Налоги, постоянные расходы и конвертация валют не учитываются.','field-hint'));
+    }catch(e){status(e.message||unknown);}
+   });
+   choose.onchange=()=>{
+    reset();const payment=packet.payments[choose.value];
+    if(!payment){currency.disabled=false;expected.value='';cost.value='';return;}
+    currency.value=payment.currency;currency.disabled=true;
+    expected.value=companyPaymentText(payment.expected_minor,payment.currency);
+    cost.value=payment.cost_minor==null?'':companyPaymentText(payment.cost_minor,payment.currency);
+    if(payment.cost_minor==null)status('В записи нет прямых расходов. Для сценария введи оценку вручную; в учёт она не попадёт.');
+   };
+   currency.onchange=()=>{expected.value='';cost.value='';reset();};
+   for(const node of [expected,cost,priceAdj,costAdj])node.oninput=reset;
+   form.append(field('Исходные суммы для сценария',choose),field('Валюта сценария',currency),
+    field('Ожидаемая выручка для сценария',expected),field('Прямые расходы для сценария',cost),
+    field('Изменение цены, %',priceAdj),field('Изменение прямых расходов, %',costAdj),
+    el('p','Для снижения поставь минус. Расчёт не меняет учёт оплат и цен.','field-hint'),calc);
+   whatIf.append(form,warn,output);
+   economics.append(el('p','Ожидаемая выручка по записям, не фактические поступления. Валюты считаются отдельно.','field-hint'),history,whatIf);
+  }
   const editorial=folds('PR-помощник и контент-план'), prContent=el('div'), prDraftHost=el('div'),prState=el('p',undefined,'field-hint');
   prState.setAttribute('role','status');prState.hidden=true;
   const prStatus=select({'':'Все статусы',...PR_STATES},'');
@@ -1114,7 +1209,7 @@ export function mountCompanyWorkspace(root,{account,currentAccount,signal,isCurr
   const terms={company_created:'Создана компания',record_created:'Добавлена запись',record_updated:'Изменена запись',invite_created:'Создано приглашение',invite_revoked:'Отозвано приглашение',invite_accepted:'Принято приглашение',member_updated:'Изменена роль',member_removed:'Участник удалён'};
   const events=el('ul');for(const x of audit.slice(0,15))events.append(el('li',[shownDate(x.at,zone),x.name,terms[x.action]||({'company.created':'Создана компания','record.create':'Добавлена запись','record.update':'Изменена запись','invite.create':'Создано приглашение','invite.revoke':'Отозвано приглашение','invite.accepted':'Принято приглашение','member.role':'Изменена роль','member.remove':'Закрыт доступ','client.create':'Добавлен клиент','client.update':'Изменена карточка клиента','schedule.update':'Изменены рабочие часы','payment.set':'Изменена ожидаемая оплата','payment.receipt':'Учтено поступление','payment.reverse':'Сторнирована запись об оплате','payment.cost':'Обновлены прямые расходы','plan.create':'Подтверждён план задач','editorial.create':'Сохранён PR-черновик','editorial.edit':'Изменён PR-черновик','editorial.review':'PR-текст на согласовании','editorial.approve':'PR-текст согласован','editorial.return':'PR-текст возвращён в черновики'})[x.action]||x.action].filter(Boolean).join(' · ')));
   journal.append(audit.length?events:el('p','Пока нет действий.','field-hint'));
-  workspace.replaceChildren(header,briefCard,dispatch,objects,board,calendar,clientCard,shifts,...(payments?[payments]:[]),editorial,...(contracts?[contracts]:[]),team,journal);
+  workspace.replaceChildren(header,briefCard,dispatch,objects,board,calendar,clientCard,shifts,...(payments?[payments]:[]),...(economics?[economics]:[]),editorial,...(contracts?[contracts]:[]),team,journal);
 
   function recordForm(row,draft,companyClock=false){
    const dateValue=value=>companyClock?companyLocalValue(value,zone):localDate(new Date(value||NaN));
