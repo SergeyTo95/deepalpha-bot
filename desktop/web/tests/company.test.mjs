@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {spawnSync} from 'node:child_process';
-import {companyClient,companyBrief,companyError,validateCompanyDraft,companyBoard,companyCalendarAnchor,companyCalendarShift,companyCalendarWeek,companyMinorAmount,companyPlanDate,companyPlanCandidate,companyPlanTitles} from '../company.mjs';
+import {companyClient,companyBrief,companyError,validateCompanyDraft,companyBoard,companyCalendarAnchor,companyCalendarShift,companyCalendarWeek,companyMinorAmount,companyPlanDate,companyPlanCandidate,companyPlanTitles,companyDispatchDay} from '../company.mjs';
 
 test('Company endpoint sends CSRF and immutable account on all writes, aborts stale response',async()=>{
  const account='0'.repeat(24);let active=account;
@@ -128,4 +128,29 @@ test('Company manager suggests only staff on shift and counts open tasks',()=>{
  assert.equal(companyPlanCandidate('2030-06-03T10:45',staff,{a:{days:monday},b:{days:monday},v:{days:monday}},
   [{assignee:'a',status:'todo'},{assignee:'b',status:'done'}])?.person.id,'b');
  assert.equal(companyPlanCandidate('2030-06-03T17:00',staff,{a:{days:monday}},[]),null);
+});
+
+test('Company dispatch picks civil days, preserves overnight, shows draft collisions and separate backlog',()=>{
+ const zone='Europe/Istanbul',members=[{id:'a',name:'Анна',role:'owner'},{id:'b',name:'Борис',role:'member'},{id:'v',name:'Вера',role:'viewer'}];
+ const r=(id,status,due_at,assignee='a',duration_min=60)=>({id,kind:'booking',title:id,status,due_at,assignee,duration_min});
+ const records=[r('брони','doing','2030-06-03T07:00:00Z'),r('соседняя','todo','2030-06-03T08:00:00Z'),
+  r('накладка','todo','2030-06-03T07:30:00Z'),r('ночь','doing','2030-06-03T20:30:00Z'),
+  r('поздно','todo','2030-06-03T21:15:00Z'),r('без дня','todo',null,null),
+  r('нет графика','doing','2030-06-03T06:00:00Z','b'),r('наблюдатель','todo','2030-06-03T06:00:00Z','v'),
+  r('закрыта','done','2030-06-03T06:00:00Z'),{...r('не бронь','todo','2030-06-03T06:00:00Z'),kind:'task'}];
+ const schedules={a:{days:{1:{start:'09:00',end:'18:00'}}}};
+ const f=(day,filter)=>companyDispatchDay(records,members,schedules,zone,day,filter);
+ const monday=f('2030-06-03');
+ assert.deepEqual(monday.confirmed.map(x=>x.row.id),['нет графика','брони','ночь']);
+ assert.deepEqual(monday.confirmed[0].notes,['График не задан']);
+ assert.equal(monday.confirmed[2].continuesAfter,true);
+ assert.match(monday.confirmed[2].notes[0],/Вне рабочих часов/);
+ assert.deepEqual(monday.drafts.find(x=>x.row.id==='соседняя').notes,[]);
+ assert.match(monday.drafts.find(x=>x.row.id==='накладка').notes[0],/Пересекается/);
+ assert.deepEqual(monday.undated.map(x=>x.row.id),['без дня']);
+ assert.equal(monday.done.length,1);
+ assert.deepEqual(f('2030-06-03',{assignee:'unassigned'}).drafts.map(x=>x.row.id),['наблюдатель']);
+ assert.equal(f('2030-06-04',{assignee:'a'}).confirmed[0].continues,true);
+ assert.match(f('2030-06-04').drafts[0].notes.join(),/Пересекается/);
+ assert.equal(f('2030-06-04',{assignee:'a'}).undated.length,0);
 });

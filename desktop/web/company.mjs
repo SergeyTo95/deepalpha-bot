@@ -107,18 +107,25 @@ async function requestCompanyPlan(goal,signal){
  return companyPlanTitles(result.text);
 }
 
+function civilFormatter(zone){
+ const formatter=new Intl.DateTimeFormat('en-GB',{timeZone:zone,year:'numeric',month:'2-digit',day:'2-digit',
+  hour:'2-digit',minute:'2-digit',hourCycle:'h23'});
+ return instant=>{
+  const p=Object.fromEntries(formatter.formatToParts(instant).map(x=>[x.type,x.value]));
+  return p.year+'-'+p.month+'-'+p.day+'T'+p.hour+':'+p.minute;
+ };
+}
+function companyLocalValue(value,zone){
+ const stamp=Date.parse(value||'');
+ return Number.isFinite(stamp)?civilFormatter(zone)(stamp):'';
+}
 export function companyPlanDate(value,zone){
  if(!value)return null;
  const invalid=()=>new Error('Проверь срок: укажи существующую дату и время в часовом поясе компании.');
  if(!/^20\d{2}-\d{2}-\d{2}T\d{2}:\d{2}$/u.test(value))throw invalid();
  const wall=Date.parse(value+':00Z');
  if(!Number.isFinite(wall)||new Date(wall).toISOString().slice(0,16)!==value)throw invalid();
- const formatter=new Intl.DateTimeFormat('en-GB',{timeZone:zone,year:'numeric',month:'2-digit',day:'2-digit',
-  hour:'2-digit',minute:'2-digit',hourCycle:'h23'});
- const formatted=instant=>{
-  const p=Object.fromEntries(formatter.formatToParts(instant).map(x=>[x.type,x.value]));
-  return p.year+'-'+p.month+'-'+p.day+'T'+p.hour+':'+p.minute;
- };
+ const formatted=civilFormatter(zone);
  const offsets=new Set([-36,-12,0,12,36].map(h=>{const t=wall+h*3600000;return Date.parse(formatted(t)+':00Z')-t;}));
  const matches=[...offsets].map(offset=>wall-offset).filter(t=>formatted(t)===value);
  if(matches.length!==1)throw invalid();
@@ -219,6 +226,49 @@ export function companyCalendarWeek(records,zone,anchor,filter={}){
  for(const cell of days)cell.entries.sort((a,b)=>Number(b.continues)-Number(a.continues)||a.start-b.start||a.row.title.localeCompare(b.row.title,'ru'));
  return days;
 }
+export function companyDispatchDay(records,members,schedules,zone,day,filter={}){
+ const people=new Map(members.filter(p=>Object.hasOwn(ROLES,p.role)&&p.role!=='viewer').map(p=>[p.id,p.name]));
+ const activeMember=row=>people.has(row.assignee)?row.assignee:null;
+ const match=row=>filter.assignee==='unassigned'?!activeMember(row):!filter.assignee||row.assignee===filter.assignee;
+ const dated=companyCalendarWeek(records,zone,day,{kind:'booking'}).find(d=>d.day===day);
+ const grouped={confirmed:[],drafts:[],done:[],undated:[]};
+ const confirmed=records.filter(row=>row.kind==='booking'&&row.status==='doing'&&activeMember(row)&&
+  Number.isInteger(row.duration_min)&&row.duration_min>0&&row.duration_min<=720).map(row=>{
+   const start=Date.parse(row.due_at||'');
+   return {row,start,last:start+row.duration_min*60000};
+  });
+ for(const event of dated.entries){
+  const {row,start,last,continues,continuesAfter}=event;
+  if(!match(row))continue;
+  const who=activeMember(row),notes=[];
+  if(row.status!=='done'){
+   if(!who)notes.push('Без ответственного');
+   if(who){
+    const schedule=schedules[who]?.days;
+    const weekday=new Date(day+'T00:00:00Z').getUTCDay()||7,period=schedule?.[weekday];
+    if(schedule==null)notes.push('График не задан');
+    else if(!period||continues||continuesAfter)notes.push('Вне рабочих часов');
+    else {
+     try{
+      const shiftStart=Date.parse(companyPlanDate(day+'T'+period.start,zone));
+      const shiftEnd=Date.parse(companyPlanDate(day+'T'+period.end,zone));
+      if(start<shiftStart||last>shiftEnd)notes.push('Вне рабочих часов');
+     }catch{notes.push('Рабочие часы на эту дату не удалось проверить');}
+    }
+    if(row.status==='todo'&&last>start&&confirmed.some(e=>e.row.assignee===who&&start<e.last&&e.start<last))
+     notes.push('Пересекается с подтверждённой бронью этого сотрудника');
+   }
+  }
+  grouped[{doing:'confirmed',todo:'drafts',done:'done'}[row.status]].push({...event,person:people.get(who),notes});
+ }
+ for(const row of records){
+  if(row.kind!=='booking'||row.status!=='todo'||!match(row)||Number.isFinite(Date.parse(row.due_at||'')))continue;
+  const who=activeMember(row);
+  grouped.undated.push({row,person:people.get(who),notes:who?[]:['Без ответственного']});
+ }
+ grouped.undated.sort((a,b)=>a.row.title.localeCompare(b.row.title,'ru'));
+ return grouped;
+}
 export function companyBoard(records,clients,filters={}){
  const normalize=value=>String(value||'').normalize('NFKC').trim().toLocaleLowerCase('ru');
  const names=new Map(clients.map(x=>[x.id,x.name]));
@@ -255,7 +305,7 @@ export function mountCompanyWorkspace(root,{account,currentAccount,signal,isCurr
  const alive=()=>!signal?.aborted&&isCurrent()&&currentAccount()===account&&root.isConnected;
  const say=(value)=>{state.textContent=value;state.hidden=!value;};
  let listSeq=0,viewSeq=0,selected=null,busy=false;
- const showPayments=new Set();
+ const showPayments=new Set(),dispatchPrefs=new Map();
  const call=(path,opts={})=>request(path,{...opts,signal});
  const report=(e)=>{if(!alive()||e.name==='AbortError')return;if(e.status===401)onUnauthorized();say(e.message||unknown);};
  const fillForm=(button,handler)=>{const f=el('form',undefined,'feature-form');
@@ -365,6 +415,7 @@ export function mountCompanyWorkspace(root,{account,currentAccount,signal,isCurr
    actions.append(btn('Мои задачи',()=>briefResults('Мои открытые задачи',
     records.filter(r=>r.kind==='task'&&r.status!=='done'&&packet.member_id&&r.assignee===packet.member_id),'На тебя нет открытых задач.')));
   }
+  actions.append(btn('Диспетчер выездов и броней',()=>{dispatch.open=true;dispatch.scrollIntoView({block:'nearest'});dispatch.querySelector('summary')?.focus();}));
   if(writable){
    const draft=folds('Описать дело Велии'),text=el('textarea'),result=el('div');
    text.maxLength=700;text.required=true;text.rows=3;
@@ -562,6 +613,53 @@ export function mountCompanyWorkspace(root,{account,currentAccount,signal,isCurr
     field('Показать в календаре',what),calendarBody);
   calendar.ontoggle=()=>{if(calendar.open)renderCalendar();};
 
+  const dispatch=folds('Диспетчер выездов и броней'),dispatchBody=el('div'),dispatchNav=el('div',undefined,'feature-actions');
+  const previousDispatch=dispatchPrefs.get(company.id);
+  const dispatchDate=input('date',previousDispatch?.day||now());
+  const dispatchPerson=select({'':'Вся команда',unassigned:'Без ответственного',
+   ...Object.fromEntries(members.filter(p=>p.role!=='viewer').map(m=>[m.id,m.id===packet.member_id?m.name+' (я)':m.name]))},
+   previousDispatch?.person??(role==='member'&&packet.member_id?packet.member_id:''));
+  if(dispatchPerson.selectedIndex<0)dispatchPerson.value='';
+  dispatch.open=Boolean(previousDispatch?.open);
+  function drawDispatch(){
+   if(!dispatchDate.value)return;
+   const day=dispatchDate.value;
+   try{
+    const lanes=companyDispatchDay(records,members,schedules,zone,day,{assignee:dispatchPerson.value});
+    const shown=el('p',formatDay(day)+' · подтверждено: '+lanes.confirmed.length+' · черновиков: '+lanes.drafts.length,
+     'field-hint');shown.setAttribute('aria-live','polite');
+    const children=[shown];
+    for(const [key,title] of [['confirmed','Подтверждены'],['drafts','Нужно подтвердить'],['undated','Без даты · все дни'],['done','Завершены']]){
+     const part=folds(title+' · '+lanes[key].length);part.open=key!=='done'&&lanes[key].length>0;
+     if(!lanes[key].length)part.append(el('p',key==='undated'?'Нет черновиков без даты.':'Ничего нет в этой группе.','field-hint'));
+     for(const event of lanes[key]){
+      const {row,start,last,continues,continuesAfter,person,notes}=event;
+      const client=clients.find(c=>c.id===row.client_id);
+      const line=card(row.title);
+      const time=start!==undefined?(continues?'С начала дня':clock(start))+' → '+(continuesAfter?'до конца дня':clock(last)):'Время не назначено';
+      line.append(el('p',[time,person,client?.name].filter(Boolean).join(' · ')));
+      if(notes.length)line.append(el('p',notes.join(' · '),'field-hint'));
+      if(writable&&row.revision!=null){
+       const open=btn('Проверить и открыть бронь',()=>{const edit=recordForm(row,null,true);edit.open=true;open.replaceWith(edit);edit.querySelector('summary')?.focus();});
+       line.append(open);
+      }else if(row.detail){const detail=folds('Подробнее');detail.append(el('p',row.detail));line.append(detail);}
+      part.append(line);
+     }
+     children.push(part);
+    }
+    dispatchPrefs.set(company.id,{day,person:dispatchPerson.value,open:dispatch.open});
+    dispatchBody.replaceChildren(...children);
+   }catch(e){report(e);}
+  }
+  function setDispatchDay(day){dispatchDate.value=day;drawDispatch();}
+  dispatchNav.append(btn('Предыдущий день',()=>setDispatchDay(companyCalendarShift(dispatchDate.value||now(),-1))),
+    btn('Сегодня',()=>setDispatchDay(now())),btn('Следующий день',()=>setDispatchDay(companyCalendarShift(dispatchDate.value||now(),1))));
+  dispatchDate.onchange=()=>{if(!dispatchDate.value)dispatchDate.value=now();drawDispatch();};
+  dispatchPerson.onchange=drawDispatch;
+  dispatch.ontoggle=()=>{if(dispatch.open)drawDispatch();else{const prefs=dispatchPrefs.get(company.id);if(prefs)prefs.open=false;}};
+  dispatch.append(el('p','Дневной список внутренних броней. Часовой пояс: '+zone+'. Время в пути и личные календари не проверяются.','field-hint'),
+   dispatchNav,field('Дата диспетчера',dispatchDate),field('Ответственный в диспетчере',dispatchPerson),dispatchBody);
+  if(dispatch.open)drawDispatch();
   const clientCard=card('Клиенты и контрагенты'),clientList=el('div');
   const clientFind=input('search','',{placeholder:'Имя или организация'}),archived=input('checkbox');
   const clientView=()=>{
@@ -770,19 +868,21 @@ export function mountCompanyWorkspace(root,{account,currentAccount,signal,isCurr
   const terms={company_created:'Создана компания',record_created:'Добавлена запись',record_updated:'Изменена запись',invite_created:'Создано приглашение',invite_revoked:'Отозвано приглашение',invite_accepted:'Принято приглашение',member_updated:'Изменена роль',member_removed:'Участник удалён'};
   const events=el('ul');for(const x of audit.slice(0,15))events.append(el('li',[shownDate(x.at,zone),x.name,terms[x.action]||({'company.created':'Создана компания','record.create':'Добавлена запись','record.update':'Изменена запись','invite.create':'Создано приглашение','invite.revoke':'Отозвано приглашение','invite.accepted':'Принято приглашение','member.role':'Изменена роль','member.remove':'Закрыт доступ','client.create':'Добавлен клиент','client.update':'Изменена карточка клиента','schedule.update':'Изменены рабочие часы','payment.set':'Изменена ожидаемая оплата','payment.receipt':'Учтено поступление','payment.reverse':'Сторнирована запись об оплате','payment.cost':'Обновлены прямые расходы','plan.create':'Подтверждён план задач'})[x.action]||x.action].filter(Boolean).join(' · ')));
   journal.append(audit.length?events:el('p','Пока нет действий.','field-hint'));
-  workspace.replaceChildren(header,briefCard,objects,board,calendar,clientCard,shifts,...(payments?[payments]:[]),team,journal);
+  workspace.replaceChildren(header,briefCard,dispatch,objects,board,calendar,clientCard,shifts,...(payments?[payments]:[]),team,journal);
 
-  function recordForm(row,draft){
+  function recordForm(row,draft,companyClock=false){
+   const dateValue=value=>companyClock?companyLocalValue(value,zone):localDate(new Date(value||NaN));
+   const toUTC=value=>companyClock?companyPlanDate(value,zone):companyDateFromLocal(value);
    const details=folds(row?'Редактировать':'Добавить запись'),kind=select(labels,row?.kind||draft?.kind||'task'),
     title=input('text',row?.title||draft?.title||'',{maxLength:150,required:true}),detail=el('textarea'),
-    status=select(STATUSES,row?.status||'todo'),due=input('datetime-local',localDate(new Date(row?.due_at||NaN))),
+    status=select(STATUSES,row?.status||'todo'),due=input('datetime-local',dateValue(row?.due_at)),
     duration=input('number',row?.duration_min??60,{min:5,max:720,step:1});
    detail.rows=3;detail.maxLength=2000;detail.value=row?.detail||draft?.detail||'';
    const assignee=select({'':'Не назначен',...Object.fromEntries(members.map(m=>[m.id,m.name]))},row?.assignee==null?'':String(row.assignee));
    const project=select({'':'Без проекта',...Object.fromEntries(records.filter(r=>r.kind==='project').map(r=>[r.id,r.title]))},row?.project_id==null?'':String(row.project_id));
    const submit=el('button',row?'Сохранить запись':'Добавить запись','feature-primary');
    const f=fillForm(submit,async()=>{
-    let due_at;try{due_at=companyDateFromLocal(due.value);}
+    let due_at;try{due_at=toUTC(due.value);}
     catch(e){say(e.message);due.focus();return;}
     const booking=kind.value==='booking';
     if(booking&&!due_at){say('Укажи дату и время начала брони.');due.focus();return;}
@@ -797,13 +897,13 @@ export function mountCompanyWorkspace(root,{account,currentAccount,signal,isCurr
     const chosenCompany=company.id;
     checkSlot.disabled=true;
     try{
-     const start=companyDateFromLocal(due.value);
+     const start=toUTC(due.value);
      if(!start)throw Error('Сначала укажи день и примерное время.');
      const result=await call(prefix+'/booking-preview',{method:'POST',data:{due_at:start,duration_min:Number(duration.value),assignee:assignee.value||null,...(row?.id?{booking_id:row.id}:{})}});
      if(!alive()||selected!==chosenCompany||!checkSlot.isConnected)return;
      const slot=result.suggestion;
      if(!slot){say(result.reason==='schedule_missing'?'У выбранного сотрудника нет графика для подбора.':result.schedule_mode==='working_hours'?'Нет окна по рабочим часам и броням в ближайшие четыре часа в этот день.':'По внутренним броням нет окна в ближайшие четыре часа в этот день.');return;}
-     due.value=localDate(new Date(slot.due_at));assignee.value=slot.assignee;
+     due.value=dateValue(slot.due_at);assignee.value=slot.assignee;
      say('Предложено '+shownDate(slot.due_at,zone)+' · '+slot.name+'. '+(result.schedule_mode==='working_hours'?'Учтены рабочие часы и брони. ':'Проверены только брони: рабочие часы не заданы. ')+'Это черновик. Для брони выбери «В работе» и сохрани.');
     }catch(e){if(selected===chosenCompany)report(e);}
     finally{checkSlot.disabled=false;}
@@ -815,7 +915,7 @@ export function mountCompanyWorkspace(root,{account,currentAccount,signal,isCurr
    kind.onchange=useKind;useKind();
    if(!row)f.append(field('Тип записи',kind));
    f.append(field('Название',title),field('Описание',detail),field('Статус',status),projectField,field('Клиент или контрагент',client),field('Ответственный',assignee),
-    field('Срок / начало брони',due),el('p','Поле времени использует часовой пояс этого устройства: '+zoneOf()+'. В списке время показано по поясу компании: '+zone+'.','field-hint'),durationField,checkSlot,submit);
+    field('Срок / начало брони',due),el('p',companyClock?'Поле времени использует часовой пояс компании: '+zone+'.':'Поле времени использует часовой пояс этого устройства: '+zoneOf()+'. В списке время показано по поясу компании: '+zone+'.','field-hint'),durationField,checkSlot,submit);
    details.append(f);return details;
   }
  }
