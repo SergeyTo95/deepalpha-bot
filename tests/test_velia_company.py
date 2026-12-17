@@ -81,6 +81,27 @@ def test_company_routes_multiple_accounts(tmp_path):
             assert preview["suggestion"]["due_at"] == "2026-12-17T09:00:00+00:00"
             assert len((await call("o","GET",base))["records"]) == 2
             await call("v","POST",base+"/booking-preview",{"due_at":"2026-12-17T08:30:00Z"},expected=403)
+            sh=base+"/schedules/"+member["id"]
+            days={"4":{"start":"12:30","end":"17:00"}}
+            await call("m","PATCH",sh,{"days":days,"revision":0},expected=403)
+            await call("o","PATCH",sh,{"days":{"4":{"start":"17:00","end":"12:30"}},"revision":0},expected=400)
+            shift = (await call("a","PATCH",sh,{"days":days,"revision":0}))["schedule"]
+            assert shift=={"revision":1,"days":days}
+            await call("o","PATCH",sh,{"days":None,"revision":0},expected=409)
+            assert (await call("v","GET",base))["schedules"][member["id"]]==shift
+            chosen = (await call("m","POST",base+"/booking-preview",{"due_at":"2026-12-17T08:00:00Z",
+                                "assignee":member["id"],"duration_min":45}))
+            assert chosen["schedule_mode"]=="working_hours"
+            assert chosen["suggestion"]["due_at"]=="2026-12-17T09:30:00+00:00"
+            assert (await call("o","POST",base+"/booking-preview",{"due_at":"2026-12-18T08:00:00Z"}))["suggestion"] is None
+            owner_id=next(x["id"] for x in (await call("o","GET",base))["members"] if x["role"]=="owner")
+            assert (await call("o","POST",base+"/booking-preview",{"due_at":"2026-12-17T08:00:00Z",
+                          "assignee":owner_id}))["reason"]=="schedule_missing"
+            await call("o","PATCH",sh,{"days":None,"revision":1})
+            fallback=await call("m","POST",base+"/booking-preview",{"due_at":"2026-12-17T08:00:00Z",
+                          "assignee":member["id"],"booking_id":booked["id"]})
+            assert fallback["schedule_mode"]=="bookings_only"
+            assert fallback["suggestion"]["due_at"]=="2026-12-17T08:00:00+00:00"
             await call("o","POST",base+"/records",dict(existing,due_at="2026-12-17T09:00:00Z"))
             changed = (await call("o","PATCH",crm_path,{"revision":1,"status":"archived"}))["client"]
             assert changed["status"] == "archived"
@@ -131,3 +152,16 @@ def test_expiry_and_atomic_conflicts(tmp_path):
         return "ok"
     with ThreadPoolExecutor(2) as pool:
         assert sorted(pool.map(patch,["One","Two"])) == ["company_conflict","ok"]
+
+
+def test_working_hours_handle_dst_safely():
+    from datetime import date
+    from zoneinfo import ZoneInfo
+    from desktop.company import unique_local_instant, working_bounds
+    zone = ZoneInfo("America/New_York")
+    assert unique_local_instant(datetime(2026, 3, 8, 2, 15), zone) is None
+    assert unique_local_instant(datetime(2026, 11, 1, 1, 15), zone) is None
+    bounds = working_bounds({"days":{"7":{"start":"01:00","end":"05:00"}}}, date(2026,3,8), zone)
+    assert bounds[0].isoformat()=="2026-03-08T06:00:00+00:00"
+    assert bounds[1].isoformat()=="2026-03-08T09:00:00+00:00"
+    assert working_bounds({"days":{"7":{"start":"01:00","end":"05:00"}}}, date(2026,11,1), zone) is None

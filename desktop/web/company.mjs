@@ -5,6 +5,7 @@ const ROLES={owner:'Владелец',manager:'Руководитель',member:
 const STATUSES={todo:'К выполнению',doing:'В работе',done:'Готово'};
 const CLIENT_STATES={lead:'Новый',active:'Активный',archived:'Архив'};
 const CLIENT_KINDS={person:'Человек',organization:'Организация'};
+const WORK_DAYS=['Понедельник','Вторник','Среда','Четверг','Пятница','Суббота','Воскресенье'];
 const TEMPLATES={general:'Универсальная',florist:'Цветочный магазин',cleaning:'Клининг',carwash:'Автомойка',venture:'Венчурный фонд'};
 const zoneOf=()=>Intl.DateTimeFormat().resolvedOptions().timeZone||'UTC';
 const accountCode=/^[a-f0-9]{24}$/u;
@@ -20,6 +21,7 @@ export function companyError(status,code){
   company_assignee_invalid:'Выбери действующего участника компании.',
   company_client_invalid:'Этот клиент недоступен. Выбери активную карточку в этой компании.',
   company_client_not_found:'Карточка клиента недоступна в этой компании.',
+  company_schedule_invalid:'Рабочий интервал должен начинаться раньше окончания в тот же день.',
  };
  if(Object.hasOwn(specific,code))return specific[code];
  if(status===401||code==='account_changed')return 'Аккаунт сменился или сессия закончилась. Открой раздел заново.';
@@ -239,6 +241,7 @@ export function mountCompanyWorkspace(root,{account,currentAccount,signal,isCurr
   try{new Intl.DateTimeFormat('ru',{timeZone:zone});}catch{zone='UTC';}
   const records=Array.isArray(packet.records)?packet.records:[],members=Array.isArray(packet.members)?packet.members:[];
   const clients=Array.isArray(packet.clients)?packet.clients:[];
+  const schedules=packet.schedules&&typeof packet.schedules==='object'?packet.schedules:{};
   const writable=['owner','manager','member'].includes(role),manages=['owner','manager'].includes(role);
   const prefix='companies/'+pathId(company.id);
   const header=card(company.name);header.append(el('p',(TEMPLATES[company.template]||'Универсальная')+' · '+(ROLES[role]||'Наблюдатель')+' · '+zone));
@@ -347,6 +350,11 @@ export function mountCompanyWorkspace(root,{account,currentAccount,signal,isCurr
    for(const day of days){
     const dayTitle=formatDay(day.day)+(day.day===now()?' · Сегодня':'')+(day.confirmed?' · Подтверждено: '+day.confirmed:'');
     const group=folds(dayTitle);group.open=Boolean(day.entries.length)||day.day===now();
+    if(assigned.value&&assigned.value!=='unassigned'){
+     const days=schedules[assigned.value]?.days,dayIndex=new Date(day.day+'T00:00:00Z').getUTCDay()||7;
+     const hours=days?.[dayIndex];
+     group.append(el('p',days==null?'График не задан.':hours?'Рабочие часы: '+hours.start+'–'+hours.end:'По графику нерабочий день.','field-hint'));
+    }
     if(!day.entries.length)group.append(el('p','Нет записей в календаре компании.','field-hint'));
     for(const event of day.entries){
      const {row,start,last,continues,continuesAfter}=event;
@@ -370,7 +378,7 @@ export function mountCompanyWorkspace(root,{account,currentAccount,signal,isCurr
   calendarNav.append(btn('Предыдущая неделя',()=>navigate(companyCalendarShift(anchor,-7))),
     btn('Текущая неделя',()=>navigate(now())),btn('Следующая неделя',()=>navigate(companyCalendarShift(anchor,7))));
   pick.onchange=()=>{if(pick.value)navigate(pick.value);};assigned.onchange=what.onchange=renderCalendar;
-  calendar.append(el('p','Часовой пояс: '+zone+'. Только записи этой компании; личные календари и рабочие смены не учитываются.','field-hint'),
+  calendar.append(el('p','Часовой пояс: '+zone+'. Только записи компании. Выбери сотрудника, чтобы увидеть и его рабочие часы; личные календари не учитываются.','field-hint'),
     calendarNav,field('День недели для просмотра',pick),field('Сотрудник в календаре',assigned),
     field('Показать в календаре',what),calendarBody);
   calendar.ontoggle=()=>{if(calendar.open)renderCalendar();};
@@ -413,6 +421,58 @@ export function mountCompanyWorkspace(root,{account,currentAccount,signal,isCurr
     field('Контакт, виден редакторам',contact),field('Заметка, видна редакторам',note),send);
    panel.append(form);return panel;
   }
+  const shifts=folds('Рабочие часы команды');
+  shifts.append(el('p','Повторяются каждую неделю, часовой пояс '+zone+'. Это рабочие часы, не отпуска и не личные календари.','field-hint'));
+  for(const person of members.filter(p=>['owner','manager','member'].includes(p.role))){
+   const stored=schedules[person.id]||{revision:0,days:null};
+   const has=stored.days!=null;
+   const entry=folds(person.name+' · '+(has?'График задан':'Без графика'));
+   if(has){
+    const list=el('ul');
+    for(const [i,label] of WORK_DAYS.entries()){
+     const work=stored.days[String(i+1)];
+     list.append(el('li',label+': '+(work?work.start+'–'+work.end:'нерабочий')));
+    }
+    entry.append(list);
+   }
+   if(manages){
+    const configure=btn('Настроить часы',()=>{
+     const enabled=input('checkbox');enabled.checked=has;
+     const formRows=el('div'),save=el('button','Сохранить график','feature-primary');
+     const times=WORK_DAYS.map((label,i)=>{
+      const existing=stored.days?.[String(i+1)],active=input('checkbox');active.checked=Boolean(existing);
+      const begin=input('time',existing?.start||'09:00'),end=input('time',existing?.end||'18:00');
+      const fieldset=el('fieldset');fieldset.append(el('legend',label),
+       field('Рабочий день: '+label,active),field('Начало: '+label,begin),field('Окончание: '+label,end));
+      formRows.append(fieldset);return {active,begin,end};
+     });
+     const sync=()=>{formRows.hidden=!enabled.checked;for(const row of times){
+       row.begin.disabled=row.end.disabled=!enabled.checked||!row.active.checked;
+       row.begin.required=row.end.required=enabled.checked&&row.active.checked;
+     }};
+     for(const row of times)row.active.onchange=sync;
+     enabled.onchange=sync;
+     const standard=btn('Пн–пт, 09:00–18:00',()=>{
+      enabled.checked=true;
+      times.forEach((t,i)=>{t.active.checked=i<5;t.begin.value='09:00';t.end.value='18:00';});sync();
+     });
+     const form=fillForm(save,()=>{
+      const days=enabled.checked?{}:null;
+      if(days)for(const [i,row] of times.entries())if(row.active.checked){
+       if(!row.begin.value||!row.end.value||row.begin.value>=row.end.value){
+        say('Проверь начало и окончание: '+WORK_DAYS[i]+'.');return;
+       }
+       days[i+1]={start:row.begin.value,end:row.end.value};
+      }
+      void mutate(prefix+'/schedules/'+pathId(person.id),'PATCH',{days,revision:stored.revision},{guard:save});
+     });
+     form.append(field('Использовать рабочий график',enabled),standard,formRows,save);
+     sync();configure.replaceWith(form);
+    });
+    entry.append(configure);
+   }
+   shifts.append(entry);
+  }
   const team=card('Команда');
   const roleOptions=role==='owner'?{manager:ROLES.manager,member:ROLES.member,viewer:ROLES.viewer}:{member:ROLES.member,viewer:ROLES.viewer};
   for(const m of members){
@@ -449,9 +509,9 @@ export function mountCompanyWorkspace(root,{account,currentAccount,signal,isCurr
   }
   const journal=card('Журнал действий'),audit=Array.isArray(packet.audit)?packet.audit:[];
   const terms={company_created:'Создана компания',record_created:'Добавлена запись',record_updated:'Изменена запись',invite_created:'Создано приглашение',invite_revoked:'Отозвано приглашение',invite_accepted:'Принято приглашение',member_updated:'Изменена роль',member_removed:'Участник удалён'};
-  const events=el('ul');for(const x of audit.slice(0,15))events.append(el('li',[shownDate(x.at,zone),x.name,terms[x.action]||({'company.created':'Создана компания','record.create':'Добавлена запись','record.update':'Изменена запись','invite.create':'Создано приглашение','invite.revoke':'Отозвано приглашение','invite.accepted':'Принято приглашение','member.role':'Изменена роль','member.remove':'Закрыт доступ','client.create':'Добавлен клиент','client.update':'Изменена карточка клиента'})[x.action]||x.action].filter(Boolean).join(' · ')));
+  const events=el('ul');for(const x of audit.slice(0,15))events.append(el('li',[shownDate(x.at,zone),x.name,terms[x.action]||({'company.created':'Создана компания','record.create':'Добавлена запись','record.update':'Изменена запись','invite.create':'Создано приглашение','invite.revoke':'Отозвано приглашение','invite.accepted':'Принято приглашение','member.role':'Изменена роль','member.remove':'Закрыт доступ','client.create':'Добавлен клиент','client.update':'Изменена карточка клиента','schedule.update':'Изменены рабочие часы'})[x.action]||x.action].filter(Boolean).join(' · ')));
   journal.append(audit.length?events:el('p','Пока нет действий.','field-hint'));
-  workspace.replaceChildren(header,briefCard,objects,board,calendar,clientCard,team,journal);
+  workspace.replaceChildren(header,briefCard,objects,board,calendar,clientCard,shifts,team,journal);
 
   function recordForm(row,draft){
    const details=folds(row?'Редактировать':'Добавить запись'),kind=select(labels,row?.kind||draft?.kind||'task'),
@@ -480,12 +540,12 @@ export function mountCompanyWorkspace(root,{account,currentAccount,signal,isCurr
     try{
      const start=companyDateFromLocal(due.value);
      if(!start)throw Error('Сначала укажи день и примерное время.');
-     const result=await call(prefix+'/booking-preview',{method:'POST',data:{due_at:start,duration_min:Number(duration.value),assignee:assignee.value||null}});
+     const result=await call(prefix+'/booking-preview',{method:'POST',data:{due_at:start,duration_min:Number(duration.value),assignee:assignee.value||null,...(row?.id?{booking_id:row.id}:{})}});
      if(!alive()||selected!==chosenCompany||!checkSlot.isConnected)return;
      const slot=result.suggestion;
-     if(!slot){say('По внутренним броням нет окна в ближайшие четыре часа в этот день.');return;}
+     if(!slot){say(result.reason==='schedule_missing'?'У выбранного сотрудника нет графика для подбора.':result.schedule_mode==='working_hours'?'Нет окна по рабочим часам и броням в ближайшие четыре часа в этот день.':'По внутренним броням нет окна в ближайшие четыре часа в этот день.');return;}
      due.value=localDate(new Date(slot.due_at));assignee.value=slot.assignee;
-     say('Предложено '+shownDate(slot.due_at,zone)+' · '+slot.name+'. Это только черновик. Для брони выбери «В работе» и сохрани.');
+     say('Предложено '+shownDate(slot.due_at,zone)+' · '+slot.name+'. '+(result.schedule_mode==='working_hours'?'Учтены рабочие часы и брони. ':'Проверены только брони: рабочие часы не заданы. ')+'Это черновик. Для брони выбери «В работе» и сохрани.');
     }catch(e){if(selected===chosenCompany)report(e);}
     finally{checkSlot.disabled=false;}
    });

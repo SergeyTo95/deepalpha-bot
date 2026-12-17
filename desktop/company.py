@@ -34,6 +34,7 @@ MAX_MEMBERS = 40
 MAX_RECORDS = 400
 MAX_COMPANIES = 30
 MAX_INVITES = 30
+WALL_CLOCK = re.compile(r"(?:[01][0-9]|2[0-3]):[0-5][0-9]\Z")
 INVITE_TTL = 7 * 86400
 
 
@@ -59,6 +60,43 @@ def utc_time(value):
         return dt.astimezone(timezone.utc).isoformat(timespec="seconds")
     except (ValueError, OverflowError):
         raise MissionError("company_invalid_time", 400) from None
+
+
+def working_days(value):
+    if value is None:
+        return None
+    require(isinstance(value, dict) and len(value) <= 7, "company_schedule_invalid")
+    result = {}
+    for day, period in value.items():
+        require(day in {"1","2","3","4","5","6","7"} and isinstance(period, dict)
+                and set(period) == {"start","end"}, "company_schedule_invalid")
+        start, end = period["start"], period["end"]
+        require(isinstance(start,str) and isinstance(end,str) and WALL_CLOCK.fullmatch(start)
+                and WALL_CLOCK.fullmatch(end) and start < end, "company_schedule_invalid")
+        result[day] = {"start":start, "end":end}
+    return result
+
+
+def unique_local_instant(wall, zone):
+    instants = set()
+    for fold in (0, 1):
+        utc = wall.replace(tzinfo=zone,fold=fold).astimezone(timezone.utc)
+        if utc.astimezone(zone).replace(tzinfo=None) == wall:
+            instants.add(utc)
+    return next(iter(instants)) if len(instants) == 1 else None
+
+
+def working_bounds(schedule, local_day, zone):
+    by_day = schedule.get("days")
+    period = by_day.get(str(local_day.isoweekday())) if by_day is not None else None
+    if not period:
+        return None
+    def resolve(hm):
+        hour, minute = map(int, hm.split(":"))
+        wall = datetime(local_day.year, local_day.month, local_day.day, hour, minute)
+        return unique_local_instant(wall, zone)
+    lo, hi = resolve(period["start"]), resolve(period["end"])
+    return (lo, hi) if lo and hi and lo < hi else None
 
 
 def new_id():
@@ -208,7 +246,7 @@ class CompanyStore:
                          "active_projects":[r for r in pending if r["kind"]=="project"],
                          "stats":{"active":len(pending),"done":len(records)-len(pending),"members":len(doc["members"])}}}
             clients = [self.client_view(c, company["role"]) for c in doc.get("clients",{}).values()]
-            return {"company":company, "records":records, "clients":clients, "members":[{k:m[k] for k in ("id","name","role")} for m in doc["members"].values()],
+            return {"company":company, "records":records, "clients":clients, "schedules":doc.get("schedules",{}), "members":[{k:m[k] for k in ("id","name","role")} for m in doc["members"].values()],
                     "audit":doc["audit"], "invites":[{**i,"id":key} for key,i in doc["invites"].items()
                          if i["expires"] > self.clock()] if company["role"] in ADMIN else []}
 
@@ -227,21 +265,50 @@ class CompanyStore:
             people = [p for p in people if p["id"] == wanted]
             require(people, "company_assignee_invalid")
         zone = ZoneInfo(packet["company"]["timezone"])
+        selected_day = start.astimezone(zone).date()
+        schedules = packet["schedules"]
+        any_configured = any(p["role"] in EDIT and schedules.get(p["id"],{}).get("days") is not None
+                             for p in packet["members"])
+        bounds = {}
+        if any_configured:
+            configured = [p for p in people if schedules.get(p["id"],{}).get("days") is not None]
+            if not configured:
+                return {"suggestion":None,"schedule_mode":"working_hours","reason":"schedule_missing"}
+            for p in configured:
+                time_range = working_bounds(schedules[p["id"]], selected_day, zone)
+                if time_range:
+                    bounds[p["id"]] = time_range
+            people = [p for p in configured if p["id"] in bounds]
+        schedule_mode = "working_hours" if any_configured else "bookings_only"
         step, span = timedelta(minutes=15), timedelta(minutes=duration)
         deadline = start + timedelta(hours=4)
+        ignore = data.get("booking_id")
+        if ignore is not None:
+            require(isinstance(ignore,str) and any(r["id"] == ignore and r["kind"] == "booking" for r in packet["records"]),
+                    "company_record_not_found", 404)
         busy = {p["id"]:[] for p in people}
         for row in packet["records"]:
-            if row["kind"] == "booking" and row["status"] == "doing" and row["due_at"] and row["assignee"] in busy:
+            if row["id"] != ignore and row["kind"] == "booking" and row["status"] == "doing" and row["due_at"] and row["assignee"] in busy:
                 first = datetime.fromisoformat(row["due_at"])
                 busy[row["assignee"]].append((first,first + timedelta(minutes=row["duration_min"])))
         slot = start
         while slot + span <= deadline and (slot + span).astimezone(zone).date() == start.astimezone(zone).date():
-            for p in people:
-                if all(slot >= end or slot+span <= first for first,end in busy[p["id"]]):
-                    return {"suggestion":{"assignee":p["id"],"name":p["name"],
-                            "due_at":slot.isoformat(timespec="seconds"),"duration_min":duration}}
+            end_slot = slot + span
+            start_wall, end_wall = slot.astimezone(zone), end_slot.astimezone(zone)
+            clear_time = (unique_local_instant(start_wall.replace(tzinfo=None),zone) == slot
+                          and unique_local_instant(end_wall.replace(tzinfo=None),zone) == end_slot)
+            if clear_time:
+                for p in people:
+                    switch = bounds.get(p["id"])
+                    if switch and not (switch[0] <= slot and end_slot <= switch[1]):
+                        continue
+                    if all(slot >= end or end_slot <= first for first,end in busy[p["id"]]):
+                        return {"schedule_mode":schedule_mode,
+                                "suggestion":{"assignee":p["id"],"name":p["name"],
+                                "due_at":slot.isoformat(timespec="seconds"),"duration_min":duration}}
             slot += step
-        return {"suggestion":None}
+        return {"suggestion":None,"schedule_mode":schedule_mode}
+
 
     def accept(self, account, name, invite_id):
         actor = self.identity(account)
@@ -354,6 +421,17 @@ class CompanyStore:
             if action.startswith("record."):
                 require(role in EDIT, "company_forbidden", 403)
                 result["record"] = self.record(doc, data, item_id)
+            elif action == "schedule.update":
+                require(role in ADMIN, "company_forbidden", 403)
+                require(any(info["id"] == item_id and info["role"] in EDIT for info in doc["members"].values()),
+                        "company_member_not_found", 404)
+                schedules = doc.setdefault("schedules", {})
+                prior = schedules.get(item_id, {"revision":0,"days":None})
+                require(type(data.get("revision")) is int and prior["revision"] == data["revision"], "company_conflict", 409)
+                require("days" in data, "company_schedule_invalid")
+                schedule = {"revision":prior["revision"]+1,"days":working_days(data["days"])}
+                schedules[item_id] = schedule
+                result["schedule"] = schedule
             elif action.startswith("client."):
                 require(role in EDIT, "company_forbidden", 403)
                 result["client"] = self.edit_client(doc, data, item_id, role)
@@ -397,6 +475,7 @@ class CompanyStore:
                     target["role"] = choice(data.get("role"), ROLES-{"owner"})
                 else:
                     del doc["members"][key]
+                    doc.get("schedules",{}).pop(item_id,None)
                     self.q(cur, "DELETE FROM velia_company_members_v1 WHERE company=? AND actor=?", cid, key)
                     for rec in doc["records"].values():
                         if rec["assignee"] == item_id:
@@ -476,6 +555,7 @@ def setup_company(app, *, store, session_for, same_origin, json_response):
         ("POST",company+"/clients","client.create"), ("PATCH",company+"/clients"+item,"client.update"),
         ("POST",company+"/invites","invite.create"), ("DELETE",company+"/invites"+item,"invite.revoke"),
         ("PATCH",company+"/members"+item,"member.role"), ("DELETE",company+"/members"+item,"member.remove"),
+        ("PATCH",company+"/schedules"+item,"schedule.update"),
         ("POST","/invites"+item+"/accept","accept"),
     ):
         app.router.add_route(method,prefix+path,handle,name="company."+name)
