@@ -43,8 +43,10 @@ class VoiceLabRouteTest(AioHTTPTestCase):
             user_id = request.headers.get("X-Unit-Test-User")
             return SimpleNamespace(user_id=int(user_id)) if user_id else None
         app = web.Application()
+        self.ready_clock = 0.
         setup_voice_lab_routes(app, session_for=session_for,
-                               same_origin=lambda request: request.headers.get("X-Unit-Test-Origin") == "1")
+                               same_origin=lambda request: request.headers.get("X-Unit-Test-Origin") == "1",
+                               readiness_clock=lambda: self.ready_clock)
         return app
 
     async def test_default_denied(self):
@@ -380,3 +382,91 @@ class PublishedVelvetTest(VoiceLabRouteTest):
             self.assertEqual(r.status,503)
             with patch("desktop.voice_lab_routes.published_velvet",return_value=b"approved-reference"):
                 self.assertEqual(live_reference(200002),b"approved-reference")
+
+class VoiceWarmReuseTest(VoiceLabRouteTest):
+    async def test_live_pcm_warm_and_cold_use_same_voice_and_bytes_and_no_post_retry(self):
+        import struct
+        from aiohttp.test_utils import TestServer
+
+        headers={"X-Unit-Test-User":"100001","X-Unit-Test-Origin":"1"}
+        path="/web-api/v1/voice-lab/"
+        pcm=b"\x03\x00"*16000
+        wav=struct.pack("<4sI4s4sIHHIIHH4sI",b"RIFF",36+len(pcm),b"WAVE",b"fmt ",
+                        16,1,1,48000,96000,2,16,b"data",len(pcm))+pcm
+        checks, requests = [], []
+        fail=False
+        async def health(request):
+            checks.append(request.headers.get("Authorization"))
+            return web.json_response({"engine":"zonos3-mini","language_tags":True})
+        async def stream(request):
+            requests.append(await request.json())
+            return web.Response(status=503) if fail else web.Response(body=wav,content_type="audio/wav")
+        worker=web.Application()
+        worker.router.add_get("/health",health)
+        worker.router.add_post("/v1/audio/speech/stream",stream)
+        async with TestServer(worker) as server:
+            settings={"VELIA_VOICE_LAB_TESTER_IDS":"100001,200002","VELIA_LOCAL_V15_INTERNAL_TOKEN":"unit",
+                      "VELIA_LOCAL_V15_TTS_URL":str(server.make_url("/")).rstrip("/")}
+            with patch.dict(os.environ,settings,clear=True),patch("desktop.voice_lab_routes.live_reference",return_value=b"test-reference"):
+                async def say(seed,owner="100001"):
+                    request_headers={**headers,"X-Unit-Test-User":owner}
+                    resp=await self.client.post(path+"preview",headers=request_headers,json={"name":"Velia",
+                         "description":"Fixture","text":"Привет.","seed":seed,"quality":True,
+                         "language":"auto","language_hint":"ru","live_voice":True,"use_signature":True,"stream_pcm":True})
+                    self.assertEqual(resp.status,202)
+                    ident=(await resp.json())["id"]
+                    resp=await self.client.get(path+"job?id="+ident+"&wait=1",headers=request_headers)
+                    return ident,(await resp.json())["state"]
+                with self.assertLogs("desktop.voice_lab_routes",level="INFO") as logs:
+                    resp=await self.client.post(path+"warm",headers=headers,json={})
+                    self.assertEqual(resp.status,202)
+                    for _ in range(50):
+                        if any("VOICE_LAB_WARM_READY=True" in line for line in logs.output):break
+                        await asyncio.sleep(.01)
+                    self.assertEqual(checks,["Bearer unit"])
+                    ready,state=await say(42)
+                    self.assertEqual(state,"done")
+                    self.assertEqual(len(checks),1)
+                    resp=await self.client.get(path+"pcm?id="+ready,headers=headers)
+                    self.assertEqual(await resp.read(),pcm)
+                    self.assertEqual(resp.headers["X-PCM-Final"],"1")
+                    # A second authorized account bypasses the per-owner audio
+                    # cache while sending the identical synthesis payload.
+                    self.ready_clock=16.
+                    expired,state=await say(42,"200002")
+                    self.assertEqual(state,"done")
+                    self.assertEqual(len(checks),2)
+                    self.assertEqual(requests[0],requests[1])
+                    resp=await self.client.get(path+"pcm?id="+expired,headers={**headers,"X-Unit-Test-User":"200002"})
+                    self.assertEqual(await resp.read(),pcm)
+                    fail=True
+                    _,state=await say(44)
+                    self.assertEqual(state,"error")
+                    self.assertEqual(len(checks),2)
+                    self.assertEqual(len(requests),3)
+                    fail=False
+                    _,state=await say(45)
+                    self.assertEqual(state,"done")
+                    self.assertEqual(len(checks),3)
+                    self.assertEqual(len(requests),4)
+                    self.assertEqual(sum("VOICE_SIGNATURE_DELIVERY transport=http" in line for line in logs.output),2)
+                    self.assertTrue(any("readiness=warm" in line for line in logs.output))
+                    self.assertTrue(any("readiness=probe" in line for line in logs.output))
+
+    async def test_readiness_is_scoped_to_worker_and_auth_not_copied_by_reference(self):
+        from desktop.voice_lab_routes import VoiceEngineReadiness
+        calls=[]
+        async def probe(session,url,headers,*,capabilities):
+            calls.append((url,headers.get("Authorization")))
+            if headers.get("Authorization")=="bad":
+                return False
+            capabilities["local_v15_ready"]=True
+            return True
+        ready=VoiceEngineReadiness(probe=probe)
+        _,data,_=await ready.check(None,"a",{"Authorization":"ok"},remember=True)
+        data.clear()
+        self.assertEqual(await ready.check(None,"a",{"Authorization":"ok"},reuse=True),
+                         (True,{"local_v15_ready":True},"warm"))
+        self.assertEqual((await ready.check(None,"a",{"Authorization":"bad"},reuse=True))[0],False)
+        self.assertEqual((await ready.check(None,"b",{"Authorization":"ok"},reuse=True))[2],"probe")
+        self.assertEqual(calls,[("a","ok"),("a","bad"),("b","ok")])

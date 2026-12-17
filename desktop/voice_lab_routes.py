@@ -255,7 +255,35 @@ def database(user, method, data=None, ident=None):
         cursor.close()
         connection.close()
 
-def setup_voice_lab_routes(app, *, session_for, same_origin, origin=None):
+# A successful private-engine health probe is reusable for a short period.
+# It contains capabilities only, never audio, prompt, or account information.
+class VoiceEngineReadiness:
+    def __init__(self, *, ttl=15, clock=time.monotonic, probe=wait_for_engine):
+        self.ttl, self.clock, self.probe = ttl, clock, probe
+        self.entry = None
+
+    def invalidate(self, url, headers):
+        if self.entry is not None and self.entry[0] == (url, headers.get("Authorization")):
+            self.entry = None
+
+    async def check(self, session, url, headers, *, reuse=False, remember=False):
+        key = (url, headers.get("Authorization"))
+        entry = self.entry
+        start = self.clock()
+        if reuse and entry is not None and entry[0] == key and 0 <= start-entry[1] < self.ttl:
+            return True, entry[2].copy(), "warm"
+        capabilities = {}
+        ready = await self.probe(session, url, headers, capabilities=capabilities)
+        if remember or reuse:
+            if ready and capabilities.get("local_v15_ready"):
+                self.entry = (key, self.clock(), capabilities.copy())
+            else:
+                self.invalidate(url, headers)
+        return ready, capabilities, "probe"
+
+
+def setup_voice_lab_routes(app, *, session_for, same_origin, origin=None,
+                           readiness_clock=time.monotonic):
     generation = asyncio.Semaphore(1)
     storage = asyncio.Semaphore(4)
     last = {}
@@ -267,6 +295,7 @@ def setup_voice_lab_routes(app, *, session_for, same_origin, origin=None):
     jobs = {}
     tasks = set()
     engine_client = None
+    readiness = VoiceEngineReadiness(clock=readiness_clock)
 
     def engine_session():
         nonlocal engine_client
@@ -301,19 +330,20 @@ def setup_voice_lab_routes(app, *, session_for, same_origin, origin=None):
         token = os.getenv("VELIA_LOCAL_V15_INTERNAL_TOKEN","")
         headers = {"Authorization":"Bearer "+token} if token else {}
         try:
-            async with ClientSession(timeout=ClientTimeout(total=125),trust_env=False) as session:
-                capabilities={}
-                ready = await wait_for_engine(session,url,headers,capabilities=capabilities)
-                if ready and capabilities.get("reference_prepare"):
-                    reference=await asyncio.to_thread(live_reference,user)
-                    if reference is not None:
-                        fields=payload({"text":"warm","seed":42},reference,capabilities=capabilities)
-                        fields={k:v for k,v in fields.items() if k in {"reference_audio","reference_sha256"}}
-                        async with session.post(url.rsplit("/speech",1)[0]+"/prepare",json=fields,headers=headers,allow_redirects=False,timeout=ClientTimeout(total=12)) as response:
-                            ready=response.status==200
+            session=engine_session()
+            ready,capabilities,_=await readiness.check(session,url,headers,remember=True)
+            if ready and capabilities.get("reference_prepare"):
+                reference=await asyncio.to_thread(live_reference,user)
+                if reference is not None:
+                    fields=payload({"text":"warm","seed":42},reference,capabilities=capabilities)
+                    fields={k:v for k,v in fields.items() if k in {"reference_audio","reference_sha256"}}
+                    async with session.post(url.rsplit("/speech",1)[0]+"/prepare",json=fields,headers=headers,allow_redirects=False,timeout=ClientTimeout(total=12)) as response:
+                        ready=response.status==200
+                        if response.status>=500:readiness.invalidate(url,headers)
             logging.getLogger(__name__).info("VOICE_LAB_WARM_READY=%s", ready)
             return ready
         except (ClientConnectionError, asyncio.TimeoutError):
+            readiness.invalidate(url,headers)
             return False
 
     async def warm_flash_engine(url):
@@ -338,13 +368,32 @@ def setup_voice_lab_routes(app, *, session_for, same_origin, origin=None):
             pass
         logging.getLogger(__name__).info("VOICE_FLASH_WARM_UNAVAILABLE")
 
-    async def synthesize(p, url, reference=None):
+    async def engine_capabilities(session,url,headers,job):
+        start=time.monotonic()
+        live=bool(job and job.get("live"))
+        ready,capabilities,source=await readiness.check(session,url,headers,reuse=live)
+        if live:
+            job["ready_ms"]=round((time.monotonic()-start)*1000)
+            job["ready_source"]=source
+            logging.getLogger(__name__).info("VOICE_SIGNATURE_READINESS source=%s check_ms=%d ready=%s",source,job["ready_ms"],ready and bool(capabilities.get("local_v15_ready")))
+        return ready,capabilities
+
+    def record_first_delivery(job, transport):
+        if not job.get("live") or job.get("first_delivery_logged") or "first_pcm_at" not in job:
+            return
+        job["first_delivery_logged"]=True
+        logging.getLogger(__name__).info(
+            "VOICE_SIGNATURE_DELIVERY transport=%s readiness=%s check_ms=%d upstream_first_pcm_ms=%d gateway_delivery_ms=%d",
+            transport,job["ready_source"],job["ready_ms"],job["upstream_first_pcm_ms"],
+            round((time.monotonic()-job["first_pcm_at"])*1000))
+
+    async def synthesize(p, url, reference=None, *, job=None):
         start = time.monotonic()
         token = os.getenv("VELIA_LOCAL_V15_INTERNAL_TOKEN","")
         headers = {"Authorization":"Bearer "+token} if token else {}
         session=engine_session()
-        capabilities={}
-        if not await wait_for_engine(session,url,headers,capabilities=capabilities):
+        ready,capabilities=await engine_capabilities(session,url,headers,job)
+        if not ready:
             logging.getLogger(__name__).warning("VOICE_LAB_ENGINE_NOT_READY")
             return reply({"ok":False,"error":"engine_not_ready"},503)
         if not capabilities.get("local_v15_ready"):
@@ -355,6 +404,7 @@ def setup_voice_lab_routes(app, *, session_for, same_origin, origin=None):
         timeout=ClientTimeout(total=600) if p.get("voice_design") or p.get("local_v15") else ClientTimeout(total=240)
         async with session.post(url,json=payload(p,reference,capabilities=capabilities),headers=headers,allow_redirects=False,timeout=timeout) as response:
             if response.status != 200:
+                readiness.invalidate(url,headers)
                 if p.get("local_v15"):
                     return reply({"ok":False,"error":"generation_busy" if response.status==429 else "local_v15_generation_failed"},502)
                 if p.get("nano_quality") is not None:
@@ -381,14 +431,16 @@ def setup_voice_lab_routes(app, *, session_for, same_origin, origin=None):
         token = os.getenv("VELIA_LOCAL_V15_INTERNAL_TOKEN","")
         headers = {"Authorization":"Bearer "+token} if token else {}
         session=engine_session()
-        capabilities={}
-        if not await wait_for_engine(session,url,headers,capabilities=capabilities) or not capabilities.get("local_v15_ready"):
+        ready,capabilities=await engine_capabilities(session,url,headers,job)
+        if not ready or not capabilities.get("local_v15_ready"):
             raise RuntimeError("engine_not_ready")
+        upstream_started=time.monotonic()
         async with session.post(url+"/stream",json=payload(p,reference,capabilities=capabilities),headers=headers,allow_redirects=False) as response:
             if response.status in (404,405):
                 # Only a missing endpoint can retry as WAV; no duplicate
                 # synthesis after a partial stream or another upstream error.
-                fallback=await synthesize(p,url,reference)
+                readiness.invalidate(url,headers)
+                fallback=await synthesize(p,url,reference,job=job)
                 if fallback.status!=200:
                     raise RuntimeError("engine_error")
                 with wave.open(io.BytesIO(fallback.body),"rb") as wav:
@@ -410,7 +462,9 @@ def setup_voice_lab_routes(app, *, session_for, same_origin, origin=None):
                 if len(job["pcm"])+len(chunk)>MAX_WAV-44:
                     raise RuntimeError("audio_too_large")
                 if chunk and not job["pcm"]:
-                    logging.getLogger(__name__).info("VOICE_SIGNATURE_FIRST_PCM_MS=%d",round((time.monotonic()-start)*1000))
+                    job["first_pcm_at"]=time.monotonic()
+                    job["upstream_first_pcm_ms"]=round((job["first_pcm_at"]-upstream_started)*1000)
+                    logging.getLogger(__name__).info("VOICE_SIGNATURE_FIRST_PCM_MS=%d",round((job["first_pcm_at"]-start)*1000))
                 job["pcm"].extend(chunk)
         if not job["pcm"] or len(job["pcm"])%2:
             raise RuntimeError("invalid_engine_audio")
@@ -424,7 +478,7 @@ def setup_voice_lab_routes(app, *, session_for, same_origin, origin=None):
             if job.get("stream"):
                 await synthesize_pcm(job,p,url,reference)
                 return
-            response = await synthesize(p, url, reference)
+            response = await synthesize(p, url, reference, job=job)
             if response.status == 200 and response.content_type == "audio/wav":
                 logging.getLogger(__name__).info("VOICE_SIGNATURE_BUFFERED_MS=%s audio_seconds=%s",response.headers["X-Generation-Ms"],response.headers["X-Audio-Seconds"])
                 job.update(state="done", audio=response.body, headers={
@@ -448,6 +502,9 @@ def setup_voice_lab_routes(app, *, session_for, same_origin, origin=None):
             logging.getLogger(__name__).warning("VOICE_LAB_JOB_FAILURE type=%s", type(exc).__name__)
             job.update(state="error", error="voice_lab_unavailable")
         finally:
+            if job["state"]=="error" and job.get("error") not in {"cancelled","generation_busy"}:
+                token=os.getenv("VELIA_LOCAL_V15_INTERNAL_TOKEN","")
+                readiness.invalidate(url,{"Authorization":"Bearer "+token} if token else {})
             job["finished"] = time.monotonic()
 
     async def auth(request):
@@ -580,6 +637,7 @@ def setup_voice_lab_routes(app, *, session_for, same_origin, origin=None):
                         return reply({"ok":False,"error":job["error"]},502)
                     end=min(len(job["pcm"])//2*2,offset+96000)
                     final=job["state"]=="done" and end==len(job["pcm"])
+                    if end>offset:record_first_delivery(job,"http")
                     return web.Response(body=bytes(job["pcm"][offset:end]),content_type="application/octet-stream",
                         headers={"Cache-Control":"no-store","X-PCM-Next":str(end),"X-PCM-Final":"1" if final else "0","X-PCM-Sample-Rate":"48000"})
                 if action == "job":
@@ -757,7 +815,9 @@ def setup_voice_lab_routes(app, *, session_for, same_origin, origin=None):
                                 if job["state"]=="error":raise ValueError()
                                 end=min(len(job["pcm"])//2*2,offset+96000)
                                 if end>offset:
-                                    await ws.send_bytes(bytes(job["pcm"][offset:end]));offset=end
+                                    await ws.send_bytes(bytes(job["pcm"][offset:end]))
+                                    record_first_delivery(job,"ws")
+                                    offset=end
                                 if job["state"]=="done" and offset==len(job["pcm"]):
                                     await ws.send_json({"type":"end","id":ident,"offset":offset});break
                                 await asyncio.sleep(.025)
