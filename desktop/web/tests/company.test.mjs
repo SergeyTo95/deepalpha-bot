@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {spawnSync} from 'node:child_process';
-import {companyClient,companyBrief,companyError,validateCompanyDraft,companyBoard,companyCalendarAnchor,companyCalendarShift,companyCalendarWeek,companyMinorAmount,companyPlanDate,companyPlanCandidate,companyPlanTitles,companyDispatchDay,companyEditorialText,companyContractDiff,companyContractReport,companyEconomicsPoints,companyEconomicsScenario,companyEconomicsSummary} from '../company.mjs';
+import {companyClient,companyBrief,companyError,validateCompanyDraft,companyBoard,companyCalendarAnchor,companyCalendarShift,companyCalendarWeek,companyMinorAmount,companyPlanDate,companyPlanCandidate,companyPlanTitles,companyDispatchDay,companyEditorialText,companyContractDiff,companyContractReport,companyEconomicsPoints,companyEconomicsScenario,companyEconomicsSummary,companyGettingStarted} from '../company.mjs';
 
 test('Company endpoint sends CSRF and immutable account on all writes, aborts stale response',async()=>{
  const account='0'.repeat(24);let active=account;
@@ -229,4 +229,19 @@ test('Company economics separates currencies and never treats unknown cost as ze
  assert.equal(out.EUR.contribution,null);
  assert.equal(out.USD.margin,1);
  assert.deepEqual(input,copy);
+});
+
+test('Company quick start points to real steps for the selected industry and role',()=>{
+ const types={general:'project',florist:'booking',cleaning:'booking',carwash:'booking',venture:'deal'};
+ for(const [template,kind] of Object.entries(types)){
+  const list=companyGettingStarted(template,'owner');
+  assert.deepEqual(list.map(s=>s.id),kind==='booking'?['record','invite','shifts']:['record','invite']);
+  assert.equal(list[0].kind,kind);
+ }
+ assert.deepEqual(companyGettingStarted('florist','viewer'),[]);
+ assert.deepEqual(companyGettingStarted('florist','member').map(s=>s.id),['record']);
+ assert.deepEqual(companyGettingStarted('carwash','manager',{hasRecords:true,hasInvites:true}).map(s=>s.id),['invitePending','shifts']);
+ assert.deepEqual(companyGettingStarted('cleaning','owner',{hasRecords:true,hasPeople:true,hasSchedules:true}),[]);
+ assert.equal(companyGettingStarted('__proto__','owner')[0].kind,'project');
+ assert.deepEqual(companyGettingStarted('venture','__proto__'),[]);
 });

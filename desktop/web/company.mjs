@@ -11,6 +11,25 @@ const PR_CHANNELS={social:'Соцсети',telegram:'Telegram',website:'Сайт
 const PR_STATES={draft:'Черновик',review:'На согласовании',approved:'Согласовано'};
 const WORK_DAYS=['Понедельник','Вторник','Среда','Четверг','Пятница','Суббота','Воскресенье'];
 const TEMPLATES={general:'Универсальная',florist:'Цветочный магазин',cleaning:'Клининг',carwash:'Автомойка',venture:'Венчурный фонд'};
+const ONBOARDING={
+ general:{kind:'project',title:'Добавить первый проект',hint:'Например, запуск новой услуги. Позже к проекту можно привязать задачи и назначить команду.',example:'Запуск новой услуги'},
+ florist:{kind:'booking',title:'Добавить первый заказ на доставку',hint:'Укажи, какой букет нужен и к какому времени. Потом назначь ответственного.',example:'Доставка букета для клиента'},
+ cleaning:{kind:'booking',title:'Добавить первый выезд',hint:'Укажи время начала и длительность. Ответственного можно выбрать позже.',example:'Уборка офиса после ремонта'},
+ carwash:{kind:'booking',title:'Добавить первую запись на мойку',hint:'Укажи услугу, время начала и длительность записи.',example:'Химчистка салона'},
+ venture:{kind:'deal',title:'Добавить первую инвестсделку',hint:'Запиши название компании и следующий шаг. Назначь ответственного, когда будет понятно, кто ведёт сделку.',example:'Первичная встреча с командой'},
+};
+export function companyGettingStarted(template,role,state={}){
+ if(!['owner','manager','member'].includes(role))return [];
+ const config=ONBOARDING[Object.hasOwn(ONBOARDING,template)?template:'general'];
+ const manages=role==='owner'||role==='manager',steps=[];
+ if(!state.hasRecords)steps.push({id:'record',...config});
+ if(manages&&!state.hasPeople)steps.push(state.hasInvites?
+  {id:'invitePending',title:'Посмотреть приглашения',hint:'Участники появятся в команде, когда примут приглашение.'}:
+  {id:'invite',title:'Пригласить коллегу',hint:'Попроси у коллеги код из раздела «Компания» и выбери его роль.'});
+ if(manages&&config.kind==='booking'&&!state.hasSchedules)steps.push(
+  {id:'shifts',title:'Настроить рабочие часы',hint:'Диспетчер сможет подбирать окно по графику команды, а не только по броням.'});
+ return steps;
+}
 const zoneOf=()=>Intl.DateTimeFormat().resolvedOptions().timeZone||'UTC';
 const accountCode=/^[a-f0-9]{24}$/u;
 const pathId=id=>encodeURIComponent(String(id));
@@ -465,7 +484,7 @@ export function mountCompanyWorkspace(root,{account,currentAccount,signal,isCurr
    const result=await mutate('companies','POST',{name:name.value.trim(),description:description.value.trim(),template:template.value,timezone:zoneOf()},{guard:save,reload:false});
    if(result?.company?.id&&alive()){selected=result.company.id;await loadHome();}
   });
-  f.append(field('Название',name),field('Чем занимается компания',description),field('Шаблон',template),el('p','Часовой пояс компании: '+zoneOf()+'.','field-hint'),save);
+  f.append(field('Название компании',name),field('Чем занимается компания',description),field('Шаблон',template),el('p','Часовой пояс компании: '+zoneOf()+'.','field-hint'),save);
   create.open=!companies.length&&!invites.length;create.append(f);area.append(create);
   areaActions.append(btn('Обновить',()=>{if(!busy)say('Обновляю…');if(!busy)void loadHome().then(()=>{if(alive()&&state.textContent==='Обновляю…')say('');});}));
   area.append(areaActions);
@@ -473,7 +492,9 @@ export function mountCompanyWorkspace(root,{account,currentAccount,signal,isCurr
   const code=el('p');code.append(el('span','Твой код для приглашений: '),el('code',inviteCode||'Недоступен'));
   const copy=btn('Скопировать код',async()=>{try{await doc.defaultView.navigator.clipboard.writeText(inviteCode);if(alive())say('Код скопирован.');}
    catch{if(alive())say('Не удалось скопировать. Выдели код вручную.');}});
-  const inbox=card('Приглашения');inbox.append(code);if(accountCode.test(inviteCode||''))inbox.append(copy);
+  const inbox=folds(invites.length?'Приглашения · '+invites.length:'Приглашения и мой код');
+  inbox.open=Boolean(invites.length)||!companies.length;
+  inbox.append(code);if(accountCode.test(inviteCode||''))inbox.append(copy);
   if(!invites.length)inbox.append(el('p','Нет новых приглашений.','field-hint'));
   for(const item of invites){
    const row=el('div');row.append(el('p',item.company_name+' · '+(ROLES[item.role]||'Участник')));
@@ -524,7 +545,6 @@ export function mountCompanyWorkspace(root,{account,currentAccount,signal,isCurr
    actions.append(btn('Без ответственного',()=>briefResults('Задачи без ответственного',tasks.filter(r=>!r.assignee),'У всех задач есть ответственный.')),
     btn('Активные проекты',()=>briefResults('Активные проекты',brief.active,'Нет активных проектов.')));
    briefCard.append(el('p','Открытых задач: '+tasks.length+' · Просрочено: '+tasks.filter(r=>r.due_at&&Date.parse(r.due_at)<Date.now()).length,'field-hint'));
-   if(packet.payments)actions.append(btn('Открыть экономику работ',()=>{economics.open=true;economics.scrollIntoView({block:'nearest'});economics.querySelector('summary')?.focus();}));
    if(packet.payment_totals&&Object.keys(packet.payment_totals).length){
     const balance=el('div');balance.append(el('h4','Оплаты компании'));
     for(const [cur,total] of Object.entries(packet.payment_totals))balance.append(el('p',
@@ -536,9 +556,6 @@ export function mountCompanyWorkspace(root,{account,currentAccount,signal,isCurr
    actions.append(btn('Мои задачи',()=>briefResults('Мои открытые задачи',
     records.filter(r=>r.kind==='task'&&r.status!=='done'&&packet.member_id&&r.assignee===packet.member_id),'На тебя нет открытых задач.')));
   }
-  if(writable)actions.append(btn('Открыть сравнение договоров',()=>{contracts.open=true;contracts.scrollIntoView({block:'nearest'});contracts.querySelector('summary')?.focus();}));
-  actions.append(btn('Открыть контент-план',()=>{editorial.open=true;editorial.scrollIntoView({block:'nearest'});editorial.querySelector('summary')?.focus();}));
-  actions.append(btn('Диспетчер выездов и броней',()=>{dispatch.open=true;dispatch.scrollIntoView({block:'nearest'});dispatch.querySelector('summary')?.focus();}));
   if(writable){
    const draft=folds('Описать дело Велии'),text=el('textarea'),result=el('div');
    text.maxLength=700;text.required=true;text.rows=3;
@@ -635,7 +652,9 @@ export function mountCompanyWorkspace(root,{account,currentAccount,signal,isCurr
    panel.append(form,btn('Составить план вручную',()=>{if(!busy)draw(['']);}),preview);return panel;
   }
   const objects=card('Работа компании'),groups=el('div');
-  if(writable)objects.append(recordForm(null));
+  const first=ONBOARDING[Object.hasOwn(ONBOARDING,company.template)?company.template:'general'];
+  const mainForm=writable?recordForm(null,records.length?null:{kind:first.kind,example:first.example}):null;
+  if(mainForm)objects.append(mainForm);
   for(const [kind,title] of Object.entries(labels)){
    const group=folds(title+' · '+records.filter(r=>r.kind===kind).length);
    group.open=kind==='task'||kind==='booking';
@@ -873,7 +892,7 @@ export function mountCompanyWorkspace(root,{account,currentAccount,signal,isCurr
    }
    shifts.append(entry);
   }
-  const team=card('Команда');
+  const team=card('Команда');let inviteForm=null,pendingInvites=null;
   const roleOptions=role==='owner'?{manager:ROLES.manager,member:ROLES.member,viewer:ROLES.viewer}:{member:ROLES.member,viewer:ROLES.viewer};
   for(const m of members){
    const row=folds(m.name+' · '+(ROLES[m.role]||''));
@@ -890,14 +909,14 @@ export function mountCompanyWorkspace(root,{account,currentAccount,signal,isCurr
    team.append(row);
   }
   if(manages){
-   const invite=folds('Пригласить участника');
+   const invite=folds('Пригласить участника');inviteForm=invite;
    const target=input('text','',{required:true,maxLength:24,minLength:24,pattern:'[a-fA-F0-9]{24}',autocomplete:'off',spellcheck:false}),
     roles=select(roleOptions,'member'),send=el('button','Создать приглашение','feature-primary');
    const f=fillForm(send,()=>mutate(prefix+'/invites','POST',{target:target.value.trim().toLowerCase(),role:roles.value},{guard:send}));
    f.append(el('p','Попроси у участника его код в разделе «Компания». Приглашение появится только в его аккаунте.','field-hint'),field('Код аккаунта Велии',target),field('Роль',roles),send);invite.append(f);team.append(invite);
    const invites=Array.isArray(packet.invites)?packet.invites:[];
    if(invites.length){
-    const pending=folds('Ожидают ответа · '+invites.length);
+    const pending=folds('Ожидают ответа · '+invites.length);pendingInvites=pending;
     for(const i of invites){
      const row=el('div');row.append(el('p',(ROLES[i.role]||'Участник')+(i.target?' · '+i.target:'')+(i.expires?' · до '+shownDate(typeof i.expires==='number'?i.expires*1000:i.expires,zone):'')));
      if(role==='owner'){
@@ -1209,7 +1228,38 @@ export function mountCompanyWorkspace(root,{account,currentAccount,signal,isCurr
   const terms={company_created:'Создана компания',record_created:'Добавлена запись',record_updated:'Изменена запись',invite_created:'Создано приглашение',invite_revoked:'Отозвано приглашение',invite_accepted:'Принято приглашение',member_updated:'Изменена роль',member_removed:'Участник удалён'};
   const events=el('ul');for(const x of audit.slice(0,15))events.append(el('li',[shownDate(x.at,zone),x.name,terms[x.action]||({'company.created':'Создана компания','record.create':'Добавлена запись','record.update':'Изменена запись','invite.create':'Создано приглашение','invite.revoke':'Отозвано приглашение','invite.accepted':'Принято приглашение','member.role':'Изменена роль','member.remove':'Закрыт доступ','client.create':'Добавлен клиент','client.update':'Изменена карточка клиента','schedule.update':'Изменены рабочие часы','payment.set':'Изменена ожидаемая оплата','payment.receipt':'Учтено поступление','payment.reverse':'Сторнирована запись об оплате','payment.cost':'Обновлены прямые расходы','plan.create':'Подтверждён план задач','editorial.create':'Сохранён PR-черновик','editorial.edit':'Изменён PR-черновик','editorial.review':'PR-текст на согласовании','editorial.approve':'PR-текст согласован','editorial.return':'PR-текст возвращён в черновики'})[x.action]||x.action].filter(Boolean).join(' · ')));
   journal.append(audit.length?events:el('p','Пока нет действий.','field-hint'));
-  workspace.replaceChildren(header,briefCard,dispatch,objects,board,calendar,clientCard,shifts,...(payments?[payments]:[]),...(economics?[economics]:[]),editorial,...(contracts?[contracts]:[]),team,journal);
+  function jump(target){
+   if(!target?.isConnected||!alive())return;
+   for(let node=target;node&&node!==workspace;node=node.parentElement)if(node.tagName==='DETAILS')node.open=true;
+   const heading=target.matches('details')?target.firstElementChild:target.querySelector('h3,h4');
+   if(heading&&!heading.matches('summary'))heading.tabIndex=-1;
+   target.scrollIntoView({block:'start'});
+   heading?.focus({preventScroll:true});
+  }
+  const short=el('div',undefined,'feature-actions');
+  short.append(btn(writable?'Дела и задачи':'Дела компании',()=>jump(objects)),
+   btn('Команда компании',()=>jump(team)),btn('Клиенты и контрагенты',()=>jump(clientCard)));
+  const tools=folds('Все инструменты компании'),toolRow=el('div',undefined,'feature-actions');
+  for(const [title,target] of [
+   ['Доска работы',board],['Календарь команды',calendar],['Диспетчер выездов и броней',dispatch],
+   ['Рабочие часы команды',shifts],['Учёт оплат',payments],['Открыть экономику работ',economics],
+   ['Открыть контент-план',editorial],['Открыть сравнение договоров',contracts],['Журнал действий',journal],
+  ])if(target)toolRow.append(btn(title,()=>jump(target)));
+  tools.append(toolRow);header.append(short,tools);
+  const steps=companyGettingStarted(company.template,role,{hasRecords:records.length>0,
+   hasPeople:members.some(m=>m.role!=='owner'&&m.role!=='viewer'),
+   hasInvites:Array.isArray(packet.invites)&&packet.invites.length>0,
+   hasSchedules:Object.values(schedules).some(x=>x?.days&&Object.keys(x.days).length>0)});
+  const start=steps.length?card('Быстрый старт компании'):null;
+  if(start){
+   const list=el('ol'),targets={record:mainForm,invite:inviteForm,invitePending:pendingInvites,shifts};
+   for(const step of steps){
+    const target=targets[step.id];if(!target)continue;
+    const line=el('li');line.append(btn(step.title,()=>jump(target)),el('p',step.hint,'field-hint'));list.append(line);
+   }
+   start.append(list);
+  }
+  workspace.replaceChildren(header,...(start?[start]:[]),briefCard,dispatch,objects,board,calendar,clientCard,shifts,...(payments?[payments]:[]),...(economics?[economics]:[]),editorial,...(contracts?[contracts]:[]),team,journal);
 
   function recordForm(row,draft,companyClock=false){
    const dateValue=value=>companyClock?companyLocalValue(value,zone):localDate(new Date(value||NaN));
@@ -1219,6 +1269,7 @@ export function mountCompanyWorkspace(root,{account,currentAccount,signal,isCurr
     status=select(STATUSES,row?.status||'todo'),due=input('datetime-local',dateValue(row?.due_at)),
     duration=input('number',row?.duration_min??60,{min:5,max:720,step:1});
    detail.rows=3;detail.maxLength=2000;detail.value=row?.detail||draft?.detail||'';
+   if(!row&&draft?.example)title.placeholder='Например: '+draft.example;
    const assignee=select({'':'Не назначен',...Object.fromEntries(members.map(m=>[m.id,m.name]))},row?.assignee==null?'':String(row.assignee));
    const project=select({'':'Без проекта',...Object.fromEntries(records.filter(r=>r.kind==='project').map(r=>[r.id,r.title]))},row?.project_id==null?'':String(row.project_id));
    const submit=el('button',row?'Сохранить запись':'Добавить запись','feature-primary');
