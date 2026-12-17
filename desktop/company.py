@@ -25,6 +25,9 @@ ADMIN = {"owner", "manager"}
 TEMPLATES = {"general", "florist", "cleaning", "carwash", "venture"}
 KINDS = {"project", "task", "booking", "deal"}
 STATES = {"todo", "doing", "done"}
+CLIENT_STATES = {"lead","active","archived"}
+CLIENT_KINDS = {"person","organization"}
+MAX_CLIENTS = 240
 ACCOUNT = re.compile(r"[0-9a-f]{24}\Z")
 ID = re.compile(r"[0-9a-f]{32}\Z")
 MAX_MEMBERS = 40
@@ -204,7 +207,8 @@ class CompanyStore:
                 return {"brief":{"today":today,"decisions":decisions,
                          "active_projects":[r for r in pending if r["kind"]=="project"],
                          "stats":{"active":len(pending),"done":len(records)-len(pending),"members":len(doc["members"])}}}
-            return {"company":company, "records":records, "members":[{k:m[k] for k in ("id","name","role")} for m in doc["members"].values()],
+            clients = [self.client_view(c, company["role"]) for c in doc.get("clients",{}).values()]
+            return {"company":company, "records":records, "clients":clients, "members":[{k:m[k] for k in ("id","name","role")} for m in doc["members"].values()],
                     "audit":doc["audit"], "invites":[{**i,"id":key} for key,i in doc["invites"].items()
                          if i["expires"] > self.clock()] if company["role"] in ADMIN else []}
 
@@ -286,6 +290,14 @@ class CompanyStore:
             require(isinstance(project_id, str) and row["kind"] != "project"
                     and doc["records"].get(project_id, {}).get("kind") == "project",
                     "company_project_invalid")
+        client_id = data.get("client_id", row.get("client_id"))
+        if client_id == "":
+            client_id = None
+        if client_id is not None:
+            require(isinstance(client_id,str), "company_client_invalid")
+            client = doc.get("clients",{}).get(client_id)
+            require(client and (client["status"] != "archived" or client_id == row.get("client_id")),
+                    "company_client_invalid")
         due = utc_time(data.get("due_at", row.get("due_at")))
         duration = None
         if row["kind"] == "booking":
@@ -302,9 +314,34 @@ class CompanyStore:
                         other_end = other_start + timedelta(minutes=other["duration_min"])
                         require(start >= other_end or other_start >= end, "company_booking_conflict", 409)
         saved = {**row,"title":title,"detail":detail,"status":status,"assignee":assignee,"due_at":due,
-                 "duration_min":duration,"project_id":project_id,"revision":row["revision"]+1}
+                 "duration_min":duration,"project_id":project_id,"client_id":client_id,"revision":row["revision"]+1}
         doc["records"][saved["id"]] = saved
         return saved
+
+    @staticmethod
+    def client_view(client, role):
+        # Never deliver contact fields to a read-only observer.
+        return client if role in EDIT else {k:client[k] for k in ("id","name","kind","status")}
+
+    def edit_client(self, doc, data, client_id, role):
+        clients = doc.setdefault("clients", {})
+        existing = clients.get(client_id) if client_id else None
+        if client_id:
+            require(existing, "company_client_not_found", 404)
+            require(type(data.get("revision")) is int and existing["revision"] == data["revision"],
+                    "company_conflict", 409)
+        require(existing or len(clients) < MAX_CLIENTS, "company_limit", 409)
+        old = existing or {"id":new_id(),"revision":0}
+        status = choice(data.get("status",old.get("status","lead")), CLIENT_STATES)
+        if (old.get("status") == "archived") != (status == "archived"):
+            require(role in ADMIN, "company_forbidden", 403)
+        values = {"id":old["id"],"revision":old["revision"]+1,"status":status,
+                  "name":clean(data.get("name",old.get("name")),150),
+                  "kind":choice(data.get("kind",old.get("kind","person")),CLIENT_KINDS),
+                  "contact":clean(data.get("contact",old.get("contact","")),200,True),
+                  "note":clean(data.get("note",old.get("note","")),1000,True)}
+        clients[values["id"]] = values
+        return values
 
     def edit(self, account, name, cid, action, data, item_id=None):
         actor = self.identity(account)
@@ -317,6 +354,9 @@ class CompanyStore:
             if action.startswith("record."):
                 require(role in EDIT, "company_forbidden", 403)
                 result["record"] = self.record(doc, data, item_id)
+            elif action.startswith("client."):
+                require(role in EDIT, "company_forbidden", 403)
+                result["client"] = self.edit_client(doc, data, item_id, role)
             elif action.startswith("invite."):
                 require(role in ADMIN, "company_forbidden", 403)
                 if action == "invite.create":
@@ -433,6 +473,7 @@ def setup_company(app, *, store, session_for, same_origin, json_response):
         ("GET",company,"view"), ("GET",company+"/brief","brief"),
         ("POST",company+"/booking-preview","booking"),
         ("POST",company+"/records","record.create"), ("PATCH",company+"/records"+item,"record.update"),
+        ("POST",company+"/clients","client.create"), ("PATCH",company+"/clients"+item,"client.update"),
         ("POST",company+"/invites","invite.create"), ("DELETE",company+"/invites"+item,"invite.revoke"),
         ("PATCH",company+"/members"+item,"member.role"), ("DELETE",company+"/members"+item,"member.remove"),
         ("POST","/invites"+item+"/accept","accept"),

@@ -3,6 +3,8 @@ import {readCompletion} from './core.mjs';
 const TYPES={project:'Проект',task:'Задача',booking:'Бронь',deal:'Сделка'};
 const ROLES={owner:'Владелец',manager:'Руководитель',member:'Участник',viewer:'Наблюдатель'};
 const STATUSES={todo:'К выполнению',doing:'В работе',done:'Готово'};
+const CLIENT_STATES={lead:'Новый',active:'Активный',archived:'Архив'};
+const CLIENT_KINDS={person:'Человек',organization:'Организация'};
 const TEMPLATES={general:'Универсальная',florist:'Цветочный магазин',cleaning:'Клининг',carwash:'Автомойка',venture:'Венчурный фонд'};
 const zoneOf=()=>Intl.DateTimeFormat().resolvedOptions().timeZone||'UTC';
 const accountCode=/^[a-f0-9]{24}$/u;
@@ -16,6 +18,8 @@ export function companyError(status,code){
   company_booking_assignment:'Для брони выбери ответственного из команды.',
   company_invalid_time:'Проверь время начала и длительность брони.',
   company_assignee_invalid:'Выбери действующего участника компании.',
+  company_client_invalid:'Этот клиент недоступен. Выбери активную карточку в этой компании.',
+  company_client_not_found:'Карточка клиента недоступна в этой компании.',
  };
  if(Object.hasOwn(specific,code))return specific[code];
  if(status===401||code==='account_changed')return 'Аккаунт сменился или сессия закончилась. Открой раздел заново.';
@@ -89,6 +93,20 @@ function shownDate(raw,zone,withTime=true){
 function todayKey(date,zone){
  try{return new Intl.DateTimeFormat('en-CA',{timeZone:zone,dateStyle:'short'}).format(date);}
  catch{return new Intl.DateTimeFormat('en-CA',{timeZone:'UTC',dateStyle:'short'}).format(date);}
+}
+export function companyBoard(records,clients,filters={}){
+ const normalize=value=>String(value||'').normalize('NFKC').trim().toLocaleLowerCase('ru');
+ const names=new Map(clients.map(x=>[x.id,x.name]));
+ const query=normalize(filters.query);
+ const groups={todo:[],doing:[],done:[]};
+ for(const row of records){
+  if(!Object.hasOwn(groups,row.status)||(filters.kind&&row.kind!==filters.kind)
+     ||(filters.project&&row.project_id!==filters.project&&row.id!==filters.project)
+     ||(query&&!normalize(row.title+' '+(names.get(row.client_id)||'')).includes(query)))continue;
+  groups[row.status].push(row);
+ }
+ for(const rows of Object.values(groups))rows.sort((a,b)=>(a.due_at||'9999').localeCompare(b.due_at||'9999')||a.title.localeCompare(b.title,'ru'));
+ return groups;
 }
 export function companyBrief(records,zone,today=new Date()){
  const now=today.getTime(),key=todayKey(today,zone),open=records.filter(r=>r.status!=='done');
@@ -178,6 +196,7 @@ export function mountCompanyWorkspace(root,{account,currentAccount,signal,isCurr
  function renderCompany(packet){
   const company=packet.company,role=membershipRole(company),zone=company.timezone||'UTC';
   const records=Array.isArray(packet.records)?packet.records:[],members=Array.isArray(packet.members)?packet.members:[];
+  const clients=Array.isArray(packet.clients)?packet.clients:[];
   const writable=['owner','manager','member'].includes(role),manages=['owner','manager'].includes(role);
   const prefix='companies/'+pathId(company.id);
   const header=card(company.name);header.append(el('p',(TEMPLATES[company.template]||'Универсальная')+' · '+(ROLES[role]||'Наблюдатель')+' · '+zone));
@@ -236,6 +255,79 @@ export function mountCompanyWorkspace(root,{account,currentAccount,signal,isCurr
     group.append(item);
    }groups.append(group);
   }objects.append(groups);
+  const board=folds('Доска работы'),boardBody=el('div');
+  const boardFind=input('search','',{placeholder:'Название задачи или клиента'});
+  const kindFilter=select({'':'Все типы',...labels});
+  const projectFilter=select({'':'Все проекты',...Object.fromEntries(records.filter(r=>r.kind==='project').map(r=>[r.id,r.title]))});
+  const actionLabels={todo:'Вернуть к выполнению',doing:'Взять в работу',done:'Завершить'};
+  const renderBoard=()=>{
+   const lanes=companyBoard(records,clients,{query:boardFind.value,kind:kindFilter.value,project:projectFilter.value});
+   const sections=[];
+   for(const [status,title] of Object.entries(STATUSES)){
+    const lane=folds(title+' · '+lanes[status].length);lane.open=status!=='done'||Boolean(boardFind.value);
+    if(!lanes[status].length)lane.append(el('p','Нет записей.','field-hint'));
+    for(const row of lanes[status]){
+     const line=card(row.title),person=members.find(m=>m.id===row.assignee),client=clients.find(c=>c.id===row.client_id);
+     const meta=[labels[row.kind],person?.name,client?.name,row.due_at&&shownDate(row.due_at,zone)].filter(Boolean);
+     line.append(el('p',meta.join(' · ')));
+     if(writable&&row.revision!=null){
+      const openRecord=btn('Редактировать запись',()=>{const edit=recordForm(row);edit.open=true;openRecord.replaceWith(edit);});line.append(openRecord);
+      if(row.kind!=='booking'){
+       for(const next of Object.keys(STATUSES).filter(value=>value!==status)){
+        const move=btn(actionLabels[next],()=>mutate(prefix+'/records/'+pathId(row.id),'PATCH',
+          {revision:row.revision,status:next},{guard:move}));
+        line.append(move);
+       }
+      }
+     }
+     lane.append(line);
+    }
+    sections.push(lane);
+   }
+   boardBody.replaceChildren(...sections);
+  };
+  boardFind.oninput=kindFilter.onchange=projectFilter.onchange=renderBoard;
+  board.append(field('Поиск по доске',boardFind),field('Тип записи на доске',kindFilter),field('Проект на доске',projectFilter),boardBody);
+  board.ontoggle=()=>{if(board.open)renderBoard();};
+
+  const clientCard=card('Клиенты и контрагенты'),clientList=el('div');
+  const clientFind=input('search','',{placeholder:'Имя или организация'}),archived=input('checkbox');
+  const clientView=()=>{
+   const lookup=clientFind.value.trim().toLocaleLowerCase('ru');
+   const rows=clients.filter(c=>(archived.checked?c.status==='archived':c.status!=='archived')
+       &&(!lookup||c.name.toLocaleLowerCase('ru').includes(lookup)));
+   clientList.replaceChildren();
+   if(!rows.length)clientList.append(el('p','Карточек не найдено.','field-hint'));
+   for(const c of rows){
+    const linked=records.filter(row=>row.client_id===c.id);
+    const details=folds(c.name+' · '+(CLIENT_STATES[c.status]||''));
+    if(c.contact)details.append(el('p','Контакт: '+c.contact));
+    if(c.note)details.append(el('p',c.note));
+    const list=el('ul');
+    for(const row of linked)list.append(el('li',row.title+' · '+STATUSES[row.status]));
+    details.append(el('p','Связанные записи: '+linked.length),list);
+    if(writable&&c.revision!=null&&(manages||c.status!=='archived'))details.append(clientForm(c));
+    clientList.append(details);
+   }
+  };
+  clientFind.oninput=archived.onchange=clientView;
+  if(writable)clientCard.append(clientForm(null));
+  clientCard.append(field('Поиск клиента',clientFind),field('Показать архив',archived),clientList);clientView();
+
+  function clientForm(old){
+   const panel=folds(old?'Редактировать клиента':'Добавить клиента');
+   const person=input('text',old?.name||'',{required:true,maxLength:150}),
+    kind=select(CLIENT_KINDS,old?.kind||'person'),
+    state=select(manages||old?.status==='archived'?CLIENT_STATES:{lead:'Новый',active:'Активный'},old?.status||'lead'),
+    contact=input('text',old?.contact||'',{maxLength:200}),note=el('textarea'),
+    send=el('button',old?'Сохранить карточку':'Добавить карточку','feature-primary');
+   note.maxLength=1000;note.rows=2;note.value=old?.note||'';
+   const form=fillForm(send,()=>mutate(prefix+'/clients'+(old?'/'+pathId(old.id):''),old?'PATCH':'POST',
+     {name:person.value,kind:kind.value,status:state.value,contact:contact.value,note:note.value,...(old?{revision:old.revision}:{})},{guard:send}));
+   form.append(field('Имя клиента / организация',person),field('Тип клиента',kind),field('Состояние клиента',state),
+    field('Контакт, виден редакторам',contact),field('Заметка, видна редакторам',note),send);
+   panel.append(form);return panel;
+  }
   const team=card('Команда');
   const roleOptions=role==='owner'?{manager:ROLES.manager,member:ROLES.member,viewer:ROLES.viewer}:{member:ROLES.member,viewer:ROLES.viewer};
   for(const m of members){
@@ -272,9 +364,9 @@ export function mountCompanyWorkspace(root,{account,currentAccount,signal,isCurr
   }
   const journal=card('Журнал действий'),audit=Array.isArray(packet.audit)?packet.audit:[];
   const terms={company_created:'Создана компания',record_created:'Добавлена запись',record_updated:'Изменена запись',invite_created:'Создано приглашение',invite_revoked:'Отозвано приглашение',invite_accepted:'Принято приглашение',member_updated:'Изменена роль',member_removed:'Участник удалён'};
-  const events=el('ul');for(const x of audit.slice(0,15))events.append(el('li',[shownDate(x.at,zone),x.name,terms[x.action]||({'company.created':'Создана компания','record.create':'Добавлена запись','record.update':'Изменена запись','invite.create':'Создано приглашение','invite.revoke':'Отозвано приглашение','invite.accepted':'Принято приглашение','member.role':'Изменена роль','member.remove':'Закрыт доступ'})[x.action]||x.action].filter(Boolean).join(' · ')));
+  const events=el('ul');for(const x of audit.slice(0,15))events.append(el('li',[shownDate(x.at,zone),x.name,terms[x.action]||({'company.created':'Создана компания','record.create':'Добавлена запись','record.update':'Изменена запись','invite.create':'Создано приглашение','invite.revoke':'Отозвано приглашение','invite.accepted':'Принято приглашение','member.role':'Изменена роль','member.remove':'Закрыт доступ','client.create':'Добавлен клиент','client.update':'Изменена карточка клиента'})[x.action]||x.action].filter(Boolean).join(' · ')));
   journal.append(audit.length?events:el('p','Пока нет действий.','field-hint'));
-  workspace.replaceChildren(header,briefCard,objects,team,journal);
+  workspace.replaceChildren(header,briefCard,objects,board,clientCard,team,journal);
 
   function recordForm(row,draft){
    const details=folds(row?'Редактировать':'Добавить запись'),kind=select(labels,row?.kind||draft?.kind||'task'),
@@ -290,7 +382,7 @@ export function mountCompanyWorkspace(root,{account,currentAccount,signal,isCurr
     catch(e){say(e.message);due.focus();return;}
     const booking=kind.value==='booking';
     if(booking&&!due_at){say('Укажи дату и время начала брони.');due.focus();return;}
-    const data={title:title.value.trim(),detail:detail.value.trim(),status:status.value,assignee:assignee.value||null,due_at};
+    const data={title:title.value.trim(),detail:detail.value.trim(),status:status.value,assignee:assignee.value||null,due_at,client_id:client.value||null};
     if(booking)data.duration_min=Number(duration.value);
     if(kind.value!=='project'&&project.value!==String(row?.project_id??''))data.project_id=project.value||null;
     if(row)data.revision=row.revision;else data.kind=kind.value;
@@ -312,11 +404,13 @@ export function mountCompanyWorkspace(root,{account,currentAccount,signal,isCurr
     }catch(e){if(selected===chosenCompany)report(e);}
     finally{checkSlot.disabled=false;}
    });
+   const options=clients.filter(c=>c.status!=='archived'||c.id===row?.client_id).map(c=>[c.id,c.name]);
+   const client=select({'':'Без клиента',...Object.fromEntries(options)},row?.client_id||'');
    const durationField=field('Длительность, минут',duration),projectField=field('Проект',project);
    const useKind=()=>{const booking=kind.value==='booking';durationField.hidden=!booking;duration.disabled=!booking;checkSlot.hidden=!booking;due.required=booking;projectField.hidden=project.disabled=kind.value==='project';};
    kind.onchange=useKind;useKind();
    if(!row)f.append(field('Тип записи',kind));
-   f.append(field('Название',title),field('Описание',detail),field('Статус',status),projectField,field('Ответственный',assignee),
+   f.append(field('Название',title),field('Описание',detail),field('Статус',status),projectField,field('Клиент или контрагент',client),field('Ответственный',assignee),
     field('Срок / начало брони',due),el('p','Поле времени использует часовой пояс этого устройства: '+zoneOf()+'. В списке время показано по поясу компании: '+zone+'.','field-hint'),durationField,checkSlot,submit);
    details.append(f);return details;
   }

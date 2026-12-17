@@ -62,7 +62,18 @@ def test_company_routes_multiple_accounts(tmp_path):
             await call("v","POST",base+"/records",{"kind":"task","title":"Нельзя"},expected=403)
             existing = {"kind":"booking","title":"Химчистка","assignee":member["id"],
                         "status":"doing","due_at":"2026-12-17T11:00:00+03:00","duration_min":60,"project_id":proj["id"]}
+            client_data={"name":"Анна Тестовая","contact":"fixture@example.invalid","note":"Приватная заметка","status":"active"}
+            await call("v","POST",base+"/clients",client_data,expected=403)
+            crm = (await call("m","POST",base+"/clients",client_data))["client"]
+            crm_path = base+"/clients/"+crm["id"]
+            await call("m","PATCH",crm_path,{"revision":crm["revision"],"status":"archived"},expected=403)
+            foreign=(await call("x","POST","/companies",{"name":"Другой бизнес"}))["company"]
+            await call("x","POST","/companies/"+foreign["id"]+"/records",{"kind":"task","title":"Чужой клиент","client_id":crm["id"]},expected=400)
+            assert (await call("v","GET",base))["clients"] == [{"id":crm["id"],"name":crm["name"],"kind":"person","status":"active"}]
+            assert (await call("m","GET",base))["clients"][0]["contact"] == client_data["contact"]
+            existing["client_id"]=crm["id"]
             booked = (await call("m","POST",base+"/records",existing))["record"]
+            assert booked["client_id"] == crm["id"]
             assert booked["due_at"] == "2026-12-17T08:00:00+00:00"
             await call("o","POST",base+"/records",dict(existing,due_at="2026-12-17T08:40:00Z"),expected=409)
             preview = await call("m","POST",base+"/booking-preview",
@@ -71,6 +82,11 @@ def test_company_routes_multiple_accounts(tmp_path):
             assert len((await call("o","GET",base))["records"]) == 2
             await call("v","POST",base+"/booking-preview",{"due_at":"2026-12-17T08:30:00Z"},expected=403)
             await call("o","POST",base+"/records",dict(existing,due_at="2026-12-17T09:00:00Z"))
+            changed = (await call("o","PATCH",crm_path,{"revision":1,"status":"archived"}))["client"]
+            assert changed["status"] == "archived"
+            await call("o","PATCH",crm_path,{"revision":1,"name":"Затёрлось"},expected=409)
+            await call("o","POST",base+"/records",{"kind":"task","title":"Новая работа","client_id":crm["id"]},expected=400)
+            assert (await call("v","GET",base))["records"][-1]["client_id"]==crm["id"]
             await call("o","POST",base+"/records",dict(existing,due_at="2026-12-17T09:00:00"),expected=400)
             update = base+"/records/"+booked["id"]
             await call("m","PATCH",update,{"revision":1,"title":"Химчистка салона"})

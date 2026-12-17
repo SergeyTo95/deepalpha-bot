@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {spawnSync} from 'node:child_process';
-import {companyClient,companyBrief,companyError,validateCompanyDraft} from '../company.mjs';
+import {companyClient,companyBrief,companyError,validateCompanyDraft,companyBoard} from '../company.mjs';
 
 test('Company endpoint sends CSRF and immutable account on all writes, aborts stale response',async()=>{
  const account='0'.repeat(24);let active=account;
@@ -53,4 +53,19 @@ test('draft requires a literal title and cannot carry booking mutations, invente
  for(const invalid of ['{"kind":"booking","title":"записан в 14:00"}','{"kind":"booking","title":"химчистку","assignee":"other"}',
   '{"kind":"prototype","title":"химчистку"}','{"question":"Что?","kind":"booking"}','null','{}','[]'])
   assert.throws(()=>validateCompanyDraft(invalid,input),/черновик/u);
+});
+
+
+test('board filters by project, client name and stage without making up unknown states',()=>{
+ const records=[
+  {id:'p',title:'Осень',kind:'project',status:'doing'},
+  {id:'a',title:'Розы',kind:'task',status:'todo',project_id:'p',client_id:'c',due_at:'2026-12-18T10:00:00Z'},
+  {id:'b',title:'Тюльпаны',kind:'task',status:'todo',project_id:'p',client_id:'c',due_at:'2026-12-17T12:00:00Z'},
+  {id:'d',title:'Розы',kind:'deal',status:'done',client_id:'c'},
+  {id:'x',title:'Иное',kind:'task',status:'not_real'}
+ ];
+ assert.deepEqual(companyBoard(records,[{id:'c',name:'Анна'}],{query:' АННА ',project:'p'}).todo.map(r=>r.id),['b','a']);
+ const only=companyBoard(records,[],{kind:'deal'});
+ assert.equal(only.todo.length,0);assert.deepEqual(only.done.map(r=>r.id),['d']);
+ assert.equal(companyBoard(records,[]).doing[0].id,'p');
 });
