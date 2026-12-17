@@ -267,19 +267,34 @@ export function setupVoice({send, busy, toast, onPresentation=()=>{}, mountPortr
   const dialog = node('dialog', '', 'voice-dialog'); dialog.setAttribute('aria-labelledby','voice-title');
   const title = node('h2', 'Разговор с Велией'); title.id='voice-title';
   const modelLabel = node('p', '', 'voice-model');
-  const show = () => { syncLanguage(); if(effectiveURI()===SIGNATURE_VOICE){preparedPlayer.warm();warmSignature();} unlockSignature(); modelLabel.textContent = modelName(); loadCatalog(); if(!dialog.open)dialog.showModal();if(!active)begin(); };
+  const show = () => { syncLanguage(); if(effectiveURI()===SIGNATURE_VOICE){preparedPlayer.warm();warmSignature();} unlockSignature(); modelLabel.textContent = modelName(); loadCatalog(); if(!dialog.open){setCallSettings(false);dialog.showModal();}if(!active)begin(); };
   const state = node('p', 'Подключаю микрофон…', 'voice-status'); state.setAttribute('role','status');
-  const smartNotice=node('p','Готовая реплика отправляется в облако на распознавание.','feature-notice');smartNotice.hidden=true;
+  let cloudNoticeSeen=false;
+  try{cloudNoticeSeen=localStorage.getItem('velia-call-cloud-notice')==='1';}catch{}
+  const cloudDisclosure='Умные паузы и ручная запись отправляют готовую реплику в облако для распознавания.';
+  const callNotice=node('div','','voice-first-notice');callNotice.hidden=true;
+  const dismissNotice=node('button','Понятно');
+  function markNoticeSeen(){cloudNoticeSeen=true;callNotice.hidden=true;try{localStorage.setItem('velia-call-cloud-notice','1');}catch{}}
+  dismissNotice.onclick=()=>{markNoticeSeen();callSettingsButton.focus();};
+  callNotice.append(node('p',cloudDisclosure),dismissNotice);
   const transcript=node('p','','voice-transcript');transcript.hidden=true;transcript.setAttribute('aria-label','Распознанная реплика');
   const showTranscript=({final='',interim=''})=>{transcript.textContent=[final,interim].filter(Boolean).join(' ');transcript.hidden=!transcript.textContent;transcript.dataset.interim=String(!!interim);};
   const orb = node('div', 'V', 'voice-orb'); orb.setAttribute('aria-hidden','true');
   try{mountPortrait(orb);}catch{}
-  const close = node('button','×','voice-close');close.setAttribute('aria-label','Закрыть разговор');
+  const close=node('button','Завершить разговор','voice-end');
+  const callSettingsButton=node('button','⚙','voice-call-settings-toggle');
+  callSettingsButton.setAttribute('aria-label','Настройки разговора');
+  callSettingsButton.setAttribute('aria-controls','voice-call-settings');
+  const callSettings=node('div','','voice-call-settings');callSettings.id='voice-call-settings';
+  function setCallSettings(open){callSettings.hidden=!open;callSettingsButton.setAttribute('aria-expanded',String(open));}
+  setCallSettings(false);
+  callSettingsButton.onclick=()=>setCallSettings(callSettings.hidden);
   const reconnect=node('button','Повторить подключение','voice-reconnect');reconnect.hidden=true;reconnect.onclick=()=>begin();
-  const mute=node('button','Микрофон','voice-mute');mute.hidden=true;mute.setAttribute('aria-pressed','false');
+  const mute=node('button','Выключить микрофон','voice-mute');mute.hidden=true;
+  function syncMute(){mute.textContent=micMuted?'Включить микрофон':'Выключить микрофон';}
   mute.onclick=()=>{
     if(!active)return;
-    micMuted=!micMuted;mute.textContent=micMuted?'Включить микрофон':'Микрофон';mute.setAttribute('aria-pressed',String(micMuted));
+    micMuted=!micMuted;syncMute();
     if(micMuted){
       clearTimeout(timer);smart?.detach();capture.cancel();captureBusy=false;showTranscript({});cancelRecognitionTurn();const old=recognition;recognition=null;old?.abort();
       if(!pending&&!currentUtterance)status('Микрофон выключен. Нажми «Включить микрофон», чтобы продолжить.','paused');
@@ -287,11 +302,11 @@ export function setupVoice({send, busy, toast, onPresentation=()=>{}, mountPortr
   };
   const record=node('button','Записать реплику','voice-record');record.hidden=true;
   const nativeInput=node('button','Автоматическое распознавание','voice-native');nativeInput.hidden=true;
-  nativeInput.onclick=()=>{if(pending||currentUtterance)return;stop();recordingMode=false;if(dialog.open)begin(true);};
+  nativeInput.onclick=()=>{if(pending||currentUtterance)return;const muted=micMuted;stop();recordingMode=false;if(dialog.open)begin(true,muted);};
   const capture=createVoiceCapture({
     streamOpened:stream=>smart?.attach(stream),
     streamClosed:()=>smart?.detach(),
-    changed:recording=>{record.textContent=recording?'Отправить реплику':'Записать реплику';record.disabled=micMuted||pending||!!currentUtterance||captureBusy&&!recording;if(recording&&active&&!micMuted)status(smart?'Слушаю тебя…':'Говори. Нажми «Отправить реплику», когда закончишь.','listening');},
+    changed:recording=>{syncInputControls();if(recording&&active&&!micMuted)status(smart?'Слушаю тебя…':'Говори. Нажми «Отправить реплику», когда закончишь.','listening');},
     ready:text=>{
       captureBusy=false;const at=recordingStopAt;recordingStopAt=null;
       if(!active||micMuted)return;
@@ -350,7 +365,7 @@ export function setupVoice({send, busy, toast, onPresentation=()=>{}, mountPortr
   const voiceSelectors=new Set(), speechTests=new Set();
   const choices = () => signatureOnly?remoteVoices.filter(v=>v.voiceURI===SIGNATURE_VOICE):availableVoices([...remoteVoices,...(synth?.getVoices()||[])],language);
   const effectiveURI = () => signatureOnly?SIGNATURE_VOICE:voiceURI || automaticVoice([...remoteVoices,...(synth?.getVoices()||[])],language)?.voiceURI || '';
-  function syncLanguage(){const next=chosenLanguage();if(next!==language){const reopen=dialog.open;stop();language=next;refreshVoices();if(reopen)begin();}else refreshVoices();}
+  function syncLanguage(){const next=chosenLanguage();if(next!==language){const reopen=dialog.open,muted=micMuted;stop();language=next;refreshVoices();if(reopen)begin(false,muted);}else refreshVoices();}
   const canSpeak = () => signatureOnly?signatureReady:!!synth || isRemoteVoice(effectiveURI());
   function refreshVoices(){
     const list=choices();
@@ -358,7 +373,7 @@ export function setupVoice({send, busy, toast, onPresentation=()=>{}, mountPortr
     for(const select of voiceSelectors){if(!select.isConnected&&select.dataset.mounted){voiceSelectors.delete(select);continue;}select.replaceChildren();if(!signatureOnly){const def=node('option','Автоматически'+(automaticVoice(list,language)?' — '+automaticVoice(list,language).name:''));def.value='';select.append(def);}for(const v of list){const o=node('option',v.name+' · '+(v.languages?'Мультиязычный':v.lang)+(isRemoteVoice(v.voiceURI)?' · Онлайн':'')+(v.gender==='female'?' · Женский':''));o.value=v.voiceURI;select.append(o);}select.value=voiceURI;select.dataset.mounted='true';}
     for(const b of speechTests) b.disabled=!canSpeak();
   }
-  async function loadCatalog(){if(catalogRequest)return catalogRequest;catalogRequest=(async()=>{try{const response=await fetch('/web-api/v1/voice/voices',{credentials:'same-origin',cache:'no-store',signal:AbortSignal.timeout(5000)});if(!response.ok)return;const data=await response.json();catalogLoaded=true;signatureOnly=data.signature_only===true;signatureReady=data.signature_ready===true;if(signatureOnly){voiceURI=SIGNATURE_VOICE;rate=1;deviceFallback=null;}smartAllowed=data.turn_preview===true&&canRecord()&&liveTurnSupported();channelEnabled=data.channel===true;recordingEnabled=data.transcription===true&&canRecord();refreshSmartSettings();syncInputControls();if(!Recognition&&recordingEnabled&&!active)status('Нажми «Записать реплику», чтобы начать.','idle');remoteVoices=Array.isArray(data.voices)?data.voices.filter(v=>isRemoteVoice(v.voiceURI)):[];refreshVoices();}catch{}finally{catalogRequest=null;}})();return catalogRequest;}
+  async function loadCatalog(){if(catalogRequest)return catalogRequest;catalogRequest=(async()=>{try{const response=await fetch('/web-api/v1/voice/voices',{credentials:'same-origin',cache:'no-store',signal:AbortSignal.timeout(5000)});if(!response.ok)return;const data=await response.json();catalogLoaded=true;signatureOnly=data.signature_only===true;signatureReady=data.signature_ready===true;if(signatureOnly){voiceURI=SIGNATURE_VOICE;rate=1;deviceFallback=null;}smartAllowed=data.turn_preview===true&&canRecord()&&liveTurnSupported();channelEnabled=data.channel===true;recordingEnabled=data.transcription===true&&canRecord();refreshSmartSettings();syncInputControls();remoteVoices=Array.isArray(data.voices)?data.voices.filter(v=>isRemoteVoice(v.voiceURI)):[];refreshVoices();}catch{}finally{catalogRequest=null;}})();return catalogRequest;}
   function releasePlayback(){stopPortraitLevel();playbackSerial++;playingPart=null;releasePlaybackStatus?.();releasePlaybackStatus=null;remoteStream?.cancel();remoteStream=null;preparedPlayer.release();remoteAudio=null;if(remoteURL){URL.revokeObjectURL(remoteURL);remoteURL=null;}}
   let signatureContext=null;
   const signatureChannel=signaturePCMChannel();
@@ -627,16 +642,18 @@ export function setupVoice({send, busy, toast, onPresentation=()=>{}, mountPortr
   for(const [id,name] of conversationLanguages(language,[navigator.language])){const option=node('option',name);option.value=id;languageSelect.append(option);}
   languageSelect.value=voiceLanguage;languageSelect.onchange=()=>{voiceLanguage=canonicalLanguage(languageSelect.value);try{localStorage.setItem('velia-voice-language',voiceLanguage);}catch{}syncLanguage();};languageLabel.append(languageSelect);
   const callActions=node('div','','voice-call-actions');
-  callActions.append(mute,interruptButton,record,nativeInput,resumeSpeech,reconnect);
-  dialog.append(close,title,modelLabel,orb,state,transcript,languageLabel,smartNotice,callActions);
+  callActions.append(mute,close,interruptButton,record,resumeSpeech,reconnect);
+  callSettings.append(languageLabel,nativeInput,node('p',cloudDisclosure,'feature-notice'));
+  dialog.append(callSettingsButton,title,modelLabel,orb,state,transcript,callActions,callNotice,callSettings);
   document.body.append(dialog);refreshVoices();synth?.addEventListener('voiceschanged',refreshVoices);
   function syncInputControls(){
-    smartNotice.hidden=!smart;
-    record.hidden=!recordingEnabled||!recordingMode;
-    record.disabled=micMuted||pending||!!currentUtterance;
+    callNotice.hidden=cloudNoticeSeen||!active||!recordingEnabled||!recordingMode;
+    record.textContent=capture.recording?'Отправить реплику':'Записать реплику';
+    record.hidden=!active||!recordingEnabled||!recordingMode||!!smart||micMuted;
+    record.disabled=micMuted||pending||!!currentUtterance||captureBusy&&!capture.recording;
     nativeInput.textContent=smart?'Обычное распознавание':'Автоматическое распознавание';
     nativeInput.hidden=!Recognition||!recordingMode;
-    nativeInput.disabled=pending||!!currentUtterance;
+    nativeInput.disabled=pending||!!currentUtterance||captureBusy&&!capture.recording;
   }
   const status = (text, phase='idle') => {if(active&&micMuted&&phase==='listening'){text='Микрофон выключен. Нажми «Включить микрофон», чтобы продолжить.';phase='paused';}state.textContent=text;dialog.dataset.phase=phase;reconnect.hidden=active||phase!=='error';mute.hidden=!active;interruptButton.hidden=!active||!(pending||currentSpeech||currentUtterance||speechPaused);syncInputControls();
     const presentation=voiceMascotPhase(phase,{dialogOpen:dialog.open,active,muted:micMuted,capturing:capture.recording,
@@ -645,8 +662,9 @@ export function setupVoice({send, busy, toast, onPresentation=()=>{}, mountPortr
   };
   const save=()=>{try {localStorage.setItem('velia-voice-mode',voiceURI?'manual':'auto');localStorage.setItem('velia-voice-uri',voiceURI);localStorage.setItem('velia-voice-rate',String(rate));}catch{}};
   let streamText='',streamCursor=0,streamQueue=[],streamDone=false,streamBlocked=false,completedSpeech=[],currentSpeech='';
-  function stop(){signatureChannel.close();stopSignatureKeepWarm();smartStarting=false;closeSmart();reportFlow('cancelled');speechFlow=null;deviceFallback=null;capture.cancel();captureBusy=false;showTranscript({});resumeWhenVisible=false;micMuted=false;mute.textContent='Микрофон';mute.setAttribute('aria-pressed','false');speechPaused=false;resumeSpeech.hidden=true;recognitionFailures=0;recordingStopAt=null;latency=null;cancelAudio();streamText='';streamCursor=0;streamQueue=[];streamDone=false;streamBlocked=false;completedSpeech=[];currentSpeech='';clearTimeout(waitingTimer);cancelRecognitionTurn();deferredAnswer=null;active=false;pending=false;epoch++;speechEpoch++;clearTimeout(timer);clearTimeout(speechTimer);currentUtterance=null;const old=recognition;recognition=null;old?.abort();synth?.cancel();status('Разговор завершён.');}
-  close.onclick=()=>{stop();dialog.close();showPortrait('idle');};dialog.addEventListener('cancel',stop);dialog.addEventListener('close',stop);
+  function stop(){signatureChannel.close();stopSignatureKeepWarm();smartStarting=false;closeSmart();reportFlow('cancelled');speechFlow=null;deviceFallback=null;capture.cancel();captureBusy=false;showTranscript({});resumeWhenVisible=false;micMuted=false;syncMute();speechPaused=false;resumeSpeech.hidden=true;recognitionFailures=0;recordingStopAt=null;latency=null;cancelAudio();streamText='';streamCursor=0;streamQueue=[];streamDone=false;streamBlocked=false;completedSpeech=[];currentSpeech='';clearTimeout(waitingTimer);cancelRecognitionTurn();deferredAnswer=null;active=false;pending=false;epoch++;speechEpoch++;clearTimeout(timer);clearTimeout(speechTimer);currentUtterance=null;const old=recognition;recognition=null;old?.abort();synth?.cancel();status('Разговор завершён.');}
+  function endCall(){if(!callNotice.hidden)markNoticeSeen();stop();setCallSettings(false);}
+  close.onclick=()=>{endCall();dialog.close();showPortrait('idle');};dialog.addEventListener('cancel',endCall);dialog.addEventListener('close',endCall);
   function later(token, delay=0){clearTimeout(timer);timer=setTimeout(()=>{if(active&&token===epoch)listen();},delay);}
   function listen(){
     if(!active||pending||recognition||currentUtterance||speechPaused||captureBusy||document.hidden)return;
@@ -695,9 +713,10 @@ export function setupVoice({send, busy, toast, onPresentation=()=>{}, mountPortr
     try{r.start();}catch{cancelRecognitionTurn();recognition=null;active=false;status('Микрофон недоступен. Проверь разрешение и повтори.','error');}
   }
   async function acceptTurn(text,token,start){if(!active||pending||micMuted||token!==epoch)return;if(!hasRecognizedSpeech(text)){status('Подключаю микрофон…','thinking');later(token,50);return;}recognitionFailures=0;if(isVoiceEndCommand(text)){close.click();return;}refreshSignatureActivity();signatureKeepWarmTick();const now=performance.now();deviceFallback=null;latency={start,recognized:now,firstText:null,reported:false,model:/quantum/i.test(modelName())?'quantum':/pro/i.test(modelName())?'pro':'flash'};speechFlow={model:latency.model,segments:0,corrections:0,interruptions:0,pauses:0,maxGap:0,maxSynthesis:0,lastEnd:null,reported:false};pending=true;streamText='';streamCursor=0;streamQueue=[];streamDone=false;streamBlocked=false;completedSpeech=[];currentSpeech='';status('Велия готовит ответ…','thinking');waitingTimer=setTimeout(()=>{if(pending&&active&&!speechPaused)status('Ответ задерживается. Запрос ещё выполняется…','thinking');},20000);try{const sending=send(text);prepareAnswerChannel();await sending;if(pending&&deferredAnswer===null&&active&&token===epoch)failure();}catch{if(token===epoch)failure();}}
-  function begin(forceNative=false){
+  function begin(forceNative=false,startMuted=false){
     if(active||smartStarting)return;
     stop();
+    micMuted=startMuted;syncMute();
     unlockSignature();
     if(synth){const unlock=new SpeechSynthesisUtterance('.');unlock.volume=0;unlock.lang=language;synth.speak(unlock);synth.resume?.();}
     const token=epoch;
@@ -717,7 +736,7 @@ export function setupVoice({send, busy, toast, onPresentation=()=>{}, mountPortr
         smart.warm();
       }else listen();
     };
-    if(!forceNative&&smartPreferred&&canRecord()&&liveTurnSupported()&&!catalogLoaded){
+    if(!catalogLoaded&&canRecord()&&(!Recognition||!forceNative&&smartPreferred&&liveTurnSupported())){
       smartStarting=true;status('Подключаю голосовой разговор…','thinking');
       void loadCatalog().then(enter);
     }else enter();
@@ -817,7 +836,7 @@ export function setupVoice({send, busy, toast, onPresentation=()=>{}, mountPortr
   function settings(parent){
     syncLanguage();loadCatalog();
     parent.append(node('p','Автоматическое распознавание работает через браузер. Ручная запись до 45 секунд отправляется в облачный сервис распознавания. Онлайн-озвучивание передаёт текст ответа сервису речи.','feature-notice'));
-    parent.append(node('p','Язык разговора можно выбрать в окне голосового общения. Чтобы получить ответ на другом языке, попроси об этом в разговоре.','feature-notice'));
+    parent.append(node('p','Язык разговора можно выбрать в настройках окна голосового общения. Чтобы получить ответ на другом языке, попроси об этом в разговоре.','feature-notice'));
     const panel=node('div','','feature-form');parent.append(panel);panel.append(voiceControl());refreshVoices();
     const smartPanel=node('div','','feature-form');smartPanel.hidden=!smartAllowed;
     const smartLabel=node('label','Умные паузы (бета)');

@@ -1571,13 +1571,23 @@ dialog::backdrop {
 .voice-controls button { flex: 1; margin: 0; }
 .voice-hint { font-size: 12px; margin-bottom: 0; }
 
-/* Compact voice call: transcript is optional, controls stay immediately visible. */
-.voice-dialog { position: relative; width: min(420px, calc(100vw - 32px)); padding: 32px 24px 24px; text-align: center; }
-.voice-dialog .voice-close { position: absolute; top: 4px; right: 4px; width: 44px; height: 44px; padding: 0; margin: 0; min-height: 44px; border: 0; border-radius: 50%; background: transparent; color: var(--soft); font-size: 28px; line-height: 1; }
-.voice-dialog .voice-close:hover { color: var(--text); background: var(--hover); }
-.voice-dialog h2 { font-size: 20px; margin: 0; }
+/* Conversation first: settings are out of the way until opened. */
+.voice-dialog { position: relative; width: min(420px, calc(100vw - 32px)); padding: 28px clamp(12px, 5vw, 24px) 20px; text-align: center; }
+.voice-dialog .voice-call-settings-toggle { position: absolute; top: 8px; right: 8px; width: 44px; height: 44px; padding: 0; margin: 0; border: 0; border-radius: 50%; background: transparent; color: var(--soft); font-size: 20px; line-height: 1; }
+.voice-dialog .voice-call-settings-toggle:hover, .voice-dialog .voice-call-settings-toggle[aria-expanded="true"] { color: var(--text); background: var(--hover); }
+.voice-dialog h2 { font-size: 20px; line-height: 1.25; margin: 0 36px; }
 .voice-call-actions { display: flex; flex-wrap: wrap; justify-content: center; gap: 8px; }
-.voice-call-actions button { min-height: 44px; margin: 0; }
+.voice-call-actions button { min-height: 44px; margin: 0; padding-inline: 12px; }
+.voice-call-actions .voice-end { background: var(--strong); color: var(--on); }
+.voice-call-actions .voice-end:hover { opacity: .9; }
+.voice-call-settings { border-top: 1px solid var(--border); margin-top: 16px; padding-top: 14px; text-align: left; }
+.voice-call-settings .voice-profile { flex-wrap: wrap; justify-content: space-between; gap: 6px; }
+.voice-call-settings .voice-profile select { flex: 1; max-width: 100%; min-width: min(100%, 140px); }
+.voice-call-settings .feature-notice { margin: 10px 0 0; }
+.voice-first-notice { display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: 6px; margin-top: 12px; }
+.voice-first-notice p { flex: 1 1 180px; text-align: left; font-size: 12px; margin: 0; }
+.voice-first-notice button { margin: 0; }
+@media (max-width: 360px) { .voice-dialog h2 { margin-inline: 28px; font-size: 18px; } }
 .voice-orb { margin: 24px auto 16px; width: 96px; height: 96px; }
 .voice-status { min-height: 40px; margin: 12px 0; font-size: 15px; line-height: 1.4; }
 .voice-controls { margin-top: 8px; }

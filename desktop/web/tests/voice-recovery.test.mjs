@@ -90,7 +90,10 @@ function fixture(t,{responder,speech=false,remote=false,signature=false,remotePr
  return {voice,recognizers,sent,events,spoken,preparations,media,sockets,httpSpeech,recorders,tracks,transcriptions,turnWorkers,worklets,signatureRequests,
   transcript:()=>body.children[0].children.find(n=>n.className==='voice-transcript'),
   record:()=>action('voice-record'),
-  native:()=>action('voice-native'),
+  settings:()=>body.children[0].children.find(n=>n.className==='voice-call-settings'),
+  settingsButton:()=>body.children[0].children.find(n=>n.className==='voice-call-settings-toggle'),
+  notice:()=>body.children[0].children.find(n=>n.className==='voice-first-notice'),
+  native:()=>body.children[0].children.find(n=>n.className==='voice-call-settings').children.find(n=>n.className==='voice-native'),
   interrupt:()=>action('voice-interrupt'),
   mute:()=>action('voice-mute'),get completion(){return completion;},tick:ms=>t.mock.timers.tick(ms),status:()=>body.children[0].children.find(n=>n.tag==='p'&&n.className==='voice-status')?.textContent};
 }
@@ -207,7 +210,7 @@ test('muting during an answer preserves playback and does not automatically reop
 test('muting cancels pending network recovery and a new conversation starts with microphone enabled',t=>{
  const s=fixture(t);s.recognizers[0].onerror({error:'network'});s.mute().onclick();s.tick(10000);
  assert.equal(s.recognizers.length,1);s.voice.stop();s.voice.open();
- assert.equal(s.recognizers.length,2);assert.equal(s.mute().textContent,'Микрофон');
+ assert.equal(s.recognizers.length,2);assert.equal(s.mute().textContent,'Выключить микрофон');
 });
 
 test('non-speech result markers never send a model request or end the conversation',t=>{
@@ -553,4 +556,17 @@ test('signature prefetch starts next canonical fragment before current playback 
  assert.equal(s.media.length,2);
  assert.ok(s.signatureRequests.length<=3);
  assert.equal(new Set(s.signatureRequests.map(r=>r.text)).size,s.signatureRequests.length);
+});
+
+test('settings stay folded and first cloud disclosure is conditional on the active input path',async t=>{
+ const s=fixture(t,{smart:true,recording:true});await flush();
+ assert.equal(s.settings().hidden,true);
+ assert.equal(s.record().hidden,true);
+ assert.equal(s.notice().hidden,false);
+ s.settingsButton().onclick();assert.equal(s.settings().hidden,false);
+ s.settingsButton().onclick();assert.equal(s.settings().hidden,true);
+ const worker=s.turnWorkers[0];worker.onerror();await flush();
+ assert.equal(s.notice().hidden,true);
+ assert.equal(s.record().hidden,true);
+ assert.equal(s.recognizers.length,1);
 });
