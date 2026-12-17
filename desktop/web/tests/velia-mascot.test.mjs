@@ -96,9 +96,9 @@ test('short buffers never pull the ribbon into a different pose, but sound motio
 });
 
 test('all idle emoji are distinct and never override voice or a busy reply',()=>{
- assert.equal(ambientExpressions.length,16);
- assert.equal(new Set(ambientExpressions.map(x=>x[2])).size,14);
- assert.equal(new Set(ambientExpressions.map(x=>x[1])).size,16);
+ assert.equal(ambientExpressions.length,18);
+ assert.equal(new Set(ambientExpressions.map(x=>x[2])).size,16);
+ assert.equal(new Set(ambientExpressions.map(x=>x[1])).size,18);
  assert.notEqual(chooseAmbient(ambientExpressions[0][0],()=>0)[0],ambientExpressions[0][0]);
  for(const ambient of ambientExpressions){
   assert.equal(mascotPresentation({ambient}).reaction,ambient[1]);
@@ -119,7 +119,7 @@ test('ambient moods have body gestures without replacing voice poses',()=>{
 });
 
 test('all eight new gestures pair with their intended emoji and random playback avoids repeating the movement',()=>{
- const expected={wave:'👋',hug:'🤗',stretch:'☀️','high-five':'🙌',bloom:'🌸',giggle:'😄',bubble:'🫧',heart:'🫶'};
+ const expected={wave:'👋',hug:'🤗',stretch:'☀️','high-five':'🙌',bloom:'🌸',giggle:'😄',bubble:'🫧',heart:'🫶',twirl:'💫',sway:'🎶'};
  for(const [gesture,emoji] of Object.entries(expected)){
   const frame=ambientExpressions.find(x=>x[2]===gesture);
   assert.equal(mascotPresentation({ambient:frame}).reaction,emoji);

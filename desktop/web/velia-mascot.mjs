@@ -8,6 +8,7 @@ export const ambientExpressions=Object.freeze([
  ['doubtful','🧐','ponder'],['compassionate','🤍','nod'],['curious','👀','peek'],['playful','😉','dance'],
  ['happy','👋','wave'],['compassionate','🤗','hug'],['neutral','☀️','stretch'],['playful','🙌','high-five'],
  ['curious','🌸','bloom'],['laughing','😄','giggle'],['curious','🫧','bubble'],['compassionate','🫶','heart'],
+ ['playful','💫','twirl'],['happy','🎶','sway'],
 ].map(Object.freeze));
 export function ambientGesture(mood){return ambientExpressions.find(([id])=>id===mood)?.[2]||'';}
 export function chooseAmbient(previous,random=Math.random){

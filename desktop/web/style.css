@@ -2399,16 +2399,33 @@ dialog::backdrop {
 
 /* Decorative motion happens inside the button and never moves its hit area. */
 .velia-mascot-compact[data-gesture] .velia-mascot-art { transform-origin: 50% 58%; }
-.velia-mascot-compact[data-gesture="dance"] .velia-mascot-art { animation: velia-little-dance 2s ease-in-out both; }
+.velia-mascot-compact[data-gesture="dance"] .velia-mascot-art { animation: velia-little-dance 2.55s ease-in-out both; }
 .velia-mascot-compact[data-gesture="hop"] .velia-mascot-art { animation: velia-little-hop .95s ease-in-out both; }
 .velia-mascot-compact[data-gesture="nod"] .velia-mascot-art { animation: velia-little-nod 1.3s ease-in-out both; }
 .velia-mascot-compact[data-gesture="peek"] .velia-mascot-art { animation: velia-little-peek 1.6s ease-in-out both; }
 .velia-mascot-compact[data-gesture="ponder"] .velia-mascot-art { animation: velia-little-ponder 1.55s ease-in-out both; }
 .velia-mascot-compact[data-gesture="breathe"] .velia-mascot-art { animation: velia-little-breathe 1.8s ease-in-out both; }
+/* Broader gestures without moving the button, emoji cloud, or neighboring controls. */
+.velia-mascot-compact[data-gesture="twirl"] .velia-mascot-art { animation: velia-soft-twirl 2.65s both; }
+.velia-mascot-compact[data-gesture="sway"] .velia-mascot-art { animation: velia-side-sway 2.8s ease-in-out both; }
 @keyframes velia-little-dance {
-  0%,100% { transform: none; } 15% { transform: translate(-2px,1px) rotate(-8deg) scale(1.04,.94); }
-  34% { transform: translate(0,-5px) rotate(7deg) scale(.98,1.06); } 53% { transform: translate(2px,0) rotate(12deg); }
-  72% { transform: translate(-2px,-4px) rotate(-9deg); } 86% { transform: translateY(1px) scale(1.04,.96); }
+  0%,100% { transform: translate(0,0) rotate(0deg); }
+  20% { transform: translate(-4px,0) rotate(-13deg) scale(1.03,.96); }
+  47% { transform: translate(3px,-5px) rotate(16deg) scale(.98,1.05); }
+  71% { transform: translate(-3px,-3px) rotate(-11deg); }
+  88% { transform: translate(1px,0) rotate(4deg); }
+}
+@keyframes velia-soft-twirl {
+  0% { transform: translateY(0) rotate(0deg) scale(1); animation-timing-function: ease-in-out; }
+  18% { transform: translateY(1px) rotate(-14deg) scale(.95); animation-timing-function: cubic-bezier(.38,0,.45,1); }
+  83% { transform: translateY(-2px) rotate(367deg) scale(1.03); animation-timing-function: ease-out; }
+  100% { transform: translateY(0) rotate(360deg) scale(1); }
+}
+@keyframes velia-side-sway {
+  0%,100% { transform: translateX(0) rotate(0deg); }
+  23% { transform: translateX(-5px) rotate(-13deg); }
+  56% { transform: translateX(5px) rotate(13deg); }
+  80% { transform: translateX(-2px) rotate(-5deg); }
 }
 @keyframes velia-little-hop { 0%,100% { transform: none; } 27% { transform: translateY(1px) scale(1.1,.93); } 53% { transform: translateY(-6px) scale(.99,1.07); } }
 @keyframes velia-little-nod { 0%,100% { transform: none; } 42% { transform: translateY(2px) scale(1.04,.94); } 67% { transform: translateY(-1px); } }
