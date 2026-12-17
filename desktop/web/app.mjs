@@ -2,7 +2,7 @@ import {commandSelection,teamIntent} from './velia-team.mjs';
 import {mountStarter} from './starter.mjs';
 import {navigationIntent,deepAlphaIntent,companyShortcut} from './intelligence-home.mjs';
 import {splitGenUI,mountGenUI} from "./genui.mjs";
-import {setupFeatureMenu} from "./feature-menu.mjs";
+import {setupFeatureMenu,findNavigator,makeNavigatorDialog} from "./feature-menu.mjs";
 import {EXTERNAL_MODEL, externalModelMessages, mountExternalModelSettings} from './external-models.mjs';
 import {setupClientUpdates} from './client-updates.mjs';
 import {setupWebPush} from './web-push.mjs';
@@ -251,7 +251,7 @@ function addFiles(files) {
   } catch (error) { toast(error.message); }
 }
 
-let companyChatLink=null;
+let companyChatLink=null,siteChatLink=null;
 const current = () => chats.find((c) => c.id === currentId);
 let lastHistorySyncAt = 0, historySyncInFlight = false;
 const historyOrder = (a, b) => Number(!!b.isPinned) - Number(!!a.isPinned) || b.updated - a.updated;
@@ -306,7 +306,7 @@ async function saveIncomePlan(plan) {
   if (profile?.account === owner) toast(saved ? 'План сохранён в истории этого браузера.' :
     'План открыт. Сохранение на устройстве недоступно. Его можно скачать в меню диалога.');
 }
-const mascot=mountVeliaMascot({bar:document.querySelector('.topbar-left'),featureView:$('feature-view')});
+const mascot=mountVeliaMascot({bar:document.querySelector('.topbar-left'),featureView:$('feature-view'),onNavigate:()=>siteNavigator.show()});
 const voice = setupVoice({
   onPresentation:mascot.voice,mountPortrait:mascot.mountVoice,
   accountLanguage:()=>profile?.language||'', busy:()=>busy, toast, modelName:()=>MODELS[model],
@@ -500,7 +500,19 @@ secretaryModel:(messages,signal)=>{
 },taskState:()=>profile?.background_tasks?background:null,
   prepareTask:()=>{const selected=['velia-quantum','velia-pro'].includes(model)?model:profile?.models?.find(id=>['velia-quantum','velia-pro'].includes(id));if(!selected){toast('Фоновые поручения сейчас недоступны.');return;}features.close();setAgentMode(false,true);setModel(selected);background.prepare(selected);$('prompt').focus();toast('Напиши задачу — результат появится в этом диалоге и в разделе «Задачи».');},
   onUnauthorized:()=>{lockHistory();profile=null;guest=null;notifyAuthChange('lock');render();openAuth();},signedIn:()=>!!profile,openAuth,toast,isBusy:()=>busy,voiceSettings:voice.settings,openImage:fileTools.openImage,prepareMedicalChat:async prompt=>{if(busy)throw new Error('Дождись завершения ответа.');if(!profile?.models?.includes(model))throw new Error('Выбранная модель сейчас недоступна.');setAgentMode(false);medicalDraftMode=true;$('prompt').value=prompt;resizePrompt();$('prompt').focus();toast('Прикрепи заключения и проверь текст перед отправкой.');},openTopic,openConversation:async c=>{await syncHistory();const chat=chats.find(x=>x.id===c.id);if(chat)await openChat(chat);}});
-setupFeatureMenu({nav:$('feature-nav'),search:$('feature-search'),status:$('feature-search-status'),nutrition:$('nutrition-link')});
+const featureMenu=setupFeatureMenu({nav:$('feature-nav'),search:$('feature-search'),status:$('feature-search-status'),nutrition:$('nutrition-link')});
+const hiddenMenuRoutes=[{id:'today',label:'Мой день',description:'Сроки, напоминания и решения на сегодня.'},
+  {id:'workbench',label:'Рабочий центр',description:'Работа с документами, таблицами и отчётами.'}];
+const siteEntries=()=>[...featureMenu.entries(),...hiddenMenuRoutes];
+const siteAlias=query=>navigationIntent('покажи '+query);
+const resolveSite=(text,search=false)=>findNavigator(text,siteEntries(),{search,alias:siteAlias});
+function openSiteSection(id){
+  if(busy){toast('Дождись завершения ответа.');return;}
+  if(!siteEntries().some(row=>row.id===id))return;
+  if(id==='nutrition')return openNutritionCenter();
+  return features.open(id);
+}
+const siteNavigator=makeNavigatorDialog({entries:siteEntries,resolve:resolveSite,select:id=>void openSiteSection(id)});
 for(const b of document.querySelectorAll('[data-home-section]'))b.addEventListener('click',()=>{
   if(busy)return;
   recordProductEvent('feature_opened',b.dataset.homeSection==='today'?'today':b.dataset.homeSection);
@@ -529,7 +541,7 @@ const clientUpdates=setupClientUpdates({version:document.documentElement.dataset
   refresh:async()=>{await save();location.reload();}});
 const authChannel = typeof BroadcastChannel === 'function' ? new BroadcastChannel('velia-auth-v1') : null;
 function lockHistory() {
-  companyChatLink=null;
+  companyChatLink=siteChatLink=null;siteNavigator.close();
   if ($('voice-lab-link')) $('voice-lab-link').hidden = true;
   missionTemplateDraft=false;
   externalModel = null;
@@ -1064,6 +1076,27 @@ function companyShortcutNode(link) {
   content.append(label,note,open);article.append(content);
   return article;
 }
+function siteShortcutNode(link) {
+  const article=document.createElement('article');article.className='message assistant company-chat-card';
+  const content=document.createElement('div');content.className='message-content';
+  const label=document.createElement('span');label.className='company-chat-label';label.textContent='🧭 Навигатор Велии';
+  const note=document.createElement('p');note.textContent=link.rows.length===1
+    ?link.rows[0].description||'Вот нужный раздел.'
+    :link.rows.length?'Есть несколько подходящих разделов. Какой открыть?':link.clarify?'Не нашла этот раздел. Можно уточнить задачу в навигаторе.':'Назови раздел или опиши, что хочешь сделать.';
+  content.append(label,note);
+  for(const row of link.rows.length?link.rows:[{id:null,label:'Найти раздел'}]){
+    const button=document.createElement('button');button.type='button';button.className='feature-primary company-chat-button';
+    button.textContent=row.label;
+    const arrow=document.createElement('span');arrow.setAttribute('aria-hidden','true');arrow.textContent='→';button.append(arrow);
+    button.onclick=()=>{
+      if(siteChatLink!==link||currentId!==link.chatId||profile?.account!==link.account||busy)return;
+      if(row.id)void openSiteSection(row.id);else siteNavigator.show();
+    };
+    if(link.rows.length>1&&row.description){const desc=document.createElement('span');desc.className='velia-chat-route-hint';desc.textContent=row.description;content.append(desc);}
+    content.append(button);
+  }
+  article.append(content);return article;
+}
 function render() {
   closeInvalidArtifact();
   restoreTaskMessages(false);
@@ -1071,7 +1104,8 @@ function render() {
   const chat = current(),
     topics = (chat?.topics || []).filter(entry=>!isDocumentTopic(entry.kind)),
     companyLink = companyChatLink?.account===profile?.account&&companyChatLink?.chatId===currentId?companyChatLink:null,
-    nonempty = !!(chat?.messages.length || topics.length || legacyTopic || companyLink);
+    siteLink = siteChatLink&&siteChatLink.account===profile?.account&&siteChatLink.chatId===currentId?siteChatLink:null,
+    nonempty = !!(chat?.messages.length || topics.length || legacyTopic || companyLink || siteLink);
   $("nutrition-info").hidden = !chat?.nutritionCenter;
   for(const id of ["chat-share","chat-collaborate","chat-project","chat-reminder","chat-schedule"]){$(id).hidden=!!chat?.nutritionCenter;}
   $("welcome").hidden = nonempty || !!chat?.nutritionCenter;
@@ -1088,6 +1122,7 @@ function render() {
   while(topicIndex<topics.length)$("messages").append(topicNode(topics[topicIndex++]));
   if(legacyTopic && !busy)$("messages").append(topicNode(legacyTopic));
   if(companyLink)$("messages").append(companyShortcutNode(companyLink));
+  if(siteLink)$("messages").append(siteShortcutNode(siteLink));
   renderHistory();
   background.render();
   autoloop.render();
@@ -1258,7 +1293,7 @@ async function openNutritionCenter(forceNew=false) {
   $('prompt').focus();
 }
 function newChat() {
-  companyChatLink=null;
+  companyChatLink=siteChatLink=null;
   missionTemplateDraft=false;
   medicalDraftMode=false;
   missionProjectDraft=null;
@@ -1454,7 +1489,7 @@ async function resumeBackgroundAgent(job){
 }
 
 async function openChat(chat, background = false) {
-  if(chat?.id!==currentId)companyChatLink=null;
+  if(chat?.id!==currentId)companyChatLink=siteChatLink=null;
   if (!background) { voice.stop(); features.close(); clearFiles(); legacyTopic=null; medicalDraftMode=false; missionProjectDraft=null; missionTemplateDraft=false; topicViews.clear(); }
   if (busy || (!profile && !guest)) return;
   const account = profile?.account;
@@ -2134,7 +2169,7 @@ async function generate(retry = false, voiceTurn = false) {
   if (busy || !ready) return;
   const nutritionTurn=current()?.nutritionCenter===true;
   const requestedText=retry?(current()?.messages?.filter(m=>m.role==='user').at(-1)?.content||''):$('prompt').value;
-  companyChatLink=null;
+  companyChatLink=siteChatLink=null;
   const companyLink=!retry&&!nutritionTurn&&!agentMode&&!selectedFiles.length&&model!==EXTERNAL_MODEL&&!current()?.externalModel&&
     !current()?.connectionProvider&&!current()?.medicalNoSearch&&companyShortcut(requestedText);
   if(companyLink){
@@ -2187,13 +2222,18 @@ async function generate(retry = false, voiceTurn = false) {
   }
   const canNavigate=!retry&&!nutritionTurn&&!agentMode&&!selectedFiles.length&&model!==EXTERNAL_MODEL;
   const deepAlphaDraft=canNavigate?deepAlphaIntent(requestedText):null;
-  const destination=deepAlphaDraft?'deepalpha':canNavigate?navigationIntent(requestedText):null;
-  if(destination){
+  if(deepAlphaDraft){
     if(!profile){openAuth();return;}
-    if(destination==='nutrition')await openNutritionCenter();
-    else await features.open(destination,deepAlphaDraft||{});
+    await features.open('deepalpha',deepAlphaDraft);
     if($('prompt').value===requestedText){$('prompt').value='';resizePrompt();}
     if(voiceTurn)voice.backgroundAccepted('Открыла нужный раздел.');
+    return;
+  }
+  const navResult=canNavigate&&!current()?.externalModel&&!current()?.connectionProvider&&resolveSite(requestedText);
+  if(navResult&&(navResult.browse||navResult.clarify||navResult.rows.length)){
+    siteChatLink={rows:navResult.rows,clarify:navResult.clarify,account:profile?.account,chatId:currentId};
+    $('prompt').value='';resizePrompt();render();scrollDown(true);
+    if(voiceTurn)voice.backgroundAccepted('В чате есть кнопка нужного раздела.');
     return;
   }
   if(unsupportedGoogleKeepIntent(requestedText)){

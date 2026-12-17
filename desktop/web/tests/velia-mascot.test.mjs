@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {mascotPresentation,createMascotPoseController} from '../velia-mascot.mjs';
+import {mascotPresentation,createMascotPoseController,ambientExpressions,chooseAmbient} from '../velia-mascot.mjs';
 import {voiceMascotPhase} from '../voice.mjs';
 
 test('mascot shows emotion from product category, not user emotion or conversation',()=>{
@@ -93,4 +93,16 @@ test('short buffers never pull the ribbon into a different pose, but sound motio
  send('speaking',.3);advance(750);assert.equal(poses.at(-1).phase,'speaking');assert.equal(poses.at(-1).level,.3);
  send('thinking');advance(950);assert.equal(poses.at(-1).phase,'thinking');
  send('listening');art.reset();advance(1000);assert.equal(poses.at(-1).phase,'idle');
+});
+
+test('eight distinct idle emoji never override voice or a busy reply',()=>{
+ assert.equal(ambientExpressions.length,8);
+ assert.equal(new Set(ambientExpressions.map(x=>x[0])).size,8);
+ assert.equal(new Set(ambientExpressions.map(x=>x[1])).size,8);
+ assert.notEqual(chooseAmbient(ambientExpressions[0][0],()=>0)[0],ambientExpressions[0][0]);
+ for(const ambient of ambientExpressions){
+  assert.equal(mascotPresentation({ambient}).reaction,ambient[1]);
+  assert.equal(mascotPresentation({ambient,busy:true}).reaction,'…');
+  assert.equal(mascotPresentation({ambient,phase:'listening'}).reaction,'◌');
+ }
 });

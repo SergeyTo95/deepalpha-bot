@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {MENU_GROUPS,menuIds,menuMatches,normalizeMenu} from '../feature-menu.mjs';
+import {MENU_GROUPS,menuIds,menuMatches,normalizeMenu,findNavigator,navigatorEntries} from '../feature-menu.mjs';
 test('catalog covers all existing sections including Finance and nutrition exactly once',()=>{
  const expected='studio projects shared company tutor research medical agents agentix work finance deepalpha autopilot secretary pulse notes map profile guardian memory plugins balance voice nutrition'.split(' ').sort();
  assert.deepEqual(menuIds().sort(),expected);
@@ -28,4 +28,20 @@ test('company belongs to workspace and searches by employees and invitations',()
  const group=MENU_GROUPS.find(g=>g.id==='workspace');
  const row=group.sections.flatMap(s=>s.items).find(x=>x[0]==='company');
  assert.ok(row&&menuMatches('сотрудники приглашения',row[1]));
+});
+
+test('navigator uses the live menu, including newly registered names',()=>{
+ const entries=navigatorEntries([{id:'medical',label:'Здоровье'},{id:'company',label:'Компания'},{id:'warehouse',label:'Склад заказов'}]);
+ assert.equal(findNavigator('здоровье',entries).rows[0].id,'medical');
+ assert.equal(findNavigator('Велия, где раздел Склад заказов?',entries).rows[0].id,'warehouse');
+ assert.equal(findNavigator('пригласить сотрудника',entries,{search:true}).rows[0].id,'company');
+ assert.equal(findNavigator('где раздел?',entries).browse,true);
+ assert.equal(findNavigator('склад заказов',entries.filter(x=>x.id!=='warehouse')),null);
+});
+
+test('navigator leaves substantive chat requests alone and does not invent destinations',()=>{
+ const entries=navigatorEntries([{id:'medical',label:'Здоровье'},{id:'company',label:'Компания'},{id:'finance',label:'Финансы'}]);
+ for(const q of ['Влияет ли сон на здоровье?','Создай новую компанию','Открой финансы и оплати счёт','Я болею, что делать?','Велия, здоровье\nдальше'])assert.equal(findNavigator(q,entries),null);
+ assert.deepEqual(findNavigator('где телепорт?',entries).rows,[]);
+ assert.equal(findNavigator('где раздел телепорта?',entries).clarify,true);
 });

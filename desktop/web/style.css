@@ -2376,3 +2376,23 @@ dialog::backdrop {
 @media (max-width: 340px) {
   .company-account-tools { display: block; }
 }
+
+/* The mascot is itself a native navigation button. Idle emoji are decorative. */
+.topbar .velia-mascot-compact { pointer-events: auto; padding: 0; border: 0; background: transparent; border-radius: 13px; cursor: pointer; }
+.topbar .velia-mascot-compact:hover { background: var(--hover); }
+.topbar .velia-mascot-compact:focus-visible { outline: 2px solid var(--soft); outline-offset: 2px; }
+.velia-mascot-emoji { font: 13px/1 system-ui, sans-serif; }
+.velia-mascot-reaction:has(.velia-mascot-emoji:not([hidden])) { height: 18px; min-width: 20px; bottom: 0; }
+.velia-navigator { width: min(510px,calc(100% - 26px)); max-height: min(78dvh,670px); padding: 18px; color: var(--text); background: var(--surface); border: 1px solid var(--border); border-radius: 20px; box-shadow: var(--shadow); }
+.velia-navigator::backdrop { background: #0008; }
+.velia-navigator-head { display: flex; gap: 10px; align-items: center; justify-content: space-between; }
+.velia-navigator-head h2 { margin: 0; font-size: 21px; letter-spacing: -.025em; }
+.velia-navigator label { display: grid; gap: 6px; margin-top: 14px; color: var(--soft); }
+.velia-navigator input, .velia-navigator button { min-height: 44px; padding: 9px 12px; background: var(--bg); color: var(--text); border: 1px solid var(--border); border-radius: 10px; }
+.velia-navigator input { width: 100%; font-size: 16px; }
+.velia-navigator button:hover { cursor: pointer; background: var(--hover); }
+.velia-navigator :is(input,button):focus-visible { outline: 2px solid var(--soft); outline-offset: 2px; }
+.velia-navigator-copy, .velia-navigator-choice small, .velia-chat-route-hint { color: var(--soft); font-size: 12px; }
+.velia-navigator-results { display: grid; gap: 7px; }
+.velia-navigator .velia-navigator-choice { display: grid; gap: 2px; text-align: left; }
+.velia-chat-route-hint { display: block; margin: 10px 0 4px; }

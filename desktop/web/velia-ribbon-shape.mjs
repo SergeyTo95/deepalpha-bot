@@ -16,6 +16,8 @@ const FACE={
  surprised:[1.23,1.22,0,0,0,1.07,0,-1.1,1.5],
  doubtful:[.8,1.12,13,-8,0,1,2,0,1.45],
  compassionate:[.91,.91,-11,11,.25,.95,0,1.2,.15],
+ curious:[1.16,.94,4,-6,.08,1.01,-1.5,-.7,1.1],
+ playful:[.42,1.05,-3,4,.65,1.03,1,-.35,.4],
 };
 function catmull(t){
  const u=t*(V.length-1),i=Math.min(V.length-2,Math.floor(u)),s=u-i;
