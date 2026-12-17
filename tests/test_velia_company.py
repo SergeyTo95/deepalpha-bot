@@ -118,6 +118,27 @@ def test_company_routes_multiple_accounts(tmp_path):
             completed_again=(await call("a","PATCH",work,{"revision":8,"status":"done"}))["record"]
             assert completed_again["completed_at"]=="2026-12-17T07:00:00+00:00"
 
+            desk=(await call("o","POST",base+"/records",{"kind":"task","title":"Задача со сроком",
+                   "assignee":member["id"],"due_at":"2026-12-17T18:00:00+03:00"}))["record"]
+            resource=base+"/records/"+desk["id"]
+            decision=resource+"/work"
+            proposed="2026-12-18T18:00:00+03:00"
+            reason="Нужны обновлённые данные"
+            await call("m","POST",decision,{"revision":1,"change":"deadline","due_at":"2026-12-16T18:00:00+03:00","note":reason},expected=400)
+            set_req=(await call("m","POST",decision,{"revision":1,"change":"deadline","due_at":proposed,"note":reason}))["record"]
+            assert set_req["due_at"]==desk["due_at"] and set_req["deadline_request"]["note"]==reason
+            await call("b","PATCH",resource,{"revision":2,"due_at":proposed},expected=409)
+            await call("m","POST",decision,{"revision":2,"change":"deadline_accept"},expected=403)
+            for who in ("b","v"):
+                assert reason not in str(await call(who,"GET",base))
+            await call("a","POST",decision,{"revision":1,"change":"deadline_accept"},expected=409)
+            rejected=(await call("a","POST",decision,{"revision":2,"change":"deadline_decline","note":"Нужен промежуточный результат"}))["record"]
+            assert rejected["due_at"]==desk["due_at"] and not rejected["deadline_result"]["accepted"]
+            assert "deadline_request" not in rejected
+            await call("m","POST",decision,{"revision":3,"change":"deadline","due_at":proposed,"note":reason})
+            accepted=(await call("a","POST",decision,{"revision":4,"change":"deadline_accept"}))["record"]
+            assert accepted["due_at"]=="2026-12-18T15:00:00+00:00" and accepted["deadline_result"]["accepted"]
+            assert accepted["assignee"]==desk["assignee"] and accepted["status"]==desk["status"]
             detail=base+"/records/"+added["task_ids"][1]
             step_path=detail+"/work"
             steps=["Открыть ведомость","Сверить третью строку"]
@@ -195,7 +216,7 @@ def test_company_routes_multiple_accounts(tmp_path):
             preview = await call("m","POST",base+"/booking-preview",
                                  {"due_at":"2026-12-17T08:30:00Z","assignee":member["id"],"duration_min":45})
             assert preview["suggestion"]["due_at"] == "2026-12-17T09:00:00+00:00"
-            assert {r["id"] for r in (await call("o","GET",base))["records"]} == {proj["id"],booked["id"],*added["task_ids"]}
+            assert {r["id"] for r in (await call("o","GET",base))["records"]} == {proj["id"],booked["id"],desk["id"],*added["task_ids"]}
             await call("v","POST",base+"/booking-preview",{"due_at":"2026-12-17T08:30:00Z"},expected=403)
             sh=base+"/schedules/"+member["id"]
             days={"4":{"start":"12:30","end":"17:00"}}

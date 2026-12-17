@@ -295,7 +295,7 @@ class CompanyStore:
 
     @staticmethod
     def record_view(row, member):
-        private = {"help","work_reply","work_steps","completed_at"}
+        private = {"help","work_reply","work_steps","completed_at","deadline_request","deadline_result"}
         visible = {k:v for k,v in row.items() if k not in private}
         if member["role"] in ADMIN or (member["role"] in EDIT and row.get("assignee")==member["id"]):
             visible.update({k:row[k] for k in private if row.get(k)})
@@ -306,14 +306,39 @@ class CompanyStore:
         require(row, "company_record_not_found", 404)
         role = member["role"]
         assigned = row.get("assignee")==member["id"] and role in EDIT
-        change = choice(data.get("change"), {"start","finish","help","clear","reply","steps","step"})
-        if change=="reply":
+        change = choice(data.get("change"), {"start","finish","help","clear","reply","steps","step","deadline","deadline_cancel","deadline_accept","deadline_decline"})
+        if change in {"reply","deadline_accept","deadline_decline"}:
             require(role in ADMIN, "company_forbidden", 403)
         else:
             require(assigned or (change=="clear" and role in ADMIN), "company_forbidden", 403)
         require(type(data.get("revision")) is int and data["revision"]==row["revision"],
                 "company_conflict", 409)
         require(row["status"]!="done", "company_work_state", 409)
+        if change.startswith("deadline"):
+            require(row["kind"]=="task" and row.get("due_at") and row.get("assignee"),
+                    "company_deadline_state", 409)
+            stamp = datetime.fromtimestamp(self.clock(), timezone.utc).isoformat(timespec="seconds")
+            pending = row.get("deadline_request")
+            if change=="deadline":
+                require(not pending, "company_deadline_state", 409)
+                proposed = utc_time(data.get("due_at"))
+                require(proposed and proposed!=row["due_at"] and
+                        datetime.fromisoformat(proposed).timestamp()>self.clock(), "company_deadline_time")
+                row["deadline_request"] = {"old":row["due_at"],"proposed":proposed,"note":clean(data.get("note"),400),
+                                           "at":stamp}
+                row.pop("deadline_result", None)
+            else:
+                require(pending and pending["old"]==row["due_at"], "company_deadline_state", 409)
+                if change=="deadline_accept":
+                    require(datetime.fromisoformat(pending["proposed"]).timestamp()>self.clock(), "company_deadline_time")
+                    row["due_at"] = pending["proposed"]
+                if change!="deadline_cancel":
+                    row["deadline_result"] = {"accepted":change=="deadline_accept",
+                                               "proposed":pending["proposed"],"by":member["name"],
+                                               "note":clean(data.get("note",""),400,True),"at":stamp}
+                row.pop("deadline_request")
+            row["revision"] += 1
+            return self.record_view(row,member),"work."+change
         if change=="start":
             require(row["kind"]=="task" and row["status"]=="todo", "company_work_state", 409)
             row["status"] = "doing"
@@ -322,6 +347,8 @@ class CompanyStore:
             row["status"] = "done"
             row["completed_at"] = datetime.fromtimestamp(self.clock(), timezone.utc).isoformat(timespec="seconds")
             row.pop("work_reply", None)
+            row.pop("deadline_request", None)
+            row.pop("deadline_result", None)
         elif change=="help":
             note = clean(data.get("note"),400)
             row.pop("work_reply", None)
@@ -497,7 +524,7 @@ class CompanyStore:
         plans[key] = {"digest":digest,"ids":ids}
         return ids, False
 
-    def record(self, doc, data, rid=None):
+    def record(self, doc, data, rid=None, role=None):
         old = doc["records"].get(rid) if rid else None
         if rid:
             require(old, "company_record_not_found", 404)
@@ -526,6 +553,8 @@ class CompanyStore:
             require(client and (client["status"] != "archived" or client_id == row.get("client_id")),
                     "company_client_invalid")
         due = utc_time(data.get("due_at", row.get("due_at")))
+        if row.get("deadline_request") and role is not None and role not in ADMIN:
+            require(due==row.get("due_at") and assignee==row.get("assignee"), "company_deadline_state", 409)
         duration = None
         if row["kind"] == "booking":
             duration = data.get("duration_min", row.get("duration_min", 60))
@@ -549,6 +578,9 @@ class CompanyStore:
         if status=="done" or assignee!=row.get("assignee"):
             saved.pop("help", None)
             saved.pop("work_reply", None)
+        if status=="done" or assignee!=row.get("assignee") or due!=row.get("due_at"):
+            saved.pop("deadline_request", None)
+            saved.pop("deadline_result", None)
         if assignee!=row.get("assignee"):
             saved.pop("work_steps", None)
         doc["records"][saved["id"]] = saved
@@ -656,7 +688,7 @@ class CompanyStore:
                     return result
             elif action.startswith("record."):
                 require(role in EDIT, "company_forbidden", 403)
-                result["record"] = self.record_view(self.record(doc, data, item_id), member)
+                result["record"] = self.record_view(self.record(doc, data, item_id, role), member)
             elif action.startswith("payment."):
                 require(role in ADMIN, "company_forbidden", 403)
                 result["payment"] = self.edit_payment(doc, action, data, item_id, name)
@@ -721,6 +753,8 @@ class CompanyStore:
                             rec.pop("help", None)
                             rec.pop("work_reply", None)
                             rec.pop("work_steps", None)
+                            rec.pop("deadline_request", None)
+                            rec.pop("deadline_result", None)
                             rec.update(assignee=None, revision=rec["revision"]+1,
                                 status="todo" if rec["kind"]=="booking" and rec["status"]=="doing" else rec["status"])
             self.audit(doc, name, action)

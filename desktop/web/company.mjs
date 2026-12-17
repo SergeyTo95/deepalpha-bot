@@ -45,6 +45,8 @@ export function companyError(status,code){
   company_client_invalid:'Этот клиент недоступен. Выбери активную карточку в этой компании.',
   company_client_not_found:'Карточка клиента недоступна в этой компании.',
   company_schedule_invalid:'Рабочий интервал должен начинаться раньше окончания в тот же день.',
+  company_deadline_state:'Срок или статус запроса уже изменился. Обнови раздел.',
+  company_deadline_time:'Новый срок должен быть в будущем и отличаться от текущего.',
   company_work_state:'Статус уже изменился. Обнови раздел. Если задача ждёт помощи, сначала сними запрос.',
   company_editorial_missing:'Материал не найден.',
   company_editorial_state:'Статус уже изменился. Обнови контент-план.',
@@ -505,7 +507,7 @@ export function mountCompanyWorkspace(root,{account,currentAccount,signal,isCurr
  const alive=()=>!signal?.aborted&&isCurrent()&&currentAccount()===account&&root.isConnected;
  const say=(value)=>{state.textContent=value;state.hidden=!value;};
  let listSeq=0,viewSeq=0,selected=null,busy=false;
- const showPayments=new Set(),dispatchPrefs=new Map(),workdayOpen=new Map(),helpOpen=new Map(),stepsOpen=new Set();
+ const showPayments=new Set(),dispatchPrefs=new Map(),workdayOpen=new Map(),helpOpen=new Map(),deadlineOpen=new Map(),stepsOpen=new Set();
  const call=(path,opts={})=>request(path,{...opts,signal});
  const report=(e)=>{if(!alive()||e.name==='AbortError')return;if(e.status===401)onUnauthorized();say(e.message||unknown);};
  const fillForm=(button,handler)=>{const f=el('form',undefined,'feature-form');
@@ -579,6 +581,7 @@ export function mountCompanyWorkspace(root,{account,currentAccount,signal,isCurr
   const clients=Array.isArray(packet.clients)?packet.clients:[];
   const schedules=packet.schedules&&typeof packet.schedules==='object'?packet.schedules:{};
   const writable=['owner','manager','member'].includes(role),manages=['owner','manager'].includes(role);
+  const deadlineRows=manages?records.filter(r=>r.kind==='task'&&r.status!=='done'&&r.deadline_request):[];
   const prefix='companies/'+pathId(company.id);
   const header=card(company.name);header.append(el('p',(TEMPLATES[company.template]||'Универсальная')+' · '+(ROLES[role]||'Наблюдатель')+' · '+zone));
   if(company.description)header.append(el('p',company.description));
@@ -604,6 +607,7 @@ export function mountCompanyWorkspace(root,{account,currentAccount,signal,isCurr
    briefResults('Сегодня и в работе',brief.today,'На сегодня нет открытых записей со сроком.');
    const tasks=records.filter(r=>r.kind==='task'&&r.status!=='done');
    actions.prepend(btn('Открыть сводку руководителя',()=>jump(dailyDigest)));
+   actions.append(btn('Запросы на перенос срока'+(deadlineRows.length?' · '+deadlineRows.length:''),()=>jump(deadlineDesk)));
    actions.append(btn('Без ответственного',()=>briefResults('Задачи без ответственного',tasks.filter(r=>!r.assignee),'У всех задач есть ответственный.')),
     btn('Активные проекты',()=>briefResults('Активные проекты',brief.active,'Нет активных проектов.')));
    briefCard.append(el('p','Открытых задач: '+tasks.length+' · Просрочено: '+tasks.filter(r=>r.due_at&&Date.parse(r.due_at)<Date.now()).length,'field-hint'));
@@ -1291,7 +1295,7 @@ export function mountCompanyWorkspace(root,{account,currentAccount,signal,isCurr
   }
   const journal=card('Журнал действий'),audit=Array.isArray(packet.audit)?packet.audit:[];
   const terms={company_created:'Создана компания',record_created:'Добавлена запись',record_updated:'Изменена запись',invite_created:'Создано приглашение',invite_revoked:'Отозвано приглашение',invite_accepted:'Принято приглашение',member_updated:'Изменена роль',member_removed:'Участник удалён'};
-  const events=el('ul');for(const x of audit.slice(0,15))events.append(el('li',[shownDate(x.at,zone),x.name,terms[x.action]||({'company.created':'Создана компания','record.create':'Добавлена запись','record.update':'Изменена запись','invite.create':'Создано приглашение','invite.revoke':'Отозвано приглашение','invite.accepted':'Принято приглашение','member.role':'Изменена роль','member.remove':'Закрыт доступ','client.create':'Добавлен клиент','client.update':'Изменена карточка клиента','schedule.update':'Изменены рабочие часы','payment.set':'Изменена ожидаемая оплата','payment.receipt':'Учтено поступление','payment.reverse':'Сторнирована запись об оплате','payment.cost':'Обновлены прямые расходы','plan.create':'Подтверждён план задач','editorial.create':'Сохранён PR-черновик','editorial.edit':'Изменён PR-черновик','editorial.review':'PR-текст на согласовании','editorial.approve':'PR-текст согласован','editorial.return':'PR-текст возвращён в черновики','work.start':'Задача взята в работу','work.finish':'Задача завершена','work.help':'Добавлен запрос о помощи','work.clear':'Снят запрос о помощи','work.reply':'Руководитель ответил на запрос','work.steps':'Добавлен чек-лист задачи','work.step':'Обновлена отметка шага'})[x.action]||x.action].filter(Boolean).join(' · ')));
+  const events=el('ul');for(const x of audit.slice(0,15))events.append(el('li',[shownDate(x.at,zone),x.name,terms[x.action]||({'company.created':'Создана компания','record.create':'Добавлена запись','record.update':'Изменена запись','invite.create':'Создано приглашение','invite.revoke':'Отозвано приглашение','invite.accepted':'Принято приглашение','member.role':'Изменена роль','member.remove':'Закрыт доступ','client.create':'Добавлен клиент','client.update':'Изменена карточка клиента','schedule.update':'Изменены рабочие часы','payment.set':'Изменена ожидаемая оплата','payment.receipt':'Учтено поступление','payment.reverse':'Сторнирована запись об оплате','payment.cost':'Обновлены прямые расходы','plan.create':'Подтверждён план задач','editorial.create':'Сохранён PR-черновик','editorial.edit':'Изменён PR-черновик','editorial.review':'PR-текст на согласовании','editorial.approve':'PR-текст согласован','editorial.return':'PR-текст возвращён в черновики','work.start':'Задача взята в работу','work.finish':'Задача завершена','work.help':'Добавлен запрос о помощи','work.clear':'Снят запрос о помощи','work.reply':'Руководитель ответил на запрос','work.steps':'Добавлен чек-лист задачи','work.step':'Обновлена отметка шага','work.deadline':'Предложен новый срок','work.deadline_accept':'Согласован перенос срока','work.deadline_decline':'Срок оставлен без изменений','work.deadline_cancel':'Запрос переноса отозван'})[x.action]||x.action].filter(Boolean).join(' · ')));
   journal.append(audit.length?events:el('p','Пока нет действий.','field-hint'));
   const myDay=writable&&packet.member_id?folds('Мой рабочий день'):null;
   const requests=manages?records.filter(r=>r.status!=='done'&&r.help):
@@ -1299,6 +1303,61 @@ export function mountCompanyWorkspace(root,{account,currentAccount,signal,isCurr
   const helpDesk=manages?folds('Запросы сотрудников о помощи'):null;
   const changeWork=(row,change,guard,extra={})=>mutate(prefix+'/records/'+pathId(row.id)+'/work','POST',
    {change,revision:row.revision,...extra},{guard});
+  const deadlineDesk=manages?folds('Согласование сроков'):null;
+  function deadlineNote(row){
+   if(!row.deadline_result)return null;
+   const result=row.deadline_result,box=el('div');
+   box.append(el('p',(result.accepted?'Новый срок согласован: ':'Перенос не согласован: ')+shownDate(result.proposed,zone),
+    'field-hint'));
+   if(result.note)box.append(el('p',result.by+': '+result.note));
+   return box;
+  }
+  function deadlineEmployee(row){
+   if(row.kind!=='task'||!row.due_at)return null;
+   const box=el('div'),pending=row.deadline_request,last=deadlineNote(row);
+   if(last)box.append(last);
+   if(pending){
+    const cancel=btn('Отозвать запрос на перенос',()=>changeWork(row,'deadline_cancel',cancel));
+    box.append(el('p','Предложенный срок: '+shownDate(pending.proposed,zone)+' · на согласовании. Текущий срок не изменён.'),cancel);
+   }else{
+    const open=btn('Предложить новый срок',()=>{
+     const due=input('datetime-local',companyLocalValue(row.due_at,zone),{required:true}),note=el('textarea');
+     note.maxLength=400;note.rows=2;note.required=true;
+     const submit=el('button','Передать срок на согласование','feature-primary'),close=btn('Отмена',()=>form.replaceWith(open));
+     const form=fillForm(submit,()=>{
+      try{
+       const value=companyPlanDate(due.value,zone);
+       if(!value||Date.parse(value)<=Date.now()||Date.parse(value)===Date.parse(row.due_at))throw new Error(companyError(400,'company_deadline_time'));
+       if(!note.value.trim())throw new Error('Укажи причину переноса.');
+       void changeWork(row,'deadline',submit,{due_at:value,note:note.value.trim()});
+      }catch(e){report(e);}
+     });
+     form.append(field('Предложенный срок ('+zone+')',due),field('Причина переноса',note),
+      el('p','Текущий срок не изменится, пока руководитель не согласует новый. Причина видна тебе и руководителям.','field-hint'),submit,close);
+     open.replaceWith(form);due.focus();
+    });box.append(open);
+   }
+   return box;
+  }
+  if(deadlineDesk){
+   deadlineDesk.open=deadlineOpen.get(company.id)??Boolean(deadlineRows.length);
+   deadlineDesk.ontoggle=()=>deadlineOpen.set(company.id,deadlineDesk.open);
+   deadlineDesk.append(el('p','До решения действует прежний срок. Перенос действует только на выбранную задачу.','field-hint'));
+   if(!deadlineRows.length)deadlineDesk.append(el('p','Запросов на перенос сейчас нет.','field-hint'));
+   for(const row of [...deadlineRows].sort((a,b)=>a.deadline_request.at.localeCompare(b.deadline_request.at))){
+    const request=row.deadline_request,person=members.find(m=>m.id===row.assignee),entry=card(row.title);
+    entry.append(el('p',[(person?.name||''),'Сейчас '+shownDate(request.old,zone),'Предлагает '+shownDate(request.proposed,zone)].filter(Boolean).join(' · ')),
+     el('p',request.note),btn('Открыть задачу',()=>viewRow(row)));
+    const decide=btn('Рассмотреть перенос',()=>{
+     const note=el('textarea');note.rows=2;note.maxLength=400;
+     const accept=btn('Согласовать новый срок',()=>changeWork(row,'deadline_accept',accept,{note:note.value.trim()})),
+      decline=btn('Оставить прежний срок',()=>changeWork(row,'deadline_decline',decline,{note:note.value.trim()}));
+     const form=el('div');form.append(field('Комментарий для сотрудника',note),accept,decline,
+      btn('Отмена',()=>form.replaceWith(decide)));decide.replaceWith(form);note.focus();
+    });
+    entry.append(decide);deadlineDesk.append(entry);
+   }
+  }
   function workSteps(row){
    const has=Array.isArray(row.work_steps)&&row.work_steps.length>0;
    const label=has?'Шаги выполнения · '+row.work_steps.filter(x=>x.done).length+' из '+row.work_steps.length:'Разложить задачу на шаги';
@@ -1410,6 +1469,9 @@ export function mountCompanyWorkspace(root,{account,currentAccount,signal,isCurr
        }
       }
       entry.append(rowActions);
+      if(Number.isInteger(row.revision)){
+       const dates=deadlineEmployee(row);if(dates)entry.append(dates);
+      }
       if(row.kind==='task'&&Number.isInteger(row.revision))entry.append(workSteps(row));
       entries.append(entry);
      }
@@ -1513,7 +1575,7 @@ export function mountCompanyWorkspace(root,{account,currentAccount,signal,isCurr
    }
    start.append(list);
   }
-  workspace.replaceChildren(header,...(start?[start]:[]),briefCard,...(dailyDigest?[dailyDigest]:[]),...(myDay?[myDay]:[]),...(helpDesk?[helpDesk]:[]),dispatch,objects,board,calendar,clientCard,shifts,...(payments?[payments]:[]),...(economics?[economics]:[]),editorial,...(contracts?[contracts]:[]),team,journal);
+  workspace.replaceChildren(header,...(start?[start]:[]),briefCard,...(dailyDigest?[dailyDigest]:[]),...(myDay?[myDay]:[]),...(helpDesk?[helpDesk]:[]),...(deadlineDesk?[deadlineDesk]:[]),dispatch,objects,board,calendar,clientCard,shifts,...(payments?[payments]:[]),...(economics?[economics]:[]),editorial,...(contracts?[contracts]:[]),team,journal);
 
   function recordForm(row,draft,companyClock=false){
    const dateValue=value=>companyClock?companyLocalValue(value,zone):localDate(new Date(value||NaN));
