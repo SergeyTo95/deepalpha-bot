@@ -20,6 +20,19 @@ export function navigationIntent(value){
  const match=clean.match(/^(?:открой|покажи|перейди в|open|show)\s+(.+)$/u);
  return match&&Object.hasOwn(destinations,match[1])?destinations[match[1]]:null;
 }
+// Work requests are navigation only: no prompt, snapshot, or company data goes to a model.
+const companyShortcuts=[
+ ['workday','Открыть мой рабочий день',/^(?:что у меня сегодня по работе|(?:покажи|открой) (?:мой рабочий день|мои задачи (?:на работе|в компании))|(?:show|open) my (?:workday|company tasks))$/u],
+ ['decisions','Открыть центр решений',/^(?:что (?:жд[её]т решения|нужно согласовать) в компании|(?:покажи|открой) (?:центр решений(?: компании)?|согласования в компании)|(?:show|open) (?:company decisions|the company decision center))$/u],
+ ['answers','Открыть ответы по моим задачам',/^(?:есть ли ответы по моим (?:рабочим )?задачам|(?:покажи|открой) ответы по моим (?:рабочим )?задачам|(?:show|open) (?:replies on my work tasks|my company task replies))$/u],
+ ['home','Открыть компанию',/^(?:открой (?:раздел )?компани[юя]|перейди в раздел компания|open (?:my company|company workspace))$/u],
+];
+export function companyShortcut(value){
+ if(typeof value!=='string'||value.length>120||/[\r\n]/u.test(value))return null;
+ const clean=value.normalize('NFKC').toLowerCase().trim().replace(/^(?:велия|velia)[,:\s]+/u,'').replace(/[.!?]+$/u,'').trim().replace(/\s+/gu,' ');
+ const row=companyShortcuts.find(([, ,pattern])=>pattern.test(clean));
+ return row?{section:row[0],label:row[1]}:null;
+}
 // Deliberately narrow: an explicit named command only opens a prefilled form.
 export function deepAlphaIntent(value){
  if(typeof value!=='string'||value.length>520)return null;

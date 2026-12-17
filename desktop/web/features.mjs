@@ -337,7 +337,7 @@ export function setupFeatures({notebook,pulse,webPush,openPulseResource=()=>{},o
         active.throwIfAborted();
         if(ticket!==epoch||!signedIn()||secretaryAccount()!==account)return;
         mountCompanyWorkspace(body,{account,currentAccount:secretaryAccount,signal:active,
-          isCurrent:()=>ticket===epoch&&signedIn(),onUnauthorized});
+          isCurrent:()=>ticket===epoch&&signedIn(),onUnauthorized,entrySection:draft.companySection});
         return;
       }
       if(name==='velia-team'){

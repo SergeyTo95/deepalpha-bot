@@ -1,6 +1,6 @@
 import {commandSelection,teamIntent} from './velia-team.mjs';
 import {mountStarter} from './starter.mjs';
-import {navigationIntent,deepAlphaIntent} from './intelligence-home.mjs';
+import {navigationIntent,deepAlphaIntent,companyShortcut} from './intelligence-home.mjs';
 import {splitGenUI,mountGenUI} from "./genui.mjs";
 import {setupFeatureMenu} from "./feature-menu.mjs";
 import {EXTERNAL_MODEL, externalModelMessages, mountExternalModelSettings} from './external-models.mjs';
@@ -251,6 +251,7 @@ function addFiles(files) {
   } catch (error) { toast(error.message); }
 }
 
+let companyChatLink=null;
 const current = () => chats.find((c) => c.id === currentId);
 let lastHistorySyncAt = 0, historySyncInFlight = false;
 const historyOrder = (a, b) => Number(!!b.isPinned) - Number(!!a.isPinned) || b.updated - a.updated;
@@ -528,6 +529,7 @@ const clientUpdates=setupClientUpdates({version:document.documentElement.dataset
   refresh:async()=>{await save();location.reload();}});
 const authChannel = typeof BroadcastChannel === 'function' ? new BroadcastChannel('velia-auth-v1') : null;
 function lockHistory() {
+  companyChatLink=null;
   if ($('voice-lab-link')) $('voice-lab-link').hidden = true;
   missionTemplateDraft=false;
   externalModel = null;
@@ -1043,13 +1045,30 @@ function sourceNode(value) {
   if (result.retrieved_at) section.title = "Поиск выполнен: " + result.retrieved_at;
   return section;
 }
+function companyShortcutNode(link) {
+  const article=document.createElement('article');
+  article.className='message assistant';
+  const content=document.createElement('div');
+  content.className='message-content';
+  const note=document.createElement('p');
+  note.textContent='Рабочие данные открываются в разделе «Компания», отдельно от личного чата.';
+  const open=document.createElement('button');
+  open.type='button';open.className='feature-primary';open.textContent=link.label;
+  open.onclick=()=>{
+    if(companyChatLink!==link||busy||profile?.account!==link.account||currentId!==link.chatId)return;
+    void features.open('company',{companySection:link.section});
+  };
+  content.append(note,open);article.append(content);
+  return article;
+}
 function render() {
   closeInvalidArtifact();
   restoreTaskMessages(false);
   mapViews.forEach(controller=>controller.abort());mapViews=[];
   const chat = current(),
     topics = (chat?.topics || []).filter(entry=>!isDocumentTopic(entry.kind)),
-    nonempty = !!(chat?.messages.length || topics.length || legacyTopic);
+    companyLink = companyChatLink?.account===profile?.account&&companyChatLink?.chatId===currentId?companyChatLink:null,
+    nonempty = !!(chat?.messages.length || topics.length || legacyTopic || companyLink);
   $("nutrition-info").hidden = !chat?.nutritionCenter;
   for(const id of ["chat-share","chat-collaborate","chat-project","chat-reminder","chat-schedule"]){$(id).hidden=!!chat?.nutritionCenter;}
   $("welcome").hidden = nonempty || !!chat?.nutritionCenter;
@@ -1065,6 +1084,7 @@ function render() {
   });
   while(topicIndex<topics.length)$("messages").append(topicNode(topics[topicIndex++]));
   if(legacyTopic && !busy)$("messages").append(topicNode(legacyTopic));
+  if(companyLink)$("messages").append(companyShortcutNode(companyLink));
   renderHistory();
   background.render();
   autoloop.render();
@@ -1235,6 +1255,7 @@ async function openNutritionCenter(forceNew=false) {
   $('prompt').focus();
 }
 function newChat() {
+  companyChatLink=null;
   missionTemplateDraft=false;
   medicalDraftMode=false;
   missionProjectDraft=null;
@@ -1430,6 +1451,7 @@ async function resumeBackgroundAgent(job){
 }
 
 async function openChat(chat, background = false) {
+  if(chat?.id!==currentId)companyChatLink=null;
   if (!background) { voice.stop(); features.close(); clearFiles(); legacyTopic=null; medicalDraftMode=false; missionProjectDraft=null; missionTemplateDraft=false; topicViews.clear(); }
   if (busy || (!profile && !guest)) return;
   const account = profile?.account;
@@ -2109,6 +2131,16 @@ async function generate(retry = false, voiceTurn = false) {
   if (busy || !ready) return;
   const nutritionTurn=current()?.nutritionCenter===true;
   const requestedText=retry?(current()?.messages?.filter(m=>m.role==='user').at(-1)?.content||''):$('prompt').value;
+  companyChatLink=null;
+  const companyLink=!retry&&!nutritionTurn&&!agentMode&&!selectedFiles.length&&model!==EXTERNAL_MODEL&&!current()?.externalModel&&
+    !current()?.connectionProvider&&!current()?.medicalNoSearch&&companyShortcut(requestedText);
+  if(companyLink){
+    if(!profile){openAuth();return;}
+    companyChatLink={...companyLink,account:profile.account,chatId:currentId};
+    $('prompt').value='';resizePrompt();render();scrollDown(true);
+    if(voiceTurn)voice.backgroundAccepted('В чате есть кнопка для перехода в компанию.');
+    return;
+  }
   if(!retry&&!nutritionTurn&&!agentMode&&!selectedFiles.length&&model!==EXTERNAL_MODEL&&!current()?.externalModel&&teamIntent(requestedText)){
     const prompt=$('prompt'),original=prompt.value;
     await features.open('velia-team');

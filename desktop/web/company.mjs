@@ -535,7 +535,7 @@ export function companyWorkAnswers(records,memberId,instant=Date.now()){
  waiting.sort((a,b)=>a.time-b.time||a.row.title.localeCompare(b.row.title,'ru'));
  return {answers,waiting};
 }
-export function mountCompanyWorkspace(root,{account,currentAccount,signal,isCurrent=()=>true,request=companyClient(account,currentAccount),onUnauthorized=()=>{}}){
+export function mountCompanyWorkspace(root,{account,currentAccount,signal,isCurrent=()=>true,request=companyClient(account,currentAccount),onUnauthorized=()=>{},entrySection=null}){
  const doc=root.ownerDocument;
  const el=(tag,text,css)=>{const n=doc.createElement(tag);if(text!==undefined)n.textContent=text;if(css)n.className=css;return n;};
  const btn=(title,cb)=>{const b=el('button',title);b.type='button';b.onclick=cb;return b;};
@@ -549,6 +549,7 @@ export function mountCompanyWorkspace(root,{account,currentAccount,signal,isCurr
  const alive=()=>!signal?.aborted&&isCurrent()&&currentAccount()===account&&root.isConnected;
  const say=(value)=>{state.textContent=value;state.hidden=!value;};
  let listSeq=0,viewSeq=0,selected=null,busy=false;
+ let pendingEntry=['home','workday','decisions','answers'].includes(entrySection)?entrySection:null;
  const showPayments=new Set(),dispatchPrefs=new Map(),workdayOpen=new Map(),helpOpen=new Map(),deadlineOpen=new Map(),reviewOpen=new Map(),stepsOpen=new Set();
  const call=(path,opts={})=>request(path,{...opts,signal});
  const report=(e)=>{if(!alive()||e.name==='AbortError')return;if(e.status===401)onUnauthorized();say(e.message||unknown);};
@@ -569,7 +570,7 @@ export function mountCompanyWorkspace(root,{account,currentAccount,signal,isCurr
    renderHome(packet);
    const a=Array.isArray(packet.companies)?packet.companies:[];
    if(selected&&a.some(c=>c.id===selected))await loadCompany(selected);
-   else if(a.length)await loadCompany(a[0].id);
+   else if(a.length===1||a.length&&!pendingEntry)await loadCompany(a[0].id);
    else{selected=null;viewSeq++;workspace.replaceChildren();}
   }catch(e){report(e);}
  }
@@ -577,9 +578,12 @@ export function mountCompanyWorkspace(root,{account,currentAccount,signal,isCurr
   const companies=Array.isArray(packet.companies)?packet.companies:[], invites=Array.isArray(packet.invites)?packet.invites:[];
   const area=card('Компании'),areaActions=el('div',undefined,'feature-actions');
   if(companies.length){
-   const choose=select(Object.fromEntries(companies.map(c=>[c.id,c.name+' · '+(ROLES[c.role]||'')])),selected||companies[0].id);
-   if(!choose.value)choose.value=String(companies[0].id);
-   choose.onchange=()=>void loadCompany(choose.value);
+   const needsChoice=Boolean(pendingEntry&&companies.length>1&&!companies.some(c=>c.id===selected));
+   const choose=select({...needsChoice?{'':'Выбери компанию'}:{},...Object.fromEntries(companies.map(c=>[c.id,c.name+' · '+(ROLES[c.role]||'')]))},
+    needsChoice?'':selected||companies[0].id);
+   if(needsChoice)choose.options[0].disabled=true;
+   if(!choose.value&&!needsChoice)choose.value=String(companies[0].id);
+   choose.onchange=()=>{if(choose.value)void loadCompany(choose.value);};
    area.append(field('Выбрать компанию',choose));
   }else area.append(el('p','Создай компанию или прими приглашение. Личные чаты сюда не попадают.'));
   const create=folds('Создать компанию'),name=input('text','',{required:true,minLength:2,maxLength:120});
@@ -1720,6 +1724,13 @@ export function mountCompanyWorkspace(root,{account,currentAccount,signal,isCurr
    start.append(list);
   }
   workspace.replaceChildren(header,...(start?[start]:[]),briefCard,...(center?[center]:[]),...(answers?[answers]:[]),...(dailyDigest?[dailyDigest]:[]),...(myDay?[myDay]:[]),...(helpDesk?[helpDesk]:[]),...(deadlineDesk?[deadlineDesk]:[]),...(reviewDesk?[reviewDesk]:[]),dispatch,objects,board,calendar,clientCard,shifts,...(payments?[payments]:[]),...(economics?[economics]:[]),editorial,...(contracts?[contracts]:[]),team,journal);
+
+  if(pendingEntry){
+   const target={home:header,workday:myDay,decisions:center,answers}[pendingEntry];
+   pendingEntry=null;
+   if(target)jump(target);
+   else say('Этот экран недоступен для твоей роли в компании.');
+  }
 
   function recordForm(row,draft,companyClock=false){
    const dateValue=value=>companyClock?companyLocalValue(value,zone):localDate(new Date(value||NaN));
