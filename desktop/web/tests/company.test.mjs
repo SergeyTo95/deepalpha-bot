@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {spawnSync} from 'node:child_process';
-import {companyClient,companyBrief,companyError,validateCompanyDraft,companyBoard,companyCalendarAnchor,companyCalendarShift,companyCalendarWeek,companyMinorAmount,companyPlanDate,companyPlanCandidate,companyPlanTitles,companyDispatchDay,companyEditorialText,companyContractDiff,companyContractReport,companyEconomicsPoints,companyEconomicsScenario,companyEconomicsSummary,companyGettingStarted,companyWorkday,companyManagerDigest,companyDigestNumbers} from '../company.mjs';
+import {companyClient,companyBrief,companyError,validateCompanyDraft,companyBoard,companyCalendarAnchor,companyCalendarShift,companyCalendarWeek,companyMinorAmount,companyPlanDate,companyPlanCandidate,companyPlanTitles,companyDispatchDay,companyEditorialText,companyContractDiff,companyContractReport,companyEconomicsPoints,companyEconomicsScenario,companyEconomicsSummary,companyGettingStarted,companyWorkday,companyManagerDigest,companyDigestNumbers,companyDecisionInbox,companyWorkAnswers} from '../company.mjs';
 
 test('Company endpoint sends CSRF and immutable account on all writes, aborts stale response',async()=>{
  const account='0'.repeat(24);let active=account;
@@ -302,4 +302,25 @@ test('Company manager digest distinguishes completion dates, open deadlines and 
  const summary=companyDigestNumbers(z,zone);
  assert.match(summary,/Закрыли сегодня: 1/u);
  assert.doesNotMatch(summary,/private|ночная бронь|сегодня закрыли/u);
+});
+
+test('Company decision center keeps separate requests, overdue first, and answers scoped to the assignee',()=>{
+ const now=Date.parse('2030-06-10T12:00:00Z'),current='2030-06-10T10:00:00Z',yesterday='2030-06-09T10:00:00Z';
+ const r=(id,extra={})=>({id,title:id,kind:'task',status:'doing',assignee:'m',...extra});
+ const rows=[
+  r('blocked',{due_at:'2030-06-10T09:00:00Z',help:{at:current},deadline_request:{at:yesterday}}),
+  r('review',{due_at:'2030-06-11T12:00:00Z',work_review:{state:'pending',at:yesterday}}),
+  r('other',{assignee:'a',work_reply:{at:current,note:'not yours'}}),
+  r('feedback',{help:{at:yesterday},work_reply:{at:current,note:'Try again'}}),
+  r('old',{deadline_result:{at:'2030-06-02T10:00:00Z',accepted:true,note:'old'}}),
+  r('accepted',{status:'done',work_review:{state:'approved',reviewed_at:current,feedback:'Great'}}),
+  r('malformed',{help:{at:'no date'}}),
+ ];
+ assert.deepEqual(companyDecisionInbox(rows,now).map(x=>[x.row.id,x.kind,x.late]),[
+  ['blocked','deadline',true],['blocked','help',true],['review','review',false],['feedback','help',false],
+ ]);
+ const inbox=companyWorkAnswers(rows,'m',now);
+ assert.deepEqual(inbox.answers.map(x=>x.row.id),['accepted','feedback']);
+ assert(inbox.waiting.some(x=>x.row.id==='feedback'&&x.kind==='help'));
+ assert.equal(companyWorkAnswers(rows,null,now).answers.length,0);
 });
