@@ -45,6 +45,7 @@ export function companyError(status,code){
   company_client_invalid:'Этот клиент недоступен. Выбери активную карточку в этой компании.',
   company_client_not_found:'Карточка клиента недоступна в этой компании.',
   company_schedule_invalid:'Рабочий интервал должен начинаться раньше окончания в тот же день.',
+  company_review_state:'Задача требует проверки руководителем или уже изменилась. Обнови раздел.',
   company_deadline_state:'Срок или статус запроса уже изменился. Обнови раздел.',
   company_deadline_time:'Новый срок должен быть в будущем и отличаться от текущего.',
   company_work_state:'Статус уже изменился. Обнови раздел. Если задача ждёт помощи, сначала сними запрос.',
@@ -507,7 +508,7 @@ export function mountCompanyWorkspace(root,{account,currentAccount,signal,isCurr
  const alive=()=>!signal?.aborted&&isCurrent()&&currentAccount()===account&&root.isConnected;
  const say=(value)=>{state.textContent=value;state.hidden=!value;};
  let listSeq=0,viewSeq=0,selected=null,busy=false;
- const showPayments=new Set(),dispatchPrefs=new Map(),workdayOpen=new Map(),helpOpen=new Map(),deadlineOpen=new Map(),stepsOpen=new Set();
+ const showPayments=new Set(),dispatchPrefs=new Map(),workdayOpen=new Map(),helpOpen=new Map(),deadlineOpen=new Map(),reviewOpen=new Map(),stepsOpen=new Set();
  const call=(path,opts={})=>request(path,{...opts,signal});
  const report=(e)=>{if(!alive()||e.name==='AbortError')return;if(e.status===401)onUnauthorized();say(e.message||unknown);};
  const fillForm=(button,handler)=>{const f=el('form',undefined,'feature-form');
@@ -581,6 +582,7 @@ export function mountCompanyWorkspace(root,{account,currentAccount,signal,isCurr
   const clients=Array.isArray(packet.clients)?packet.clients:[];
   const schedules=packet.schedules&&typeof packet.schedules==='object'?packet.schedules:{};
   const writable=['owner','manager','member'].includes(role),manages=['owner','manager'].includes(role);
+  const reviewRows=manages?records.filter(r=>r.kind==='task'&&r.status!=='done'&&r.work_review?.state==='pending'):[];
   const deadlineRows=manages?records.filter(r=>r.kind==='task'&&r.status!=='done'&&r.deadline_request):[];
   const prefix='companies/'+pathId(company.id);
   const header=card(company.name);header.append(el('p',(TEMPLATES[company.template]||'Универсальная')+' · '+(ROLES[role]||'Наблюдатель')+' · '+zone));
@@ -607,6 +609,7 @@ export function mountCompanyWorkspace(root,{account,currentAccount,signal,isCurr
    briefResults('Сегодня и в работе',brief.today,'На сегодня нет открытых записей со сроком.');
    const tasks=records.filter(r=>r.kind==='task'&&r.status!=='done');
    actions.prepend(btn('Открыть сводку руководителя',()=>jump(dailyDigest)));
+   actions.append(btn('Задачи на проверку'+(reviewRows.length?' · '+reviewRows.length:''),()=>jump(reviewDesk)));
    actions.append(btn('Запросы на перенос срока'+(deadlineRows.length?' · '+deadlineRows.length:''),()=>jump(deadlineDesk)));
    actions.append(btn('Без ответственного',()=>briefResults('Задачи без ответственного',tasks.filter(r=>!r.assignee),'У всех задач есть ответственный.')),
     btn('Активные проекты',()=>briefResults('Активные проекты',brief.active,'Нет активных проектов.')));
@@ -727,6 +730,7 @@ export function mountCompanyWorkspace(root,{account,currentAccount,signal,isCurr
     const item=folds(row.title+' · '+(STATUSES[row.status]||''));
     if(row.detail)item.append(el('p',row.detail));
     if(row.work_reply)item.append(replyNote(row.work_reply));
+    if(row.work_review)item.append(reviewText(row.work_review));
     if(row.kind==='task'&&row.work_steps?.length){
      const panel=folds('Шаги задачи · '+row.work_steps.filter(x=>x.done).length+' из '+row.work_steps.length);
      const list=el('ol');row.work_steps.forEach(x=>list.append(el('li',(x.done?'Готово: ':'Не выполнено: ')+x.text)));
@@ -759,7 +763,7 @@ export function mountCompanyWorkspace(root,{account,currentAccount,signal,isCurr
      if(writable&&row.revision!=null){
       const openRecord=btn('Редактировать запись',()=>{const edit=recordForm(row);edit.open=true;openRecord.replaceWith(edit);});line.append(openRecord);
       if(row.kind!=='booking'){
-       for(const next of Object.keys(STATUSES).filter(value=>value!==status)){
+       for(const next of Object.keys(STATUSES).filter(value=>value!==status&&!(value==='done'&&row.review_required))){
         const move=btn(actionLabels[next],()=>mutate(prefix+'/records/'+pathId(row.id),'PATCH',
           {revision:row.revision,status:next},{guard:move}));
         line.append(move);
@@ -1295,7 +1299,7 @@ export function mountCompanyWorkspace(root,{account,currentAccount,signal,isCurr
   }
   const journal=card('Журнал действий'),audit=Array.isArray(packet.audit)?packet.audit:[];
   const terms={company_created:'Создана компания',record_created:'Добавлена запись',record_updated:'Изменена запись',invite_created:'Создано приглашение',invite_revoked:'Отозвано приглашение',invite_accepted:'Принято приглашение',member_updated:'Изменена роль',member_removed:'Участник удалён'};
-  const events=el('ul');for(const x of audit.slice(0,15))events.append(el('li',[shownDate(x.at,zone),x.name,terms[x.action]||({'company.created':'Создана компания','record.create':'Добавлена запись','record.update':'Изменена запись','invite.create':'Создано приглашение','invite.revoke':'Отозвано приглашение','invite.accepted':'Принято приглашение','member.role':'Изменена роль','member.remove':'Закрыт доступ','client.create':'Добавлен клиент','client.update':'Изменена карточка клиента','schedule.update':'Изменены рабочие часы','payment.set':'Изменена ожидаемая оплата','payment.receipt':'Учтено поступление','payment.reverse':'Сторнирована запись об оплате','payment.cost':'Обновлены прямые расходы','plan.create':'Подтверждён план задач','editorial.create':'Сохранён PR-черновик','editorial.edit':'Изменён PR-черновик','editorial.review':'PR-текст на согласовании','editorial.approve':'PR-текст согласован','editorial.return':'PR-текст возвращён в черновики','work.start':'Задача взята в работу','work.finish':'Задача завершена','work.help':'Добавлен запрос о помощи','work.clear':'Снят запрос о помощи','work.reply':'Руководитель ответил на запрос','work.steps':'Добавлен чек-лист задачи','work.step':'Обновлена отметка шага','work.deadline':'Предложен новый срок','work.deadline_accept':'Согласован перенос срока','work.deadline_decline':'Срок оставлен без изменений','work.deadline_cancel':'Запрос переноса отозван'})[x.action]||x.action].filter(Boolean).join(' · ')));
+  const events=el('ul');for(const x of audit.slice(0,15))events.append(el('li',[shownDate(x.at,zone),x.name,terms[x.action]||({'company.created':'Создана компания','record.create':'Добавлена запись','record.update':'Изменена запись','invite.create':'Создано приглашение','invite.revoke':'Отозвано приглашение','invite.accepted':'Принято приглашение','member.role':'Изменена роль','member.remove':'Закрыт доступ','client.create':'Добавлен клиент','client.update':'Изменена карточка клиента','schedule.update':'Изменены рабочие часы','payment.set':'Изменена ожидаемая оплата','payment.receipt':'Учтено поступление','payment.reverse':'Сторнирована запись об оплате','payment.cost':'Обновлены прямые расходы','plan.create':'Подтверждён план задач','editorial.create':'Сохранён PR-черновик','editorial.edit':'Изменён PR-черновик','editorial.review':'PR-текст на согласовании','editorial.approve':'PR-текст согласован','editorial.return':'PR-текст возвращён в черновики','work.start':'Задача взята в работу','work.finish':'Задача завершена','work.help':'Добавлен запрос о помощи','work.clear':'Снят запрос о помощи','work.reply':'Руководитель ответил на запрос','work.steps':'Добавлен чек-лист задачи','work.step':'Обновлена отметка шага','work.deadline':'Предложен новый срок','work.deadline_accept':'Согласован перенос срока','work.deadline_decline':'Срок оставлен без изменений','work.deadline_cancel':'Запрос переноса отозван','work.review_send':'Результат передан на проверку','work.review_return':'Результат возвращён на доработку','work.review_accept':'Результат принят'})[x.action]||x.action].filter(Boolean).join(' · ')));
   journal.append(audit.length?events:el('p','Пока нет действий.','field-hint'));
   const myDay=writable&&packet.member_id?folds('Мой рабочий день'):null;
   const requests=manages?records.filter(r=>r.status!=='done'&&r.help):
@@ -1303,6 +1307,51 @@ export function mountCompanyWorkspace(root,{account,currentAccount,signal,isCurr
   const helpDesk=manages?folds('Запросы сотрудников о помощи'):null;
   const changeWork=(row,change,guard,extra={})=>mutate(prefix+'/records/'+pathId(row.id)+'/work','POST',
    {change,revision:row.revision,...extra},{guard});
+  const reviewDesk=manages?folds('Проверка результатов команды'):null;
+  function reviewText(review){
+   const labels={pending:'Результат на проверке',returned:'Нужно доработать',approved:'Результат принят'};
+   const box=el('section');box.append(el('h4',labels[review.state]),el('p',review.result));
+   if(review.feedback)box.append(el('p',review.by+': '+review.feedback));
+   return box;
+  }
+  function reviewEmployee(row){
+   if(!row.review_required||row.kind!=='task')return null;
+   const review=row.work_review,box=el('div');
+   if(review)box.append(reviewText(review));
+   if(review?.state!=='pending'&&!row.help){
+    const start=btn(review?.state==='returned'?'Сдать исправленный результат':'Сдать результат на проверку',()=>{
+     const note=el('textarea');note.rows=3;note.required=true;note.maxLength=600;note.value=review?.result||'';
+     const submit=el('button','Передать результат руководителю','feature-primary');
+     const form=fillForm(submit,()=>{if(note.value.trim())void changeWork(row,'review_send',submit,{note:note.value.trim()});});
+     form.append(field('Что сделано?',note),el('p','Укажи, что готово и где проверить. Не вставляй пароли или личные данные.','field-hint'),
+      submit,btn('Отмена',()=>form.replaceWith(start)));
+     start.replaceWith(form);note.focus();
+    });box.append(start);
+   }
+   return box;
+  }
+  if(reviewDesk){
+   reviewDesk.open=reviewOpen.get(company.id)??Boolean(reviewRows.length);
+   reviewDesk.ontoggle=()=>reviewOpen.set(company.id,reviewDesk.open);
+   reviewDesk.append(el('p','Только задачи, для которых включена проверка. Принятие отмечает задачу как готовую; возврат оставляет её открытой.','field-hint'));
+   if(!reviewRows.length)reviewDesk.append(el('p','Нет результатов на проверке.','field-hint'));
+   for(const row of [...reviewRows].sort((a,b)=>a.work_review.at.localeCompare(b.work_review.at))){
+    const entry=card(row.title),worker=members.find(m=>m.id===row.assignee);
+    entry.append(el('p',[(worker?.name||''),row.due_at&&('Срок: '+shownDate(row.due_at,zone))].filter(Boolean).join(' · ')),
+     reviewText(row.work_review),btn('Открыть задачу',()=>viewRow(row)));
+    const check=btn('Проверить результат',()=>{
+     const note=el('textarea');note.rows=2;note.maxLength=500;
+     const approve=btn('Принять и закрыть задачу',()=>changeWork(row,'review_accept',approve,{note:note.value.trim()})),
+      sendBack=btn('Вернуть на доработку',()=>{
+       if(!note.value.trim()){say('Напиши, что нужно исправить.');note.focus();return;}
+       void changeWork(row,'review_return',sendBack,{note:note.value.trim()});
+      });
+     const form=el('div');form.append(field('Комментарий сотруднику',note),approve,sendBack,btn('Отмена',()=>form.replaceWith(check)));
+     if(row.help){approve.disabled=true;form.append(el('p','Сначала реши открытый запрос сотрудника о помощи.','field-hint'));}
+     check.replaceWith(form);note.focus();
+    });entry.append(check);reviewDesk.append(entry);
+   }
+  }
   const deadlineDesk=manages?folds('Согласование сроков'):null;
   function deadlineNote(row){
    if(!row.deadline_result)return null;
@@ -1449,7 +1498,7 @@ export function mountCompanyWorkspace(root,{account,currentAccount,signal,isCurr
         if(row.status==='todo'&&!row.help){
          const take=btn('Взять задачу в работу',()=>changeWork(row,'start',take));rowActions.append(take);
         }
-        if(!row.help){
+        if(!row.help&&!row.review_required){
          const done=btn('Завершить мою задачу',()=>changeWork(row,'finish',done));rowActions.append(done);
         }
        }
@@ -1471,6 +1520,7 @@ export function mountCompanyWorkspace(root,{account,currentAccount,signal,isCurr
       entry.append(rowActions);
       if(Number.isInteger(row.revision)){
        const dates=deadlineEmployee(row);if(dates)entry.append(dates);
+       const review=reviewEmployee(row);if(review)entry.append(review);
       }
       if(row.kind==='task'&&Number.isInteger(row.revision))entry.append(workSteps(row));
       entries.append(entry);
@@ -1575,7 +1625,7 @@ export function mountCompanyWorkspace(root,{account,currentAccount,signal,isCurr
    }
    start.append(list);
   }
-  workspace.replaceChildren(header,...(start?[start]:[]),briefCard,...(dailyDigest?[dailyDigest]:[]),...(myDay?[myDay]:[]),...(helpDesk?[helpDesk]:[]),...(deadlineDesk?[deadlineDesk]:[]),dispatch,objects,board,calendar,clientCard,shifts,...(payments?[payments]:[]),...(economics?[economics]:[]),editorial,...(contracts?[contracts]:[]),team,journal);
+  workspace.replaceChildren(header,...(start?[start]:[]),briefCard,...(dailyDigest?[dailyDigest]:[]),...(myDay?[myDay]:[]),...(helpDesk?[helpDesk]:[]),...(deadlineDesk?[deadlineDesk]:[]),...(reviewDesk?[reviewDesk]:[]),dispatch,objects,board,calendar,clientCard,shifts,...(payments?[payments]:[]),...(economics?[economics]:[]),editorial,...(contracts?[contracts]:[]),team,journal);
 
   function recordForm(row,draft,companyClock=false){
    const dateValue=value=>companyClock?companyLocalValue(value,zone):localDate(new Date(value||NaN));
@@ -1588,6 +1638,8 @@ export function mountCompanyWorkspace(root,{account,currentAccount,signal,isCurr
    if(!row&&draft?.example)title.placeholder='Например: '+draft.example;
    const assignee=select({'':'Не назначен',...Object.fromEntries(members.map(m=>[m.id,m.name]))},row?.assignee==null?'':String(row.assignee));
    const project=select({'':'Без проекта',...Object.fromEntries(records.filter(r=>r.kind==='project').map(r=>[r.id,r.title]))},row?.project_id==null?'':String(row.project_id));
+   const consult=input('checkbox');consult.checked=Boolean(row?.review_required);
+   const reviewField=field('Требовать проверку руководителя',consult);
    const submit=el('button',row?'Сохранить запись':'Добавить запись','feature-primary');
    const f=fillForm(submit,async()=>{
     let due_at;try{due_at=toUTC(due.value);}
@@ -1596,6 +1648,7 @@ export function mountCompanyWorkspace(root,{account,currentAccount,signal,isCurr
     if(booking&&!due_at){say('Укажи дату и время начала брони.');due.focus();return;}
     const data={title:title.value.trim(),detail:detail.value.trim(),status:status.value,assignee:assignee.value||null,due_at,client_id:client.value||null};
     if(booking)data.duration_min=Number(duration.value);
+    if(manages&&kind.value==='task'&&consult.checked!==Boolean(row?.review_required))data.review_required=consult.checked;
     if(kind.value!=='project'&&project.value!==String(row?.project_id??''))data.project_id=project.value||null;
     if(row)data.revision=row.revision;else data.kind=kind.value;
     await mutate(prefix+'/records'+(row?'/'+pathId(row.id):''),row?'PATCH':'POST',data,{guard:submit});
@@ -1619,11 +1672,16 @@ export function mountCompanyWorkspace(root,{account,currentAccount,signal,isCurr
    const options=clients.filter(c=>c.status!=='archived'||c.id===row?.client_id).map(c=>[c.id,c.name]);
    const client=select({'':'Без клиента',...Object.fromEntries(options)},row?.client_id||'');
    const durationField=field('Длительность, минут',duration),projectField=field('Проект',project);
-   const useKind=()=>{const booking=kind.value==='booking';durationField.hidden=!booking;duration.disabled=!booking;checkSlot.hidden=!booking;due.required=booking;projectField.hidden=project.disabled=kind.value==='project';};
-   kind.onchange=useKind;useKind();
+   const useKind=()=>{const booking=kind.value==='booking';durationField.hidden=!booking;duration.disabled=!booking;checkSlot.hidden=!booking;due.required=booking;projectField.hidden=project.disabled=kind.value==='project';reviewField.hidden=!manages||kind.value!=='task';consult.disabled=reviewField.hidden||row?.work_review?.state==='pending';};
+   const syncReview=()=>{
+    const doneOption=status.querySelector('option[value="done"]');
+    const blocked=kind.value==='task'&&consult.checked&&row?.status!=='done';
+    if(doneOption){doneOption.disabled=blocked;if(blocked&&status.value==='done')status.value='doing';}
+   };
+   kind.onchange=()=>{useKind();syncReview();};consult.onchange=syncReview;useKind();syncReview();
    if(!row)f.append(field('Тип записи',kind));
    f.append(field('Название',title),field('Описание',detail),field('Статус',status),projectField,field('Клиент или контрагент',client),field('Ответственный',assignee),
-    field('Срок / начало брони',due),el('p',companyClock?'Поле времени использует часовой пояс компании: '+zone+'.':'Поле времени использует часовой пояс этого устройства: '+zoneOf()+'. В списке время показано по поясу компании: '+zone+'.','field-hint'),durationField,checkSlot,submit);
+    field('Срок / начало брони',due),el('p',companyClock?'Поле времени использует часовой пояс компании: '+zone+'.':'Поле времени использует часовой пояс этого устройства: '+zoneOf()+'. В списке время показано по поясу компании: '+zone+'.','field-hint'),durationField,checkSlot,reviewField,submit);
    details.append(f);return details;
   }
  }

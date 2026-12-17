@@ -295,7 +295,7 @@ class CompanyStore:
 
     @staticmethod
     def record_view(row, member):
-        private = {"help","work_reply","work_steps","completed_at","deadline_request","deadline_result"}
+        private = {"help","work_reply","work_steps","completed_at","deadline_request","deadline_result","work_review"}
         visible = {k:v for k,v in row.items() if k not in private}
         if member["role"] in ADMIN or (member["role"] in EDIT and row.get("assignee")==member["id"]):
             visible.update({k:row[k] for k in private if row.get(k)})
@@ -306,14 +306,35 @@ class CompanyStore:
         require(row, "company_record_not_found", 404)
         role = member["role"]
         assigned = row.get("assignee")==member["id"] and role in EDIT
-        change = choice(data.get("change"), {"start","finish","help","clear","reply","steps","step","deadline","deadline_cancel","deadline_accept","deadline_decline"})
-        if change in {"reply","deadline_accept","deadline_decline"}:
+        change = choice(data.get("change"), {"start","finish","help","clear","reply","steps","step","deadline","deadline_cancel","deadline_accept","deadline_decline","review_send","review_accept","review_return"})
+        if change in {"reply","deadline_accept","deadline_decline","review_accept","review_return"}:
             require(role in ADMIN, "company_forbidden", 403)
         else:
             require(assigned or (change=="clear" and role in ADMIN), "company_forbidden", 403)
         require(type(data.get("revision")) is int and data["revision"]==row["revision"],
                 "company_conflict", 409)
         require(row["status"]!="done", "company_work_state", 409)
+        if change.startswith("review_"):
+            require(row["kind"]=="task" and row.get("review_required") and any(
+                m["id"]==row.get("assignee") and m["role"] in EDIT for m in doc["members"].values()),
+                "company_review_state", 409)
+            review = row.get("work_review") or {}
+            stamp = datetime.fromtimestamp(self.clock(),timezone.utc).isoformat(timespec="seconds")
+            if change=="review_send":
+                require(review.get("state") in {None,"returned"} and not row.get("help"), "company_review_state", 409)
+                row["work_review"] = {"state":"pending","result":clean(data.get("note"),600),"at":stamp}
+            else:
+                require(review.get("state")=="pending", "company_review_state", 409)
+                approved = change=="review_accept"
+                require(not approved or not row.get("help"), "company_review_state", 409)
+                review.update(state="approved" if approved else "returned", reviewed_at=stamp, by=member["name"],
+                              feedback=clean(data.get("note",""),500,approved))
+                if approved:
+                    row.update(status="done",completed_at=stamp)
+                    for key in ("help","work_reply","deadline_request","deadline_result"):
+                        row.pop(key,None)
+            row["revision"] += 1
+            return self.record_view(row,member),"work."+change
         if change.startswith("deadline"):
             require(row["kind"]=="task" and row.get("due_at") and row.get("assignee"),
                     "company_deadline_state", 409)
@@ -343,7 +364,7 @@ class CompanyStore:
             require(row["kind"]=="task" and row["status"]=="todo", "company_work_state", 409)
             row["status"] = "doing"
         elif change=="finish":
-            require(row["kind"]=="task" and not row.get("help"), "company_work_state", 409)
+            require(row["kind"]=="task" and not row.get("help") and not row.get("review_required"), "company_work_state", 409)
             row["status"] = "done"
             row["completed_at"] = datetime.fromtimestamp(self.clock(), timezone.utc).isoformat(timespec="seconds")
             row.pop("work_reply", None)
@@ -539,6 +560,15 @@ class CompanyStore:
             assignee = None
         require(assignee is None or (isinstance(assignee,str) and
             any(x["id"] == assignee for x in doc["members"].values())), "company_assignee_invalid")
+        review_required = data.get("review_required",row.get("review_required",False))
+        require(type(review_required) is bool and (not review_required or row["kind"]=="task"), "company_invalid")
+        if review_required!=row.get("review_required",False):
+            require(role in ADMIN, "company_forbidden", 403)
+            require((row.get("work_review") or {}).get("state")!="pending", "company_review_state", 409)
+        if review_required and row.get("status")!="done":
+            require(status!="done", "company_review_state", 409)
+        if (row.get("work_review") or {}).get("state")=="pending" and role not in ADMIN:
+            require(assignee==row.get("assignee"), "company_review_state", 409)
         project_id = data.get("project_id", row.get("project_id")) or None
         if project_id is not None:
             require(isinstance(project_id, str) and row["kind"] != "project"
@@ -570,7 +600,7 @@ class CompanyStore:
                         other_end = other_start + timedelta(minutes=other["duration_min"])
                         require(start >= other_end or other_start >= end, "company_booking_conflict", 409)
         saved = {**row,"title":title,"detail":detail,"status":status,"assignee":assignee,"due_at":due,
-                 "duration_min":duration,"project_id":project_id,"client_id":client_id,"revision":row["revision"]+1}
+                 "duration_min":duration,"project_id":project_id,"client_id":client_id,"revision":row["revision"]+1,"review_required":review_required}
         if status=="done" and (not old or old.get("status")!="done"):
             saved["completed_at"] = datetime.fromtimestamp(self.clock(), timezone.utc).isoformat(timespec="seconds")
         elif status!="done":
@@ -581,6 +611,8 @@ class CompanyStore:
         if status=="done" or assignee!=row.get("assignee") or due!=row.get("due_at"):
             saved.pop("deadline_request", None)
             saved.pop("deadline_result", None)
+        if not review_required or assignee!=row.get("assignee") or (row.get("status")=="done" and status!="done"):
+            saved.pop("work_review", None)
         if assignee!=row.get("assignee"):
             saved.pop("work_steps", None)
         doc["records"][saved["id"]] = saved
@@ -755,6 +787,7 @@ class CompanyStore:
                             rec.pop("work_steps", None)
                             rec.pop("deadline_request", None)
                             rec.pop("deadline_result", None)
+                            rec.pop("work_review", None)
                             rec.update(assignee=None, revision=rec["revision"]+1,
                                 status="todo" if rec["kind"]=="booking" and rec["status"]=="doing" else rec["status"])
             self.audit(doc, name, action)
