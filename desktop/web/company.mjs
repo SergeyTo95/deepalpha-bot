@@ -297,6 +297,61 @@ export function companyDispatchDay(records,members,schedules,zone,day,filter={})
  grouped.undated.sort((a,b)=>a.row.title.localeCompare(b.row.title,'ru'));
  return grouped;
 }
+const CONTRACT_LIMIT_CHARS=60000,CONTRACT_LIMIT_LINES=600;
+const CONTRACT_TOPICS=[
+ ['Оплата и стоимость',/оплат|плат[её]ж|цен[аыуе]|стоимост|предоплат|валют|\b(?:payment|price|currency|fee|invoice)\b/iu],
+ ['Сроки и продление',/срок|продлен|продл[её]н|действует до|поставк|\b(?:deadline|renewal|term|delivery|expiry)\b/iu],
+ ['Штрафы и ответственность',/пени|пеня|штраф|ответственност|неустойк|\b(?:penalt(?:y|ies)|liability|damages)\b/iu],
+ ['Прекращение договора',/расторжен|расторг|отказ от|прекращен|\b(?:termination|terminate|cancellation)\b/iu],
+ ['Конфиденциальность и данные',/конфиденциал|персональн.{0,12}данн|коммерческ.{0,9}тайн|\b(?:confidentiality|privacy|personal data)\b/iu],
+ ['Споры и применимое право',/подсудност|арбитраж|применим.{0,8}прав|разрешени.{0,8}спор|\b(?:arbitration|jurisdiction|governing law|dispute)\b/iu],
+];
+const unseenContractChars=/[\u0000-\u0008\u000b-\u001f\u00ad\u200b-\u200f\u202a-\u202e\u2060-\u206f\ufeff]/u;
+export function companyContractDiff(previous,current){
+ function lines(value){
+  if(typeof value!=='string'||!value.trim())throw new Error('Вставь текст обеих редакций.');
+  if(value.length>CONTRACT_LIMIT_CHARS)throw new Error('До 60 000 символов на редакцию. Для большого договора сравни одинаковые разделы по очереди.');
+  const rows=value.replace(/\r\n?/gu,'\n').split('\n');
+  if(rows.length>CONTRACT_LIMIT_LINES)throw new Error('До 600 строк на редакцию. Для большого договора сравни одинаковые разделы по очереди.');
+  return rows;
+ }
+ const a=lines(previous),b=lines(current),m=a.length,n=b.length,w=n+1;
+ // Longest common subsequence; both input and table are strictly bounded.
+ const dp=new Uint16Array((m+1)*w);
+ for(let x=m-1;x>=0;x--)for(let y=n-1;y>=0;y--){
+  dp[x*w+y]=a[x]===b[y]?1+dp[(x+1)*w+y+1]:Math.max(dp[(x+1)*w+y],dp[x*w+y+1]);
+ }
+ const groups=[];
+ let x=0,y=0,chunk=null;
+ function flush(){
+  if(!chunk)return;
+  chunk.kind=chunk.before.length&&chunk.after.length?'changed':chunk.before.length?'removed':'added';
+  chunk.topics=CONTRACT_TOPICS.filter(([,re])=>[...chunk.before,...chunk.after].some(line=>re.test(line))).map(([title])=>title);
+  chunk.onlyWhitespace=chunk.before.join('\n').replace(/\s/gu,'')===chunk.after.join('\n').replace(/\s/gu,'');
+  groups.push(chunk);chunk=null;
+ }
+ while(x<m||y<n){
+  if(x<m&&y<n&&a[x]===b[y]){flush();x++;y++;continue;}
+  if(!chunk)chunk={before:[],after:[],fromBefore:x+1,fromAfter:y+1};
+  if(x<m&&(y===n||dp[(x+1)*w+y]>=dp[x*w+y+1]))chunk.before.push(a[x++]);
+  else chunk.after.push(b[y++]);
+ }
+ flush();
+ return {groups,unseen:unseenContractChars.test(previous)||unseenContractChars.test(current)};
+}
+const CONTRACT_CHANGES={added:'Добавлено',removed:'Удалено',changed:'Изменено'};
+function contractLines(start,count){return count===1?'строка '+start:'строки '+start+'–'+(start+count-1);}
+export function companyContractReport(diff){
+ const out=['Сравнение редакций договора','Номера относятся к строкам вставленного текста. Сравнение не определяет юридическое значение правки.'];
+ if(diff.unseen)out.push('В тексте есть невидимые или служебные символы. Сверьте оригиналы.');
+ diff.groups.forEach((g,i)=>{
+  out.push('',(i+1)+'. '+CONTRACT_CHANGES[g.kind]+(g.topics.length?' · '+g.topics.join(', '):''));
+  if(g.onlyWhitespace)out.push('Отличие в пробелах или переносах.');
+  if(g.before.length)out.push('Было ('+contractLines(g.fromBefore,g.before.length)+'):',g.before.join('\n'));
+  if(g.after.length)out.push('Стало ('+contractLines(g.fromAfter,g.after.length)+'):',g.after.join('\n'));
+ });
+ return out.join('\n');
+}
 export function companyBoard(records,clients,filters={}){
  const normalize=value=>String(value||'').normalize('NFKC').trim().toLocaleLowerCase('ru');
  const names=new Map(clients.map(x=>[x.id,x.name]));
@@ -443,6 +498,7 @@ export function mountCompanyWorkspace(root,{account,currentAccount,signal,isCurr
    actions.append(btn('Мои задачи',()=>briefResults('Мои открытые задачи',
     records.filter(r=>r.kind==='task'&&r.status!=='done'&&packet.member_id&&r.assignee===packet.member_id),'На тебя нет открытых задач.')));
   }
+  if(writable)actions.append(btn('Открыть сравнение договоров',()=>{contracts.open=true;contracts.scrollIntoView({block:'nearest'});contracts.querySelector('summary')?.focus();}));
   actions.append(btn('Открыть контент-план',()=>{editorial.open=true;editorial.scrollIntoView({block:'nearest'});editorial.querySelector('summary')?.focus();}));
   actions.append(btn('Диспетчер выездов и броней',()=>{dispatch.open=true;dispatch.scrollIntoView({block:'nearest'});dispatch.querySelector('summary')?.focus();}));
   if(writable){
@@ -993,11 +1049,72 @@ export function mountCompanyWorkspace(root,{account,currentAccount,signal,isCurr
   editorial.append(el('p','Согласование только внутри компании. Дата нужна для плана, она не запускает публикацию.','field-hint'),
    btn('Обновить контент-план',()=>{if(!busy)void loadPR();}),prState,field('Фильтр по статусу материала',prStatus),
    field('Фильтр по площадке',prChannel),prContent);
+  const contracts=writable?folds('Сравнить редакции договора'):null;
+  if(contracts){
+   const before=el('textarea'),after=el('textarea'),output=el('div'),feedback=el('p',undefined,'field-hint');
+   before.rows=6;after.rows=6;before.required=true;after.required=true;
+   for(const box of [before,after]){
+    box.setAttribute('autocomplete','off');box.setAttribute('autocorrect','off');box.spellcheck=false;
+   }
+   feedback.setAttribute('role','status');feedback.hidden=true;
+   const notice=value=>{feedback.textContent=value;feedback.hidden=!value;};
+   const submit=el('button','Показать изменения','feature-primary');
+   const form=fillForm(submit,()=>{
+    output.replaceChildren();notice('');
+    try{
+     const diff=companyContractDiff(before.value,after.value);
+     if(diff.unseen)notice('В тексте есть невидимые или служебные символы. Сверь оба оригинала.');
+     if(!diff.groups.length){
+      output.append(el('p','Во вставленном тексте различий не найдено. Сравнение не проверяет оформление, подписи, таблицы и вложения.'));
+      return;
+     }
+     const filters=el('div',undefined,'feature-actions'),cards=el('div');
+     const topics=new Set(diff.groups.flatMap(g=>g.topics));
+     const focus=select({'':'Все правки',...Object.fromEntries([...topics].map(t=>[t,t]))},'');
+     const byTopic=field('Показать правки по теме',focus);
+     let count=15;
+     const render=()=>{
+      const selected=diff.groups.map((g,index)=>({g,index})).filter(({g})=>!focus.value||g.topics.includes(focus.value));
+      cards.replaceChildren();
+      for(const {g,index} of selected.slice(0,count)){
+       const detail=folds((index+1)+'. '+CONTRACT_CHANGES[g.kind]+(g.topics.length?' · '+g.topics.join(', '):''));
+       detail.open=selected.length<=3;
+       const quote=(label,rows,start)=>{
+        if(!rows.length)return;
+        const text=el('pre',rows.join('\n'));text.dir='auto';
+        text.style.whiteSpace='pre-wrap';text.style.overflowWrap='anywhere';text.style.maxWidth='100%';
+        detail.append(el('h4',label+' · '+contractLines(start,rows.length)),text);
+       };
+       if(g.onlyWhitespace)detail.append(el('p','Отличаются только пробелы или переносы.','field-hint'));
+       quote('Было',g.before,g.fromBefore);quote('Стало',g.after,g.fromAfter);cards.append(detail);
+      }
+      if(selected.length>count)cards.append(btn('Показать ещё правки ('+(selected.length-count)+')',()=>{count+=15;render();cards.querySelector('summary')?.focus();}));
+     };
+     focus.onchange=()=>{count=15;render();};
+     const copy=btn('Скопировать отчёт об изменениях',async()=>{
+      try{await doc.defaultView.navigator.clipboard.writeText(companyContractReport(diff));
+       if(contracts.isConnected)notice('Отчёт скопирован. Он может содержать фрагменты договора.');
+      }catch{if(contracts.isConnected)notice('Не удалось скопировать отчёт. Можно выделить нужный фрагмент.');}
+     });
+     filters.append(byTopic,copy);
+     output.append(el('h4','Изменённые места: '+diff.groups.length),
+      el('p','Метки тем ставятся по словам в изменённых строках, а не по юридическому смыслу. Перенесённый абзац может выглядеть как удаление и добавление.','field-hint'),filters,cards);
+     render();
+    }catch(e){notice(e.message||unknown);}
+   });
+   const reset=()=>{output.replaceChildren();notice('');};
+   before.oninput=after.oninput=reset;
+   const clear=btn('Очистить тексты',()=>{before.value='';after.value='';reset();before.focus();});
+   const buttons=el('div',undefined,'feature-actions');buttons.append(submit,clear);
+   form.append(field('Предыдущая редакция',before),field('Новая редакция',after),buttons);
+   contracts.append(el('p','Вставь текст двух редакций целиком или одинаковые разделы. Сравнение идёт в этой вкладке: приложению не нужно отправлять тексты на сервер, в модель или сохранять их. Другие участники их не увидят.','field-hint'),
+    el('p','Только текст: без файлов, оформления и юридического заключения. Лимит — 60 000 символов и 600 строк на редакцию.','field-hint'),form,feedback,output);
+  }
   const journal=card('Журнал действий'),audit=Array.isArray(packet.audit)?packet.audit:[];
   const terms={company_created:'Создана компания',record_created:'Добавлена запись',record_updated:'Изменена запись',invite_created:'Создано приглашение',invite_revoked:'Отозвано приглашение',invite_accepted:'Принято приглашение',member_updated:'Изменена роль',member_removed:'Участник удалён'};
   const events=el('ul');for(const x of audit.slice(0,15))events.append(el('li',[shownDate(x.at,zone),x.name,terms[x.action]||({'company.created':'Создана компания','record.create':'Добавлена запись','record.update':'Изменена запись','invite.create':'Создано приглашение','invite.revoke':'Отозвано приглашение','invite.accepted':'Принято приглашение','member.role':'Изменена роль','member.remove':'Закрыт доступ','client.create':'Добавлен клиент','client.update':'Изменена карточка клиента','schedule.update':'Изменены рабочие часы','payment.set':'Изменена ожидаемая оплата','payment.receipt':'Учтено поступление','payment.reverse':'Сторнирована запись об оплате','payment.cost':'Обновлены прямые расходы','plan.create':'Подтверждён план задач','editorial.create':'Сохранён PR-черновик','editorial.edit':'Изменён PR-черновик','editorial.review':'PR-текст на согласовании','editorial.approve':'PR-текст согласован','editorial.return':'PR-текст возвращён в черновики'})[x.action]||x.action].filter(Boolean).join(' · ')));
   journal.append(audit.length?events:el('p','Пока нет действий.','field-hint'));
-  workspace.replaceChildren(header,briefCard,dispatch,objects,board,calendar,clientCard,shifts,...(payments?[payments]:[]),editorial,team,journal);
+  workspace.replaceChildren(header,briefCard,dispatch,objects,board,calendar,clientCard,shifts,...(payments?[payments]:[]),editorial,...(contracts?[contracts]:[]),team,journal);
 
   function recordForm(row,draft,companyClock=false){
    const dateValue=value=>companyClock?companyLocalValue(value,zone):localDate(new Date(value||NaN));

@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {spawnSync} from 'node:child_process';
-import {companyClient,companyBrief,companyError,validateCompanyDraft,companyBoard,companyCalendarAnchor,companyCalendarShift,companyCalendarWeek,companyMinorAmount,companyPlanDate,companyPlanCandidate,companyPlanTitles,companyDispatchDay,companyEditorialText} from '../company.mjs';
+import {companyClient,companyBrief,companyError,validateCompanyDraft,companyBoard,companyCalendarAnchor,companyCalendarShift,companyCalendarWeek,companyMinorAmount,companyPlanDate,companyPlanCandidate,companyPlanTitles,companyDispatchDay,companyEditorialText,companyContractDiff,companyContractReport} from '../company.mjs';
 
 test('Company endpoint sends CSRF and immutable account on all writes, aborts stale response',async()=>{
  const account='0'.repeat(24);let active=account;
@@ -162,4 +162,43 @@ test('Company editorial accepts a plain preview or a question, never action comm
  assert.throws(()=>companyEditorialText('{"title":"Пост","body":"Текст","publish":true}'));
  assert.throws(()=>companyEditorialText(JSON.stringify({title:'Пост',body:'foo\x00bar'})));
  assert.throws(()=>companyEditorialText(JSON.stringify({title:'Пост',body:'a'.repeat(2001)})));
+});
+
+test('Company contract compares literal lines, with positions and keyword topics only',()=>{
+ const old=['Договор','Оплата 1000 рублей','Раздел два','Срок 10 дней','Штраф 2%', 'Подписи'].join('\r\n');
+ const newer=['Договор','Оплата 1500 рублей','Раздел два','Срок 10 дней','Подписи','Приложение'].join('\n');
+ const result=companyContractDiff(old,newer);
+ assert.deepEqual(result.groups.map(g=>[g.kind,g.fromBefore,g.fromAfter,g.topics]),[
+  ['changed',2,2,['Оплата и стоимость']],['removed',5,5,['Штрафы и ответственность']],['added',7,6,[]]]);
+ assert.equal(result.groups[0].before[0],'Оплата 1000 рублей');
+ assert.equal(result.groups[0].after[0],'Оплата 1500 рублей');
+ assert.match(companyContractReport(result),/Стало \(строка 2\):\nОплата 1500 рублей/u);
+ assert.equal(companyContractDiff(old,old.replaceAll('\r','')).groups.length,0);
+ assert.equal(companyContractDiff('a b','a  b').groups[0].onlyWhitespace,true);
+ assert.equal(companyContractDiff('Account number','Account \u202enumber').unseen,true);
+ assert.throws(()=>companyContractDiff(' ','abc'),/обеих редакций/u);
+ assert.throws(()=>companyContractDiff('x'.repeat(60001),'abc'),/60 000/u);
+ assert.throws(()=>companyContractDiff('x\n'.repeat(600)+'y','abc'),/600 строк/u);
+});
+test('Company contract diff reconstructs new text without joining or dropping repeated lines',()=>{
+ const samples=[
+  ['one\ntwo\none\n','one\none\nthree\n'],
+  ['a\nb\nc','b\nc\na'],
+  ['a\n\nb','a\nb'],
+  ['a','z\na\nz'],
+  ['a\na\nz','y'],
+ ];
+ for(const [before,after] of samples){
+  const original=before.split('\n'),newer=after.split('\n');
+  let cursor=0;const applied=[];
+  for(const g of companyContractDiff(before,after).groups){
+   const start=g.fromBefore-1;
+   applied.push(...original.slice(cursor,start));
+   assert.equal(g.fromAfter,applied.length+1);
+   assert.deepEqual(g.before,original.slice(start,start+g.before.length));
+   assert.deepEqual(g.after,newer.slice(g.fromAfter-1,g.fromAfter-1+g.after.length));
+   applied.push(...g.after);cursor=start+g.before.length;
+  }
+  applied.push(...original.slice(cursor));assert.equal(applied.join('\n'),after);
+ }
 });
