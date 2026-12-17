@@ -451,6 +451,46 @@ export function companyWorkday(records,memberId,zone,instant=Date.now()){
   (Number.isFinite(a.when)?a.when:Infinity)-(Number.isFinite(b.when)?b.when:Infinity)||a.row.title.localeCompare(b.row.title,'ru'));
  return groups;
 }
+export function companyManagerDigest(records,zone,instant=Date.now(),person=''){
+ const now=Number(instant),civil=calendarDayFormatter(zone),day=civil(now),tomorrow=companyCalendarShift(day,1);
+ const out={day,complete:[],late:[],today:[],tomorrow:[],help:[],unassigned:[],drafts:[],legacy:0};
+ for(const row of records){
+  if(!Object.hasOwn(TYPES,row.kind)||!Object.hasOwn(STATUSES,row.status)||
+    (person==='unassigned'?Boolean(row.assignee):person&&row.assignee!==person))continue;
+  if(row.status==='done'){
+   const completed=Date.parse(row.completed_at||'');
+   if(!Number.isFinite(completed)){out.legacy++;continue;}
+   if(civil(completed)===day)out.complete.push(row);
+   continue;
+  }
+  const due=Date.parse(row.due_at||''),dueDay=Number.isFinite(due)?civil(due):null;
+  if(row.help)out.help.push(row);
+  if(!row.assignee&&row.kind!=='project')out.unassigned.push(row);
+  if(row.kind==='booking'&&row.status==='todo'){
+   if(!dueDay||dueDay<=tomorrow)out.drafts.push(row);
+   continue;
+  }
+  if(!dueDay)continue;
+  const end=row.kind==='booking'&&Number.isInteger(row.duration_min)&&row.duration_min>0?due+row.duration_min*60000:due;
+  if(end<now)out.late.push(row);
+  else if(dueDay===day||due<=now&&row.kind==='booking')out.today.push(row);
+  else if(dueDay===tomorrow)out.tomorrow.push(row);
+ }
+ for(const key of ['late','today','tomorrow','help','unassigned','drafts'])
+  out[key].sort((a,b)=>(a.due_at||'9999').localeCompare(b.due_at||'9999')||a.title.localeCompare(b.title,'ru'));
+ out.complete.sort((a,b)=>b.completed_at.localeCompare(a.completed_at)||a.title.localeCompare(b.title,'ru'));
+ return out;
+}
+const DIGEST_LANES={
+ late:'Просрочено',help:'Ждут помощи',today:'Осталось сегодня',unassigned:'Без ответственного',
+ drafts:'Черновики броней',tomorrow:'Запланировано на завтра',complete:'Закрыли сегодня',
+};
+export function companyDigestNumbers(snapshot,zone){
+ const lines=['Сводка компании: '+snapshot.day+' ('+zone+')'];
+ for(const [key,title] of Object.entries(DIGEST_LANES))lines.push(title+': '+snapshot[key].length);
+ if(snapshot.legacy)lines.push('Завершено без отметки даты: '+snapshot.legacy+' (в итог дня не включено).');
+ return lines.join('\n');
+}
 export function mountCompanyWorkspace(root,{account,currentAccount,signal,isCurrent=()=>true,request=companyClient(account,currentAccount),onUnauthorized=()=>{}}){
  const doc=root.ownerDocument;
  const el=(tag,text,css)=>{const n=doc.createElement(tag);if(text!==undefined)n.textContent=text;if(css)n.className=css;return n;};
@@ -563,6 +603,7 @@ export function mountCompanyWorkspace(root,{account,currentAccount,signal,isCurr
   if(manages){
    briefResults('Сегодня и в работе',brief.today,'На сегодня нет открытых записей со сроком.');
    const tasks=records.filter(r=>r.kind==='task'&&r.status!=='done');
+   actions.prepend(btn('Открыть сводку руководителя',()=>jump(dailyDigest)));
    actions.append(btn('Без ответственного',()=>briefResults('Задачи без ответственного',tasks.filter(r=>!r.assignee),'У всех задач есть ответственный.')),
     btn('Активные проекты',()=>briefResults('Активные проекты',brief.active,'Нет активных проектов.')));
    briefCard.append(el('p','Открытых задач: '+tasks.length+' · Просрочено: '+tasks.filter(r=>r.due_at&&Date.parse(r.due_at)<Date.now()).length,'field-hint'));
@@ -1400,6 +1441,45 @@ export function mountCompanyWorkspace(root,{account,currentAccount,signal,isCurr
     helpDesk.append(item);
    }
   }
+  const dailyDigest=manages?folds('Сводка руководителя за день'):null;
+  if(dailyDigest){
+   const person=select({'':'Вся команда',unassigned:'Без ответственного',
+    ...Object.fromEntries(members.filter(m=>m.role!=='viewer').map(m=>[m.id,m.name]))},'');
+   const host=el('div'),switches=el('div',undefined,'feature-actions'),caption=el('p',undefined,'field-hint');
+   const copied=el('p',undefined,'field-hint');copied.setAttribute('role','status');copied.hidden=true;
+   let mode='late',visible=8;
+   const rowTime=(row,key)=>key==='complete'?row.completed_at:row.due_at;
+   const helpDescription=el('p','Сводка считает записи в часовом поясе компании. Одно дело может ждать помощи и быть просроченным одновременно.','field-hint');
+   function paint(){
+    const now=Date.now(),data=companyManagerDigest(records,zone,now,person.value);
+    caption.textContent=formatDay(data.day)+' · '+zone;
+    copied.hidden=true;
+    switches.replaceChildren();
+    for(const [key,name] of Object.entries(DIGEST_LANES)){
+     const button=btn(name+' · '+data[key].length,()=>{mode=key;visible=8;paint();switches.querySelector('[aria-pressed="true"]')?.focus();});
+     button.setAttribute('aria-pressed',key===mode?'true':'false');switches.append(button);
+    }
+    const rows=data[mode],content=[el('h4',DIGEST_LANES[mode])],list=el('ul');
+    for(const row of rows.slice(0,visible)){
+     const owner=members.find(m=>m.id===row.assignee),time=rowTime(row,mode),line=el('li');
+     line.append(btn([row.title,owner?.name,time&&shownDate(time,zone)].filter(Boolean).join(' · '),()=>viewRow(row)));list.append(line);
+    }
+    content.push(rows.length?list:el('p','В этой группе пока нет дел.','field-hint'));
+    if(rows.length>visible)content.push(btn('Показать ещё ('+(rows.length-visible)+')',()=>{visible+=8;paint();host.querySelector('h4')?.focus();}));
+    if(mode==='complete'&&data.legacy)content.push(el('p','Не вошли в итог дня завершённые дела без отметки даты: '+data.legacy+'.','field-hint'));
+    host.replaceChildren(...content);
+    const heading=host.querySelector('h4');if(heading)heading.tabIndex=-1;
+   }
+   person.onchange=()=>{visible=8;paint();};
+   dailyDigest.ontoggle=()=>{if(dailyDigest.open)paint();};
+   const copy=btn('Скопировать только цифры',async()=>{
+    try{
+     await doc.defaultView.navigator.clipboard.writeText(companyDigestNumbers(companyManagerDigest(records,zone,Date.now(),person.value),zone));
+     if(alive()&&dailyDigest.isConnected){copied.textContent='Цифры скопированы. Имена, названия дел и тексты запросов не включены.';copied.hidden=false;}
+    }catch{if(alive()&&dailyDigest.isConnected){copied.textContent='Не удалось скопировать сводку.';copied.hidden=false;}}
+   });
+   dailyDigest.append(helpDescription,field('Сотрудник в сводке',person),caption,switches,host,copy,copied);
+  }
   function jump(target){
    if(!target?.isConnected||!alive())return;
    for(let node=target;node&&node!==workspace;node=node.parentElement)if(node.tagName==='DETAILS')node.open=true;
@@ -1433,7 +1513,7 @@ export function mountCompanyWorkspace(root,{account,currentAccount,signal,isCurr
    }
    start.append(list);
   }
-  workspace.replaceChildren(header,...(start?[start]:[]),briefCard,...(myDay?[myDay]:[]),...(helpDesk?[helpDesk]:[]),dispatch,objects,board,calendar,clientCard,shifts,...(payments?[payments]:[]),...(economics?[economics]:[]),editorial,...(contracts?[contracts]:[]),team,journal);
+  workspace.replaceChildren(header,...(start?[start]:[]),briefCard,...(dailyDigest?[dailyDigest]:[]),...(myDay?[myDay]:[]),...(helpDesk?[helpDesk]:[]),dispatch,objects,board,calendar,clientCard,shifts,...(payments?[payments]:[]),...(economics?[economics]:[]),editorial,...(contracts?[contracts]:[]),team,journal);
 
   function recordForm(row,draft,companyClock=false){
    const dateValue=value=>companyClock?companyLocalValue(value,zone):localDate(new Date(value||NaN));

@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {spawnSync} from 'node:child_process';
-import {companyClient,companyBrief,companyError,validateCompanyDraft,companyBoard,companyCalendarAnchor,companyCalendarShift,companyCalendarWeek,companyMinorAmount,companyPlanDate,companyPlanCandidate,companyPlanTitles,companyDispatchDay,companyEditorialText,companyContractDiff,companyContractReport,companyEconomicsPoints,companyEconomicsScenario,companyEconomicsSummary,companyGettingStarted,companyWorkday} from '../company.mjs';
+import {companyClient,companyBrief,companyError,validateCompanyDraft,companyBoard,companyCalendarAnchor,companyCalendarShift,companyCalendarWeek,companyMinorAmount,companyPlanDate,companyPlanCandidate,companyPlanTitles,companyDispatchDay,companyEditorialText,companyContractDiff,companyContractReport,companyEconomicsPoints,companyEconomicsScenario,companyEconomicsSummary,companyGettingStarted,companyWorkday,companyManagerDigest,companyDigestNumbers} from '../company.mjs';
 
 test('Company endpoint sends CSRF and immutable account on all writes, aborts stale response',async()=>{
  const account='0'.repeat(24);let active=account;
@@ -272,4 +272,34 @@ test('Company workday shows a manager response after closing only for own work',
   row('finished','m',{status:'done'})],'m','UTC',Date.parse('2026-12-17T12:00:00Z'));
  assert.deepEqual(result.answers.map(x=>x.row.id),['own']);
  assert.deepEqual(result.waiting.map(x=>x.row.id),['open']);
+});
+
+test('Company manager digest distinguishes completion dates, open deadlines and draft bookings',()=>{
+ const now=Date.parse('2030-06-03T21:30:00Z'),zone='Europe/Istanbul';
+ const task=(id,due_at,attrs={})=>({id,title:id,kind:'task',assignee:'a',status:'doing',due_at,...attrs});
+ const items=[
+  task('сегодня','2030-06-04T11:00:00Z'),
+  task('просрочено','2030-06-03T20:15:00Z',{help:{note:'private'}}),
+  task('завтра','2030-06-04T21:00:00Z',{assignee:'b'}),
+  task('без работника',null,{assignee:null}),
+  task('черновик','2030-06-03T18:00:00Z',{kind:'booking',status:'todo'}),
+  task('ночная бронь','2030-06-03T20:45:00Z',{kind:'booking',duration_min:90}),
+  task('сегодня закрыли',null,{status:'done',completed_at:'2030-06-03T21:05:00Z'}),
+  task('вчера закрыли',null,{status:'done',completed_at:'2030-06-03T20:59:59Z'}),
+  task('старая без даты',null,{status:'done'}),
+ ];
+ const z=companyManagerDigest(items,zone,now);
+ assert.equal(z.day,'2030-06-04');
+ assert.deepEqual(z.complete.map(x=>x.id),['сегодня закрыли']);
+ assert.deepEqual(z.late.map(x=>x.id),['просрочено']);
+ assert.deepEqual(z.today.map(x=>x.id),['ночная бронь','сегодня']);
+ assert.deepEqual(z.tomorrow.map(x=>x.id),['завтра']);
+ assert.deepEqual(z.drafts.map(x=>x.id),['черновик']);
+ assert.deepEqual(z.help.map(x=>x.id),['просрочено']);
+ assert.equal(z.legacy,1);
+ assert.equal(companyManagerDigest(items,zone,now,'b').today.length,0);
+ assert.deepEqual(companyManagerDigest(items,zone,now,'unassigned').unassigned.map(x=>x.id),['без работника']);
+ const summary=companyDigestNumbers(z,zone);
+ assert.match(summary,/Закрыли сегодня: 1/u);
+ assert.doesNotMatch(summary,/private|ночная бронь|сегодня закрыли/u);
 });

@@ -295,7 +295,7 @@ class CompanyStore:
 
     @staticmethod
     def record_view(row, member):
-        private = {"help","work_reply","work_steps"}
+        private = {"help","work_reply","work_steps","completed_at"}
         visible = {k:v for k,v in row.items() if k not in private}
         if member["role"] in ADMIN or (member["role"] in EDIT and row.get("assignee")==member["id"]):
             visible.update({k:row[k] for k in private if row.get(k)})
@@ -320,6 +320,7 @@ class CompanyStore:
         elif change=="finish":
             require(row["kind"]=="task" and not row.get("help"), "company_work_state", 409)
             row["status"] = "done"
+            row["completed_at"] = datetime.fromtimestamp(self.clock(), timezone.utc).isoformat(timespec="seconds")
             row.pop("work_reply", None)
         elif change=="help":
             note = clean(data.get("note"),400)
@@ -541,6 +542,10 @@ class CompanyStore:
                         require(start >= other_end or other_start >= end, "company_booking_conflict", 409)
         saved = {**row,"title":title,"detail":detail,"status":status,"assignee":assignee,"due_at":due,
                  "duration_min":duration,"project_id":project_id,"client_id":client_id,"revision":row["revision"]+1}
+        if status=="done" and (not old or old.get("status")!="done"):
+            saved["completed_at"] = datetime.fromtimestamp(self.clock(), timezone.utc).isoformat(timespec="seconds")
+        elif status!="done":
+            saved.pop("completed_at", None)
         if status=="done" or assignee!=row.get("assignee"):
             saved.pop("help", None)
             saved.pop("work_reply", None)

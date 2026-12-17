@@ -111,6 +111,13 @@ def test_company_routes_multiple_accounts(tmp_path):
             assert cleared["due_at"]==helped["due_at"]
             finished=(await call("m","POST",h,{"change":"finish","revision":6}))["record"]
             assert finished["status"]=="done" and "work_reply" not in finished
+            assert finished["completed_at"]=="2026-12-17T07:00:00+00:00"
+            assert not any("completed_at" in r for r in (await call("v","GET",base))["records"])
+            reopened=(await call("a","PATCH",work,{"revision":7,"status":"todo"}))["record"]
+            assert reopened["status"]=="todo" and "completed_at" not in reopened
+            completed_again=(await call("a","PATCH",work,{"revision":8,"status":"done"}))["record"]
+            assert completed_again["completed_at"]=="2026-12-17T07:00:00+00:00"
+
             detail=base+"/records/"+added["task_ids"][1]
             step_path=detail+"/work"
             steps=["Открыть ведомость","Сверить третью строку"]
@@ -330,3 +337,11 @@ def test_manual_payments_are_admin_only_and_keep_currencies_separate(tmp_path):
         assert "payments" not in restricted and "payment_totals" not in restricted
         assert all(not e["action"].startswith("payment.") for e in restricted["audit"])
         assert all("amount_minor" not in r for r in restricted["records"])
+
+def test_company_legacy_completion_not_backfilled(tmp_path):
+    store=CompanyStore(MissionStore(session_key="legacy-completion",sqlite_path=tmp_path/"legacy.db"),
+                       "https://velyoncore.ai",clock=lambda:0)
+    row={"id":"c"*32,"kind":"task","title":"Old","status":"done","revision":1,"assignee":None}
+    doc={"records":{row["id"]:row},"members":{}}
+    changed=store.record(doc,{"revision":1,"title":"Renamed old task"},row["id"])
+    assert "completed_at" not in changed
