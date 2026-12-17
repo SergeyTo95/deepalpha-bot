@@ -2320,3 +2320,59 @@ dialog::backdrop {
 .velia-team-card :is(h2,p){margin:0}
 .velia-team-example{font-size:.9rem;line-height:1.45;opacity:.86}
 .velia-team-card button{justify-self:start;min-height:44px}
+
+/* Company: page structure, and an actual chat button outside .feature-view. */
+.message.company-chat-card { margin-block: 8px 18px; }
+.company-chat-card .message-content { width: min(100%, 440px); border: 1px solid var(--border); background: var(--rail); border-radius: 18px; padding: 16px; }
+.company-chat-label, .company-eyebrow { display: block; color: var(--soft); font-size: 11px; font-weight: 650; letter-spacing: .075em; }
+.company-chat-card .message-content p { margin: 6px 0 14px; color: var(--soft); font-size: 13px; }
+.company-chat-card .company-chat-button {
+  display: flex; align-items: center; justify-content: space-between; gap: 14px;
+  min-height: 46px; width: 100%; padding: 10px 14px; border: 1px solid var(--strong); border-radius: 11px;
+  background: var(--strong); color: var(--on); font-weight: 700; text-align: left; cursor: pointer; white-space: normal;
+}
+.company-chat-card .company-chat-button:hover { opacity: .85; }
+.company-chat-button span { flex: none; font-size: 18px; }
+.company-shell { min-width: 0; }
+.company-shell .company-switcher { display: grid; grid-template-columns: minmax(0,1fr) auto; align-items: end; gap: 8px 14px; padding: 14px 18px; }
+.company-switcher > h3, .company-switcher > p, .company-account-tools { grid-column: 1 / -1; }
+.company-shell .company-switcher h3 { margin: 0; font-size: 13px; }
+.company-switcher .company-select { display: grid; gap: 5px; min-width: 0; margin: 0; }
+.company-select > span { color: var(--soft); font-size: 12px; }
+.company-switch-tools button { min-height: 44px; }
+.company-account-tools { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); align-items: start; gap: 6px 14px; }
+.company-account-tools details { min-width: 0; margin: 0; }
+.company-account-tools details[open] { grid-column: 1 / -1; }
+.company-shell .company-account-tools summary { min-height: 40px; padding: 9px 0; cursor: pointer; }
+.company-shell .company-hero { padding: clamp(16px, 3vw, 28px); border-radius: 22px; }
+.company-shell .company-hero h3 { margin: 3px 0 12px; font-size: clamp(26px,4vw,38px); line-height: 1.12; letter-spacing: -.04em; }
+.company-meta { display: flex; flex-wrap: wrap; gap: 6px; color: var(--soft); }
+.company-meta span { padding: 3px 9px; border: 1px solid var(--border); background: var(--surface); border-radius: 20px; font-size: 11px; }
+.company-description { color: var(--soft); margin: 11px 0 0; white-space: pre-line; }
+.company-shortcuts { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); gap: 8px; margin: 17px 0; }
+.company-shell button.company-shortcut { display: flex; align-items: center; justify-content: space-between; gap: 10px; min-width: 0; min-height: 64px; padding: 10px 13px; text-align: left; }
+.company-shortcut-copy { display: grid; gap: 2px; min-width: 0; }
+.company-shortcut strong { font-size: 14px; line-height: 1.3; }
+.company-shortcut small { color: var(--soft); font-size: 12px; line-height: 1.3; }
+.company-shortcut-arrow { flex: none; font-size: 18px; }
+.company-shell button.company-shortcut.is-primary { background: var(--strong); color: var(--on); border-color: var(--strong); }
+.company-shortcut.is-primary small { color: inherit; }
+.company-shell button.company-shortcut.is-primary:hover { opacity: .86; }
+.company-shell .company-toolbox { border-top: 1px solid var(--border); padding-top: 6px; }
+.company-shell .company-toolbox > summary { padding: 9px 0; min-height: 44px; cursor: pointer; font-weight: 650; }
+.company-tool-group { padding: 8px 0; }
+.company-tool-group h4, .company-tool-group .feature-actions { margin: 0 0 6px; }
+.company-shell .company-panel { min-width: 0; margin-block: 10px; padding: 0 15px; border: 1px solid var(--border); background: var(--rail); border-radius: 14px; overflow-wrap: anywhere; }
+.company-panel > summary { min-height: 44px; padding-block: 11px; cursor: pointer; font-weight: 650; }
+.company-panel[open] { padding-bottom: 14px; }
+.company-chat-button:focus-visible, .company-shell :is(button,summary):focus-visible { outline: 2px solid var(--soft); outline-offset: 3px; }
+@media (max-width: 575px) {
+  .company-shortcuts { grid-template-columns: minmax(0,1fr); gap: 7px; }
+  .company-shell button.company-shortcut { min-height: 55px; }
+  .company-account-tools { gap: 4px 9px; }
+  .company-shell .company-account-tools summary { font-size: 12px; }
+  .company-shell .company-switcher { padding-inline: 13px; }
+}
+@media (max-width: 340px) {
+  .company-account-tools { display: block; }
+}

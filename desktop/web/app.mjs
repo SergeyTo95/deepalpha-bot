@@ -1047,7 +1047,7 @@ function sourceNode(value) {
 }
 function companyShortcutNode(link) {
   const article=document.createElement('article');
-  article.className='message assistant';
+  article.className='message assistant company-chat-card';
   const content=document.createElement('div');
   content.className='message-content';
   const note=document.createElement('p');
@@ -1058,7 +1058,10 @@ function companyShortcutNode(link) {
     if(companyChatLink!==link||busy||profile?.account!==link.account||currentId!==link.chatId)return;
     void features.open('company',{companySection:link.section});
   };
-  content.append(note,open);article.append(content);
+  const label=document.createElement('span');label.className='company-chat-label';label.textContent='Компания';
+  const arrow=document.createElement('span');arrow.setAttribute('aria-hidden','true');arrow.textContent='→';
+  open.classList.add('company-chat-button');open.append(arrow);
+  content.append(label,note,open);article.append(content);
   return article;
 }
 function render() {
