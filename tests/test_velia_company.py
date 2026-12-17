@@ -165,3 +165,59 @@ def test_working_hours_handle_dst_safely():
     assert bounds[0].isoformat()=="2026-03-08T06:00:00+00:00"
     assert bounds[1].isoformat()=="2026-03-08T09:00:00+00:00"
     assert working_bounds({"days":{"7":{"start":"01:00","end":"05:00"}}}, date(2026,11,1), zone) is None
+
+
+def test_manual_payments_are_admin_only_and_keep_currencies_separate(tmp_path):
+    from concurrent.futures import ThreadPoolExecutor
+    import pytest
+    from desktop.mission_schema import MissionError
+    s=CompanyStore(MissionStore(session_key="payments",sqlite_path=tmp_path/"payments.db"),"https://velyoncore.ai")
+    s.initialize()
+    owner, manager, member, viewer, outsider=[s.account(i) for i in range(5)]
+    cid=s.create(owner,"Owner",{"name":"Manual"})["company"]["id"]
+    for person,role in [(manager,"manager"),(member,"member"),(viewer,"viewer")]:
+        invite=s.edit(owner,"Owner",cid,"invite.create",{"target":s.invite_code(person),"role":role})["invite"]
+        s.accept(person,role,invite["id"])
+    def rec(title):
+        return s.edit(member,"Member",cid,"record.create",{"kind":"booking","title":title})["record"]["id"]
+    row=rec("First")
+    eur=rec("Second")
+    def payment(account,kind,path,data):
+        return s.edit(account,"Staff",cid,"payment."+kind,data,path)["payment"]
+    with pytest.raises(MissionError,match="company_forbidden"):
+        payment(member,"set",row,{"revision":0,"currency":"TRY","amount_minor":10000})
+    with pytest.raises(MissionError,match="company_not_found"):
+        payment(outsider,"set",row,{"revision":0,"currency":"TRY","amount_minor":10000})
+    with pytest.raises(MissionError,match="company_payment_amount"):
+        payment(owner,"set",row,{"revision":0,"currency":"TRY","amount_minor":True})
+    payment(owner,"set",row,{"revision":0,"currency":"TRY","amount_minor":10000})
+    payment(manager,"set",eur,{"revision":0,"currency":"EUR","amount_minor":1701})
+    def receive(_):
+        try:
+            result=payment(manager,"receipt",row,{"revision":1,"amount_minor":3307})
+        except MissionError as e:
+            return e.code
+        return result["events"][0]["id"]
+    with ThreadPoolExecutor(2) as pool:
+        first,second=pool.map(receive,[0,1])
+    assert "company_conflict" in (first,second)
+    receipt=first if second=="company_conflict" else second
+    with pytest.raises(MissionError,match="company_payment_exceeds_open"):
+        payment(manager,"receipt",row,{"revision":2,"amount_minor":6700})
+    with pytest.raises(MissionError,match="company_payment_currency_locked"):
+        payment(manager,"set",row,{"revision":2,"currency":"EUR","amount_minor":11000})
+    with pytest.raises(MissionError,match="company_payment_below_received"):
+        payment(manager,"set",row,{"revision":2,"currency":"TRY","amount_minor":3300})
+    totals=s.view(manager,cid)["payment_totals"]
+    assert totals=={"TRY":{"expected_minor":10000,"received_minor":3307,"open_minor":6693},
+                    "EUR":{"expected_minor":1701,"received_minor":0,"open_minor":1701}}
+    reversed_payment=payment(owner,"reverse",row,{"revision":2,"movement_id":receipt})
+    assert reversed_payment["received_minor"]==0
+    assert [e["kind"] for e in reversed_payment["events"]]==["receipt","reversal"]
+    with pytest.raises(MissionError,match="company_payment_already_reversed"):
+        payment(owner,"reverse",row,{"revision":3,"movement_id":receipt})
+    for audience in (viewer,member):
+        restricted=s.view(audience,cid)
+        assert "payments" not in restricted and "payment_totals" not in restricted
+        assert all(not e["action"].startswith("payment.") for e in restricted["audit"])
+        assert all("amount_minor" not in r for r in restricted["records"])

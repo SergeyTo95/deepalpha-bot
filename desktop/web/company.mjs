@@ -5,6 +5,7 @@ const ROLES={owner:'Владелец',manager:'Руководитель',member:
 const STATUSES={todo:'К выполнению',doing:'В работе',done:'Готово'};
 const CLIENT_STATES={lead:'Новый',active:'Активный',archived:'Архив'};
 const CLIENT_KINDS={person:'Человек',organization:'Организация'};
+const PAYMENT_CURRENCIES=['TRY','USD','EUR','GBP','RUB','BYN','GEL','KZT','PLN','AED','UAH','JPY'];
 const WORK_DAYS=['Понедельник','Вторник','Среда','Четверг','Пятница','Суббота','Воскресенье'];
 const TEMPLATES={general:'Универсальная',florist:'Цветочный магазин',cleaning:'Клининг',carwash:'Автомойка',venture:'Венчурный фонд'};
 const zoneOf=()=>Intl.DateTimeFormat().resolvedOptions().timeZone||'UTC';
@@ -22,6 +23,12 @@ export function companyError(status,code){
   company_client_invalid:'Этот клиент недоступен. Выбери активную карточку в этой компании.',
   company_client_not_found:'Карточка клиента недоступна в этой компании.',
   company_schedule_invalid:'Рабочий интервал должен начинаться раньше окончания в тот же день.',
+  company_payment_amount:'Укажи положительную сумму с допустимым числом знаков после запятой.',
+  company_payment_below_received:'Ожидаемая сумма не может быть меньше уже учтённых поступлений.',
+  company_payment_currency_locked:'Валюту нельзя менять: по этой работе уже есть журнал поступлений.',
+  company_payment_exceeds_open:'Сумма больше оставшейся к получению. Проверь ожидаемую сумму.',
+  company_payment_already_reversed:'Это поступление уже сторнировано.',
+  company_payment_missing:'Запись об оплате не найдена.' ,
  };
  if(Object.hasOwn(specific,code))return specific[code];
  if(status===401||code==='account_changed')return 'Аккаунт сменился или сессия закончилась. Открой раздел заново.';
@@ -74,6 +81,25 @@ async function requestCompanyDraft(text,signal){
  return validateCompanyDraft(result.text,text);
 }
 
+export function companyMinorAmount(raw,currency){
+ const invalid=()=>new Error('Укажи сумму без пробелов и разделителей тысяч.');
+ const value=String(raw||'').trim();
+ if(!PAYMENT_CURRENCIES.includes(currency)||!/^\d{1,13}(?:[.,]\d{1,2})?$/u.test(value))throw invalid();
+ const [whole,tail='']=value.replace(',','.').split('.');
+ const digits=currency==='JPY'?0:2;
+ if(tail.length>digits)throw new Error('Проверь число знаков после запятой для '+currency+'.');
+ const minor=BigInt(whole+tail.padEnd(digits,'0'));
+ if(minor===0n||minor>1000000000000n)throw new Error('Сумма вне допустимого диапазона.');
+ return Number(minor);
+}
+function companyPaymentAmount(value,currency){
+ const digits=currency==='JPY'?0:2;
+ return new Intl.NumberFormat('ru',{style:'currency',currency,currencyDisplay:'code',
+  minimumFractionDigits:digits,maximumFractionDigits:digits}).format(value/(10**digits));
+}
+function companyPaymentText(value,currency){
+ return currency==='JPY'?String(value):(Math.floor(value/100)+'.'+String(value%100).padStart(2,'0'));
+}
 export function companyDateFromLocal(value){
  if(!value)return null;
  const local=new Date(value);
@@ -172,6 +198,7 @@ export function mountCompanyWorkspace(root,{account,currentAccount,signal,isCurr
  const alive=()=>!signal?.aborted&&isCurrent()&&currentAccount()===account&&root.isConnected;
  const say=(value)=>{state.textContent=value;state.hidden=!value;};
  let listSeq=0,viewSeq=0,selected=null,busy=false;
+ const showPayments=new Set();
  const call=(path,opts={})=>request(path,{...opts,signal});
  const report=(e)=>{if(!alive()||e.name==='AbortError')return;if(e.status===401)onUnauthorized();say(e.message||unknown);};
  const fillForm=(button,handler)=>{const f=el('form',undefined,'feature-form');
@@ -507,11 +534,76 @@ export function mountCompanyWorkspace(root,{account,currentAccount,signal,isCurr
     }team.append(pending);
    }
   }
+  const payments=manages&&packet.payments?folds('Учёт оплат'):null;
+  if(payments){
+   const paymentsData=packet.payments;
+   const totals=packet.payment_totals||{};
+   payments.open=showPayments.has(company.id);
+   payments.ontoggle=()=>{if(payments.open)showPayments.add(company.id);else showPayments.delete(company.id);};
+   payments.append(el('p','Ручной учёт. Деньги не списываются, не переводятся и не сверяются с банком. Суммы видят только владелец и руководители.','field-hint'));
+   for(const [currency,total] of Object.entries(totals).sort(([a],[b])=>a.localeCompare(b))){
+    payments.append(el('p',currency+': получено '+companyPaymentAmount(total.received_minor,currency)
+      +' · ожидается '+companyPaymentAmount(total.open_minor,currency)));
+   }
+   const available=records.filter(r=>!Object.hasOwn(paymentsData,r.id));
+   if(available.length){
+    const panel=folds('Добавить ожидаемую оплату'),pick=select(Object.fromEntries(available.map(r=>[r.id,r.title]))),
+      currency=select(Object.fromEntries(PAYMENT_CURRENCIES.map(c=>[c,c]))),price=input('text','',{required:true,inputMode:'decimal',maxLength:16}),
+      submit=el('button','Сохранить ожидаемую оплату','feature-primary');
+    const form=fillForm(submit,()=>{
+     try{const minor=companyMinorAmount(price.value,currency.value);
+      void mutate(prefix+'/payments/'+pathId(pick.value),'PATCH',{revision:0,amount_minor:minor,currency:currency.value},{guard:submit});}
+     catch(e){report(e);}
+    });
+    form.append(field('К какой записи относится оплата',pick),field('Валюта оплаты',currency),field('Ожидаемая сумма',price),submit);
+    panel.append(form);payments.append(panel);
+   }
+   for(const row of records){
+    const item=paymentsData[row.id];if(!item)continue;
+    const currency=item.currency,amount=value=>companyPaymentAmount(value,currency),entry=folds(row.title+' · остаток '+amount(item.open_minor));
+    entry.append(el('p','Ожидалось '+amount(item.expected_minor)+' · получено '+amount(item.received_minor)));
+    if(item.open_minor>0){
+     const inputAmount=input('text','',{required:true,inputMode:'decimal',maxLength:16}),
+      save=el('button','Записать поступление','feature-primary');
+     const add=fillForm(save,()=>{try{const minor=companyMinorAmount(inputAmount.value,currency);
+      void mutate(prefix+'/payments/'+pathId(row.id)+'/receipts','POST',{revision:item.revision,amount_minor:minor},{guard:save});}
+      catch(e){report(e);}});
+     add.append(field('Сколько уже получено сейчас ('+currency+')',inputAmount),save);entry.append(add);
+    }
+    const fix=folds('Изменить ожидаемую сумму'),edit=input('text',companyPaymentText(item.expected_minor,currency),
+      {required:true,inputMode:'decimal',maxLength:16}),apply=el('button','Обновить ожидаемую сумму','feature-primary');
+    const changeCurrency=item.events.length?null:select(Object.fromEntries(PAYMENT_CURRENCIES.map(c=>[c,c])),currency);
+    if(changeCurrency)changeCurrency.onchange=()=>{edit.value='';};
+    const adjust=fillForm(apply,()=>{try{const chosen=changeCurrency?.value||currency,minor=companyMinorAmount(edit.value,chosen);
+     void mutate(prefix+'/payments/'+pathId(row.id),'PATCH',{revision:item.revision,amount_minor:minor,currency:chosen},{guard:apply});}
+     catch(e){report(e);}});
+    if(changeCurrency)adjust.append(field('Новая валюта оплаты',changeCurrency));
+    adjust.append(field('Обновлённая ожидаемая сумма',edit),apply);fix.append(adjust);entry.append(fix);
+    if(item.events.length){
+     const ledger=folds('История поступлений'),reversed=new Set(item.events.filter(e=>e.kind==='reversal').map(e=>e.receipt_id));
+     for(const e of [...item.events].reverse()){
+      const line=el('div');line.append(el('p',shownDate(e.at,zone)+' · '+e.name+' · '+(e.kind==='receipt'?'Получено ':'Сторно ')+amount(e.amount_minor)));
+      if(e.kind==='receipt'&&!reversed.has(e.id)){
+       const undo=btn('Исправить ошибочную запись…',()=>{
+        const explanation=el('p','Отменить учёт этого поступления? Деньги не возвращаются: изменится только внутренний журнал.'),
+         confirm=btn('Сторнировать в учёте',()=>mutate(prefix+'/payments/'+pathId(row.id)+'/reversals','POST',
+           {revision:item.revision,movement_id:e.id},{guard:confirm})),cancel=btn('Оставить как есть',()=>{explanation.replaceWith(undo);confirm.remove();cancel.remove();});
+        undo.replaceWith(explanation,confirm,cancel);
+       });line.append(undo);
+      }
+      ledger.append(line);
+     }
+     entry.append(ledger);
+    }
+    payments.append(entry);
+   }
+   if(!records.length)payments.append(el('p','Сначала добавь работу, бронь или сделку, к которой относится оплата.','field-hint'));
+  }
   const journal=card('Журнал действий'),audit=Array.isArray(packet.audit)?packet.audit:[];
   const terms={company_created:'Создана компания',record_created:'Добавлена запись',record_updated:'Изменена запись',invite_created:'Создано приглашение',invite_revoked:'Отозвано приглашение',invite_accepted:'Принято приглашение',member_updated:'Изменена роль',member_removed:'Участник удалён'};
-  const events=el('ul');for(const x of audit.slice(0,15))events.append(el('li',[shownDate(x.at,zone),x.name,terms[x.action]||({'company.created':'Создана компания','record.create':'Добавлена запись','record.update':'Изменена запись','invite.create':'Создано приглашение','invite.revoke':'Отозвано приглашение','invite.accepted':'Принято приглашение','member.role':'Изменена роль','member.remove':'Закрыт доступ','client.create':'Добавлен клиент','client.update':'Изменена карточка клиента','schedule.update':'Изменены рабочие часы'})[x.action]||x.action].filter(Boolean).join(' · ')));
+  const events=el('ul');for(const x of audit.slice(0,15))events.append(el('li',[shownDate(x.at,zone),x.name,terms[x.action]||({'company.created':'Создана компания','record.create':'Добавлена запись','record.update':'Изменена запись','invite.create':'Создано приглашение','invite.revoke':'Отозвано приглашение','invite.accepted':'Принято приглашение','member.role':'Изменена роль','member.remove':'Закрыт доступ','client.create':'Добавлен клиент','client.update':'Изменена карточка клиента','schedule.update':'Изменены рабочие часы','payment.set':'Изменена ожидаемая оплата','payment.receipt':'Учтено поступление','payment.reverse':'Сторнирована запись об оплате'})[x.action]||x.action].filter(Boolean).join(' · ')));
   journal.append(audit.length?events:el('p','Пока нет действий.','field-hint'));
-  workspace.replaceChildren(header,briefCard,objects,board,calendar,clientCard,shifts,team,journal);
+  workspace.replaceChildren(header,briefCard,objects,board,calendar,clientCard,shifts,...(payments?[payments]:[]),team,journal);
 
   function recordForm(row,draft){
    const details=folds(row?'Редактировать':'Добавить запись'),kind=select(labels,row?.kind||draft?.kind||'task'),

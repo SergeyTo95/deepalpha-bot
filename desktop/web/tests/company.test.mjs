@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {spawnSync} from 'node:child_process';
-import {companyClient,companyBrief,companyError,validateCompanyDraft,companyBoard,companyCalendarAnchor,companyCalendarShift,companyCalendarWeek} from '../company.mjs';
+import {companyClient,companyBrief,companyError,validateCompanyDraft,companyBoard,companyCalendarAnchor,companyCalendarShift,companyCalendarWeek,companyMinorAmount} from '../company.mjs';
 
 test('Company endpoint sends CSRF and immutable account on all writes, aborts stale response',async()=>{
  const account='0'.repeat(24);let active=account;
@@ -98,4 +98,15 @@ test('calendar uses company day across DST and fractional offsets, not browser t
  const day=companyCalendarWeek([row],'America/New_York','2026-03-08')[6];
  const time=new Intl.DateTimeFormat('en-GB',{timeZone:'America/New_York',hour:'2-digit',minute:'2-digit'});
  assert.equal(time.format(day.entries[0].start),'01:30');assert.equal(time.format(day.entries[0].last),'04:30');
+});
+
+
+test('company payment parser converts decimal amounts exactly without mixing currencies',()=>{
+ assert.equal(companyMinorAmount('99999999,99','TRY'),9999999999);
+ assert.equal(companyMinorAmount('0.01','EUR'),1);
+ assert.equal(companyMinorAmount('3,1','BYN'),310);
+ assert.equal(companyMinorAmount('21','JPY'),21);
+ for(const [value,currency] of [['0','USD'],['12.567','EUR'],['.5','TRY'],['1e3','EUR'],['1 000','USD'],
+  ['-1','EUR'],['1.00','JPY'],['9','BTC'],['10000000000.01','USD']])
+  assert.throws(()=>companyMinorAmount(value,currency));
 });

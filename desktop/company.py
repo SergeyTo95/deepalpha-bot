@@ -34,6 +34,9 @@ MAX_MEMBERS = 40
 MAX_RECORDS = 400
 MAX_COMPANIES = 30
 MAX_INVITES = 30
+PAYMENT_CURRENCIES = {"TRY","USD","EUR","GBP","RUB","BYN","GEL","KZT","PLN","AED","UAH","JPY"}
+PAYMENT_MAX_MINOR = 10**12
+PAYMENT_MOVEMENT_MAX = 60
 WALL_CLOCK = re.compile(r"(?:[01][0-9]|2[0-3]):[0-5][0-9]\Z")
 INVITE_TTL = 7 * 86400
 
@@ -226,6 +229,60 @@ class CompanyStore:
                             "at":datetime.fromtimestamp(self.clock(), timezone.utc).isoformat(timespec="seconds")})
         del doc["audit"][100:]
 
+    @staticmethod
+    def payment_totals(payment):
+        received = sum(e["amount_minor"] if e["kind"]=="receipt" else -e["amount_minor"]
+                       for e in payment["events"])
+        return {**payment, "received_minor":received, "open_minor":payment["expected_minor"]-received}
+
+    def finance_view(self, doc):
+        payments = {key:self.payment_totals(value) for key,value in doc.get("payments",{}).items()}
+        summary = {}
+        for payment in payments.values():
+            values = summary.setdefault(payment["currency"], {"expected_minor":0,"received_minor":0,"open_minor":0})
+            for key in values:
+                values[key] += payment[key]
+        return {"payments":payments,"payment_totals":summary}
+
+    def edit_payment(self, doc, action, data, rid, name):
+        require(doc["records"].get(rid), "company_record_not_found", 404)
+        payments = doc.setdefault("payments", {})
+        current = payments.get(rid)
+        expected = data.get("revision")
+        require(type(expected) is int and expected == (current["revision"] if current else 0),
+                "company_conflict", 409)
+        require(current or action=="payment.set", "company_payment_missing", 404)
+        payment = current or {"revision":0,"expected_minor":0,"currency":"","events":[]}
+        received = self.payment_totals(payment)["received_minor"]
+        if action=="payment.set":
+            currency = choice(data.get("currency"), PAYMENT_CURRENCIES)
+            amount = data.get("amount_minor")
+            require(type(amount) is int and 0 < amount <= PAYMENT_MAX_MINOR, "company_payment_amount")
+            require(amount >= received, "company_payment_below_received", 409)
+            require(not payment["events"] or payment["currency"]==currency, "company_payment_currency_locked", 409)
+            payment.update(currency=currency, expected_minor=amount)
+        else:
+            # Reserve room for reversing every receipt, even at the movement limit.
+            events = payment["events"]
+            if action=="payment.receipt":
+                require(sum(e["kind"]=="receipt" for e in events) < PAYMENT_MOVEMENT_MAX, "company_limit", 409)
+                amount = data.get("amount_minor")
+                require(type(amount) is int and 0 < amount <= PAYMENT_MAX_MINOR, "company_payment_amount")
+                require(amount <= payment["expected_minor"]-received, "company_payment_exceeds_open", 409)
+                event = {"kind":"receipt","amount_minor":amount}
+            else:
+                ref = data.get("movement_id")
+                require(isinstance(ref,str) and ID.fullmatch(ref), "company_payment_missing", 404)
+                original = next((e for e in events if e["id"]==ref and e["kind"]=="receipt"),None)
+                require(original, "company_payment_missing", 404)
+                require(not any(e.get("receipt_id")==ref for e in events), "company_payment_already_reversed", 409)
+                event = {"kind":"reversal","receipt_id":ref,"amount_minor":original["amount_minor"]}
+            events.append({**event,"id":new_id(),"name":name,
+                           "at":datetime.fromtimestamp(self.clock(), timezone.utc).isoformat(timespec="seconds")})
+        payment["revision"] += 1
+        payments[rid] = payment
+        return self.payment_totals(payment)
+
     def view(self, account, cid, brief=False):
         actor = self.identity(account)
         with self.transaction() as cur:
@@ -247,7 +304,9 @@ class CompanyStore:
                          "stats":{"active":len(pending),"done":len(records)-len(pending),"members":len(doc["members"])}}}
             clients = [self.client_view(c, company["role"]) for c in doc.get("clients",{}).values()]
             return {"company":company, "records":records, "clients":clients, "schedules":doc.get("schedules",{}), "members":[{k:m[k] for k in ("id","name","role")} for m in doc["members"].values()],
-                    "audit":doc["audit"], "invites":[{**i,"id":key} for key,i in doc["invites"].items()
+                    "audit":[e for e in doc["audit"] if company["role"] in ADMIN or not e["action"].startswith("payment.")],
+                    **(self.finance_view(doc) if company["role"] in ADMIN else {}),
+                    "invites":[{**i,"id":key} for key,i in doc["invites"].items()
                          if i["expires"] > self.clock()] if company["role"] in ADMIN else []}
 
     def booking_preview(self, account, cid, data):
@@ -421,6 +480,9 @@ class CompanyStore:
             if action.startswith("record."):
                 require(role in EDIT, "company_forbidden", 403)
                 result["record"] = self.record(doc, data, item_id)
+            elif action.startswith("payment."):
+                require(role in ADMIN, "company_forbidden", 403)
+                result["payment"] = self.edit_payment(doc, action, data, item_id, name)
             elif action == "schedule.update":
                 require(role in ADMIN, "company_forbidden", 403)
                 require(any(info["id"] == item_id and info["role"] in EDIT for info in doc["members"].values()),
@@ -556,6 +618,9 @@ def setup_company(app, *, store, session_for, same_origin, json_response):
         ("POST",company+"/invites","invite.create"), ("DELETE",company+"/invites"+item,"invite.revoke"),
         ("PATCH",company+"/members"+item,"member.role"), ("DELETE",company+"/members"+item,"member.remove"),
         ("PATCH",company+"/schedules"+item,"schedule.update"),
+        ("PATCH",company+"/payments"+item,"payment.set"),
+        ("POST",company+"/payments"+item+"/receipts","payment.receipt"),
+        ("POST",company+"/payments"+item+"/reversals","payment.reverse"),
         ("POST","/invites"+item+"/accept","accept"),
     ):
         app.router.add_route(method,prefix+path,handle,name="company."+name)
