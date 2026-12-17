@@ -57,6 +57,30 @@ def test_company_routes_multiple_accounts(tmp_path):
                 await call(person,"POST",join,expected=404)
             member = next(m for m in (await call("o","GET",base))["members"] if m["role"]=="member")
             assert (await call("m","GET",base))["records"][0]["id"] == proj["id"]
+            task={"title":"Подготовить комплект","assignee":member["id"],"project_id":proj["id"],"due_at":"2026-12-19T12:00:00+03:00"}
+            plan={"plan_id":"e"*32,"tasks":[task,dict(task,title="Проверить комплект")]}
+            await call("m","POST",base+"/plans",plan,expected=403)
+            await call("v","POST",base+"/plans",plan,expected=403)
+            await call("x","POST",base+"/plans",plan,expected=404)
+            await call("o","POST",base+"/plans",dict(plan,tasks=[task,dict(task,title="Несуществующий",project_id="e"*32)]),expected=400)
+            assert {r["id"] for r in (await call("o","GET",base))["records"]} == {proj["id"]}
+            await call("o","POST",base+"/plans",dict(plan,tasks=[task,task]),expected=400)
+            added=await call("a","POST",base+"/plans",plan)
+            assert len(added["task_ids"])==2
+            assert (await call("a","POST",base+"/plans",plan))["task_ids"] == added["task_ids"]
+            await call("a","POST",base+"/plans",dict(plan,tasks=[task]),expected=409)
+            worker=(await call("m","GET",base))
+            assert worker["member_id"]==member["id"]
+            assert {r["title"] for r in worker["records"] if r["assignee"]==worker["member_id"]}=={"Подготовить комплект","Проверить комплект"}
+            money=base+"/payments/"+added["task_ids"][0]
+            await call("o","PATCH",money,{"revision":0,"amount_minor":10000,"currency":"TRY"})
+            await call("m","POST",money+"/cost",{"revision":1,"cost_minor":4000},expected=403)
+            assert (await call("a","POST",money+"/cost",{"revision":1,"cost_minor":4000}))["payment"]["cost_minor"]==4000
+            await call("o","PATCH",money,{"revision":2,"amount_minor":10000,"currency":"USD"},expected=409)
+            assert (await call("o","GET",base))["payments"][added["task_ids"][0]]["open_minor"]==10000
+            assert "payments" not in (await call("m","GET",base))
+            assert "payment.cost" not in {x["action"] for x in (await call("m","GET",base))["audit"]}
+
             await call("m","POST",base+"/invites",{"target":store.invite_code(store.account(4)),"role":"viewer"},expected=403)
             await call("a","POST",base+"/invites",{"target":store.invite_code(store.account(4)),"role":"manager"},expected=400)
             await call("v","POST",base+"/records",{"kind":"task","title":"Нельзя"},expected=403)
@@ -79,7 +103,7 @@ def test_company_routes_multiple_accounts(tmp_path):
             preview = await call("m","POST",base+"/booking-preview",
                                  {"due_at":"2026-12-17T08:30:00Z","assignee":member["id"],"duration_min":45})
             assert preview["suggestion"]["due_at"] == "2026-12-17T09:00:00+00:00"
-            assert len((await call("o","GET",base))["records"]) == 2
+            assert {r["id"] for r in (await call("o","GET",base))["records"]} == {proj["id"],booked["id"],*added["task_ids"]}
             await call("v","POST",base+"/booking-preview",{"due_at":"2026-12-17T08:30:00Z"},expected=403)
             sh=base+"/schedules/"+member["id"]
             days={"4":{"start":"12:30","end":"17:00"}}

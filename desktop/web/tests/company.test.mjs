@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {spawnSync} from 'node:child_process';
-import {companyClient,companyBrief,companyError,validateCompanyDraft,companyBoard,companyCalendarAnchor,companyCalendarShift,companyCalendarWeek,companyMinorAmount} from '../company.mjs';
+import {companyClient,companyBrief,companyError,validateCompanyDraft,companyBoard,companyCalendarAnchor,companyCalendarShift,companyCalendarWeek,companyMinorAmount,companyPlanDate,companyPlanCandidate,companyPlanTitles} from '../company.mjs';
 
 test('Company endpoint sends CSRF and immutable account on all writes, aborts stale response',async()=>{
  const account='0'.repeat(24);let active=account;
@@ -109,4 +109,23 @@ test('company payment parser converts decimal amounts exactly without mixing cur
  for(const [value,currency] of [['0','USD'],['12.567','EUR'],['.5','TRY'],['1e3','EUR'],['1 000','USD'],
   ['-1','EUR'],['1.00','JPY'],['9','BTC'],['10000000000.01','USD']])
   assert.throws(()=>companyMinorAmount(value,currency));
+});
+
+test('Company manager plan validates model output and company civil time',()=>{
+ assert.deepEqual(companyPlanTitles('{"tasks":["Купить цветы","Собрать букеты"]}'),{tasks:['Купить цветы','Собрать букеты']});
+ assert.throws(()=>companyPlanTitles('{"tasks":["а","А"]}'));
+ assert.throws(()=>companyPlanTitles('{"tasks":["а"],"assignee":"Борис"}'));
+ assert.equal(companyPlanDate('2030-06-03T10:45','Asia/Kathmandu'),'2030-06-03T05:00:00.000Z');
+ assert.equal(companyPlanDate('2030-06-03T10:45','Europe/Istanbul'),'2030-06-03T07:45:00.000Z');
+ assert.throws(()=>companyPlanDate('2026-03-08T02:30','America/New_York'));
+ assert.throws(()=>companyPlanDate('2026-11-01T01:30','America/New_York'));
+ assert.throws(()=>companyPlanDate('2028-02-30T01:30','UTC'));
+ assert.equal(companyMinorAmount('0,00','TRY',true),0);
+});
+test('Company manager suggests only staff on shift and counts open tasks',()=>{
+ const staff=[{name:'Анна',id:'a',role:'owner'},{name:'Борис',id:'b',role:'member'},{name:'Вера',id:'v',role:'viewer'}];
+ const monday={1:{start:'09:00',end:'17:00'}};
+ assert.equal(companyPlanCandidate('2030-06-03T10:45',staff,{a:{days:monday},b:{days:monday},v:{days:monday}},
+  [{assignee:'a',status:'todo'},{assignee:'b',status:'done'}])?.person.id,'b');
+ assert.equal(companyPlanCandidate('2030-06-03T17:00',staff,{a:{days:monday}},[]),null);
 });

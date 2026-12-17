@@ -260,7 +260,14 @@ class CompanyStore:
             require(type(amount) is int and 0 < amount <= PAYMENT_MAX_MINOR, "company_payment_amount")
             require(amount >= received, "company_payment_below_received", 409)
             require(not payment["events"] or payment["currency"]==currency, "company_payment_currency_locked", 409)
+            require(payment.get("cost_minor") is None or payment["currency"]==currency,
+                    "company_payment_currency_locked", 409)
             payment.update(currency=currency, expected_minor=amount)
+        elif action=="payment.cost":
+            cost = data.get("cost_minor")
+            require("cost_minor" in data and (cost is None or type(cost) is int and 0 <= cost <= PAYMENT_MAX_MINOR),
+                    "company_payment_amount")
+            payment["cost_minor"] = cost
         else:
             # Reserve room for reversing every receipt, even at the movement limit.
             events = payment["events"]
@@ -303,7 +310,7 @@ class CompanyStore:
                          "active_projects":[r for r in pending if r["kind"]=="project"],
                          "stats":{"active":len(pending),"done":len(records)-len(pending),"members":len(doc["members"])}}}
             clients = [self.client_view(c, company["role"]) for c in doc.get("clients",{}).values()]
-            return {"company":company, "records":records, "clients":clients, "schedules":doc.get("schedules",{}), "members":[{k:m[k] for k in ("id","name","role")} for m in doc["members"].values()],
+            return {"company":company, "member_id":doc["members"][actor]["id"], "records":records, "clients":clients, "schedules":doc.get("schedules",{}), "members":[{k:m[k] for k in ("id","name","role")} for m in doc["members"].values()],
                     "audit":[e for e in doc["audit"] if company["role"] in ADMIN or not e["action"].startswith("payment.")],
                     **(self.finance_view(doc) if company["role"] in ADMIN else {}),
                     "invites":[{**i,"id":key} for key,i in doc["invites"].items()
@@ -396,6 +403,31 @@ class CompanyStore:
             self.save(cur, doc)
             return {"company":self.company(doc, actor)}
 
+    def add_plan(self, doc, actor, data):
+        token = data.get("plan_id")
+        tasks = data.get("tasks")
+        require(isinstance(token, str) and ID.fullmatch(token), "company_invalid")
+        require(isinstance(tasks, list) and 1 <= len(tasks) <= 6, "company_invalid")
+        require(all(isinstance(task, dict) and set(task) == {"title","assignee","due_at","project_id"}
+                    for task in tasks), "company_invalid")
+        digest = hashlib.sha256(json.dumps(tasks, sort_keys=True, ensure_ascii=True).encode()).hexdigest()
+        plans = doc.setdefault("plans", {})
+        key = actor + ":" + token
+        if key in plans:
+            require(plans[key]["digest"] == digest, "company_conflict", 409)
+            return plans[key]["ids"], True
+        require(len(doc["records"]) + len(tasks) <= MAX_RECORDS, "company_limit", 409)
+        titles = [clean(task["title"], 150).casefold() for task in tasks]
+        require(len(set(titles)) == len(titles), "company_plan_duplicate")
+        editors = {m["id"] for m in doc["members"].values() if m["role"] in EDIT}
+        for task in tasks:
+            assignee = task["assignee"]
+            require(assignee is None or isinstance(assignee, str) and assignee in editors,
+                    "company_assignee_invalid")
+        ids = [self.record(doc, {**task,"kind":"task","status":"todo"})["id"] for task in tasks]
+        plans[key] = {"digest":digest,"ids":ids}
+        return ids, False
+
     def record(self, doc, data, rid=None):
         old = doc["records"].get(rid) if rid else None
         if rid:
@@ -477,7 +509,13 @@ class CompanyStore:
             require(member, "company_not_found", 404)
             role = member["role"]
             result = {}
-            if action.startswith("record."):
+            if action == "plan.create":
+                require(role in ADMIN, "company_forbidden", 403)
+                ids, replay = self.add_plan(doc, actor, data)
+                result["task_ids"] = ids
+                if replay:
+                    return result
+            elif action.startswith("record."):
                 require(role in EDIT, "company_forbidden", 403)
                 result["record"] = self.record(doc, data, item_id)
             elif action.startswith("payment."):
@@ -613,12 +651,13 @@ def setup_company(app, *, store, session_for, same_origin, json_response):
         ("GET","/companies","list"), ("POST","/companies","create"),
         ("GET",company,"view"), ("GET",company+"/brief","brief"),
         ("POST",company+"/booking-preview","booking"),
-        ("POST",company+"/records","record.create"), ("PATCH",company+"/records"+item,"record.update"),
+        ("POST",company+"/plans","plan.create"), ("POST",company+"/records","record.create"), ("PATCH",company+"/records"+item,"record.update"),
         ("POST",company+"/clients","client.create"), ("PATCH",company+"/clients"+item,"client.update"),
         ("POST",company+"/invites","invite.create"), ("DELETE",company+"/invites"+item,"invite.revoke"),
         ("PATCH",company+"/members"+item,"member.role"), ("DELETE",company+"/members"+item,"member.remove"),
         ("PATCH",company+"/schedules"+item,"schedule.update"),
         ("PATCH",company+"/payments"+item,"payment.set"),
+        ("POST",company+"/payments"+item+"/cost","payment.cost"),
         ("POST",company+"/payments"+item+"/receipts","payment.receipt"),
         ("POST",company+"/payments"+item+"/reversals","payment.reverse"),
         ("POST","/invites"+item+"/accept","accept"),
