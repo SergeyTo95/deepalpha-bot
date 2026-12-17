@@ -97,33 +97,36 @@ def budget_error(cursor, user_id):
     return None
 
 
-def conversation_messages(chat, user_id, conversation_id, *, prompt, request_id):
+def conversation_messages(chat, user_id, conversation_id, *, prompt, request_id, history_rows=None):
     """Read actual message roles; never infer roles from user-controlled text."""
     max_messages = chat._env_int("VELIA_CHAT_CONTEXT_MESSAGES", 24, 2, 100)
     max_chars = chat._env_int("VELIA_CHAT_CONTEXT_CHARS", 24000, 2000, 120000)
     # Load linked, owner-scoped file descriptions with each real turn. A
     # rebuilt plain transcript must never be the sole source of attachments.
     include_files = bool(getattr(chat, "_velia_attachment_chat_patch_installed", False)) and os.getenv("VELIA_FILE_ANALYST_ENABLED","").strip().lower() in {"1","true","yes","on"}
-    attachment_column = ""
-    if include_files:
-        from services.velia_attachment_service import attachment_context_sql
-        attachment_column = ", " + attachment_context_sql()
-    conn = chat.get_connection()
-    cursor = chat._dict_cursor(conn)
-    try:
-        cursor.execute(f"""
-            SELECT role, content, request_id {attachment_column} FROM velia_messages m
-            WHERE conversation_id=%s AND user_id=%s AND status='completed'
-              AND deleted_at IS NULL AND role IN ('user', 'assistant')
-            ORDER BY created_at DESC,
-                CASE WHEN request_id=%s AND role='user' THEN -1
-                     WHEN role='assistant' THEN 0 ELSE 1 END ASC, message_id DESC
-            LIMIT %s
-        """, (str(conversation_id), int(user_id), str(request_id), max_messages))
-        rows = cursor.fetchall() or []
-    finally:
-        cursor.close()
-        conn.close()
+    if history_rows is not None:
+        rows = history_rows
+    else:
+        attachment_column = ""
+        if include_files:
+            from services.velia_attachment_service import attachment_context_sql
+            attachment_column = ", " + attachment_context_sql()
+        conn = chat.get_connection()
+        cursor = chat._dict_cursor(conn)
+        try:
+            cursor.execute(f"""
+                SELECT role, content, request_id {attachment_column} FROM velia_messages m
+                WHERE conversation_id=%s AND user_id=%s AND status='completed'
+                  AND deleted_at IS NULL AND role IN ('user', 'assistant')
+                ORDER BY created_at DESC,
+                    CASE WHEN request_id=%s AND role='user' THEN -1
+                         WHEN role='assistant' THEN 0 ELSE 1 END ASC, message_id DESC
+                LIMIT %s
+            """, (str(conversation_id), int(user_id), str(request_id), max_messages))
+            rows = cursor.fetchall() or []
+        finally:
+            cursor.close()
+            conn.close()
     # The sender holds the user lock and has committed the current user message.
     # Do not accidentally answer an older turn if its context is missing.
     if (not rows or chat._row_value(rows[0], "role", 0) != "user"

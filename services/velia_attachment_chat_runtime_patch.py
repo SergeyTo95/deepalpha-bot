@@ -1,5 +1,7 @@
+import logging
 import time
 import uuid
+from contextvars import ContextVar
 import velia_free_models as free_models
 from typing import Any, Dict, List, Optional
 
@@ -13,6 +15,9 @@ from services.velia_attachment_service import (
     normalize_attachment_ids,
     validate_and_link_attachments,
 )
+
+
+LOG = logging.getLogger(__name__)
 
 
 def _linked_attachment_ids(cursor: Any, message_id: str) -> List[str]:
@@ -64,6 +69,20 @@ def _existing_request_result(
     return existing
 
 
+# Captures only this call's owner-scoped database snapshot, never a cache.
+_voice_history_capture: ContextVar = ContextVar("velia_voice_history_capture", default=None)
+
+
+def _voice_flash_prompt(chat_module, user_id, conversation_id, request_id):
+    capture = {"owner": (int(user_id), str(conversation_id)), "request_id": str(request_id)}
+    token = _voice_history_capture.set(capture)
+    try:
+        prompt = chat_module._build_prompt(user_id, conversation_id)
+        return prompt, capture.get("rows")
+    finally:
+        _voice_history_capture.reset(token)
+
+
 def _build_prompt_with_attachments(
     chat_module: Any,
     user_id: int,
@@ -71,12 +90,15 @@ def _build_prompt_with_attachments(
 ) -> str:
     max_messages = chat_module._env_int("VELIA_CHAT_CONTEXT_MESSAGES", 24, 2, 100)
     max_chars = chat_module._env_int("VELIA_CHAT_CONTEXT_CHARS", 24000, 2000, 120000)
+    capture = _voice_history_capture.get()
+    share = capture is not None and capture["owner"] == (int(user_id), str(conversation_id))
+    extras = ", m.request_id, m.created_at" if share else ""
     conn = get_connection()
     cursor = chat_module._dict_cursor(conn)
     try:
         cursor.execute(
             f"""
-            SELECT m.role, m.content, {attachment_context_sql()}
+            SELECT m.role, m.content, {attachment_context_sql()}{extras}
             FROM velia_messages m
             WHERE m.conversation_id=%s AND m.user_id=%s
               AND m.status='completed' AND m.deleted_at IS NULL
@@ -85,12 +107,28 @@ def _build_prompt_with_attachments(
                      CASE WHEN m.role='user' THEN 0 ELSE 1 END DESC, m.message_id DESC
             LIMIT %s
             """,
-            (str(conversation_id), int(user_id), max_messages),
+            (str(conversation_id), int(user_id), max_messages + int(share)),
         )
-        rows = list(reversed(cursor.fetchall() or []))
+        newest = list(cursor.fetchall() or [])
     finally:
         cursor.close()
         conn.close()
+
+    rows = list(reversed(newest[:max_messages]))
+    if share and newest:
+        # The two readers order equal timestamps differently. Include the
+        # first excluded row in the check so a tie at LIMIT also falls back.
+        times = [chat_module._row_value(row, "created_at", 4, None) for row in newest]
+        current = newest[0]
+        if (None not in times and len(set(times)) == len(times)
+                and chat_module._row_value(current, "role", 0, "") == "user"
+                and str(chat_module._row_value(current, "request_id", 3, "")) == capture["request_id"]):
+            capture["rows"] = [{
+                "role": chat_module._row_value(row, "role", 0, ""),
+                "content": chat_module._row_value(row, "content", 1, ""),
+                "request_id": chat_module._row_value(row, "request_id", 3, ""),
+                "attachment_context": chat_module._row_value(row, "attachment_context", 2, ""),
+            } for row in newest[:max_messages]]
 
     transcript: List[str] = []
     used_chars = 0
@@ -434,12 +472,18 @@ def install(chat_module: Any) -> None:
                     generation["usage"]=usage
                 if classified_cost:generation["estimated_cost_usd"]=float(generation.get("estimated_cost_usd") or 0)+classified_cost
             elif free_models.enabled():
-                prompt = chat_module._build_prompt(user_id, conversation_id)
+                history_rows = None
+                if voice_turn and chat_mode == "flash" and not normalized_attachment_ids:
+                    prompt, history_rows = _voice_flash_prompt(chat_module, user_id, conversation_id, request_id)
+                else:
+                    prompt = chat_module._build_prompt(user_id, conversation_id)
                 from services import velia_superagent_chat_service as superagent
                 generation = (superagent.route_free(chat_module, user_id=int(user_id), conversation_id=str(conversation_id),
                     content=content, chat_mode=chat_mode, request_id=request_id) if not normalized_attachment_ids and not image_followup else None)
                 if generation is None:
-                    messages = quantum.conversation_messages(chat_module, user_id, conversation_id, prompt=prompt, request_id=request_id)
+                    messages = quantum.conversation_messages(chat_module, user_id, conversation_id,
+                        prompt=prompt, request_id=request_id,
+                        **({"history_rows": history_rows} if history_rows is not None else {}))
                     if image_note:
                         messages.insert(0,{"role":"user","content":image_note})
                     from services.velia_background_chat_service import background_context
