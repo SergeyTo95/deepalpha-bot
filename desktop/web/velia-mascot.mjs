@@ -4,18 +4,23 @@ import {createRibbonShape} from './velia-ribbon-shape.mjs';
 
 const neutral = ['neutral','', 'Велия рядом'];
 export const ambientExpressions=Object.freeze([
- ['neutral','🙂'],['happy','😊'],['focused','🤔'],['surprised','😮'],
- ['doubtful','🧐'],['compassionate','🤍'],['curious','👀'],['playful','😉'],
+ ['neutral','🙂','breathe'],['happy','😊','dance'],['focused','🤔','ponder'],['surprised','😮','hop'],
+ ['doubtful','🧐','ponder'],['compassionate','🤍','nod'],['curious','👀','peek'],['playful','😉','dance'],
+ ['happy','👋','wave'],['compassionate','🤗','hug'],['neutral','☀️','stretch'],['playful','🙌','high-five'],
+ ['curious','🌸','bloom'],['laughing','😄','giggle'],['curious','🫧','bubble'],['compassionate','🫶','heart'],
 ].map(Object.freeze));
+export function ambientGesture(mood){return ambientExpressions.find(([id])=>id===mood)?.[2]||'';}
 export function chooseAmbient(previous,random=Math.random){
- const choices=ambientExpressions.filter(([id])=>id!==previous);
- return choices[Math.min(choices.length-1,Math.floor(random()*choices.length))];
+ const last=ambientExpressions.includes(previous)?previous[2]:ambientGesture(previous);
+ // Draw one ticket per movement. Shared dance/ponder faces don't get extra odds.
+ const groups=new Map();
+ for(const item of ambientExpressions){
+   if(item[2]===last)continue;
+   const group=groups.get(item[2])||[];group.push(item);groups.set(item[2],group);
+ }
+ const pick=items=>items[Math.min(items.length-1,Math.floor(random()*items.length))];
+ return pick(pick([...groups.values()]));
 }
-const ambientGestures=Object.freeze({
- neutral:'breathe',happy:'dance',focused:'ponder',surprised:'hop',
- doubtful:'ponder',compassionate:'nod',curious:'peek',playful:'dance',
-});
-export function ambientGesture(mood){return Object.hasOwn(ambientGestures,mood)?ambientGestures[mood]:'';}
 
 const categories=Object.freeze({
   chat:neutral, voice:['focused','♫','Голосовой разговор'],
@@ -45,10 +50,10 @@ export function mascotPresentation({phase='idle',busy=false,section='chat',agent
   const category=section==='chat'&&agent?'agent':section;
   const idle=ambientExpressions.find(item=>item===ambient);
   const [expression,reaction,label]=voice?phaseReactions[voice]:busy?phaseReactions.thinking:
-    idle?[...idle,'Велия рядом']:(Object.hasOwn(categories,category)?categories[category]:neutral);
+    idle?[idle[0],idle[1],'Велия рядом']:(Object.hasOwn(categories,category)?categories[category]:neutral);
   const shape=voice==='speaking'||voice==='listening'||voice==='thinking'?voice:
     !voice&&busy?'thinking':'idle';
-  return {phase:shape,expression,reaction,label,gesture:!voice&&!busy&&idle?ambientGesture(expression):'',level:shape==='speaking'&&Number.isFinite(level)?Math.min(1,Math.max(0,level)):0};
+  return {phase:shape,expression,reaction,label,gesture:!voice&&!busy&&idle?idle[2]:'',level:shape==='speaking'&&Number.isFinite(level)?Math.min(1,Math.max(0,level)):0};
 }
 
 // The badge and accessibility status are immediate; only the character poses
@@ -120,6 +125,7 @@ function addPortrait(root){
     const smilie=ambientExpressions.some(([,face])=>face===view.reaction)?view.reaction:'';
     if(emoji.textContent!==smilie)emoji.textContent=smilie;
     if(view.gesture){if(root.dataset.gesture!==view.gesture)root.dataset.gesture=view.gesture;}else if(root.hasAttribute('data-gesture'))delete root.dataset.gesture;
+    shape.gesture(view.gesture);
     emoji.hidden=!smilie;svg.style.display=smilie?'none':'';
     reaction.hidden=!path&&!smilie;
     const label=root.tagName==='BUTTON'?'Навигатор Велии':view.label;
@@ -136,7 +142,7 @@ export function mountVeliaMascot({bar,featureView,onNavigate=()=>{}}={}){
   let compact;
   try{compact=addPortrait(top);}catch{return {voice:noop,busy:noop,agent:noop,mountVoice:noop};}
   const label=bar.querySelector('.space-label');bar.insertBefore(top,label);bar.classList.add('has-velia-mascot');
-  let modal=null,voiceRoot=null,activePortrait=null,phase='idle',section='chat',busy=false,agent=false,level=0,ambient=null,previous='',timer=null,greeted=false;
+  let modal=null,voiceRoot=null,activePortrait=null,phase='idle',section='chat',busy=false,agent=false,level=0,ambient=null,previous=null,timer=null,greeted=false;
   const reduce=doc.defaultView.matchMedia('(prefers-reduced-motion: reduce)');
   const eligible=()=>!doc.hidden&&!reduce.matches&&!busy&&!agent&&phase==='idle'&&!doc.querySelector('dialog[open]')&&!voiceRoot?.closest('dialog')?.open&&!['medical','nutrition','finance','deepalpha','voice'].includes(section);
   function refreshIdle(){
@@ -144,10 +150,10 @@ export function mountVeliaMascot({bar,featureView,onNavigate=()=>{}}={}){
     if(!eligible())return;
     timer=setTimeout(()=>{
       timer=null;if(!eligible())return;
-      ambient=greeted?chooseAmbient(previous):ambientExpressions[1];
-      greeted=true;previous=ambient[0];render();
+      ambient=chooseAmbient(previous);
+      greeted=true;previous=ambient;render();
       timer=setTimeout(()=>{refreshIdle();render();},3200);
-    },greeted?25000+Math.random()*35000:6500);
+    },greeted?25000+Math.random()*35000:5000+Math.random()*3500);
   }
   const render=()=>{
     const view=mascotPresentation({phase,section,busy,agent,level,ambient:eligible()?ambient:null});

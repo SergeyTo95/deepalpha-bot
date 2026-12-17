@@ -18,6 +18,7 @@ const FACE={
  compassionate:[.91,.91,-11,11,.25,.95,0,1.2,.15],
  curious:[1.16,.94,4,-6,.08,1.01,-1.5,-.7,1.1],
  playful:[.42,1.05,-3,4,.65,1.03,1,-.35,.4],
+ laughing:[.46,.46,-3,3,.96,1.01,0,-.35,.7],
 };
 function catmull(t){
  const u=t*(V.length-1),i=Math.min(V.length-2,Math.floor(u)),s=u-i;
@@ -33,11 +34,26 @@ const bases=Array.from({length:STEPS+1},(_,i)=>{
  const t=i/STEPS;
  return {v:catmull(t),c:halo(t,false),d:halo(t,true),sin:Math.sin(PI*t),twist:Math.cos((t-.18)*PI*2)};
 });
-function geometry(c,d){
- const points=bases.map(({v,c:o,d:h})=>[
-  v[0]+(o[0]-v[0])*c+(h[0]-v[0])*d,
-  v[1]+(o[1]-v[1])*c+(h[1]-v[1])*d
- ]);
+const tipGestures=new Set(['wave','hug','high-five','bloom','heart']);
+const TIP_MS=1850;
+export function ribbonTips(gesture,progress){
+ if(progress<=0||progress>=1||!tipGestures.has(gesture))return [0,0,0,0];
+ const ease=Math.sin(PI*progress)**1.45;
+ if(gesture==='wave')return [0,0,17*ease*Math.sin(PI*4*progress),-5*ease];
+ if(gesture==='high-five')return [0,0,-5*ease,-21*ease];
+ if(gesture==='hug')return [27*ease,17*ease,-27*ease,19*ease];
+ if(gesture==='bloom'){
+  const p=progress<.53?Math.sin(PI*progress/.53):-.52*Math.sin(PI*(progress-.53)/.47);
+  return [19*p,23*p,-19*p,24*p];
+ }
+ return [36*ease,-7*ease,-36*ease,-3*ease];
+}
+function geometry(c,d,tips){
+ const points=bases.map(({v,c:o,d:h},i)=>{
+  const t=i/STEPS,l=(1-t)**3,r=t**3;
+  return [v[0]+(o[0]-v[0])*c+(h[0]-v[0])*d+l*tips[0]+r*tips[2],
+   v[1]+(o[1]-v[1])*c+(h[1]-v[1])*d+l*tips[1]+r*tips[3]];
+ });
  return points.map(([x,y],i)=>{
   const [a,b]=points[Math.max(0,i-1)],[p,q]=points[Math.min(STEPS,i+1)];
   const tangent=Math.hypot(p-a,q-b)||1,{sin,twist}=bases[i];
@@ -112,6 +128,7 @@ export function createRibbonShape(root){
  let phase='idle',expression='neutral',energy=0;
  let current=[...PHASE.idle,...FACE.neutral],from=current,to=current,velocity=current.map(()=>0),startVelocity=velocity;
  let start=0,frame=null,dead=false,paintedGeometry='',paintedEnergy=-1;
+ let gestureName='',gestureStart=0,gestureFrame=-1;
  function paintEnergy(){
   if(energy===paintedEnergy)return;
   paintedEnergy=energy;
@@ -122,10 +139,11 @@ export function createRibbonShape(root){
   let [c,d,ey,l,r,sl,sr,smile,width,dx,dy,brows]=current;
   c=clamp(c);d=clamp(d);
   const total=Math.max(1,c+d);c/=total;d/=total;
-  const key=c.toFixed(3)+':'+d.toFixed(3);
+  const tips=ribbonTips(gestureName,gestureFrame*1000/24/TIP_MS);
+  const key=c.toFixed(3)+':'+d.toFixed(3)+':'+tips.map(round).join(',');
   if(key!==paintedGeometry){
    paintedGeometry=key;
-   const rails=geometry(c,d),outline=band(rails,-1,1);
+   const rails=geometry(c,d,tips),outline=band(rails,-1,1);
    under.setAttribute('d',outline);body.setAttribute('d',outline);
    fold.setAttribute('d',band(rails,.34,t=>1-.1*Math.sin(PI*t),false));
    gloss.setAttribute('d',band(rails,t=>-.69+.2*Math.sin(PI*t),t=>-.12+.1*Math.sin(2*PI*t),false));
@@ -162,8 +180,12 @@ export function createRibbonShape(root){
  }
  function step(ts){
   frame=null;if(dead)return;
-  const running=advance(ts);paint();
-  if(running&&request)frame=request(step);
+  const running=advance(ts),moving=Boolean(gestureName&&ts-gestureStart<TIP_MS);
+  const nextFrame=moving?Math.floor((ts-gestureStart)*24/1000):-1;
+  if(running||gestureFrame!==nextFrame||!moving){
+   gestureFrame=nextFrame;paint();
+  }
+  if((running||moving)&&request)frame=request(step);
  }
  function update({phase:nextPhase,expression:nextExpression,level}={}){
   if(dead)return;
@@ -178,11 +200,18 @@ export function createRibbonShape(root){
   from=current;startVelocity=velocity;to=target();start=time;
   if(frame===null)frame=request(step);
  }
- const motionChange=()=>{if(mq?.matches)energy=0;paintedEnergy=-1;instant();};
+ function gesture(next){
+  const name=!mq?.matches&&request&&tipGestures.has(next)?next:'';
+  if(dead||gestureName===name)return;
+  gestureName=name;gestureFrame=-1;gestureStart=now();
+  if(name&&frame===null)frame=request(step);
+  else if(!name)paint();
+ }
+ const motionChange=()=>{if(mq?.matches){energy=0;gestureName='';gestureFrame=-1;}paintedEnergy=-1;instant();};
  mq?.addEventListener?.('change',motionChange);
  if(!mq?.addEventListener)mq?.addListener?.(motionChange);
  paint();
- return {update,destroy(){
+ return {update,gesture,destroy(){
   if(dead)return;dead=true;stopFrame();mq?.removeEventListener?.('change',motionChange);
   if(!mq?.removeEventListener)mq?.removeListener?.(motionChange);
   svg.remove();

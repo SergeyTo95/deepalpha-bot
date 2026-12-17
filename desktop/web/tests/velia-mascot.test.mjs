@@ -95,10 +95,10 @@ test('short buffers never pull the ribbon into a different pose, but sound motio
  send('listening');art.reset();advance(1000);assert.equal(poses.at(-1).phase,'idle');
 });
 
-test('eight distinct idle emoji never override voice or a busy reply',()=>{
- assert.equal(ambientExpressions.length,8);
- assert.equal(new Set(ambientExpressions.map(x=>x[0])).size,8);
- assert.equal(new Set(ambientExpressions.map(x=>x[1])).size,8);
+test('all idle emoji are distinct and never override voice or a busy reply',()=>{
+ assert.equal(ambientExpressions.length,16);
+ assert.equal(new Set(ambientExpressions.map(x=>x[2])).size,14);
+ assert.equal(new Set(ambientExpressions.map(x=>x[1])).size,16);
  assert.notEqual(chooseAmbient(ambientExpressions[0][0],()=>0)[0],ambientExpressions[0][0]);
  for(const ambient of ambientExpressions){
   assert.equal(mascotPresentation({ambient}).reaction,ambient[1]);
@@ -116,4 +116,30 @@ test('ambient moods have body gestures without replacing voice poses',()=>{
   assert.equal(mascotPresentation({ambient,busy:true}).gesture,'');
   assert.equal(mascotPresentation({ambient,phase:'speaking'}).gesture,'');
  }
+});
+
+test('all eight new gestures pair with their intended emoji and random playback avoids repeating the movement',()=>{
+ const expected={wave:'👋',hug:'🤗',stretch:'☀️','high-five':'🙌',bloom:'🌸',giggle:'😄',bubble:'🫧',heart:'🫶'};
+ for(const [gesture,emoji] of Object.entries(expected)){
+  const frame=ambientExpressions.find(x=>x[2]===gesture);
+  assert.equal(mascotPresentation({ambient:frame}).reaction,emoji);
+  assert.equal(mascotPresentation({ambient:frame}).gesture,gesture);
+ }
+ const range=Array.from({length:14},(_,i)=>(i+.25)/14);
+ assert.equal(new Set(range.map(r=>chooseAmbient(null,()=>r)[2])).size,14);
+ const dance=ambientExpressions.find(x=>x[2]==='dance');
+ for(const r of range)assert.notEqual(chooseAmbient(dance,()=>r)[2],'dance');
+});
+
+test('the ribbon tips articulate separately and return smoothly to rest',async()=>{
+ const {ribbonTips}=await import('../velia-ribbon-shape.mjs');
+ const atRest=[0,0,0,0];
+ for(const g of ['wave','hug','high-five','bloom','heart']){
+  assert.deepEqual(ribbonTips(g,0),atRest);
+  assert.deepEqual(ribbonTips(g,1),atRest);
+  assert.notDeepEqual(ribbonTips(g,.44),atRest);
+ }
+ const wave=ribbonTips('wave',.32);
+ assert.deepEqual(wave.slice(0,2),[0,0]);assert.notEqual(wave[2],0);
+ assert.ok(Math.abs(ribbonTips('bloom',.5299)[0]-ribbonTips('bloom',.5301)[0])<.06);
 });
