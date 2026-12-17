@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {mascotPresentation,createMascotPoseController,ambientExpressions,chooseAmbient} from '../velia-mascot.mjs';
+import {mascotPresentation,createMascotPoseController,ambientExpressions,chooseAmbient,ambientGesture} from '../velia-mascot.mjs';
 import {voiceMascotPhase} from '../voice.mjs';
 
 test('mascot shows emotion from product category, not user emotion or conversation',()=>{
@@ -104,5 +104,16 @@ test('eight distinct idle emoji never override voice or a busy reply',()=>{
   assert.equal(mascotPresentation({ambient}).reaction,ambient[1]);
   assert.equal(mascotPresentation({ambient,busy:true}).reaction,'…');
   assert.equal(mascotPresentation({ambient,phase:'listening'}).reaction,'◌');
+ }
+});
+
+test('ambient moods have body gestures without replacing voice poses',()=>{
+ assert.equal(ambientGesture('happy'),'dance');
+ assert.equal(ambientGesture('surprised'),'hop');
+ assert.equal(ambientGesture('constructor'),'');
+ for(const ambient of ambientExpressions){
+  assert.ok(mascotPresentation({ambient}).gesture);
+  assert.equal(mascotPresentation({ambient,busy:true}).gesture,'');
+  assert.equal(mascotPresentation({ambient,phase:'speaking'}).gesture,'');
  }
 });

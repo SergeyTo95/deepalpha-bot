@@ -2396,3 +2396,43 @@ dialog::backdrop {
 .velia-navigator-results { display: grid; gap: 7px; }
 .velia-navigator .velia-navigator-choice { display: grid; gap: 2px; text-align: left; }
 .velia-chat-route-hint { display: block; margin: 10px 0 4px; }
+
+/* Decorative motion happens inside the button and never moves its hit area. */
+.velia-mascot-compact[data-gesture] .velia-mascot-art { transform-origin: 50% 58%; }
+.velia-mascot-compact[data-gesture="dance"] .velia-mascot-art { animation: velia-little-dance 2s ease-in-out both; }
+.velia-mascot-compact[data-gesture="hop"] .velia-mascot-art { animation: velia-little-hop .95s ease-in-out both; }
+.velia-mascot-compact[data-gesture="nod"] .velia-mascot-art { animation: velia-little-nod 1.3s ease-in-out both; }
+.velia-mascot-compact[data-gesture="peek"] .velia-mascot-art { animation: velia-little-peek 1.6s ease-in-out both; }
+.velia-mascot-compact[data-gesture="ponder"] .velia-mascot-art { animation: velia-little-ponder 1.55s ease-in-out both; }
+.velia-mascot-compact[data-gesture="breathe"] .velia-mascot-art { animation: velia-little-breathe 1.8s ease-in-out both; }
+@keyframes velia-little-dance {
+  0%,100% { transform: none; } 15% { transform: translate(-2px,1px) rotate(-8deg) scale(1.04,.94); }
+  34% { transform: translate(0,-5px) rotate(7deg) scale(.98,1.06); } 53% { transform: translate(2px,0) rotate(12deg); }
+  72% { transform: translate(-2px,-4px) rotate(-9deg); } 86% { transform: translateY(1px) scale(1.04,.96); }
+}
+@keyframes velia-little-hop { 0%,100% { transform: none; } 27% { transform: translateY(1px) scale(1.1,.93); } 53% { transform: translateY(-6px) scale(.99,1.07); } }
+@keyframes velia-little-nod { 0%,100% { transform: none; } 42% { transform: translateY(2px) scale(1.04,.94); } 67% { transform: translateY(-1px); } }
+@keyframes velia-little-peek { 0%,100% { transform: none; } 40%,61% { transform: translateX(3px) rotate(12deg); } }
+@keyframes velia-little-ponder { 0%,100% { transform: none; } 40%,66% { transform: rotate(-9deg) translateY(1px); } }
+@keyframes velia-little-breathe { 0%,100% { transform: none; } 50% { transform: translateY(-2px) scale(1.05); } }
+.velia-mascot-compact[data-gesture] { z-index: 2; }
+.velia-mascot-compact[data-gesture] .velia-mascot-reaction {
+  pointer-events: none; top: calc(100% - 7px); bottom: auto; inset-inline-start: 64%; inset-inline-end: auto;
+  width: 48px; height: 34px; padding: 0; overflow: visible; border-radius: 50%;
+  border: 1px solid #b6ddea; background: #d9f0f8; color: #234451;
+  box-shadow: 0 4px 14px #0002; animation: velia-cloud-show 3.2s ease both;
+}
+.velia-mascot-compact[data-gesture] .velia-mascot-reaction::before {
+  content: ""; position: absolute; left: 0; top: 2px; width: 14px; height: 11px; background: #d9f0f8;
+  clip-path: polygon(0 0,100% 55%,46% 100%);
+}
+.velia-mascot-compact .velia-emotion-cloud { position: relative; font-size: 19px; line-height: 1; }
+.velia-mascot-compact .velia-emotion-cloud::before, .velia-mascot-compact .velia-emotion-cloud::after {
+  content: "✦"; position: absolute; font: 10px/1 system-ui,sans-serif;
+}
+.velia-emotion-cloud::before { top: -10px; right: -13px; color: #39a0ac; }
+.velia-emotion-cloud::after { bottom: -7px; left: -16px; color: #a26b15; }
+@keyframes velia-cloud-show { 0%,100% { opacity: 0; transform: translateY(-3px) scale(.95); } 13%,87% { opacity: 1; transform: none; } }
+@media (prefers-reduced-motion: reduce) {
+  .velia-mascot-compact[data-gesture] :is(.velia-mascot-art,.velia-mascot-reaction) { animation: none; }
+}

@@ -11,6 +11,12 @@ export function chooseAmbient(previous,random=Math.random){
  const choices=ambientExpressions.filter(([id])=>id!==previous);
  return choices[Math.min(choices.length-1,Math.floor(random()*choices.length))];
 }
+const ambientGestures=Object.freeze({
+ neutral:'breathe',happy:'dance',focused:'ponder',surprised:'hop',
+ doubtful:'ponder',compassionate:'nod',curious:'peek',playful:'dance',
+});
+export function ambientGesture(mood){return Object.hasOwn(ambientGestures,mood)?ambientGestures[mood]:'';}
+
 const categories=Object.freeze({
   chat:neutral, voice:['focused','♫','Голосовой разговор'],
   agent:['focused','✧','Режим Agent'], agents:['focused','✧','ИИ-помощники'],
@@ -42,7 +48,7 @@ export function mascotPresentation({phase='idle',busy=false,section='chat',agent
     idle?[...idle,'Велия рядом']:(Object.hasOwn(categories,category)?categories[category]:neutral);
   const shape=voice==='speaking'||voice==='listening'||voice==='thinking'?voice:
     !voice&&busy?'thinking':'idle';
-  return {phase:shape,expression,reaction,label,level:shape==='speaking'&&Number.isFinite(level)?Math.min(1,Math.max(0,level)):0};
+  return {phase:shape,expression,reaction,label,gesture:!voice&&!busy&&idle?ambientGesture(expression):'',level:shape==='speaking'&&Number.isFinite(level)?Math.min(1,Math.max(0,level)):0};
 }
 
 // The badge and accessibility status are immediate; only the character poses
@@ -99,7 +105,7 @@ function addPortrait(root){
   const svg=doc.createElementNS('http://www.w3.org/2000/svg','svg'),ink=doc.createElementNS(svg.namespaceURI,'path');
   svg.setAttribute('viewBox','0 0 14 14');ink.setAttribute('fill','none');ink.setAttribute('stroke','currentColor');
   ink.setAttribute('stroke-width','1.3');ink.setAttribute('stroke-linecap','round');ink.setAttribute('stroke-linejoin','round');
-  svg.append(ink);emoji.className='velia-mascot-emoji';emoji.hidden=true;reaction.append(svg,emoji);
+  svg.append(ink);emoji.className='velia-mascot-emoji velia-emotion-cloud';emoji.hidden=true;reaction.append(svg,emoji);
   const shape=createRibbonShape(art);
   root.replaceChildren(art,reaction);
   const pose=createMascotPoseController(view=>{
@@ -113,6 +119,7 @@ function addPortrait(root){
     if(ink.getAttribute('d')!==path)ink.setAttribute('d',path);
     const smilie=ambientExpressions.some(([,face])=>face===view.reaction)?view.reaction:'';
     if(emoji.textContent!==smilie)emoji.textContent=smilie;
+    if(view.gesture){if(root.dataset.gesture!==view.gesture)root.dataset.gesture=view.gesture;}else if(root.hasAttribute('data-gesture'))delete root.dataset.gesture;
     emoji.hidden=!smilie;svg.style.display=smilie?'none':'';
     reaction.hidden=!path&&!smilie;
     const label=root.tagName==='BUTTON'?'Навигатор Велии':view.label;
@@ -125,21 +132,22 @@ export function mountVeliaMascot({bar,featureView,onNavigate=()=>{}}={}){
   const noop=()=>{};
   if(!bar)return {voice:noop,busy:noop,agent:noop,mountVoice:noop};
   const doc=bar.ownerDocument,top=doc.createElement('button');
-  top.id='velia-mascot';top.className='velia-mascot velia-mascot-compact';top.type='button';top.setAttribute('aria-haspopup','dialog');top.onclick=onNavigate;
+  top.id='velia-mascot';top.className='velia-mascot velia-mascot-compact';top.type='button';top.setAttribute('aria-haspopup','dialog');top.onclick=()=>{onNavigate();refreshIdle();render();};
   let compact;
   try{compact=addPortrait(top);}catch{return {voice:noop,busy:noop,agent:noop,mountVoice:noop};}
   const label=bar.querySelector('.space-label');bar.insertBefore(top,label);bar.classList.add('has-velia-mascot');
-  let modal=null,voiceRoot=null,activePortrait=null,phase='idle',section='chat',busy=false,agent=false,level=0,ambient=null,previous='',timer=null;
+  let modal=null,voiceRoot=null,activePortrait=null,phase='idle',section='chat',busy=false,agent=false,level=0,ambient=null,previous='',timer=null,greeted=false;
   const reduce=doc.defaultView.matchMedia('(prefers-reduced-motion: reduce)');
-  const eligible=()=>!doc.hidden&&!reduce.matches&&!busy&&!agent&&phase==='idle'&&!voiceRoot?.closest('dialog')?.open&&!['medical','nutrition','finance','deepalpha','voice'].includes(section);
+  const eligible=()=>!doc.hidden&&!reduce.matches&&!busy&&!agent&&phase==='idle'&&!doc.querySelector('dialog[open]')&&!voiceRoot?.closest('dialog')?.open&&!['medical','nutrition','finance','deepalpha','voice'].includes(section);
   function refreshIdle(){
     if(timer!==null)clearTimeout(timer);timer=null;ambient=null;
     if(!eligible())return;
     timer=setTimeout(()=>{
       timer=null;if(!eligible())return;
-      ambient=chooseAmbient(previous);previous=ambient[0];render();
-      timer=setTimeout(()=>{refreshIdle();render();},6500);
-    },25000+Math.random()*35000);
+      ambient=greeted?chooseAmbient(previous):ambientExpressions[1];
+      greeted=true;previous=ambient[0];render();
+      timer=setTimeout(()=>{refreshIdle();render();},3200);
+    },greeted?25000+Math.random()*35000:6500);
   }
   const render=()=>{
     const view=mascotPresentation({phase,section,busy,agent,level,ambient:eligible()?ambient:null});
@@ -158,6 +166,7 @@ export function mountVeliaMascot({bar,featureView,onNavigate=()=>{}}={}){
     onSection();
   }
   const visibility=()=>{refreshIdle();render();};
+  doc.addEventListener('close',e=>{if(e.target?.tagName==='DIALOG')visibility();},true);
   doc.addEventListener('visibilitychange',visibility);reduce.addEventListener?.('change',visibility);
   refreshIdle();render();
   return {
