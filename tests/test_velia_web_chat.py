@@ -1076,8 +1076,9 @@ def test_agentix_business_project_cannot_launch_browser_agent(monkeypatch):
     asyncio.run(run())
 
 
-def test_voice_account_turn_keeps_fast_reply_and_selected_search_policy(monkeypatch, tmp_path):
+def test_voice_account_turn_keeps_fast_reply_and_selected_search_policy(monkeypatch, tmp_path, caplog):
     from desktop.guest_store import GuestStore
+    caplog.set_level("INFO", logger="desktop.account_routes")
     async def run():
         old = str(uuid.uuid4())
         conversations = {old: {"conversation": {"id": old, "title": "Голос", "user_id": 7}, "messages": []}}
@@ -1096,7 +1097,19 @@ def test_voice_account_turn_keeps_fast_reply_and_selected_search_policy(monkeypa
             data["voice_turn"]="true"
             async with client.post(server.make_url("/web-api/v1/conversations/"+old+"/messages/stream"),headers=headers(cookie),json=data) as response:
                 assert response.status == 400
+            data.pop("voice_turn")
+            data["idempotency_key"]=str(uuid.uuid4())
+            async with client.post(server.make_url("/web-api/v1/conversations/"+old+"/messages/stream"),headers=headers(cookie),json=data) as response:
+                assert response.status == 200
+                await response.read()
     asyncio.run(run())
+    import re
+    observed=[r.getMessage() for r in caplog.records if r.getMessage().startswith("VELIA_FLASH_VOICE_AUTHORITY ")]
+    assert len(observed)==1
+    assert re.fullmatch(
+        r"VELIA_FLASH_VOICE_AUTHORITY connection=(?:new|reused) pool_wait_ms=-?\d+ connect_ms=-?\d+ "
+        r"headers_ms=\d+ headers_to_text_ms=\d+ first_text_ms=\d+ text_kind=delta outcome=complete",
+        observed[0])
 
 
 def test_voice_direct_turn_is_bounded_and_never_calls_browser_or_search(monkeypatch):

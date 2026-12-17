@@ -17,7 +17,7 @@ import re
 import time
 from urllib.parse import urlsplit
 
-from aiohttp import ClientError, ClientSession, ClientTimeout, DummyCookieJar, TCPConnector, web
+from aiohttp import ClientError, ClientSession, ClientTimeout, DummyCookieJar, TCPConnector, TraceConfig, web
 from velia_desktop_routes import (AuthenticationUnavailable, setup_velia_desktop_routes,
                                  account_allowed as allowed, public_access_enabled)
 from desktop.web_routes import prepare_web_payload, public_web_stream, setup_web_routes, WEB_CHAT, WEB_MODEL, WEB_SESSION
@@ -33,6 +33,24 @@ CLIENT = web.AppKey("identity_client", ClientSession)
 READY = web.AppKey("identity_ready", bool)
 ACCESS = re.compile(r"va_[A-Za-z0-9_-]{16,256}\Z")
 REFRESH = re.compile(r"vr_[A-Za-z0-9_-]{16,256}\Z")
+
+
+def voice_authority_trace():
+    trace=TraceConfig()
+
+    def capture(key):
+        async def event(_session, context, _params):
+            timing=context.trace_request_ctx
+            if isinstance(timing,dict):
+                timing[key]=time.monotonic()
+        return event
+
+    trace.on_connection_queued_start.append(capture("queue_started"))
+    trace.on_connection_queued_end.append(capture("queue_finished"))
+    trace.on_connection_create_start.append(capture("connect_started"))
+    trace.on_connection_create_end.append(capture("connect_finished"))
+    trace.on_connection_reuseconn.append(capture("reused"))
+    return trace
 
 
 def https_origin(value):
@@ -242,7 +260,7 @@ def create_app(config=None, *, check_identity=True, web_origin=None, guest_store
                 return "pro_tokens_required", 402
         return None
 
-    async def upstream_stream(path, *, token, data, agentix_attempt=None):
+    async def upstream_stream(path, *, token, data, agentix_attempt=None, voice_timing=None):
         if agentix_attempt is not None:
             # Fixed authority route. Do not forward caller-controlled URLs, cookies or headers.
             if path != "/v1/chat/completions":
@@ -272,9 +290,13 @@ def create_app(config=None, *, check_identity=True, web_origin=None, guest_store
                     yield (response.status,value)
                 return
         timeout = ClientTimeout(total=360, sock_read=300)
+        if voice_timing is not None:
+            voice_timing["started"]=time.monotonic()
         async with app[CLIENT].post(config.auth_origin + path, json=data,
                 headers={"Authorization": "Bearer " + token, "User-Agent": "VELIA-Web/0.3"},
-                timeout=timeout, allow_redirects=False) as response:
+                timeout=timeout, allow_redirects=False, trace_request_ctx=voice_timing) as response:
+            if voice_timing is not None:
+                voice_timing["headers"]=time.monotonic()
             if response.status != 200 or "text/event-stream" not in response.headers.get("Content-Type", ""):
                 raise AuthenticationUnavailable()
             async for chunk in response.content.iter_chunked(65536):
@@ -437,7 +459,8 @@ def create_app(config=None, *, check_identity=True, web_origin=None, guest_store
 
     async def lifecycle(application):
         async with ClientSession(timeout=ClientTimeout(total=15, sock_read=10),
-                                 connector=TCPConnector(limit=16), cookie_jar=DummyCookieJar()) as client:
+                                 connector=TCPConnector(limit=16), cookie_jar=DummyCookieJar(),
+                                 trace_configs=[voice_authority_trace()]) as client:
             application[CLIENT] = client
             application[READY] = False
             if check_identity:

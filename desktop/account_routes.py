@@ -59,7 +59,7 @@ def message(value):
     return result
 
 
-async def account_events(source, model, *, on_error=None):
+async def account_events(source, model, *, on_error=None, on_text=None):
     """Strip usage, internal plans, provider identifiers and account credentials."""
     pending = b""
     completed = False
@@ -79,6 +79,8 @@ async def account_events(source, model, *, on_error=None):
             if kind == "ready":
                 yield b": ready\n\n"
             elif kind == "delta" and isinstance(event.get("text"), str):
+                if on_text is not None and event["text"].strip():
+                    on_text("delta")
                 safe = {"model": model, "choices": [{"delta": {"content": event["text"]}}]}
             elif kind == "reset":
                 safe = {"reset": True}
@@ -93,6 +95,8 @@ async def account_events(source, model, *, on_error=None):
                 final = result.get("assistant_message", {}).get("content") if isinstance(result, dict) else None
                 if not isinstance(final, str) or not final.strip():
                     raise ValueError("invalid_account_stream")
+                if on_text is not None:
+                    on_text("complete")
                 # Duplicate requests may contain no deltas; persisted content is canonical.
                 safe = {"model": model, "reset": True,
                     "choices": [{"delta": {"content": final}, "finish_reason": "stop"}]}
@@ -239,6 +243,25 @@ def setup_account_routes(app, *, session_for, same_origin, upstream, upstream_st
         started = time.monotonic()
         prepared_at = first_text_at = None
         outcome, failure_code = "error", "none"
+        voice_timing={} if data.get("voice_turn") and data["model"]==FLASH_ID else None
+
+        def note_visible_voice_text(kind):
+            if "text" not in voice_timing:
+                voice_timing["text"]=time.monotonic()
+                voice_timing["text_kind"]=kind
+
+        def log_voice_authority():
+            if voice_timing is None or "started" not in voice_timing:
+                return
+            def span(start,end):
+                a,b=voice_timing.get(start),voice_timing.get(end)
+                return max(0,round((b-a)*1000)) if a is not None and b is not None else -1
+            LOG.info("VELIA_FLASH_VOICE_AUTHORITY connection=%s pool_wait_ms=%d connect_ms=%d "
+                     "headers_ms=%d headers_to_text_ms=%d first_text_ms=%d text_kind=%s outcome=%s",
+                     "reused" if "reused" in voice_timing else "new" if "connect_finished" in voice_timing else "unknown",
+                     span("queue_started","queue_finished"),span("connect_started","connect_finished"),
+                     span("started","headers"),span("headers","text"),span("started","text"),
+                     voice_timing.get("text_kind","none"),outcome)
 
         async def stream_error(code):
             nonlocal failure_code
@@ -278,11 +301,13 @@ def setup_account_routes(app, *, session_for, same_origin, upstream, upstream_st
             await response.write(progress_event("generating"))
             source = upstream_stream("/mobile-api/v1/conversations/" + request.match_info["conversation_id"] + "/messages/stream",
                 token=session.access, data={"content": content, "chat_mode": "quantum" if data["model"] == QUANTUM_ID else "flash" if data["model"] == FLASH_ID else "pro",
-                    "idempotency_key": data["idempotency_key"], **({"web_search": bool(data.get("web_search", web_search and web_search.available)) and not data.get("medical_no_search", False)} if native_quantum else {}), **({"voice_turn": True} if data.get("voice_turn") else {}), **({"attachment_ids": attachments} if "attachment_ids" in data else {})})
+                    "idempotency_key": data["idempotency_key"], **({"web_search": bool(data.get("web_search", web_search and web_search.available)) and not data.get("medical_no_search", False)} if native_quantum else {}), **({"voice_turn": True} if data.get("voice_turn") else {}), **({"attachment_ids": attachments} if "attachment_ids" in data else {})},
+                **({"voice_timing":voice_timing} if voice_timing is not None else {}))
             def note_upstream_error(code):
                 nonlocal outcome, failure_code
                 outcome, failure_code = "model_error", code
-            stream = account_events(source, data["model"], on_error=note_upstream_error)
+            stream = account_events(source, data["model"], on_error=note_upstream_error,
+                                    on_text=note_visible_voice_text if voice_timing is not None else None)
             if result:
                 await response.write(source_event(result))
             async for chunk in stream:
@@ -322,6 +347,7 @@ def setup_account_routes(app, *, session_for, same_origin, upstream, upstream_st
                 with suppress(asyncio.CancelledError, Exception):
                     await preparation
             finished = time.monotonic()
+            log_voice_authority()
             if outcome == "complete":
                 model_health.observe(data["model"], status=200, elapsed_ms=(finished-started)*1000)
             elif outcome == "model_error" or failure_code.endswith(("_provider_error", "_timeout", "_overloaded", "_rate_limited", "_unavailable")):
