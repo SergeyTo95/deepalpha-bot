@@ -1,0 +1,440 @@
+"""VELIA company workspaces: account-targeted invitations and shared operations."""
+import asyncio
+from contextlib import closing, contextmanager
+from datetime import datetime, timedelta, timezone
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
+import hashlib
+import hmac
+import json
+import logging
+import re
+import secrets
+import time
+
+from aiohttp import web
+from cryptography.fernet import Fernet
+from base64 import urlsafe_b64encode
+
+from desktop.mission_schema import MissionError, require
+from velia_desktop_routes import AuthenticationUnavailable
+
+LOG = logging.getLogger(__name__)
+ROLES = {"owner", "manager", "member", "viewer"}
+EDIT = {"owner", "manager", "member"}
+ADMIN = {"owner", "manager"}
+TEMPLATES = {"general", "florist", "cleaning", "carwash", "venture"}
+KINDS = {"project", "task", "booking", "deal"}
+STATES = {"todo", "doing", "done"}
+ACCOUNT = re.compile(r"[0-9a-f]{24}\Z")
+ID = re.compile(r"[0-9a-f]{32}\Z")
+MAX_MEMBERS = 40
+MAX_RECORDS = 400
+MAX_COMPANIES = 30
+MAX_INVITES = 30
+INVITE_TTL = 7 * 86400
+
+
+def clean(value, size, allow_blank=False):
+    require(isinstance(value, str) and len(value) <= size and not any(ord(c) < 32 and c not in "\n\t" for c in value), "company_invalid")
+    value = value.strip()
+    require(value or allow_blank, "company_invalid")
+    return value
+
+
+def choice(value, values):
+    require(isinstance(value, str) and value in values, "company_invalid")
+    return value
+
+
+def utc_time(value):
+    if value in (None, ""):
+        return None
+    require(isinstance(value, str) and len(value) <= 40 and "T" in value, "company_invalid_time")
+    try:
+        dt = datetime.fromisoformat(value)
+        require(dt.utcoffset() is not None and 2000 <= dt.year < 2100, "company_invalid_time")
+        return dt.astimezone(timezone.utc).isoformat(timespec="seconds")
+    except (ValueError, OverflowError):
+        raise MissionError("company_invalid_time", 400) from None
+
+
+def new_id():
+    return secrets.token_hex(16)
+
+
+class CompanyStore:
+    def __init__(self, db, origin, *, clock=time.time):
+        self.db, self.origin, self.clock = db, origin, clock
+        self.key = hmac.digest(db.secret, b"velia-company-index-v1", "sha256")
+        self.cipher = Fernet(urlsafe_b64encode(hmac.digest(db.secret, b"velia-company-doc-v1", "sha256")))
+
+    def account(self, user):
+        return hashlib.sha256((self.origin + ":" + str(user)).encode()).hexdigest()[:24]
+
+    def identity(self, public_account):
+        return hmac.new(self.key, public_account.encode(), "sha256").hexdigest()
+
+    def invite_code(self, account):
+        return hmac.new(self.key, ('invite:'+account).encode(), 'sha256').hexdigest()[:24]
+
+    def encode(self, obj):
+        raw = json.dumps(obj, ensure_ascii=False, allow_nan=False, separators=(",", ":")).encode()
+        require(len(raw) <= 2200000, "company_limit", 409)
+        return self.cipher.encrypt(raw).decode()
+
+    def decode(self, blob):
+        return json.loads(self.cipher.decrypt(blob.encode()))
+
+    @contextmanager
+    def transaction(self, write=False):
+        with closing(self.db.connect()) as conn, closing(conn.cursor()) as cur:
+            if write and self.db.sqlite_path is not None:
+                cur.execute("BEGIN IMMEDIATE")
+            try:
+                yield cur
+                if write:
+                    conn.commit()
+            except BaseException:
+                conn.rollback()
+                raise
+
+    def q(self, cur, sql, *args):
+        self.db.execute(cur, sql, args)
+
+    def initialize(self):
+        with self.transaction(True) as cur:
+            if self.db.sqlite_path is None:
+                cur.execute("SELECT pg_advisory_xact_lock(1648593031)")
+            cur.execute("""CREATE TABLE IF NOT EXISTS velia_company_v1 (
+                id TEXT PRIMARY KEY, encrypted TEXT NOT NULL)""")
+            cur.execute("""CREATE TABLE IF NOT EXISTS velia_company_members_v1 (
+                company TEXT NOT NULL, actor TEXT NOT NULL, PRIMARY KEY(company, actor))""")
+            cur.execute("""CREATE INDEX IF NOT EXISTS velia_company_actor_v1
+                ON velia_company_members_v1(actor, company)""")
+            cur.execute("""CREATE TABLE IF NOT EXISTS velia_company_invites_v1 (
+                id TEXT PRIMARY KEY, company TEXT NOT NULL, target TEXT NOT NULL, expires BIGINT NOT NULL)""")
+            cur.execute("""CREATE INDEX IF NOT EXISTS velia_company_target_v1
+                ON velia_company_invites_v1(target, expires)""")
+
+    @staticmethod
+    def company(doc, actor):
+        return {**{k:doc[k] for k in ("id", "name", "description", "template", "timezone")},
+                "role":doc["members"][actor]["role"]}
+
+    def read(self, cur, cid, *, lock=False, actor=None):
+        locked = " FOR UPDATE" if lock and self.db.sqlite_path is None else ""
+        if actor is None:  # acceptance already verified an account-targeted invite
+            self.q(cur, "SELECT encrypted FROM velia_company_v1 WHERE id=?" + locked, cid)
+        else:
+            self.q(cur, """SELECT c.encrypted FROM velia_company_v1 c WHERE c.id=? AND EXISTS
+                (SELECT 1 FROM velia_company_members_v1 m WHERE m.company=c.id AND m.actor=?)"""
+                + locked, cid, actor)
+        row = cur.fetchone()
+        require(row, "company_not_found", 404)
+        doc = self.decode(row[0])
+        require(doc["id"] == cid, "company_unavailable", 503)
+        return doc
+
+    def save(self, cur, doc):
+        self.q(cur, "UPDATE velia_company_v1 SET encrypted=? WHERE id=?", self.encode(doc), doc["id"])
+
+    def list(self, account):
+        actor = self.identity(account)
+        code = self.invite_code(account)
+        with self.transaction() as cur:
+            self.q(cur, """SELECT c.encrypted FROM velia_company_members_v1 m
+                JOIN velia_company_v1 c ON c.id=m.company WHERE m.actor=? ORDER BY c.id LIMIT 100""", actor)
+            docs = [self.decode(row[0]) for row in cur.fetchall()]
+            companies = [self.company(doc, actor) for doc in docs if actor in doc["members"]]
+            companies.sort(key=lambda row:row["name"].casefold())
+            self.q(cur, """SELECT i.id,c.encrypted FROM velia_company_invites_v1 i JOIN
+                velia_company_v1 c ON c.id=i.company WHERE i.target=? AND i.expires>? ORDER BY i.expires DESC LIMIT 100""",
+                self.identity(code), int(self.clock()))
+            invites = []
+            for invite_id, blob in cur.fetchall():
+                doc = self.decode(blob)
+                item = doc["invites"].get(invite_id)
+                if item and item["target"] == code and item["expires"] > self.clock() and actor not in doc["members"]:
+                    invites.append({"id":invite_id, "company_name":doc["name"], "role":item["role"], "expires":item["expires"]})
+            return {"companies":companies, "invites":invites, "invite_code":code}
+
+    def create(self, account, name, data):
+        actor, cid = self.identity(account), new_id()
+        company_name = clean(data.get("name"), 120)
+        template = choice(data.get("template", "general"), TEMPLATES)
+        zone = clean(data.get("timezone", "UTC"), 80)
+        try:
+            ZoneInfo(zone)
+        except (ZoneInfoNotFoundError, ValueError):
+            raise MissionError("company_invalid_time", 400) from None
+        doc = {"id":cid,"name":company_name,"template":template,"timezone":zone,
+            "description":clean(data.get("description",""), 700, True),
+            "members":{actor:{"id":new_id(),"name":name,"role":"owner","invite_key":self.identity(self.invite_code(account))}},"invites":{},"records":{},"audit":[]}
+        self.audit(doc, name, "company.created")
+        with self.transaction(True) as cur:
+            if self.db.sqlite_path is None:
+                cur.execute("SELECT pg_advisory_xact_lock(%s)", (int(actor[:15],16),))
+            self.q(cur, "SELECT COUNT(*) FROM velia_company_members_v1 WHERE actor=?", actor)
+            require(cur.fetchone()[0] < MAX_COMPANIES, "company_limit", 409)
+            self.q(cur, "INSERT INTO velia_company_v1(id,encrypted) VALUES(?,?)", cid, self.encode(doc))
+            self.q(cur, "INSERT INTO velia_company_members_v1(company,actor) VALUES(?,?)", cid, actor)
+        return {"company":self.company(doc, actor)}
+
+    def audit(self, doc, name, action):
+        doc["audit"].insert(0, {"name":name,"action":action,
+                            "at":datetime.fromtimestamp(self.clock(), timezone.utc).isoformat(timespec="seconds")})
+        del doc["audit"][100:]
+
+    def view(self, account, cid, brief=False):
+        actor = self.identity(account)
+        with self.transaction() as cur:
+            doc = self.read(cur, cid, actor=actor)
+            require(actor in doc["members"], "company_not_found", 404)
+            company = self.company(doc, actor)
+            records = list(doc["records"].values())
+            if brief:
+                zone = ZoneInfo(doc["timezone"])
+                day = datetime.fromtimestamp(self.clock(), zone).date()
+                pending = [row for row in records if row["status"] != "done"]
+                def date(row):
+                    return datetime.fromisoformat(row["due_at"]).astimezone(zone).date()
+                today = sorted((r for r in pending if r["due_at"] and date(r) == day), key=lambda r:r["due_at"])
+                decisions = [r for r in pending if (r["due_at"] and date(r) < day) or
+                             (not r["assignee"] and r["kind"] in {"task","booking"})]
+                return {"brief":{"today":today,"decisions":decisions,
+                         "active_projects":[r for r in pending if r["kind"]=="project"],
+                         "stats":{"active":len(pending),"done":len(records)-len(pending),"members":len(doc["members"])}}}
+            return {"company":company, "records":records, "members":[{k:m[k] for k in ("id","name","role")} for m in doc["members"].values()],
+                    "audit":doc["audit"], "invites":[{**i,"id":key} for key,i in doc["invites"].items()
+                         if i["expires"] > self.clock()] if company["role"] in ADMIN else []}
+
+    def booking_preview(self, account, cid, data):
+        """Suggest an internal gap, not an employee's external availability."""
+        packet = self.view(account, cid)
+        require(packet["company"]["role"] in EDIT, "company_forbidden", 403)
+        start_at = utc_time(data.get("due_at"))
+        require(start_at, "company_invalid_time")
+        start = datetime.fromisoformat(start_at)
+        duration = data.get("duration_min", 60)
+        require(type(duration) is int and 5 <= duration <= 720, "company_invalid_time")
+        wanted = data.get("assignee") or None
+        people = [p for p in packet["members"] if p["role"] in EDIT]
+        if wanted is not None:
+            people = [p for p in people if p["id"] == wanted]
+            require(people, "company_assignee_invalid")
+        zone = ZoneInfo(packet["company"]["timezone"])
+        step, span = timedelta(minutes=15), timedelta(minutes=duration)
+        deadline = start + timedelta(hours=4)
+        busy = {p["id"]:[] for p in people}
+        for row in packet["records"]:
+            if row["kind"] == "booking" and row["status"] == "doing" and row["due_at"] and row["assignee"] in busy:
+                first = datetime.fromisoformat(row["due_at"])
+                busy[row["assignee"]].append((first,first + timedelta(minutes=row["duration_min"])))
+        slot = start
+        while slot + span <= deadline and (slot + span).astimezone(zone).date() == start.astimezone(zone).date():
+            for p in people:
+                if all(slot >= end or slot+span <= first for first,end in busy[p["id"]]):
+                    return {"suggestion":{"assignee":p["id"],"name":p["name"],
+                            "due_at":slot.isoformat(timespec="seconds"),"duration_min":duration}}
+            slot += step
+        return {"suggestion":None}
+
+    def accept(self, account, name, invite_id):
+        actor = self.identity(account)
+        code = self.invite_code(account)
+        invite_key = self.identity(code)
+        with self.transaction(True) as cur:
+            # Capacity is serialized across different companies for the same target.
+            if self.db.sqlite_path is None:
+                cur.execute("SELECT pg_advisory_xact_lock(%s)", (int(actor[:15],16),))
+            self.q(cur, "SELECT company FROM velia_company_invites_v1 WHERE id=? AND target=? AND expires>?",
+                   invite_id, invite_key, int(self.clock()))
+            row = cur.fetchone()
+            require(row, "company_invite_invalid", 404)
+            doc = self.read(cur, row[0], lock=True)
+            invite = doc["invites"].get(invite_id)
+            require(invite and invite["target"] == code and invite["expires"] > self.clock(),
+                    "company_invite_invalid", 404)
+            if actor not in doc["members"]:
+                self.q(cur, "SELECT COUNT(*) FROM velia_company_members_v1 WHERE actor=?", actor)
+                require(cur.fetchone()[0] < MAX_COMPANIES and len(doc["members"]) < MAX_MEMBERS, "company_limit", 409)
+                doc["members"][actor] = {"id":new_id(),"name":name,"role":invite["role"],"invite_key":invite_key}
+                self.q(cur, "INSERT INTO velia_company_members_v1(company,actor) VALUES(?,?)", doc["id"], actor)
+                self.audit(doc, name, "invite.accepted")
+            del doc["invites"][invite_id]
+            self.q(cur, "DELETE FROM velia_company_invites_v1 WHERE id=?", invite_id)
+            self.save(cur, doc)
+            return {"company":self.company(doc, actor)}
+
+    def record(self, doc, data, rid=None):
+        old = doc["records"].get(rid) if rid else None
+        if rid:
+            require(old, "company_record_not_found", 404)
+            require(type(data.get("revision")) is int and old["revision"] == data["revision"], "company_conflict", 409)
+        require(old or len(doc["records"]) < MAX_RECORDS, "company_limit", 409)
+        row = old or {"id":new_id(),"kind":choice(data.get("kind"), KINDS),"revision":0}
+        title = clean(data.get("title", row.get("title")), 150)
+        detail = clean(data.get("detail", row.get("detail", "")), 2000, True)
+        status = choice(data.get("status", row.get("status","todo")), STATES)
+        assignee = data.get("assignee", row.get("assignee"))
+        if assignee == "":
+            assignee = None
+        require(assignee is None or (isinstance(assignee,str) and
+            any(x["id"] == assignee for x in doc["members"].values())), "company_assignee_invalid")
+        project_id = data.get("project_id", row.get("project_id")) or None
+        if project_id is not None:
+            require(isinstance(project_id, str) and row["kind"] != "project"
+                    and doc["records"].get(project_id, {}).get("kind") == "project",
+                    "company_project_invalid")
+        due = utc_time(data.get("due_at", row.get("due_at")))
+        duration = None
+        if row["kind"] == "booking":
+            duration = data.get("duration_min", row.get("duration_min", 60))
+            require(type(duration) is int and 5 <= duration <= 720, "company_invalid_time")
+            if status == "doing":
+                require(due and assignee, "company_booking_assignment", 409)
+                start = datetime.fromisoformat(due)
+                end = start + timedelta(minutes=duration)
+                for other in doc["records"].values():
+                    if (other["id"] != row["id"] and other["kind"] == "booking" and other["status"] == "doing"
+                            and other["assignee"] == assignee and other["due_at"]):
+                        other_start = datetime.fromisoformat(other["due_at"])
+                        other_end = other_start + timedelta(minutes=other["duration_min"])
+                        require(start >= other_end or other_start >= end, "company_booking_conflict", 409)
+        saved = {**row,"title":title,"detail":detail,"status":status,"assignee":assignee,"due_at":due,
+                 "duration_min":duration,"project_id":project_id,"revision":row["revision"]+1}
+        doc["records"][saved["id"]] = saved
+        return saved
+
+    def edit(self, account, name, cid, action, data, item_id=None):
+        actor = self.identity(account)
+        with self.transaction(True) as cur:
+            doc = self.read(cur, cid, lock=True, actor=actor)
+            member = doc["members"].get(actor)
+            require(member, "company_not_found", 404)
+            role = member["role"]
+            result = {}
+            if action.startswith("record."):
+                require(role in EDIT, "company_forbidden", 403)
+                result["record"] = self.record(doc, data, item_id)
+            elif action.startswith("invite."):
+                require(role in ADMIN, "company_forbidden", 403)
+                if action == "invite.create":
+                    target = data.get("target")
+                    require(isinstance(target,str) and ACCOUNT.fullmatch(target), "company_invite_invalid")
+                    invited_role = choice(data.get("role"), ROLES-{"owner"} if role=="owner" else {"member","viewer"})
+                    target_key = self.identity(target)
+                    require(not any(m["invite_key"] == target_key for m in doc["members"].values()),
+                            "company_already_member", 409)
+                    for key, val in list(doc["invites"].items()):
+                        if val["expires"] <= self.clock():
+                            self.q(cur, "DELETE FROM velia_company_invites_v1 WHERE id=?", key)
+                            del doc["invites"][key]
+                        elif val["target"] == target:
+                            require(role == "owner" or val["role"] in {"member","viewer"}, "company_forbidden", 403)
+                            self.q(cur,"DELETE FROM velia_company_invites_v1 WHERE id=?",key)
+                            del doc["invites"][key]
+                    require(len(doc["invites"]) < MAX_INVITES, "company_limit", 409)
+                    inv = {"target":target,"role":invited_role,"expires":int(self.clock())+INVITE_TTL}
+                    iid = new_id()
+                    doc["invites"][iid] = inv
+                    self.q(cur, "INSERT INTO velia_company_invites_v1(id,company,target,expires) VALUES(?,?,?,?)",
+                           iid, cid, target_key, inv["expires"])
+                    result["invite"] = {"id":iid, **inv}
+                else:
+                    inv = doc["invites"].get(item_id)
+                    require(inv, "company_invite_invalid", 404)
+                    require(role == "owner" or inv["role"] in {"member","viewer"}, "company_forbidden", 403)
+                    del doc["invites"][item_id]
+                    self.q(cur, "DELETE FROM velia_company_invites_v1 WHERE id=?", item_id)
+            else:
+                require(role == "owner", "company_forbidden", 403)
+                entry = next(((key,m) for key,m in doc["members"].items() if m["id"]==item_id), None)
+                require(entry, "company_member_not_found", 404)
+                key, target = entry
+                require(target["role"] != "owner", "company_forbidden", 403)
+                if action == "member.role":
+                    target["role"] = choice(data.get("role"), ROLES-{"owner"})
+                else:
+                    del doc["members"][key]
+                    self.q(cur, "DELETE FROM velia_company_members_v1 WHERE company=? AND actor=?", cid, key)
+                    for rec in doc["records"].values():
+                        if rec["assignee"] == item_id:
+                            rec.update(assignee=None, revision=rec["revision"]+1,
+                                status="todo" if rec["kind"]=="booking" and rec["status"]=="doing" else rec["status"])
+            self.audit(doc, name, action)
+            self.save(cur, doc)
+            return result
+
+
+def setup_company(app, *, store, session_for, same_origin, json_response):
+    async def lifecycle(_app):
+        if store:
+            # Optional module must not block boot of ordinary chat if its database is unavailable.
+            try:
+                await asyncio.to_thread(store.initialize)
+                enabled[0] = True
+            except Exception:
+                LOG.error("VELIA_COMPANY_INIT_FAILED")
+        yield
+    enabled = [False]
+    app.cleanup_ctx.append(lifecycle)
+
+    async def handle(request):
+        def respond(value, status=200):
+            response = json_response(value, status)
+            response.headers["Cache-Control"] = "no-store"
+            return response
+        try:
+            require(store and enabled[0], "company_unavailable", 503)
+            require(request.method == "GET" or same_origin(request), "invalid_origin", 403)
+            session = await session_for(request)
+            require(session, "unauthorized", 401)
+            account = store.account(session.user_id)
+            name = str(getattr(session,"name","") or "Участник").strip()[:120] or "Участник"
+            data = {}
+            if request.method != "GET":
+                data = await request.clone(client_max_size=24576).json()
+                require(isinstance(data,dict) and data.get("account") == account, "company_account_changed", 403)
+            route = request.match_info.route.name
+            cid = request.match_info.get("cid")
+            iid = request.match_info.get("iid")
+            if route == "company.list":
+                call, args = store.list, (account,)
+            elif route == "company.create":
+                call, args = store.create, (account,name,data)
+            elif route == "company.accept":
+                call, args = store.accept, (account,name,iid)
+            elif route == "company.booking":
+                call, args = store.booking_preview, (account,cid,data)
+            elif route in {"company.view","company.brief"}:
+                call, args = store.view, (account,cid,route=="company.brief")
+            else:
+                call, args = store.edit, (account,name,cid,route.removeprefix("company."),data,iid)
+            result = await asyncio.to_thread(call,*args)
+            return respond({"ok":True,"account":account,**result})
+        except MissionError as exc:
+            return respond({"ok":False,"error":exc.code},exc.status)
+        except web.HTTPRequestEntityTooLarge:
+            return respond({"ok":False,"error":"company_limit"},413)
+        except (ValueError, TypeError):
+            return respond({"ok":False,"error":"company_invalid"},400)
+        except AuthenticationUnavailable:
+            return respond({"ok":False,"error":"company_unavailable"},503)
+        except Exception:
+            LOG.error("VELIA_COMPANY_REQUEST_FAILED")
+            return respond({"ok":False,"error":"company_unavailable"},503)
+
+    prefix = "/web-api/v1/company"
+    company = r"/companies/{cid:[a-f0-9]{32}}"
+    item = r"/{iid:[a-f0-9]{32}}"
+    for method,path,name in (
+        ("GET","/companies","list"), ("POST","/companies","create"),
+        ("GET",company,"view"), ("GET",company+"/brief","brief"),
+        ("POST",company+"/booking-preview","booking"),
+        ("POST",company+"/records","record.create"), ("PATCH",company+"/records"+item,"record.update"),
+        ("POST",company+"/invites","invite.create"), ("DELETE",company+"/invites"+item,"invite.revoke"),
+        ("PATCH",company+"/members"+item,"member.role"), ("DELETE",company+"/members"+item,"member.remove"),
+        ("POST","/invites"+item+"/accept","accept"),
+    ):
+        app.router.add_route(method,prefix+path,handle,name="company."+name)

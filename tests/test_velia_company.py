@@ -1,0 +1,117 @@
+import asyncio
+from datetime import datetime, timezone
+from types import SimpleNamespace
+
+from aiohttp import web
+from aiohttp.test_utils import TestClient, TestServer
+
+from desktop.company import CompanyStore, setup_company
+from desktop.mission_store import MissionStore
+
+
+def test_company_routes_multiple_accounts(tmp_path):
+    async def scenario():
+        now = datetime(2026, 12, 17, 7, tzinfo=timezone.utc).timestamp()
+        store = CompanyStore(MissionStore(session_key="company-test", sqlite_path=tmp_path/"company.db"),
+                             "https://velyoncore.ai", clock=lambda:now)
+        app = web.Application()
+        users = {"o":SimpleNamespace(user_id=1,name="Owner"),"m":SimpleNamespace(user_id=2,name="Worker"),
+                 "v":SimpleNamespace(user_id=3,name="Viewer"),"x":SimpleNamespace(user_id=4,name="Outsider"),
+                 "a":SimpleNamespace(user_id=5,name="Manager")}
+        async def session(request):
+            return users.get(request.headers.get("X-Test-User"))
+        setup_company(app, store=store, session_for=session,
+                      same_origin=lambda req:req.headers.get("Origin") == store.origin,
+                      json_response=lambda data,status:web.json_response(data,status=status))
+        client = TestClient(TestServer(app))
+        await client.start_server()
+        async def call(actor, method, path, data=None, expected=200, *, origin=None, hint=None):
+            headers = {"Origin":origin or store.origin}
+            if actor:
+                headers["X-Test-User"] = actor
+            payload = None if method=="GET" else {"account":hint or store.account(users[actor].user_id),**(data or {})}
+            response = await client.request(method,"/web-api/v1/company"+path,headers=headers,json=payload)
+            body = await response.json()
+            assert response.status == expected, body
+            assert response.headers["Cache-Control"] == "no-store"
+            return body
+        try:
+            await call(None,"GET","/companies",expected=401)
+            init = await call("o","POST","/companies",{"name":"Lavanda","timezone":"Europe/Istanbul","template":"carwash"})
+            company_id = init["company"]["id"]
+            base = f"/companies/{company_id}"
+            await call("x","GET",base,expected=404)
+            await call("x","GET",base+"/brief",expected=404)
+            await call("o","POST",base+"/records",{"kind":"project","title":"Blocked by origin"},expected=403,origin="https://wrong.example")
+            await call("o","POST",base+"/records",{"kind":"project","title":"Blocked by account"},expected=403,hint=store.account(2))
+            proj = (await call("o","POST",base+"/records",{"kind":"project","title":"Вторая мойка"}))["record"]
+            for person,number,role in (("m",2,"member"),("v",3,"viewer"),("a",5,"manager")):
+                target = store.invite_code(store.account(number))
+                invite = (await call("o","POST",base+"/invites",{"target":target,"role":role}))["invite"]
+                join = f"/invites/{invite['id']}/accept"
+                assert (await call("x","GET","/companies"))["invites"] == []
+                assert (await call(person,"GET","/companies"))["invites"][0]["company_name"] == "Lavanda"
+                await call("x","POST",join,expected=404)
+                accepted = await call(person,"POST",join)
+                assert accepted["company"]["role"] == role
+                await call(person,"POST",join,expected=404)
+            member = next(m for m in (await call("o","GET",base))["members"] if m["role"]=="member")
+            assert (await call("m","GET",base))["records"][0]["id"] == proj["id"]
+            await call("m","POST",base+"/invites",{"target":store.invite_code(store.account(4)),"role":"viewer"},expected=403)
+            await call("a","POST",base+"/invites",{"target":store.invite_code(store.account(4)),"role":"manager"},expected=400)
+            await call("v","POST",base+"/records",{"kind":"task","title":"Нельзя"},expected=403)
+            existing = {"kind":"booking","title":"Химчистка","assignee":member["id"],
+                        "status":"doing","due_at":"2026-12-17T11:00:00+03:00","duration_min":60,"project_id":proj["id"]}
+            booked = (await call("m","POST",base+"/records",existing))["record"]
+            assert booked["due_at"] == "2026-12-17T08:00:00+00:00"
+            await call("o","POST",base+"/records",dict(existing,due_at="2026-12-17T08:40:00Z"),expected=409)
+            preview = await call("m","POST",base+"/booking-preview",
+                                 {"due_at":"2026-12-17T08:30:00Z","assignee":member["id"],"duration_min":45})
+            assert preview["suggestion"]["due_at"] == "2026-12-17T09:00:00+00:00"
+            assert len((await call("o","GET",base))["records"]) == 2
+            await call("v","POST",base+"/booking-preview",{"due_at":"2026-12-17T08:30:00Z"},expected=403)
+            await call("o","POST",base+"/records",dict(existing,due_at="2026-12-17T09:00:00Z"))
+            await call("o","POST",base+"/records",dict(existing,due_at="2026-12-17T09:00:00"),expected=400)
+            update = base+"/records/"+booked["id"]
+            await call("m","PATCH",update,{"revision":1,"title":"Химчистка салона"})
+            await call("o","PATCH",update,{"revision":1,"status":"done"},expected=409)
+            assert "Химчистка салона" in [x["title"] for x in (await call("v","GET",base+"/brief"))["brief"]["today"]]
+            await call("o","DELETE",base+"/members/"+member["id"])
+            await call("m","GET",base,expected=404)
+            await call("m","PATCH",update,{"revision":2,"title":"После отзыва"},expected=404)
+            current = await call("o","GET",base)
+            assert all(r["assignee"] is None and r["status"]=="todo" for r in current["records"] if r["kind"]=="booking")
+            assert current["audit"][0]["action"] == "member.remove"
+            assert "Химчистка салона" not in (tmp_path/"company.db").read_bytes().decode("utf-8",errors="ignore")
+        finally:
+            await client.close()
+    asyncio.run(scenario())
+
+
+def test_expiry_and_atomic_conflicts(tmp_path):
+    from concurrent.futures import ThreadPoolExecutor
+    now = [10000]
+    s = CompanyStore(MissionStore(session_key="companies",sqlite_path=tmp_path/"race.db"),
+                     "https://velyoncore.ai",clock=lambda:now[0])
+    s.initialize()
+    o, m = s.account(1),s.account(2)
+    cid = s.create(o,"O",{"name":"Test"})["company"]["id"]
+    invite = s.edit(o,"O",cid,"invite.create",{"target":s.invite_code(m),"role":"member"})["invite"]
+    now[0] = invite["expires"]
+    assert not s.list(m)["invites"]
+    from desktop.mission_schema import MissionError
+    try:
+        s.accept(m,"M",invite["id"])
+    except MissionError as e:
+        assert e.code == "company_invite_invalid"
+    else:
+        raise AssertionError("expired invitation accepted")
+    rec = s.edit(o,"O",cid,"record.create",{"kind":"task","title":"Test"})["record"]
+    def patch(title):
+        try:
+            s.edit(o,"O",cid,"record.update",{"title":title,"revision":1},rec["id"])
+        except MissionError as e:
+            return e.code
+        return "ok"
+    with ThreadPoolExecutor(2) as pool:
+        assert sorted(pool.map(patch,["One","Two"])) == ["company_conflict","ok"]

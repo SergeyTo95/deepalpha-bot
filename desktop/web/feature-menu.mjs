@@ -1,7 +1,7 @@
 // Local menu catalog: existing sections only; no network, auth changes or generated HTML.
 export const MENU_GROUPS = [
  {id:'workspace',title:'Рабочее пространство',icon:'folder',keywords:'работа workspace business',sections:[
-  {title:'Организация',items:[['projects','проекты project files материалы'],['shared','совместные team collaboration команда'],['autopilot','задачи миссии фоновые поручения automation tasks missions'],['secretary','секретарь встречи письма календарь assistant secretary meeting']]},
+  {title:'Организация',items:[['projects','проекты project files материалы'],['shared','совместные team collaboration команда'],['company','компания бизнес сотрудники приглашения проекты crm бронирование company business team'],['autopilot','задачи миссии фоновые поручения automation tasks missions'],['secretary','секретарь встречи письма календарь assistant secretary meeting']]},
   {title:'Деньги и работа',items:[['finance','финансы бюджет инвестиции расходы доход financial finance portfolio'],['deepalpha','deepalpha дипальфа криптоактивы крипта корреляция просадка crypto risk comparison'],['work','заработок работа вакансии доход freelance income jobs']]}]},
  {id:'knowledge',title:'Здоровье и обучение',icon:'heart',keywords:'health education knowledge',sections:[
   {title:'Здоровье',items:[['medical','медицинский врач симптомы анализы обследование health medical'],['nutrition','нутрициологический питание продукты калории витамины рацион usda food nutrition']]},
