@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {spawnSync} from 'node:child_process';
-import {companyClient,companyBrief,companyError,validateCompanyDraft,companyBoard,companyCalendarAnchor,companyCalendarShift,companyCalendarWeek,companyMinorAmount,companyPlanDate,companyPlanCandidate,companyPlanTitles,companyDispatchDay} from '../company.mjs';
+import {companyClient,companyBrief,companyError,validateCompanyDraft,companyBoard,companyCalendarAnchor,companyCalendarShift,companyCalendarWeek,companyMinorAmount,companyPlanDate,companyPlanCandidate,companyPlanTitles,companyDispatchDay,companyEditorialText} from '../company.mjs';
 
 test('Company endpoint sends CSRF and immutable account on all writes, aborts stale response',async()=>{
  const account='0'.repeat(24);let active=account;
@@ -153,4 +153,13 @@ test('Company dispatch picks civil days, preserves overnight, shows draft collis
  assert.equal(f('2030-06-04',{assignee:'a'}).confirmed[0].continues,true);
  assert.match(f('2030-06-04').drafts[0].notes.join(),/Пересекается/);
  assert.equal(f('2030-06-04',{assignee:'a'}).undated.length,0);
+});
+
+test('Company editorial accepts a plain preview or a question, never action commands',()=>{
+ assert.deepEqual(companyEditorialText(JSON.stringify({title:'Новый график',body:'Открываемся раньше.\nЖдём вас!'})),
+  {title:'Новый график',body:'Открываемся раньше.\nЖдём вас!'});
+ assert.deepEqual(companyEditorialText('{"question":"Какие часы работы указать?"}'),{question:'Какие часы работы указать?'});
+ assert.throws(()=>companyEditorialText('{"title":"Пост","body":"Текст","publish":true}'));
+ assert.throws(()=>companyEditorialText(JSON.stringify({title:'Пост',body:'foo\x00bar'})));
+ assert.throws(()=>companyEditorialText(JSON.stringify({title:'Пост',body:'a'.repeat(2001)})));
 });

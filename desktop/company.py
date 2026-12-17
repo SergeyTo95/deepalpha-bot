@@ -28,6 +28,9 @@ STATES = {"todo", "doing", "done"}
 CLIENT_STATES = {"lead","active","archived"}
 CLIENT_KINDS = {"person","organization"}
 MAX_CLIENTS = 240
+MAX_EDITORIAL = 100
+EDITORIAL_KINDS = {"post", "review", "announcement"}
+EDITORIAL_CHANNELS = {"social", "telegram", "website", "reviews", "other"}
 ACCOUNT = re.compile(r"[0-9a-f]{24}\Z")
 ID = re.compile(r"[0-9a-f]{32}\Z")
 MAX_MEMBERS = 40
@@ -311,7 +314,9 @@ class CompanyStore:
                          "stats":{"active":len(pending),"done":len(records)-len(pending),"members":len(doc["members"])}}}
             clients = [self.client_view(c, company["role"]) for c in doc.get("clients",{}).values()]
             return {"company":company, "member_id":doc["members"][actor]["id"], "records":records, "clients":clients, "schedules":doc.get("schedules",{}), "members":[{k:m[k] for k in ("id","name","role")} for m in doc["members"].values()],
-                    "audit":[e for e in doc["audit"] if company["role"] in ADMIN or not e["action"].startswith("payment.")],
+                    "audit":[e for e in doc["audit"] if company["role"] in ADMIN or
+                             (not e["action"].startswith("payment.") and
+                              (company["role"] in EDIT or not e["action"].startswith("editorial.")))],
                     **(self.finance_view(doc) if company["role"] in ADMIN else {}),
                     "invites":[{**i,"id":key} for key,i in doc["invites"].items()
                          if i["expires"] > self.clock()] if company["role"] in ADMIN else []}
@@ -501,6 +506,60 @@ class CompanyStore:
         clients[values["id"]] = values
         return values
 
+    def editorial(self, account, cid):
+        actor = self.identity(account)
+        with self.transaction() as cur:
+            doc = self.read(cur, cid, actor=actor)
+            member = doc["members"].get(actor)
+            require(member, "company_not_found", 404)
+            return {"drafts":[r for r in doc.get("editorial",{}).values()
+                              if member["role"] in EDIT or r["state"]=="approved"]}
+
+    def edit_editorial(self, doc, role, actor, name, data, item_id):
+        require(role in EDIT, "company_forbidden", 403)
+        entries = doc.setdefault("editorial", {})
+        change = data.get("change") if item_id else "create"
+        row = entries.get(item_id) if item_id else None
+        if item_id:
+            require(row, "company_editorial_missing", 404)
+            require(type(data.get("revision")) is int and row["revision"]==data["revision"], "company_conflict", 409)
+        if (change=="create" and not item_id) or (change=="edit" and item_id):
+            day = data.get("day") or None
+            if day is not None:
+                require(isinstance(day,str) and re.fullmatch(r"20[0-9]{2}-[0-9]{2}-[0-9]{2}",day), "company_invalid")
+                require(datetime.strptime(day,"%Y-%m-%d").date().isoformat()==day, "company_invalid")
+            fields = {"kind":choice(data.get("kind"),EDITORIAL_KINDS),
+                      "channel":choice(data.get("channel"),EDITORIAL_CHANNELS),
+                      "title":clean(data.get("title"),120), "body":clean(data.get("body"),2000), "day":day}
+            if item_id:
+                require(row["state"] in {"draft","review"}, "company_editorial_state", 409)
+                row.update(fields, state="draft")
+            else:
+                token = data.get("draft_id")
+                require(isinstance(token,str) and ID.fullmatch(token), "company_invalid")
+                key = hmac.new(self.identity(actor).encode(), token.encode(), hashlib.sha256).hexdigest()[:32]
+                prior = entries.get(key)
+                if prior:
+                    require(prior["state"]=="draft" and all(prior[k]==v for k,v in fields.items()), "company_conflict", 409)
+                    return prior, None
+                require(len(entries)<MAX_EDITORIAL, "company_limit", 409)
+                row = {"id":key,"state":"draft","revision":0,**fields}
+                entries[key] = row
+        elif item_id and change=="review":
+            require(row["state"]=="draft", "company_editorial_state", 409)
+            row["state"]="review"
+        elif item_id and change in ("approve","return"):
+            require(role in ADMIN, "company_forbidden", 403)
+            require(row["state"]=="review" or change=="return" and row["state"]=="approved",
+                    "company_editorial_state", 409)
+            row["state"]="approved" if change=="approve" else "draft"
+        else:
+            raise MissionError("company_invalid", 400)
+        row["updated_by"] = name
+        row["updated_at"] = datetime.fromtimestamp(self.clock(), timezone.utc).isoformat(timespec="seconds")
+        row["revision"] += 1
+        return row, "editorial."+change
+
     def edit(self, account, name, cid, action, data, item_id=None):
         actor = self.identity(account)
         with self.transaction(True) as cur:
@@ -509,7 +568,12 @@ class CompanyStore:
             require(member, "company_not_found", 404)
             role = member["role"]
             result = {}
-            if action == "plan.create":
+            if action.startswith("editorial."):
+                result["draft"], event = self.edit_editorial(doc, role, actor, name, data, item_id)
+                if event is None:
+                    return result
+                action = event
+            elif action == "plan.create":
                 require(role in ADMIN, "company_forbidden", 403)
                 ids, replay = self.add_plan(doc, actor, data)
                 result["task_ids"] = ids
@@ -626,6 +690,8 @@ def setup_company(app, *, store, session_for, same_origin, json_response):
                 call, args = store.accept, (account,name,iid)
             elif route == "company.booking":
                 call, args = store.booking_preview, (account,cid,data)
+            elif route == "company.editorial.list":
+                call, args = store.editorial, (account,cid)
             elif route in {"company.view","company.brief"}:
                 call, args = store.view, (account,cid,route=="company.brief")
             else:
@@ -652,6 +718,7 @@ def setup_company(app, *, store, session_for, same_origin, json_response):
         ("GET",company,"view"), ("GET",company+"/brief","brief"),
         ("POST",company+"/booking-preview","booking"),
         ("POST",company+"/plans","plan.create"), ("POST",company+"/records","record.create"), ("PATCH",company+"/records"+item,"record.update"),
+        ("GET",company+"/editorial","editorial.list"), ("POST",company+"/editorial","editorial.create"), ("PATCH",company+"/editorial"+item,"editorial.update"),
         ("POST",company+"/clients","client.create"), ("PATCH",company+"/clients"+item,"client.update"),
         ("POST",company+"/invites","invite.create"), ("DELETE",company+"/invites"+item,"invite.revoke"),
         ("PATCH",company+"/members"+item,"member.role"), ("DELETE",company+"/members"+item,"member.remove"),

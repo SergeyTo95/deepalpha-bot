@@ -83,6 +83,30 @@ def test_company_routes_multiple_accounts(tmp_path):
 
             await call("m","POST",base+"/invites",{"target":store.invite_code(store.account(4)),"role":"viewer"},expected=403)
             await call("a","POST",base+"/invites",{"target":store.invite_code(store.account(4)),"role":"manager"},expected=400)
+            editorial = base+"/editorial"
+            post = {"title":"Новый график","body":"Открываемся раньше по субботам.","kind":"post",
+                    "channel":"telegram","day":"2026-12-26","draft_id":"a"*32}
+            await call("x","GET",editorial,expected=404)
+            await call("v","POST",editorial,post,expected=403)
+            await call("m","POST",editorial,dict(post,day="2026-02-30"),expected=400)
+            p=(await call("m","POST",editorial,post))["draft"]
+            assert (await call("m","POST",editorial,post))["draft"]["id"]==p["id"]
+            ep=editorial+"/"+p["id"]
+            assert (await call("v","GET",editorial))["drafts"]==[]
+            assert len((await call("m","GET",editorial))["drafts"])==1
+            assert "drafts" not in (await call("o","GET",base))
+            await call("v","PATCH",ep,{"change":"review","revision":1},expected=403)
+            await call("a","PATCH",ep,{"change":"approve","revision":1},expected=409)
+            assert (await call("m","PATCH",ep,{"change":"review","revision":1}))["draft"]["state"]=="review"
+            await call("m","PATCH",ep,{"change":"approve","revision":2},expected=403)
+            await call("o","PATCH",ep,{"change":"approve","revision":1},expected=409)
+            assert (await call("o","PATCH",ep,{"change":"approve","revision":2}))["draft"]["state"]=="approved"
+            assert (await call("v","GET",editorial))["drafts"][0]["body"]==post["body"]
+            await call("m","PATCH",ep,{**post,"change":"edit","revision":3,"body":"Несогласованная версия"},expected=409)
+            await call("m","PATCH",ep,{"change":"return","revision":3},expected=403)
+            assert (await call("a","PATCH",ep,{"change":"return","revision":3}))["draft"]["state"]=="draft"
+            assert (await call("v","GET",editorial))["drafts"]==[]
+            assert not any(e["action"].startswith("editorial.") for e in (await call("v","GET",base))["audit"])
             await call("v","POST",base+"/records",{"kind":"task","title":"Нельзя"},expected=403)
             existing = {"kind":"booking","title":"Химчистка","assignee":member["id"],
                         "status":"doing","due_at":"2026-12-17T11:00:00+03:00","duration_min":60,"project_id":proj["id"]}
