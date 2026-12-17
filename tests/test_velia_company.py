@@ -93,10 +93,24 @@ def test_company_routes_multiple_accounts(tmp_path):
             assert "help" not in patched
             await call("m","POST",h,{"change":"finish","revision":4},expected=409)
             await call("b","POST",h,{"change":"clear","revision":4},expected=403)
-            cleared=(await call("a","POST",h,{"change":"clear","revision":4}))["record"]
-            assert cleared["status"]=="doing" and "help" not in cleared
-            finished=(await call("m","POST",h,{"change":"finish","revision":5}))["record"]
-            assert finished["status"]=="done"
+            reply="Анна открыла ведомость. Проверь второй лист."
+            await call("m","POST",h,{"change":"reply","revision":4,"note":reply},expected=403)
+            await call("a","POST",h,{"change":"reply","revision":4,"note":reply,"close":"false"},expected=400)
+            sent=(await call("a","POST",h,{"change":"reply","revision":4,"note":reply,"close":False}))["record"]
+            assert sent["status"]=="doing" and sent["assignee"]==member["id"] and sent["help"]["note"]==note
+            assert sent["work_reply"]["note"]==reply and sent["work_reply"]["by"]=="Manager"
+            for who in ("m","a","o"):
+                assert reply in str((await call(who,"GET",base))["records"])
+            for who in ("b","v"):
+                assert reply not in str(await call(who,"GET",base))
+                assert reply not in str(await call(who,"GET",base+"/brief"))
+            await call("b","POST",h,{"change":"reply","revision":5,"note":reply,"close":True},expected=403)
+            await call("o","POST",h,{"change":"reply","revision":4,"note":reply,"close":True},expected=409)
+            cleared=(await call("a","POST",h,{"change":"reply","revision":5,"note":reply,"close":True}))["record"]
+            assert cleared["status"]=="doing" and "help" not in cleared and cleared["work_reply"]["note"]==reply
+            assert cleared["due_at"]==helped["due_at"]
+            finished=(await call("m","POST",h,{"change":"finish","revision":6}))["record"]
+            assert finished["status"]=="done" and "work_reply" not in finished
             money=base+"/payments/"+added["task_ids"][0]
             await call("o","PATCH",money,{"revision":0,"amount_minor":10000,"currency":"TRY"})
             await call("m","POST",money+"/cost",{"revision":1,"cost_minor":4000},expected=403)

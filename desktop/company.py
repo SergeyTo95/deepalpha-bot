@@ -295,10 +295,10 @@ class CompanyStore:
 
     @staticmethod
     def record_view(row, member):
-        visible = {k:v for k,v in row.items() if k != "help"}
-        if row.get("help") and (member["role"] in ADMIN or
-                member["role"] in EDIT and row.get("assignee")==member["id"]):
-            visible["help"] = row["help"]
+        private = {"help","work_reply"}
+        visible = {k:v for k,v in row.items() if k not in private}
+        if member["role"] in ADMIN or (member["role"] in EDIT and row.get("assignee")==member["id"]):
+            visible.update({k:row[k] for k in private if row.get(k)})
         return visible
 
     def work_action(self, doc, member, data, rid):
@@ -306,8 +306,11 @@ class CompanyStore:
         require(row, "company_record_not_found", 404)
         role = member["role"]
         assigned = row.get("assignee")==member["id"] and role in EDIT
-        change = choice(data.get("change"), {"start","finish","help","clear"})
-        require(assigned or change=="clear" and role in ADMIN, "company_forbidden", 403)
+        change = choice(data.get("change"), {"start","finish","help","clear","reply"})
+        if change=="reply":
+            require(role in ADMIN, "company_forbidden", 403)
+        else:
+            require(assigned or (change=="clear" and role in ADMIN), "company_forbidden", 403)
         require(type(data.get("revision")) is int and data["revision"]==row["revision"],
                 "company_conflict", 409)
         require(row["status"]!="done", "company_work_state", 409)
@@ -317,10 +320,21 @@ class CompanyStore:
         elif change=="finish":
             require(row["kind"]=="task" and not row.get("help"), "company_work_state", 409)
             row["status"] = "done"
+            row.pop("work_reply", None)
         elif change=="help":
             note = clean(data.get("note"),400)
+            row.pop("work_reply", None)
             row["help"] = {"note":note,
                            "at":datetime.fromtimestamp(self.clock(), timezone.utc).isoformat(timespec="seconds")}
+        elif change=="reply":
+            require(row.get("help") and any(m["id"]==row.get("assignee") and m["role"] in EDIT
+                       for m in doc["members"].values()), "company_work_state", 409)
+            close = data.get("close", False)
+            require(type(close) is bool, "company_invalid")
+            row["work_reply"] = {"note":clean(data.get("note"),500), "by":member["name"],
+                                 "at":datetime.fromtimestamp(self.clock(),timezone.utc).isoformat(timespec="seconds")}
+            if close:
+                row.pop("help")
         else:
             require(row.get("help"), "company_work_state", 409)
             row.pop("help")
@@ -515,6 +529,7 @@ class CompanyStore:
                  "duration_min":duration,"project_id":project_id,"client_id":client_id,"revision":row["revision"]+1}
         if status=="done" or assignee!=row.get("assignee"):
             saved.pop("help", None)
+            saved.pop("work_reply", None)
         doc["records"][saved["id"]] = saved
         return saved
 
@@ -683,6 +698,7 @@ class CompanyStore:
                     for rec in doc["records"].values():
                         if rec["assignee"] == item_id:
                             rec.pop("help", None)
+                            rec.pop("work_reply", None)
                             rec.update(assignee=None, revision=rec["revision"]+1,
                                 status="todo" if rec["kind"]=="booking" and rec["status"]=="doing" else rec["status"])
             self.audit(doc, name, action)

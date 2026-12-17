@@ -264,3 +264,12 @@ test('Company employee workday sorts own tasks in company time without implying 
  assert.deepEqual(out.unscheduled.map(x=>[x.row.id,x.timing]),[['no date','unscheduled'],['draft','draft']]);
  assert.ok(Object.values(companyWorkday(list,null,zone,now)).every(x=>x.length===0));
 });
+
+test('Company workday shows a manager response after closing only for own work',()=>{
+ const reply={note:'Проверь второй лист',by:'Руководитель'};
+ const row=(id,assignee,more={})=>({id,assignee,title:id,kind:'task',status:'doing',work_reply:reply,...more});
+ const result=companyWorkday([row('own','m'),row('other','a'),row('open','m',{help:{note:'Ещё жду'}}),
+  row('finished','m',{status:'done'})],'m','UTC',Date.parse('2026-12-17T12:00:00Z'));
+ assert.deepEqual(result.answers.map(x=>x.row.id),['own']);
+ assert.deepEqual(result.waiting.map(x=>x.row.id),['open']);
+});
