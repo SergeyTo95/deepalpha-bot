@@ -12,6 +12,7 @@ from aiohttp import web
 from services.velia_usdt_checkout_service import (
     create_usdt_payment_intent,
     get_usdt_intent_for_user,
+    get_tron_payment_history,
     usdt_checkout_catalog,
 )
 
@@ -35,7 +36,7 @@ def _secure_html(body: str, *, csrf_token: Optional[str] = None) -> web.Response
     response.headers["X-Frame-Options"] = "DENY"
     response.headers["Referrer-Policy"] = "no-referrer"
     response.headers["Content-Security-Policy"] = (
-        "default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; "
+        "default-src 'none'; connect-src 'self'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; "
         "base-uri 'none'; form-action 'self'; frame-ancestors 'none'"
     )
     if csrf_token:
@@ -67,6 +68,9 @@ def _checkout_page(catalog: Dict[str, Any], csrf_token: str, intent: Optional[Di
         for item in networks
         if item.get("configured")
     )
+    discount = catalog.get("discount_percent")
+    discount = discount if type(discount) is int and 0 < discount < 100 else None
+    badge = f'<span class="discount">−{discount}%</span>' if discount else ""
     product_cards = []
     for product in products:
         code = html.escape(str(product.get("code") or ""), quote=True)
@@ -76,8 +80,8 @@ def _checkout_page(catalog: Dict[str, Any], csrf_token: str, intent: Optional[Di
         product_cards.append(
             f"""
             <article class="card">
-              <div><strong>{name}</strong><div class="muted">Store <s>${store}</s></div></div>
-              <div class="price">{usdt} USDT <span class="discount">−30%</span></div>
+              <div><strong>{name}</strong><div class="muted">Базовая цена <s>${store}</s></div></div>
+              <div class="price">{usdt} USDT {badge}</div>
               <form method="post" action="/velia/pay">
                 <input type="hidden" name="csrf" value="{html.escape(csrf_token, quote=True)}">
                 <input type="hidden" name="product_code" value="{code}">
@@ -125,11 +129,11 @@ def _checkout_page(catalog: Dict[str, Any], csrf_token: str, intent: Optional[Di
     )
     return f"""<!doctype html>
 <html lang="ru"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>VELIA · USDT −30%</title>
+<title>VELIA · USDT TRON</title>
 <style>
 :root{{color-scheme:dark}}*{{box-sizing:border-box}}body{{margin:0;background:#0d0d12;color:#f5f3fa;font-family:system-ui,sans-serif;padding:24px}}main{{max-width:760px;margin:auto}}h1{{font-size:34px;margin:8px 0}}.hero{{background:linear-gradient(135deg,#21194a,#15151d);padding:26px;border-radius:26px;border:1px solid #39324f}}.discount{{background:#7a5cff;color:white;border-radius:999px;padding:4px 9px;font-size:13px;font-weight:800}}.cards{{display:grid;gap:12px;margin-top:18px}}.card,.invoice{{background:#191920;border:1px solid #2d2d39;border-radius:20px;padding:18px}}.card{{display:grid;gap:12px}}.price{{font-size:21px;font-weight:800}}.muted{{color:#aaa5b5;font-size:13px;margin-top:4px}}form{{display:flex;gap:10px;flex-wrap:wrap}}select,button{{border-radius:12px;padding:12px 14px;border:1px solid #444252;background:#24242d;color:white}}button{{background:#7657ff;border:0;font-weight:800;cursor:pointer}}button:disabled{{opacity:.4;cursor:not-allowed}}.invoice{{margin:18px 0;border-color:#7657ff}}.badge{{font-weight:800;color:#a995ff}}label{{display:block;color:#aaa5b5;margin-top:12px;font-size:13px}}code{{display:block;overflow-wrap:anywhere;background:#101015;padding:12px;border-radius:10px;margin-top:5px}}.warning{{color:#ffd38b}}</style></head>
 <body><main>
-<section class="hero"><span class="discount">USDT −30%</span><h1>VELIA дешевле при оплате USDT</h1><p>Те же тарифы и Credits, но на 30% дешевле Store. Поддерживаемые сети показываются явно перед созданием счёта.</p><p class="muted">{html.escape(state_note)}</p></section>
+<section class="hero">{badge}<h1>Токены VELIA за USDT</h1><p>Скидка действует на этот пакет при оплате в сети TRON. Точная сумма указана в счёте, комиссия сети не входит в цену.</p><p class="muted">{html.escape(state_note)}</p></section>
 {intent_html}
 <section class="cards">{''.join(product_cards)}</section>
 </main></body></html>"""
@@ -176,6 +180,15 @@ def setup_velia_usdt_checkout_routes(
         )
         return _json(result, 200 if result.get("ok") else 400)
 
+    async def mobile_history(request: web.Request) -> web.Response:
+        if not mobile_api_available():
+            return _json({"ok": False, "error": "velia_mobile_api_disabled"}, 503)
+        auth = require_mobile_auth(request)
+        if not auth:
+            return _json({"ok": False, "error": "unauthorized"}, 401)
+        result = await asyncio.to_thread(get_tron_payment_history, int(auth["user_id"]))
+        return _json(result, 200 if result.get("ok") else 400)
+
     async def mobile_intent(request: web.Request) -> web.Response:
         if not mobile_api_available():
             return _json({"ok": False, "error": "velia_mobile_api_disabled"}, 503)
@@ -184,6 +197,7 @@ def setup_velia_usdt_checkout_routes(
             return _json({"ok": False, "error": "unauthorized"}, 401)
         result = await asyncio.to_thread(
             get_usdt_intent_for_user,
+    get_tron_payment_history,
             int(auth["user_id"]),
             request.match_info.get("reference", ""),
         )
@@ -235,12 +249,14 @@ def setup_velia_usdt_checkout_routes(
             return _json({"ok": False, "error": "unauthorized"}, 401)
         result = await asyncio.to_thread(
             get_usdt_intent_for_user,
+    get_tron_payment_history,
             user_id,
             request.match_info.get("reference", ""),
         )
         return _json(result, 200 if result.get("ok") else 404)
 
     app.router.add_get("/mobile-api/v1/economy/usdt/catalog", mobile_catalog)
+    app.router.add_get("/mobile-api/v1/economy/usdt/history", mobile_history)
     app.router.add_post("/mobile-api/v1/economy/usdt/intents", mobile_create_intent)
     app.router.add_get("/mobile-api/v1/economy/usdt/intents/{reference}", mobile_intent)
     app.router.add_get("/velia/pay", web_checkout)

@@ -1,24 +1,26 @@
 from __future__ import annotations
 
 import json
+import os
 import secrets
 import uuid
-from dataclasses import dataclass
-from decimal import Decimal
+from dataclasses import dataclass, replace
+from decimal import ROUND_HALF_UP, Decimal
 from typing import Any, Dict, Optional
 
 import psycopg2.extras
 
 from db.database import get_connection
 from services.payments.config import (
-    PHASE1_USDT_NETWORKS,
     USDT_DECIMALS,
     configured_phase1_networks,
     crypto_checkout_enabled,
 )
 
 
-CRYPTO_DISCOUNT_PERCENT = 30
+CRYPTO_DISCOUNT_PERCENT = 20
+PILOT_PRODUCT_CODE = "credits_800"
+PILOT_NETWORK = "tron"
 QUOTE_EXPIRY_MINUTES = 30
 MAX_OPEN_INTENTS_PER_USER = 5
 _AMOUNT_SCALE = 10 ** USDT_DECIMALS
@@ -72,6 +74,16 @@ USDT_PRODUCTS: Dict[str, UsdtProduct] = {
 }
 
 
+# The old SKU catalog is retained for fulfillment of existing invoices.
+# New offers and quotes both use this single pilot pack.
+def _pilot_product() -> UsdtProduct:
+    pack = USDT_PRODUCTS[PILOT_PRODUCT_CODE]
+    price = (pack.store_price_usd * (100 - CRYPTO_DISCOUNT_PERCENT) / 100).quantize(
+        Decimal("0.01"), rounding=ROUND_HALF_UP
+    )
+    return replace(pack, usdt_price=price)
+
+
 def _decimal_text(value: Decimal) -> str:
     return format(value.quantize(Decimal("0.01")), "f")
 
@@ -84,23 +96,29 @@ def _product_payload(product: UsdtProduct) -> Dict[str, Any]:
         "store_price_usd": _decimal_text(product.store_price_usd),
         "usdt_price": _decimal_text(product.usdt_price),
         "discount_percent": CRYPTO_DISCOUNT_PERCENT,
-        "discount_label": "USDT -30%",
+        "discount_label": f"USDT -{CRYPTO_DISCOUNT_PERCENT}%",
         "credits": product.credits,
         "subscription_days": product.subscription_days,
         "plan_code": product.plan_code,
     }
 
 
+def pilot_checkout_enabled() -> bool:
+    # Independent go-live gate: set only after the TRON receiver and credit
+    # fulfillment have both passed controlled reconciliation against the live ledger.
+    return crypto_checkout_enabled() and os.getenv("VELIA_USDT_TRON_PILOT_READY", "") == "true"
+
+
 def usdt_checkout_catalog() -> Dict[str, Any]:
     configured = configured_phase1_networks()
-    enabled = crypto_checkout_enabled()
+    enabled = pilot_checkout_enabled()
     return {
         "ok": True,
         "channel": "usdt_direct",
         "discount_percent": CRYPTO_DISCOUNT_PERCENT,
-        "discount_label": "USDT -30%",
-        "checkout_enabled": bool(enabled and configured),
-        "products": [_product_payload(product) for product in USDT_PRODUCTS.values()],
+        "discount_label": f"USDT -{CRYPTO_DISCOUNT_PERCENT}%",
+        "checkout_enabled": bool(enabled and PILOT_NETWORK in configured),
+        "products": [_product_payload(_pilot_product())],
         "networks": [
             {
                 "network": name,
@@ -108,9 +126,10 @@ def usdt_checkout_catalog() -> Dict[str, Any]:
                 "asset_identifier": config.canonical_asset_identifier,
                 "asset_decimals": config.asset_decimals,
                 "configured": bool(config.configured),
+                "checkout_ready": bool(enabled and config.configured),
             }
             for name, config in configured.items()
-            if name in PHASE1_USDT_NETWORKS
+            if name == PILOT_NETWORK
         ],
     }
 
@@ -156,6 +175,33 @@ def get_usdt_intent_for_user(user_id: int, public_reference: str) -> Dict[str, A
         conn.close()
 
 
+def get_tron_payment_history(user_id: int) -> Dict[str, Any]:
+    if int(user_id or 0) <= 0:
+        return {"ok": False, "error": "invalid_user"}
+    conn = get_connection()
+    cur = conn.cursor(cursor_factory=psycopg2.extras.RealDictCursor)
+    try:
+        cur.execute(
+            """
+            SELECT public_reference, product_code, network, asset, expected_amount_atomic,
+                   asset_decimals, status, expires_at, confirmed_at, fulfilled_at
+            FROM velia_payment_intents
+            WHERE user_id=%s AND channel='crypto' AND network='tron' AND asset='USDT'
+            ORDER BY created_at DESC, id DESC LIMIT 20
+            """,
+            (int(user_id),),
+        )
+        items = []
+        for row in cur.fetchall():
+            item = _intent_payload(dict(row))
+            item.pop("deposit_address")
+            items.append(item)
+        return {"ok": True, "items": items}
+    finally:
+        cur.close()
+        conn.close()
+
+
 def create_usdt_payment_intent(
     *,
     user_id: int,
@@ -167,16 +213,16 @@ def create_usdt_payment_intent(
     code = str(product_code or "").strip().lower()
     network_name = str(network or "").strip().lower()
     idem = str(idempotency_key or "").strip()
-    product = USDT_PRODUCTS.get(code)
+    product = _pilot_product() if code == PILOT_PRODUCT_CODE else None
     if uid <= 0:
         return {"ok": False, "error": "invalid_user"}
     if product is None:
         return {"ok": False, "error": "unknown_product"}
-    if network_name not in PHASE1_USDT_NETWORKS:
+    if network_name != PILOT_NETWORK:
         return {"ok": False, "error": "unsupported_usdt_network"}
     if not idem or len(idem) > 200:
         return {"ok": False, "error": "invalid_idempotency_key"}
-    if not crypto_checkout_enabled():
+    if not pilot_checkout_enabled():
         return {"ok": False, "error": "usdt_checkout_disabled"}
 
     config = configured_phase1_networks().get(network_name)
@@ -279,7 +325,7 @@ def create_usdt_payment_intent(
         quote_amount = Decimal(selected_atomic) / Decimal(_AMOUNT_SCALE)
         public_reference = "vpay_" + uuid.uuid4().hex
         metadata = {
-            "catalog": "economy-v0.2-usdt-v1",
+            "catalog": "personal-usdt-tron-credits-pilot-v1",
             "discount_percent": CRYPTO_DISCOUNT_PERCENT,
             "base_usdt_price": _decimal_text(product.usdt_price),
             "amount_fingerprint_atomic": selected_atomic - product.usdt_base_atomic,

@@ -106,7 +106,7 @@ jobs:
           assert "EQCxE6mUtQJKFnGfaROTKOt1lZbDiiX1kCixRv7Nw2Id_sDs" in config
           assert "USDT_DECIMALS = 6" in config
           assert "VELIA_USDT_CHECKOUT_ENABLED" in config
-          assert 'discount_label": "USDT -30%"' in checkout
+          assert "CRYPTO_DISCOUNT_PERCENT = 20" in checkout
           assert "pg_advisory_xact_lock" in checkout
           assert "expected_amount_atomic" in checkout
           assert 'transfer.finality != "finalized"' in runtime
@@ -126,7 +126,7 @@ jobs:
           assert "sign_transaction" not in payment_tree
           assert 'os.getenv("PRIVATE_KEY' not in payment_tree
           assert "send_raw_transaction" not in payment_tree.lower()
-          assert "USDT −30%" in routes
+          assert "Токены VELIA за USDT" in routes
           assert "/velia/pay" in routes
           assert "/mobile-api/v1/economy/usdt/intents" in routes
           PY

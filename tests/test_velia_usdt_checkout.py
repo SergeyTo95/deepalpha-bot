@@ -30,42 +30,100 @@ def _config(network: str, deposit: str = "deposit") -> NetworkConfig:
     )
 
 
-def test_public_usdt_catalog_is_exact_approved_minus_30_copy(monkeypatch):
+def test_catalog_lists_only_single_pilot_price_and_keeps_legacy_fulfillment(monkeypatch):
     monkeypatch.delenv("VELIA_USDT_CHECKOUT_ENABLED", raising=False)
+    monkeypatch.setattr(checkout, "configured_phase1_networks",
+                        lambda: {"tron": _config("tron"), "solana": _config("solana")})
     catalog = checkout.usdt_checkout_catalog()
-    assert catalog["discount_percent"] == 30
-    assert catalog["discount_label"] == "USDT -30%"
+    assert catalog["discount_percent"] == 20
+    assert catalog["discount_label"] == "USDT -20%"
     assert catalog["checkout_enabled"] is False
-    by_code = {item["code"]: item for item in catalog["products"]}
-    assert by_code["plus"]["store_price_usd"] == "14.99"
-    assert by_code["plus"]["usdt_price"] == "10.49"
-    assert by_code["pro"]["store_price_usd"] == "29.99"
-    assert by_code["pro"]["usdt_price"] == "20.99"
-    assert by_code["credits_100"]["usdt_price"] == "1.74"
-    assert by_code["credits_10000"]["usdt_price"] == "76.99"
+    assert [n["network"] for n in catalog["networks"]] == ["tron"]
+    pack, = catalog["products"]
+    assert (pack["code"], pack["kind"], pack["credits"]) == ("credits_800", "credits", 800)
+    assert (pack["store_price_usd"], pack["usdt_price"]) == ("12.99", "10.39")
+    assert checkout.USDT_PRODUCTS["credits_800"].credits == 800
+    assert checkout.USDT_PRODUCTS["credits_800"].usdt_price == checkout.Decimal("9.09")
+    assert checkout.USDT_PRODUCTS["plus"].usdt_price == checkout.Decimal("10.49")
+    monkeypatch.setattr(checkout, "crypto_checkout_enabled", lambda: True)
+    assert checkout.usdt_checkout_catalog()["checkout_enabled"] is False
+    monkeypatch.setenv("VELIA_USDT_TRON_PILOT_READY", "true")
+    monkeypatch.setattr(checkout, "configured_phase1_networks", lambda: {"solana": _config("solana")})
+    assert checkout.usdt_checkout_catalog()["checkout_enabled"] is False
 
 
-def test_checkout_page_visibly_says_usdt_minus_30_and_hides_address_without_intent():
-    html = checkout_routes._checkout_page(
-        {
-            "checkout_enabled": False,
-            "products": [
-                {
-                    "code": "plus",
-                    "name": "VELIA Plus",
-                    "store_price_usd": "14.99",
-                    "usdt_price": "10.49",
-                }
-            ],
-            "networks": [],
-        },
-        "csrf-token-for-test",
-    )
-    assert "USDT −30%" in html
-    assert "Store <s>$14.99</s>" in html
-    assert "10.49 USDT" in html
+def test_quote_rejects_other_products_and_networks_without_db(monkeypatch):
+    def unexpected_db():
+        raise AssertionError("blocked quote must not reach DB")
+    monkeypatch.setattr(checkout, "get_connection", unexpected_db)
+    monkeypatch.setattr(checkout, "crypto_checkout_enabled", lambda: False)
+    def quote(code, network="tron"):
+        return checkout.create_usdt_payment_intent(
+            user_id=12, product_code=code, network=network, idempotency_key="test")
+    assert quote("credits_250")["error"] == "unknown_product"
+    assert quote("plus")["error"] == "unknown_product"
+    assert quote("credits_800", "solana")["error"] == "unsupported_usdt_network"
+    assert quote("credits_800")["error"] == "usdt_checkout_disabled"
+
+
+def test_quote_stores_exact_pilot_amount_and_keeps_inflight_quotes(monkeypatch):
+    monkeypatch.setenv("VELIA_USDT_TRON_PILOT_READY", "true")
+    monkeypatch.setattr(checkout, "crypto_checkout_enabled", lambda: True)
+    monkeypatch.setattr(checkout, "configured_phase1_networks", lambda: {"tron": _config("tron")})
+    monkeypatch.setattr(checkout.secrets, "randbelow", lambda _: 136)
+    class Db:
+        row = None
+        existing = None
+        inserted = None
+        def cursor(self, **kwargs):
+            return self
+        def execute(self, query, params):
+            if "idempotency_key=%s" in query:
+                self.row = self.existing
+            elif "SELECT 1 FROM users" in query:
+                self.row = {"user": 12}
+            elif "COUNT(*)" in query:
+                self.row = {"active_count": 0}
+            elif "expected_amount_atomic=%s" in query:
+                assert params[2] == 10390137
+                self.row = None
+            elif "INSERT INTO" in query:
+                self.inserted = params
+                self.row = {"user_id": params[1], "network": params[3],
+                            "expected_amount_asset": params[5], "expected_amount_atomic": params[6]}
+        def fetchone(self): return self.row
+        def commit(self): pass
+        def close(self): pass
+        def rollback(self): pass
+    db = Db()
+    monkeypatch.setattr(checkout, "get_connection", lambda: db)
+    def quote():
+        return checkout.create_usdt_payment_intent(
+            user_id=12, product_code="credits_800", network="tron", idempotency_key="test")
+    result = quote()
+    assert result["created"] is True
+    assert result["intent"]["amount_usdt"] == "10.390137"
+    assert db.inserted[4] == checkout.Decimal("10.39")
+    assert '"discount_percent": 20' in db.inserted[-1]
+    db.existing = {"user_id": 12, "expected_amount_asset": "9.090456",
+                   "expected_amount_atomic": 9090456}
+    retry = quote()
+    assert retry["created"] is False
+    assert retry["intent"]["amount_usdt"] == "9.090456"
+
+
+def test_checkout_page_displays_offer_without_payment_instructions_when_closed(monkeypatch):
+    monkeypatch.setattr(checkout, "crypto_checkout_enabled", lambda: False)
+    monkeypatch.setattr(checkout, "configured_phase1_networks", lambda: {"tron": _config("tron")})
+    html = checkout_routes._checkout_page(checkout.usdt_checkout_catalog(), "csrf-test")
+    assert "−20%" in html
+    assert "Базовая цена <s>$12.99</s>" in html
+    assert "10.39 USDT" in html
     assert "Адрес оплаты не выдаётся" in html
-    assert "Google" not in html
+    assert "VELIA Plus" not in html
+    assert "Счёт создан" not in html
+    assert "−30%" not in html
+    assert "disabled>Оплатить USDT" in html
 
 
 def test_quote_source_uses_locked_unique_micro_usdt_fingerprint_and_abuse_guards():
@@ -213,6 +271,7 @@ def test_usdt_routes_register_direct_web_and_separate_mobile_api():
     assert ("GET", "/velia/pay") in paths
     assert ("POST", "/velia/pay") in paths
     assert ("GET", "/mobile-api/v1/economy/usdt/catalog") in paths
+    assert ("GET", "/mobile-api/v1/economy/usdt/history") in paths
     assert ("POST", "/mobile-api/v1/economy/usdt/intents") in paths
 
 
