@@ -4,6 +4,7 @@ import hmac
 import logging
 import os
 import re
+import time
 from urllib.parse import urlsplit
 
 from aiohttp import ClientError, ClientSession, ClientTimeout, web
@@ -17,6 +18,27 @@ LOG = logging.getLogger(__name__)
 OPAQUE = re.compile(r"[A-Za-z0-9_-]{43}")
 EMAIL = re.compile(r"[a-z0-9_!#$%&'*+/=?^`{|}~-]+(?:\.[a-z0-9_!#$%&'*+/=?^`{|}~-]+)*@"
                    r"(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?")
+
+
+TRANSFER_TTL = 300
+TRANSFER_PROOF = re.compile(r"([A-Za-z0-9_-]{1,255})\.([0-9]{1,12})\.([0-9a-f]{64})")
+
+
+def transfer_proof(key, user_id, subject, issued):
+    message = f"velia-google-transfer-v1:{user_id}:{subject}:{issued}"
+    signature = hmac.digest(key.encode(), message.encode(), "sha256").hex()
+    return f"{subject}.{issued}.{signature}"
+
+
+def verified_transfer_subject(key, user_id, proof):
+    match = TRANSFER_PROOF.fullmatch(proof) if isinstance(proof, str) else None
+    if match:
+        subject, issued, _ = match.groups()
+        age = int(time.time()) - int(issued)
+        if 0 <= age <= TRANSFER_TTL and hmac.compare_digest(
+                proof, transfer_proof(key, user_id, subject, issued)):
+            return subject
+    raise store.SignInError("signin_transfer_expired", 409)
 
 
 def bridge_key():
@@ -131,6 +153,14 @@ def setup_web_signin_authority(app, *, json_response, available, read_json, bear
                 if not member:
                     raise store.SignInError("unauthorized", 401)
                 link_user_id = member["user_id"]
+            if action == "google_transfer_confirm" and google:
+                if link_user_id is None:
+                    raise store.SignInError("unauthorized", 401)
+                if set(body) != {"action", "link_token", "proof"}:
+                    raise store.SignInError("signin_invalid_request", 400)
+                subject = verified_transfer_subject(key, link_user_id, body["proof"])
+                await asyncio.to_thread(store.move_legacy_google_identity, subject, link_user_id)
+                return json_response({"ok": True, "linked": True})
             if action == "email_start" and mail:
                 email = normalize_email(body.get("email"))
                 challenge, code = await asyncio.to_thread(store.start_email, email, link_user_id, key)
@@ -158,8 +188,15 @@ def setup_web_signin_authority(app, *, json_response, available, read_json, bear
                 provider = "google"
             else:
                 raise store.SignInError("signin_unavailable", 503)
-            user_id = await asyncio.to_thread(store.resolve_identity, provider, subject,
-                email=email, name=name, link_user_id=link_user_id)
+            offer = provider == "google" and link_user_id is not None and bool(email) and body.get("allow_transfer") is True
+            try:
+                user_id = await asyncio.to_thread(store.resolve_identity, provider, subject,
+                    email=email, name=name, link_user_id=link_user_id, offer_legacy_transfer=offer)
+            except store.SignInError as exc:
+                if exc.code != "signin_transfer_review" or not offer:
+                    raise
+                proof = transfer_proof(key, link_user_id, subject, int(time.time()))
+                return json_response({"ok": True, "transfer_proof": proof})
             if link_user_id is not None:
                 return json_response({"ok": True, "linked": True})
             result = await asyncio.to_thread(issue_web_identity_session, user_id, device_id=device)

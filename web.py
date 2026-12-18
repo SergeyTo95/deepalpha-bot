@@ -1762,13 +1762,6 @@ def _oauth_html(message):
     ), content_type="text/html")
 
 
-def _google_user_id(provider_sub):
-    # Stable high-range BIGINT namespace to avoid collisions with Telegram numeric IDs.
-    digest = hashlib.sha256(("google:" + provider_sub).encode("utf-8")).digest()
-    value = int.from_bytes(digest[:8], "big") & ((1 << 62) - 1)
-    return (1 << 61) + value
-
-
 async def handle_google_callback(request):
     from services.velia_workspace_oauth_routes import google_callback_target
     if len(request.query.getall('state', [])) == 1:
@@ -1827,21 +1820,13 @@ async def handle_google_callback(request):
     name = str(profile.get("name", "") or "").strip()
     picture = str(profile.get("picture", "") or "").strip()
 
-    account = get_web_account("google", provider_sub)
-    if account and account.get("user_id"):
-        user_id = int(account.get("user_id"))
-    else:
-        user_id = _google_user_id(provider_sub)
-        username = email.split("@", 1)[0] if email and "@" in email else ""
-        ensure_user(user_id, username, name)
-
-    link_web_account(
-        user_id,
-        provider="google",
-        provider_sub=provider_sub,
-        email=email,
-        name=name,
-        avatar_url=picture,
+    # Resolve under the same lock as the VELIA transfer. A stale legacy
+    # callback must never overwrite the newly confirmed account mapping.
+    from services.velia_web_signin_store import resolve_identity
+    user_id = await asyncio.to_thread(
+        resolve_identity, "google", provider_sub,
+        email=email, name=name, avatar_url=picture,
+        legacy_username=email.split("@", 1)[0] if "@" in email else "",
     )
 
     session_token = create_web_session(

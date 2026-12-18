@@ -95,7 +95,8 @@ def google_legacy_user_id(subject):
     return (1 << 61) + (int.from_bytes(digest[:8], "big") & ((1 << 62) - 1))
 
 
-def resolve_identity(provider, subject, *, email="", name="", avatar_url=None, link_user_id=None):
+def resolve_identity(provider, subject, *, email="", name="", avatar_url=None,
+                     link_user_id=None, offer_legacy_transfer=False, legacy_username=""):
     now = datetime.now(timezone.utc).isoformat()
     with closing(get_connection()) as conn, conn, conn.cursor() as cur:
         cur.execute("SELECT pg_advisory_xact_lock(hashtextextended(%s, 0))",
@@ -105,6 +106,9 @@ def resolve_identity(provider, subject, *, email="", name="", avatar_url=None, l
         account = cur.fetchone()
         if account:
             if link_user_id is not None and link_user_id != account[0]:
+                if (offer_legacy_transfer and provider == "google"
+                        and account[0] == google_legacy_user_id(subject)):
+                    raise SignInError("signin_transfer_review", 409)
                 raise SignInError("signin_identity_in_use", 409)
             if avatar_url is not None:
                 cur.execute("""
@@ -123,10 +127,32 @@ def resolve_identity(provider, subject, *, email="", name="", avatar_url=None, l
                 user_id = cur.fetchone()[0]
             cur.execute("""
                 INSERT INTO users(user_id, username, first_name, created_at, updated_at)
-                VALUES (%s, '', %s, %s, %s)
-            """, (user_id, name or "Аккаунт VELIA", now, now))
+                VALUES (%s, %s, %s, %s, %s)
+            """, (user_id, legacy_username, name or "Аккаунт VELIA", now, now))
         cur.execute("""
             INSERT INTO web_accounts(user_id, provider, provider_sub, email, name, avatar_url, created_at, updated_at)
             VALUES (%s, %s, %s, %s, %s, %s, %s, %s)
         """, (user_id, provider, subject, email, name, avatar_url or "", now, now))
         return user_id
+
+
+
+def move_legacy_google_identity(subject, destination_user_id):
+    # Use the same lock as resolve_identity: an OAuth subject can never
+    # be unbound between accounts or reassigned twice by concurrent requests.
+    source_user_id = google_legacy_user_id(subject)
+    if source_user_id == destination_user_id:
+        raise SignInError("signin_identity_in_use", 409)
+    with closing(get_connection()) as conn, conn, conn.cursor() as cur:
+        cur.execute("SELECT pg_advisory_xact_lock(hashtextextended(%s, 0))",
+                    (f"velia-signin:google:{subject}",))
+        cur.execute("SELECT 1 FROM users WHERE user_id=%s FOR KEY SHARE", (destination_user_id,))
+        if not cur.fetchone():
+            raise SignInError("unauthorized", 401)
+        cur.execute("""
+            UPDATE web_accounts SET user_id=%s, updated_at=%s
+            WHERE provider='google' AND provider_sub=%s AND user_id=%s
+            RETURNING user_id
+        """, (destination_user_id, datetime.now(timezone.utc).isoformat(), subject, source_user_id))
+        if cur.fetchone() != (destination_user_id,):
+            raise SignInError("signin_transfer_expired", 409)
