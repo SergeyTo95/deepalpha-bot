@@ -298,7 +298,7 @@ class CompanyStore:
 
     @staticmethod
     def record_view(row, member):
-        private = {"help","work_reply","work_steps","completed_at","deadline_request","deadline_result","work_review"}
+        private = {"assignment_notice","help","work_reply","work_steps","completed_at","deadline_request","deadline_result","work_review"}
         visible = {k:v for k,v in row.items() if k not in private}
         if member["role"] in ADMIN or (member["role"] in EDIT and row.get("assignee")==member["id"]):
             visible.update({k:row[k] for k in private if row.get(k)})
@@ -618,6 +618,12 @@ class CompanyStore:
             saved.pop("work_review", None)
         if assignee!=row.get("assignee"):
             saved.pop("work_steps", None)
+            saved.pop("assignment_notice", None)
+            if assignee and saved["kind"] == "task" and status != "done":
+                saved["assignment_notice"] = {
+                    "at": datetime.fromtimestamp(self.clock(), timezone.utc).isoformat(timespec="seconds"),
+                    "revision": saved["revision"],
+                }
         doc["records"][saved["id"]] = saved
         return saved
 
@@ -785,6 +791,7 @@ class CompanyStore:
                     self.q(cur, "DELETE FROM velia_company_members_v1 WHERE company=? AND actor=?", cid, key)
                     for rec in doc["records"].values():
                         if rec["assignee"] == item_id:
+                            rec.pop("assignment_notice", None)
                             rec.pop("help", None)
                             rec.pop("work_reply", None)
                             rec.pop("work_steps", None)

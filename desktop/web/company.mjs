@@ -564,6 +564,31 @@ export function companyWorkAnswers(records,memberId,instant=Date.now()){
  waiting.sort((a,b)=>a.time-b.time||a.row.title.localeCompare(b.row.title,'ru'));
  return {answers,waiting};
 }
+export function companyNoticeEntries(records,memberId,role,instant=Date.now()){
+ const own=Boolean(memberId)&&['owner','manager','member'].includes(role);
+ const manager=['owner','manager'].includes(role), result=new Map();
+ const now=Number(instant),cutoff=now-7*86400000;
+ const add=(row,kind,label,time,section,version='')=>{
+  if(!Number.isFinite(time)||time<cutoff||time>now+120000||typeof row.id!=='string')return;
+  const id=[kind,row.id,time,version].join(':');
+  result.set(id,{id,rowId:row.id,title:row.title,label,time,section});
+ };
+ if(own){
+  for(const row of records){
+   if(row.assignee!==memberId||row.kind!=='task'||row.status==='done')continue;
+   const stamp=row.assignment_notice;
+   if(stamp&&Number.isInteger(stamp.revision))add(row,'assignment','Назначена задача',Date.parse(stamp.at),'tasks',stamp.revision);
+  }
+  for(const x of companyWorkAnswers(records,memberId,now).answers)add(x.row,'answer-'+x.kind,x.title,x.time,'tasks');
+ }
+ if(manager){
+  for(const x of companyDecisionInbox(records,now)){
+   if(x.kind==='help'&&x.row.work_reply)continue;
+   add(x.row,'decision-'+x.kind,DECISIONS[x.kind],x.time,'today');
+  }
+ }
+ return [...result.values()].sort((a,b)=>b.time-a.time||a.id.localeCompare(b.id)).slice(0,100);
+}
 export function mountCompanyWorkspace(root,{account,currentAccount,signal,isCurrent=()=>true,request=companyClient(account,currentAccount),onUnauthorized=()=>{},entrySection=null}){
  const doc=root.ownerDocument;
  const el=(tag,text,css)=>{const n=doc.createElement(tag);if(text!==undefined)n.textContent=text;if(css)n.className=css;return n;};
@@ -580,6 +605,7 @@ export function mountCompanyWorkspace(root,{account,currentAccount,signal,isCurr
  const say=(value)=>{state.textContent=value;state.hidden=!value;};
  let listSeq=0,viewSeq=0,selected=null,busy=false,clearVisual=null;
  let activeSection='today',activeTool=null;
+ const readNotices=new Map();
  function unmountVisual(){clearVisual?.();clearVisual=null;}
  signal?.addEventListener('abort',unmountVisual,{once:true});
  let pendingEntry=['home','workday','decisions','answers','assign','submit','review'].includes(entrySection)?entrySection:null;
@@ -653,7 +679,8 @@ export function mountCompanyWorkspace(root,{account,currentAccount,signal,isCurr
   const code=el('p');code.append(el('span','Твой код для приглашений: '),el('code',inviteCode||'Недоступен'));
   const copy=btn('Скопировать код',async()=>{try{await doc.defaultView.navigator.clipboard.writeText(inviteCode);if(alive())say('Код скопирован.');}
    catch{if(alive())say('Не удалось скопировать. Выдели код вручную.');}});
-  const inbox=folds(invites.length?'Приглашения · '+invites.length:'Приглашения и мой код');
+  const inbox=folds(invites.length?'Новые приглашения · '+invites.length:'Приглашения и мой код');
+  if(invites.length)inbox.classList.add('company-incoming-invites');
   inbox.open=Boolean(invites.length)||!companies.length;
   inbox.append(code);if(accountCode.test(inviteCode||''))inbox.append(copy);
   if(!invites.length)inbox.append(el('p','Нет новых приглашений.','field-hint'));
@@ -1924,7 +1951,8 @@ export function mountCompanyWorkspace(root,{account,currentAccount,signal,isCurr
   for(const node of [center,answers,myDay,dailyDigest,helpDesk,deadlineDesk,reviewDesk,dispatch,board,calendar,shifts,payments,economics,editorial,contracts,visual,plan,aiDraft]){
    if(node?.tagName==='DETAILS')node.classList.add('company-panel');
   }
-  workspace.replaceChildren(header,navigation,...views.values());
+  const notices=makeNotices();
+  workspace.replaceChildren(header,navigation,...(notices?[notices]:[]),...views.values());
   showSection(activeSection,activeTool);
 
   if(pendingEntry){
@@ -1934,6 +1962,62 @@ export function mountCompanyWorkspace(root,{account,currentAccount,signal,isCurr
    if(typeof target==='function')target();
    else if(target)jump(target);
    else say('Этот экран недоступен для твоей роли в компании.');
+  }
+
+  function makeNotices(){
+   const entries=companyNoticeEntries(records,packet.member_id,role);
+   if(!entries.length)return null;
+   // Store only seen event IDs, not task names, descriptions or replies.
+   const storageKey='velia-company-notices-v1:'+account+':'+company.id+':'+packet.member_id;
+   const keep=keys=>keys.filter(value=>typeof value==='string'&&value.length<=140).slice(-300);
+   if(!readNotices.has(storageKey)){
+    let saved=[];
+    try{const data=JSON.parse(doc.defaultView.localStorage.getItem(storageKey)||'[]');if(Array.isArray(data))saved=keep(data);}catch{}
+    readNotices.set(storageKey,new Set(saved));
+   }
+   const seen=readNotices.get(storageKey);
+   const panel=folds('Уведомления'),title=panel.firstElementChild;
+   panel.classList.add('company-notices');
+   const list=el('ul'),viewButtons=new Map();
+   panel.append(list);
+   const all=btn('Отметить все прочитанными',()=>mark(entries.map(e=>e.id)));
+   panel.append(all);
+   function renderState(){
+    const unread=entries.filter(e=>!seen.has(e.id));
+    title.textContent=unread.length?'Уведомления · '+unread.length:'Уведомления';
+    all.hidden=!unread.length;
+    for(const [section,button] of navButtons){
+     const count=unread.filter(e=>e.section===section).length;
+     button.classList.toggle('company-nav-new',Boolean(count));
+     if(count)button.setAttribute('aria-description','Новых уведомлений: '+count);
+     else button.removeAttribute('aria-description');
+    }
+    for(const [id,{row,state}] of viewButtons){
+     row.classList.toggle('company-notice-unread',!seen.has(id));
+     state.hidden=seen.has(id);
+    }
+   }
+   function mark(ids){
+    for(const id of ids)seen.add(id);
+    const retained=keep([...seen]);
+    seen.clear();retained.forEach(id=>seen.add(id));
+    try{doc.defaultView.localStorage.setItem(storageKey,JSON.stringify(retained));}catch{}
+    renderState();
+   }
+   for(const entry of entries){
+    const row=el('li'),flag=el('span','Новое','company-notice-label'),open=btn('',()=>{
+     const target=entry.id.startsWith('decision-')
+      ?decisionTargets.get(entry.id.split(':',1)[0].slice(9)+':'+entry.rowId)
+      :null;
+     const link=target||recordLinks.get(entry.rowId)?.item;
+     if(!link?.isConnected||!alive())return;
+     mark([entry.id]);panel.open=false;jump(link);
+    });
+    open.append(el('strong',entry.label+': '+entry.title),
+     el('small',shownDate(new Date(entry.time).toISOString(),zone)),flag);
+    viewButtons.set(entry.id,{row,state:flag});row.append(open);list.append(row);
+   }
+   renderState();return panel;
   }
 
   function recordForm(row,draft,companyClock=false){

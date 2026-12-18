@@ -2379,8 +2379,27 @@ dialog::backdrop {
   padding: 6px 0; text-align: start; background: transparent; white-space: normal;
 }
 .company-today-row > strong { font-variant-numeric: tabular-nums; padding-inline-end: 2px; }
-.company-next-action { margin-block-start: 11px; }
-.company-next-action p { margin: 4px 0; }
+.company-next-action { margin-block-start: 13px; display: grid; gap: 7px; justify-items: start; }
+.company-next-action p { margin: 0; }
+.company-next-action > button { margin-block: 2px; }
+.company-shell .company-sections > button.company-nav-new { position: relative; padding-inline-end: 8px; }
+.company-nav-new::after {
+  content: ''; position: absolute; inset-block-start: 6px; inset-inline-end: 6px;
+  width: 5px; height: 5px; border-radius: 50%; background: currentColor;
+}
+.company-shell .company-notices { margin: 0 0 9px; padding: 0 12px; border: 1px solid var(--border); border-radius: 12px; }
+.company-notices > summary { min-height: 44px; padding: 9px 0; cursor: pointer; font-weight: 650; }
+.company-notices[open] { padding-bottom: 9px; }
+.company-notices > ul { max-height: min(50vh, 26rem); overflow: auto; margin: 0 0 7px; padding: 0; list-style: none; }
+.company-notices li + li { border-top: 1px solid var(--border); }
+.company-shell .company-notices li button {
+  position: relative; display: grid; gap: 2px; width: 100%; min-height: 46px; padding: 7px 8px;
+  border: 0; text-align: start; white-space: normal; overflow-wrap: anywhere; background: transparent;
+}
+.company-shell .company-notice-unread button { background: var(--hover); }
+.company-notices small, .company-notice-label { color: var(--soft); }
+.company-notice-label { font-size: .8em; }
+.company-shell .company-incoming-invites > summary { color: var(--text); font-weight: 700; }
 .company-shell .company-front-action, .company-task-actions button, .company-tool-back { min-height: 44px; }
 .company-shell .company-quiet-form:not([open]) { display: none; }
 .company-client-filters { margin-block-start: 8px; }
