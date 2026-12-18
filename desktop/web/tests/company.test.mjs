@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {spawnSync} from 'node:child_process';
-import {companyClient,companyBrief,companyError,validateCompanyDraft,companyBoard,companyCalendarAnchor,companyCalendarShift,companyCalendarWeek,companyMinorAmount,companyPlanDate,companyPlanCandidate,companyPlanTitles,companyDispatchDay,companyEditorialText,companyContractDiff,companyContractReport,companyEconomicsPoints,companyEconomicsScenario,companyEconomicsSummary,companyGettingStarted,companyWorkday,companyManagerDigest,companyDigestNumbers,companyDecisionInbox,companyWorkAnswers} from '../company.mjs';
+import {companyClient,companyBrief,companyError,validateCompanyDraft,companyBoard,companyCalendarAnchor,companyCalendarShift,companyCalendarWeek,companyMinorAmount,companyPlanDate,companyPlanCandidate,companyPlanTitles,companyDispatchDay,companyEditorialText,companyContractDiff,companyContractReport,companyEconomicsPoints,companyEconomicsScenario,companyEconomicsSummary,companyGettingStarted,companyTemplateOptions,companyPlaybook,companyWorkday,companyManagerDigest,companyDigestNumbers,companyDecisionInbox,companyWorkAnswers} from '../company.mjs';
 
 test('Company endpoint sends CSRF and immutable account on all writes, aborts stale response',async()=>{
  const account='0'.repeat(24);let active=account;
@@ -323,4 +323,24 @@ test('Company decision center keeps separate requests, overdue first, and answer
  assert.deepEqual(inbox.answers.map(x=>x.row.id),['accepted','feedback']);
  assert(inbox.waiting.some(x=>x.row.id==='feedback'&&x.kind==='help'));
  assert.equal(companyWorkAnswers(rows,null,now).answers.length,0);
+});
+
+test('each new industry has a mapped record form and an editable, no-model starter plan',()=>{
+ const types={retail:'deal',beauty:'booking',repair:'booking',logistics:'booking',agency:'project',training:'booking'};
+ const options=companyTemplateOptions();
+ assert.equal(Object.keys(options).length,11);
+ for(const [key,kind] of Object.entries(types)){
+  const p=companyPlaybook(key);
+  assert.equal(p.key,key);
+  assert.equal(p.label,options[key]);
+  assert.equal(p.first.kind,kind);
+  assert.ok(p.labels[kind]);
+  assert.equal(new Set(p.plan).size,3);
+  assert.ok(p.plan.every(title=>title.length>0&&title.length<=150));
+  assert.equal(companyGettingStarted(key,'owner')[0].kind,kind);
+  assert.deepEqual(companyGettingStarted(key,'viewer'),[]);
+  p.plan[0]='changed draft';
+  assert.notEqual(companyPlaybook(key).plan[0],'changed draft');
+ }
+ assert.equal(companyPlaybook('__proto__').key,'general');
 });

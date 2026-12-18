@@ -22,7 +22,10 @@ LOG = logging.getLogger(__name__)
 ROLES = {"owner", "manager", "member", "viewer"}
 EDIT = {"owner", "manager", "member"}
 ADMIN = {"owner", "manager"}
-TEMPLATES = {"general", "florist", "cleaning", "carwash", "venture"}
+TEMPLATES = {
+    "general", "florist", "cleaning", "carwash", "venture",
+    "retail", "beauty", "repair", "logistics", "agency", "training",
+}
 KINDS = {"project", "task", "booking", "deal"}
 STATES = {"todo", "doing", "done"}
 CLIENT_STATES = {"lead","active","archived"}

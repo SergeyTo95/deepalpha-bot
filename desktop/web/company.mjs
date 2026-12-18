@@ -10,17 +10,46 @@ const PR_KINDS={post:'Пост',review:'Ответ на отзыв',announcement
 const PR_CHANNELS={social:'Соцсети',telegram:'Telegram',website:'Сайт',reviews:'Площадка отзывов',other:'Другое'};
 const PR_STATES={draft:'Черновик',review:'На согласовании',approved:'Согласовано'};
 const WORK_DAYS=['Понедельник','Вторник','Среда','Четверг','Пятница','Суббота','Воскресенье'];
-const TEMPLATES={general:'Универсальная',florist:'Цветочный магазин',cleaning:'Клининг',carwash:'Автомойка',venture:'Венчурный фонд'};
+const TEMPLATE_GROUPS={
+ 'Торговля и доставка':{florist:'Цветочный магазин',retail:'Магазин / интернет-магазин',logistics:'Доставка / логистика'},
+ 'Запись и выезд':{cleaning:'Клининг',carwash:'Автомойка',beauty:'Салон / барбершоп',repair:'Ремонт / выездной сервис',training:'Школа / курсы'},
+ 'Проекты и сделки':{agency:'Агентство / студия',venture:'Венчурный фонд'},
+};
+const TEMPLATES={general:'Универсальная / свой бизнес',...Object.assign({},...Object.values(TEMPLATE_GROUPS))};
 const ONBOARDING={
  general:{kind:'project',title:'Добавить первый проект',hint:'Например, запуск новой услуги. Позже к проекту можно привязать задачи и назначить команду.',example:'Запуск новой услуги'},
  florist:{kind:'booking',title:'Добавить первый заказ на доставку',hint:'Укажи, какой букет нужен и к какому времени. Потом назначь ответственного.',example:'Доставка букета для клиента'},
  cleaning:{kind:'booking',title:'Добавить первый выезд',hint:'Укажи время начала и длительность. Ответственного можно выбрать позже.',example:'Уборка офиса после ремонта'},
  carwash:{kind:'booking',title:'Добавить первую запись на мойку',hint:'Укажи услугу, время начала и длительность записи.',example:'Химчистка салона'},
  venture:{kind:'deal',title:'Добавить первую инвестсделку',hint:'Запиши название компании и следующий шаг. Назначь ответственного, когда будет понятно, кто ведёт сделку.',example:'Первичная встреча с командой'},
+ retail:{kind:'deal',title:'Добавить первый заказ',hint:'Запиши заказ и привяжи клиента. Комплектацию можно вести задачами, а отгрузку — в календаре.',example:'Заказ №104 · комплект для клиента'},
+ beauty:{kind:'booking',title:'Добавить первую запись клиента',hint:'Выбери услугу, мастера и время. Проверь окно по рабочим часам и броням.',example:'Стрижка и укладка'},
+ repair:{kind:'booking',title:'Добавить первый выезд мастера',hint:'Укажи задачу, время и мастера. Договорённости можно сохранить в карточке клиента.',example:'Диагностика оборудования на объекте'},
+ logistics:{kind:'booking',title:'Добавить первый рейс',hint:'Укажи время отправления, длительность и ответственного. Рейс появится в календаре.',example:'Доставка груза на склад клиента'},
+ agency:{kind:'project',title:'Добавить первый клиентский проект',hint:'Создай проект, привяжи клиента и добавь задачи с дедлайнами.',example:'Запуск сайта для клиента'},
+ training:{kind:'booking',title:'Добавить первое занятие',hint:'Укажи преподавателя, время и длительность. Подготовку занятия можно вести в задачах.',example:'Пробный урок по английскому'},
 };
+const SERVICE_PLAYBOOKS={
+ general:{summary:'Проекты, задачи, клиенты и записи. Не нужно подгонять работу под отрасль.',labels:{},plan:['Уточнить результат и критерии готовности','Назначить ответственного','Сверить сроки и проверить результат']},
+ florist:{summary:'Доставка по времени, карточки клиентов и подготовка заказов.',labels:{booking:'Заказ / доставка'},plan:['Подтвердить состав букета и пожелания','Собрать и проверить заказ','Подготовить доставку и отметить вручение']},
+ cleaning:{summary:'Выезды, график бригад и контроль выполненной уборки.',labels:{booking:'Выезд'},plan:['Уточнить объём работ и доступ на объект','Подготовить бригаду и материалы','Проверить результат по списку работ']},
+ carwash:{summary:'Запись на услуги, рабочие часы и загрузка сотрудников.',labels:{booking:'Запись на мойку'},plan:['Подтвердить услугу и время записи','Подготовить пост и расходники','Проверить результат перед выдачей']},
+ venture:{summary:'Инвестсделки, контрагенты и задачи по проверке материалов.',labels:{deal:'Инвестсделка'},plan:['Собрать материалы команды','Подготовить вопросы к встрече','Зафиксировать результаты проверки и следующий шаг']},
+ retail:{summary:'Заказы клиентов, задачи на комплектацию и отгрузка по календарю.',labels:{deal:'Заказ',booking:'Отгрузка'},plan:['Подтвердить состав и условия заказа','Собрать и проверить комплектацию','Передать заказ на отгрузку и обновить статус']},
+ beauty:{summary:'Записи клиентов, расписание мастеров и подготовка рабочего места.',labels:{booking:'Запись клиента'},plan:['Уточнить услугу и пожелания клиента','Проверить окно мастера и подготовить место','Отметить оказанную услугу']},
+ repair:{summary:'Выезды мастеров, диагностика и контроль сдачи работ.',labels:{booking:'Выезд мастера',deal:'Заявка / смета'},plan:['Уточнить неисправность и доступ к объекту','Провести диагностику и согласовать объём работ','Проверить результат и подготовить сдачу']},
+ logistics:{summary:'Рейсы, нагрузка команды и карточки заказчиков. Без GPS и расчёта маршрутов.',labels:{booking:'Рейс',deal:'Заявка на перевозку'},plan:['Сверить груз, адреса и окна погрузки','Назначить ответственного и проверить документы','Подтвердить сдачу груза']},
+ agency:{summary:'Клиентские проекты, этапы, задачи и приёмка результатов.',labels:{project:'Клиентский проект'},plan:['Собрать бриф и согласовать результат','Разбить проект на этапы и назначить ответственных','Предъявить результат и собрать обратную связь']},
+ training:{summary:'Занятия в календаре, карточки учеников и задачи преподавателей.',labels:{booking:'Занятие',project:'Курс'},plan:['Уточнить уровень и цель занятия','Подготовить материалы и практику','Зафиксировать результат и следующий шаг']},
+};
+export function companyTemplateOptions(){return {...TEMPLATES};}
+export function companyPlaybook(template){
+ const key=Object.hasOwn(ONBOARDING,template)?template:'general',data=SERVICE_PLAYBOOKS[key];
+ return {key,label:TEMPLATES[key],summary:data.summary,first:{...ONBOARDING[key]},labels:{...TYPES,...data.labels},plan:[...data.plan]};
+}
 export function companyGettingStarted(template,role,state={}){
  if(!['owner','manager','member'].includes(role))return [];
- const config=ONBOARDING[Object.hasOwn(ONBOARDING,template)?template:'general'];
+ const config=companyPlaybook(template).first;
  const manages=role==='owner'||role==='manager',steps=[];
  if(!state.hasRecords)steps.push({id:'record',...config});
  if(manages&&!state.hasPeople)steps.push(state.hasInvites?
@@ -592,11 +621,25 @@ export function mountCompanyWorkspace(root,{account,currentAccount,signal,isCurr
   const create=folds('Создать компанию'),name=input('text','',{required:true,minLength:2,maxLength:120});
   const template=select(TEMPLATES,'general'),description=el('textarea'),save=el('button','Создать компанию','feature-primary');
   description.maxLength=700;description.rows=2;
+  description.placeholder='Например: ремонт техники с выездом к клиенту';
+  const defaultOption=template.options[0];
+  template.replaceChildren(defaultOption);
+  for(const [name,options] of Object.entries(TEMPLATE_GROUPS)){
+   const group=el('optgroup');group.label=name;
+   for(const [key,label] of Object.entries(options)){const opt=el('option',label);opt.value=key;group.append(opt);}
+   template.append(group);
+  }
+  const preview=el('p',undefined,'field-hint');preview.setAttribute('aria-live','polite');
+  const showTemplate=()=>{
+   const plan=companyPlaybook(template.value);
+   preview.textContent=plan.summary+' Первый шаг: «'+plan.first.title+'».';
+  };
+  template.onchange=showTemplate;showTemplate();
   const f=fillForm(save,async()=>{
    const result=await mutate('companies','POST',{name:name.value.trim(),description:description.value.trim(),template:template.value,timezone:zoneOf()},{guard:save,reload:false});
    if(result?.company?.id&&alive()){selected=result.company.id;await loadHome();}
   });
-  f.append(field('Название компании',name),field('Чем занимается компания',description),field('Шаблон',template),el('p','Часовой пояс компании: '+zoneOf()+'.','field-hint'),save);
+  f.append(field('Название компании',name),field('Чем занимается компания',description),field('Тип компании',template),preview,el('p','Часовой пояс компании: '+zoneOf()+'.','field-hint'),save);
   create.open=!companies.length&&!invites.length;create.append(f);
   areaActions.append(btn('Обновить',()=>{if(!busy)say('Обновляю…');if(!busy)void loadHome().then(()=>{if(alive()&&state.textContent==='Обновляю…')say('');});}));
   area.append(areaActions);
@@ -637,10 +680,11 @@ export function mountCompanyWorkspace(root,{account,currentAccount,signal,isCurr
   const header=card(company.name);header.classList.add('company-hero');
   header.prepend(el('span','Рабочее пространство','company-eyebrow'));
   const meta=el('div',undefined,'company-meta');
-  for(const label of [TEMPLATES[company.template]||'Универсальная',ROLES[role]||'Наблюдатель',zone])meta.append(el('span',label));
+  const playbook=companyPlaybook(company.template);
+  for(const label of [playbook.label,ROLES[role]||'Наблюдатель',zone])meta.append(el('span',label));
   header.append(meta);
   if(company.description)header.append(el('p',company.description,'company-description'));
-  const labels={...TYPES,...({florist:{booking:'Заказ / доставка'},cleaning:{booking:'Выезд'},carwash:{booking:'Запись на мойку'},venture:{deal:'Инвестсделка'}}[company.template]||{})};
+  const labels=playbook.labels;
   const recordLinks=new Map(),decisionTargets=new Map();
   const briefCard=card(manages?'Руководитель компании':'Помощник компании'),briefHost=el('div'),actions=el('div',undefined,'feature-actions');
   const brief=companyBrief(records,zone);
@@ -680,7 +724,7 @@ export function mountCompanyWorkspace(root,{account,currentAccount,signal,isCurr
    text.maxLength=700;text.required=true;text.rows=3;
    text.placeholder={florist:'Например: доставить букет в пятницу',cleaning:'Например: уборка офиса в пятницу',
     carwash:'Например: клиент хочет химчистку в пятницу после обеда',venture:'Например: встреча по сделке с новой командой'}[company.template]
-    ||'Например: подготовить смету для нового проекта';
+    ||'Например: '+playbook.first.example;
    const submit=el('button','Подготовить черновик','feature-primary');
    const form=fillForm(submit,async()=>{
     const source=text.value.trim();
@@ -706,7 +750,7 @@ export function mountCompanyWorkspace(root,{account,currentAccount,signal,isCurr
    goal.maxLength=700;goal.rows=3;goal.required=true;
    goal.placeholder={florist:'В субботу подготовить и доставить 30 букетов',cleaning:'Подготовить бригаду к уборке офиса',
     carwash:'Подготовить мойку к открытию второго поста',venture:'Подготовить встречу с основателями'}[company.template]
-    ||'Подготовить запуск нового проекта';
+    ||playbook.plan[0];
    const draw=titles=>{
     const token=doc.defaultView.crypto.randomUUID().replaceAll('-',''),rows=[];
     const draftRows=el('div'),project=select({'':'Без проекта',...Object.fromEntries(records.filter(r=>r.kind==='project'&&r.status!=='done').map(r=>[r.id,r.title]))});
@@ -768,11 +812,12 @@ export function mountCompanyWorkspace(root,{account,currentAccount,signal,isCurr
     }finally{busy=false;submit.disabled=false;}
    });
    form.append(field('Цель компании',goal),el('p','Велия получит только эту фразу, не задачи, состав команды или финансы. Не вставляй личные данные.','field-hint'),submit);
-   panel.append(form,btn('Составить план вручную',()=>{if(!busy)draw(['']);}),preview);return panel;
+   const preset=btn('Готовый план для моего бизнеса',()=>{if(!busy){draw(playbook.plan);preview.querySelector('input')?.focus();}});
+   panel.append(form,btn('Составить план вручную',()=>{if(!busy)draw(['']);}),preset,preview);return panel;
   }
   const objects=card('Работа компании'),groups=el('div');
-  const first=ONBOARDING[Object.hasOwn(ONBOARDING,company.template)?company.template:'general'];
-  const mainForm=writable?recordForm(null,records.length?null:{kind:first.kind,example:first.example}):null;
+  const first=playbook.first;
+  const mainForm=writable?recordForm(null,records.length&&playbook.key==='general'?null:{kind:first.kind,example:first.example}):null;
   if(mainForm)objects.append(mainForm);
   for(const [kind,title] of Object.entries(labels)){
    const group=folds(title+' · '+records.filter(r=>r.kind===kind).length);
@@ -1727,6 +1772,12 @@ export function mountCompanyWorkspace(root,{account,currentAccount,signal,isCurr
    tile('Проверить результаты'+(reviewRows.length?' · '+reviewRows.length:''),'Принять или вернуть на доработку',reviewDesk);
   }
   tile('Открыть мой рабочий день','Что сегодня и что уже просрочено',myDay,!center);
+  if(writable&&records.length&&playbook.key!=='general'){
+   const quickTitle={project:'Добавить проект',task:'Добавить задачу',booking:'Добавить запись в календарь',deal:'Добавить сделку'}[playbook.first.kind];
+   const custom={florist:'Добавить доставку букета',cleaning:'Добавить выезд',carwash:'Записать на мойку',venture:'Добавить инвестсделку',
+    retail:'Добавить заказ',beauty:'Записать клиента',repair:'Запланировать выезд мастера',logistics:'Добавить рейс',agency:'Добавить клиентский проект',training:'Добавить занятие'};
+   tile(Object.hasOwn(custom,playbook.key)?custom[playbook.key]:quickTitle,playbook.first.example,mainForm);
+  }
   tile(writable?'Дела и задачи':'Дела компании','Задачи, проекты, сделки и записи',objects,!center&&!myDay);
   tile('Открыть ответы по моим задачам','Что на согласовании и что уже решили',answers);
   tile('Кому нужна помощь'+(requests.length?' · '+requests.length:''),'Запросы команды',helpDesk);
