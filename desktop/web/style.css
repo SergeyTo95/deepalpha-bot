@@ -2334,47 +2334,78 @@ dialog::backdrop {
 .company-chat-card .company-chat-button:hover { opacity: .85; }
 .company-chat-button span { flex: none; font-size: 18px; }
 .company-shell { min-width: 0; }
-.company-shell .company-switcher { display: grid; grid-template-columns: minmax(0,1fr) auto; align-items: end; gap: 8px 14px; padding: 14px 18px; }
+.company-shell [hidden] { display: none !important; }
+.company-shell .company-switcher {
+  display: grid; grid-template-columns: minmax(0,1fr) auto; align-items: end;
+  gap: 4px 12px; padding: 9px 14px; border-radius: 14px;
+}
 .company-switcher > h3, .company-switcher > p, .company-account-tools { grid-column: 1 / -1; }
 .company-shell .company-switcher h3 { margin: 0; font-size: 13px; }
-.company-switcher .company-select { display: grid; gap: 5px; min-width: 0; margin: 0; }
+.company-shell .company-switcher p { margin-block: 4px; }
+.company-switcher .company-select { display: grid; gap: 2px; min-width: 0; margin: 0; }
 .company-select > span { color: var(--soft); font-size: 12px; }
 .company-switch-tools button { min-height: 44px; }
-.company-account-tools { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); align-items: start; gap: 6px 14px; }
-.company-account-tools details { min-width: 0; margin: 0; }
-.company-account-tools details[open] { grid-column: 1 / -1; }
-.company-shell .company-account-tools summary { min-height: 40px; padding: 9px 0; cursor: pointer; }
-.company-shell .company-hero { padding: clamp(16px, 3vw, 28px); border-radius: 22px; }
-.company-shell .company-hero h3 { margin: 3px 0 12px; font-size: clamp(26px,4vw,38px); line-height: 1.12; letter-spacing: -.04em; }
-.company-meta { display: flex; flex-wrap: wrap; gap: 6px; color: var(--soft); }
-.company-meta span { padding: 3px 9px; border: 1px solid var(--border); background: var(--surface); border-radius: 20px; font-size: 11px; }
-.company-description { color: var(--soft); margin: 11px 0 0; white-space: pre-line; }
-.company-shortcuts { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); gap: 8px; margin: 17px 0; }
-.company-shell button.company-shortcut { display: flex; align-items: center; justify-content: space-between; gap: 10px; min-width: 0; min-height: 64px; padding: 10px 13px; text-align: left; }
-.company-shortcut-copy { display: grid; gap: 2px; min-width: 0; }
-.company-shortcut strong { font-size: 14px; line-height: 1.3; }
-.company-shortcut small { color: var(--soft); font-size: 12px; line-height: 1.3; }
-.company-shortcut-arrow { flex: none; font-size: 18px; }
-.company-shell button.company-shortcut.is-primary { background: var(--strong); color: var(--on); border-color: var(--strong); }
-.company-shortcut.is-primary small { color: inherit; }
-.company-shell button.company-shortcut.is-primary:hover { opacity: .86; }
-.company-shell .company-toolbox { border-top: 1px solid var(--border); padding-top: 6px; }
-.company-shell .company-toolbox > summary { padding: 9px 0; min-height: 44px; cursor: pointer; font-weight: 650; }
-.company-tool-group { padding: 8px 0; }
-.company-tool-group h4, .company-tool-group .feature-actions { margin: 0 0 6px; }
-.company-shell .company-panel { min-width: 0; margin-block: 10px; padding: 0 15px; border: 1px solid var(--border); background: var(--rail); border-radius: 14px; overflow-wrap: anywhere; }
-.company-panel > summary { min-height: 44px; padding-block: 11px; cursor: pointer; font-weight: 650; }
-.company-panel[open] { padding-bottom: 14px; }
-.company-chat-button:focus-visible, .company-shell :is(button,summary):focus-visible { outline: 2px solid var(--soft); outline-offset: 3px; }
-@media (max-width: 575px) {
-  .company-shortcuts { grid-template-columns: minmax(0,1fr); gap: 7px; }
-  .company-shell button.company-shortcut { min-height: 55px; }
-  .company-account-tools { gap: 4px 9px; }
-  .company-shell .company-account-tools summary { font-size: 12px; }
-  .company-shell .company-switcher { padding-inline: 13px; }
+.company-account-tools { display: grid; gap: 0; min-width: 0; }
+.company-account-tools details, .company-manage-list { min-width: 0; margin: 0; }
+.company-manage-list[open] { grid-column: 1 / -1; grid-row: 2; }
+.company-shell :is(.company-account-tools,.company-manage-list,.company-about) summary {
+  min-height: 44px; padding-block: 10px; cursor: pointer; font-size: 13px; color: var(--soft);
 }
-@media (max-width: 340px) {
-  .company-account-tools { display: block; }
+.company-shell .company-hero {
+  display: grid; grid-template-columns: minmax(0,1fr) auto; align-items: center; gap: 2px 12px;
+  padding: 7px 0 3px; border: 0; background: none; box-shadow: none;
+}
+.company-shell .company-hero h3 { margin: 0; font-size: clamp(22px,4vw,33px); line-height: 1.16; letter-spacing: -.03em; overflow-wrap: anywhere; }
+.company-hero .company-about { margin: 0; }
+.company-hero .company-about[open] { grid-column: 1 / -1; }
+.company-description { color: var(--soft); margin: 4px 0 9px; white-space: pre-line; }
+.company-sections {
+  display: grid; grid-template-columns: repeat(5,minmax(0,1fr)); gap: 3px;
+  padding: 3px; margin: 4px 0 12px; border: 1px solid var(--border); border-radius: 14px;
+}
+.company-shell .company-sections > button {
+  min-width: 0; min-height: 44px; padding: 4px 2px; border: 1px solid transparent;
+  border-radius: 10px; background: transparent; font-size: clamp(11px,3.6vw,14px);
+}
+.company-shell .company-sections > button[aria-current] { background: var(--strong); color: var(--on); border-color: var(--strong); font-weight: 700; }
+.company-shell .company-view { min-width: 0; overflow-wrap: anywhere; }
+.company-shell .company-view .feature-card { border-radius: 14px; }
+.company-shell .company-today { margin-bottom: 8px; padding: 14px 16px; }
+.company-today h3 { margin: 0 0 5px; }
+.company-today-rows { display: grid; }
+.company-shell button.company-today-row {
+  display: grid; grid-template-columns: minmax(0,1fr) auto; align-items: center; gap: 10px;
+  min-height: 44px; border: 0; border-bottom: 1px solid var(--border); border-radius: 0;
+  padding: 6px 0; text-align: start; background: transparent; white-space: normal;
+}
+.company-today-row > strong { font-variant-numeric: tabular-nums; padding-inline-end: 2px; }
+.company-next-action { margin-block-start: 11px; }
+.company-next-action p { margin: 4px 0; }
+.company-shell .company-front-action, .company-task-actions button, .company-tool-back { min-height: 44px; }
+.company-shell .company-quiet-form:not([open]) { display: none; }
+.company-client-filters { margin-block-start: 8px; }
+.company-shell .company-inline-check { display: flex; align-items: center; gap: 9px; min-height: 44px; }
+.company-shell .company-inline-check input { width: 18px; height: 18px; flex: 0 0 18px; margin: 0; }
+.company-tool-menu { display: grid; gap: 12px; }
+.company-tool-group h4 { color: var(--soft); font-size: 13px; margin: 0 0 4px; }
+.company-shell button.company-tool-link {
+  display: flex; width: 100%; justify-content: space-between; align-items: center; gap: 12px;
+  min-height: 50px; border: 0; border-bottom: 1px solid var(--border); border-radius: 0;
+  background: transparent; text-align: start; white-space: normal; padding: 7px 2px;
+}
+.company-tool-link span:first-child { display: grid; gap: 2px; }
+.company-tool-link small { color: var(--soft); font-size: 12px; }
+.company-shell .company-panel {
+  min-width: 0; margin-block: 8px; padding: 0 13px; border: 1px solid var(--border);
+  background: var(--rail); border-radius: 14px; overflow-wrap: anywhere;
+}
+.company-panel > summary { min-height: 44px; padding-block: 10px; cursor: pointer; font-weight: 650; }
+.company-panel[open] { padding-bottom: 12px; }
+.company-brief-details > .feature-card { margin: 0; }
+.company-chat-button:focus-visible, .company-shell :is(button,summary):focus-visible { outline: 2px solid var(--soft); outline-offset: 2px; }
+@media (max-width: 380px) {
+  .company-shell .company-switcher { grid-template-columns: minmax(0,1fr); }
+  .company-manage-list[open] { grid-row: auto; }
 }
 
 /* The mascot is itself a native navigation button. Idle emoji are decorative. */
