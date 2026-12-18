@@ -76,6 +76,24 @@ RUN npm ci --prefix /opt/velia-speaker --ignore-scripts --no-audit --no-fund \
     && grep -Fq './voice-speaker-runtime.wasm' /opt/velia-web/dist/voice-speaker-worker.mjs \
     && node --check /opt/velia-web/dist/voice-speaker-worker.mjs
 
+# Optional Company views: built from locked packages and downloaded only when opened.
+COPY desktop/company-visual-vendors/package*.json /opt/company-visual-vendors/
+RUN npm ci --prefix /opt/company-visual-vendors --ignore-scripts --no-audit --no-fund
+COPY desktop/company-visual-vendors/build.mjs /opt/company-visual-vendors/
+COPY desktop/company-visual-vendors/src /opt/company-visual-vendors/src
+COPY desktop/company-visual-editors/package*.json /opt/company-visual-editors/
+RUN npm ci --prefix /opt/company-visual-editors --ignore-scripts --no-audit --no-fund
+COPY desktop/company-visual-editors/build.mjs /opt/company-visual-editors/
+COPY desktop/company-visual-editors/src /opt/company-visual-editors/src
+COPY desktop/company-visual-editors/notices /opt/company-visual-editors/notices
+RUN mkdir -p /opt/velia-web/dist/vis \
+    && npm --prefix /opt/company-visual-vendors run build -- /opt/velia-web/dist/vis \
+    && npm --prefix /opt/company-visual-editors run build -- /opt/velia-web/dist/vis \
+    && /opt/velia-web-build/node_modules/.bin/esbuild /opt/velia-web/company-visualization.mjs \
+        --bundle --minify --format=esm --external:/web/* --outfile=/opt/velia-web/dist/vis/company-visualization.mjs \
+    && node --check /opt/velia-web/dist/vis/company-visualization.mjs \
+    && gzip -kn9 /opt/velia-web/dist/vis/company-visualization.mjs
+
 FROM python:3.12-slim-bookworm AS checked
 WORKDIR /app
 ENV PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1 PYTHONPATH=/app

@@ -1,0 +1,16 @@
+{
+  "name": "velia-company-visual-editors",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "scripts": {"build": "node build.mjs","test": "node --test src/*.test.mjs"},
+  "dependencies": {
+    "@excalidraw/excalidraw": "0.18.1",
+    "@xyflow/react": "12.10.0",
+    "react": "18.3.1",
+    "react-dom": "18.3.1"
+  },
+  "devDependencies": {
+    "esbuild": "0.27.7"
+  }
+}

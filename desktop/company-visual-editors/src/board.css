@@ -1,0 +1,2 @@
+.velia-viz-board .default-sidebar-trigger,.velia-viz-board .default-sidebar,.velia-viz-board [data-testid*=embeddable]{display:none!important}
+.velia-viz-board .excalidraw{background:transparent!important;min-width:0}

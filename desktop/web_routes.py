@@ -629,6 +629,26 @@ def setup_web_routes(app, *, origin, upstream, authenticate, allowed, valid_sess
         "researcher-intent.mjs", "researcher-brief.mjs", "project-coordinator.mjs", "velia-team.mjs", "voice-speakers.mjs",
     }
 
+    async def company_visual_asset(request):
+        # This tree contains only compiled, public renderer assets. No path
+        # traversal, stale source maps, or user-controlled files can be served.
+        relative = request.match_info["asset"]
+        parts = relative.split("/")
+        kinds = {".mjs": "text/javascript", ".js": "text/javascript",
+                 ".css": "text/css", ".woff2": "font/woff2", ".woff": "font/woff",
+                 ".txt": "text/plain"}
+        if len(parts) > 4 or any(not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,170}", part)
+                                 or ".." in part for part in parts):
+            raise web.HTTPNotFound()
+        path = STATIC / "vis" / relative
+        mime = kinds.get(path.suffix)
+        if not mime or not path.is_file() or not path.resolve().is_relative_to((STATIC / "vis").resolve()):
+            raise web.HTTPNotFound()
+        response = web.FileResponse(path, headers={"Cache-Control": "no-cache",
+            "X-Content-Type-Options": "nosniff", "Cross-Origin-Resource-Policy": "same-origin"})
+        response.content_type = mime
+        return response
+
     async def asset(request):
         name = {"/privacy":"privacy.html", "/terms":"terms.html", "/pricing":"pricing.html", "/content-policy":"content-policy.html", "/thanks":"thanks.html", "/check":"check.html"}.get(
             request.path, request.match_info.get("name", "index.html"))
@@ -713,6 +733,7 @@ def setup_web_routes(app, *, origin, upstream, authenticate, allowed, valid_sess
     app.router.add_get("/content-policy", asset)
     app.router.add_get("/thanks", asset)
     app.router.add_get("/check", asset)
+    app.router.add_get("/web/vis/{asset:.+}", company_visual_asset)
     app.router.add_get("/web/{name}", asset)
     app.router.add_get(r"/{name:velia-sw\.js|manifest\.webmanifest}", asset)
     app.router.add_get("/web-api/v1/session", current)

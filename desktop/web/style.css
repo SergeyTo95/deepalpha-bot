@@ -2484,3 +2484,19 @@ dialog::backdrop {
   .velia-mascot-compact[data-gesture] :is(.velia-mascot-art,.velia-mascot-reaction),
   .velia-mascot-compact[data-gesture]::after { animation:none; }
 }
+
+/* Company visual studio: an opt-in panel; renderers load only inside it. */
+.company-visualization{min-width:0}
+.company-visual-source{display:grid;gap:.35rem;max-width:28rem;margin-block:.75rem}
+.company-visual-source select,.company-visual-content select{max-width:100%}
+.company-visual-tabs,.company-visual-actions{display:flex;gap:.5rem;flex-wrap:wrap;margin-block:.75rem}
+.company-visual-tabs button{min-height:44px}
+.company-visual-tabs button[aria-pressed=true]{outline:2px solid currentColor;outline-offset:-4px;font-weight:700}
+.company-visual-stage{border:1px solid var(--line,#65667555);border-radius:.75rem;overflow:hidden;min-width:0}
+.company-visual-engine{width:100%;height:380px;min-width:0}
+.company-visual-infographic .company-visual-engine{min-height:300px;height:auto}
+.company-visual-engine>svg{display:block;max-width:100%;height:auto}
+.company-visual-flow .company-visual-engine,.company-visual-board .company-visual-engine{height:540px}
+.company-visual-summary{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:.4rem .75rem;max-width:26rem}
+.company-visual-summary dd{margin:0;font-weight:700}
+@media(max-width:600px){.company-visual-engine{height:310px}.company-visual-flow .company-visual-engine,.company-visual-board .company-visual-engine{height:460px}}

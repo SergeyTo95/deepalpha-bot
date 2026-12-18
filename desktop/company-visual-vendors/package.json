@@ -1,0 +1,1 @@
+{"name":"velia-visualization-antv","private":true,"type":"module","scripts":{"build":"node build.mjs"},"dependencies":{"@antv/g6":"5.1.1","@antv/infographic":"0.2.20"},"devDependencies":{"esbuild":"0.25.12"}}

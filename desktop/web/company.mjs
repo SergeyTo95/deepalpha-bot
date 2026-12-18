@@ -578,7 +578,9 @@ export function mountCompanyWorkspace(root,{account,currentAccount,signal,isCurr
  root.classList.add('company-shell');root.replaceChildren(state,home,workspace);
  const alive=()=>!signal?.aborted&&isCurrent()&&currentAccount()===account&&root.isConnected;
  const say=(value)=>{state.textContent=value;state.hidden=!value;};
- let listSeq=0,viewSeq=0,selected=null,busy=false;
+ let listSeq=0,viewSeq=0,selected=null,busy=false,clearVisual=null;
+ function unmountVisual(){clearVisual?.();clearVisual=null;}
+ signal?.addEventListener('abort',unmountVisual,{once:true});
  let pendingEntry=['home','workday','decisions','answers','assign','submit','review'].includes(entrySection)?entrySection:null;
  const showPayments=new Set(),dispatchPrefs=new Map(),workdayOpen=new Map(),helpOpen=new Map(),deadlineOpen=new Map(),reviewOpen=new Map(),stepsOpen=new Set();
  const call=(path,opts={})=>request(path,{...opts,signal});
@@ -601,7 +603,7 @@ export function mountCompanyWorkspace(root,{account,currentAccount,signal,isCurr
    const a=Array.isArray(packet.companies)?packet.companies:[];
    if(selected&&a.some(c=>c.id===selected))await loadCompany(selected);
    else if(a.length===1||a.length&&!pendingEntry)await loadCompany(a[0].id);
-   else{selected=null;viewSeq++;workspace.replaceChildren();}
+   else{unmountVisual();selected=null;viewSeq++;workspace.replaceChildren();}
   }catch(e){report(e);}
  }
  function renderHome(packet){
@@ -662,7 +664,7 @@ export function mountCompanyWorkspace(root,{account,currentAccount,signal,isCurr
   home.replaceChildren(area);
  }
  async function loadCompany(id){
-  selected=id;const seq=++viewSeq;workspace.replaceChildren(el('p','Открываю компанию…','feature-empty'));
+  unmountVisual();selected=id;const seq=++viewSeq;workspace.replaceChildren(el('p','Открываю компанию…','feature-empty'));
   try{const packet=await call('companies/'+pathId(id));if(alive()&&seq===viewSeq)renderCompany(packet);}
   catch(e){if(seq===viewSeq){workspace.replaceChildren();report(e);}}
  }
@@ -686,6 +688,30 @@ export function mountCompanyWorkspace(root,{account,currentAccount,signal,isCurr
   if(company.description)header.append(el('p',company.description,'company-description'));
   const labels=playbook.labels;
   const recordLinks=new Map(),decisionTargets=new Map();
+  const visual=folds('Визуализация'),visualBody=el('div'),visualView=viewSeq;
+  visual.classList.add('company-visualization');visual.append(visualBody);
+  let visualReady=null,visualEpoch=0;
+  const visualCurrent=()=>alive()&&viewSeq===visualView&&visualBody.isConnected;
+  async function showVisual(project=''){
+   if(!visualCurrent())return;
+   jump(visual);
+   const seq=++visualEpoch;
+   if(visualReady&&visualReady.setProject(project)!==true)return;
+   if(visualReady)return;
+   visualBody.replaceChildren(el('p','Открываю инструменты…','field-hint'));
+   try{
+    const {mountCompanyVisualization}=await import('/web/vis/company-visualization.mjs');
+    if(!visualCurrent()||seq!==visualEpoch)return;
+    visualReady=mountCompanyVisualization(visualBody,{
+     source:{companyName:company.name,records,zone,canSeePayments:manages,payments:manages?packet.payments:undefined},
+     project,isCurrent:visualCurrent,onOpen:id=>{const link=recordLinks.get(id);if(link)jump(link.item);},
+    });
+    clearVisual=()=>visualReady?.destroy();
+   }catch{if(visualCurrent()&&seq===visualEpoch)visualBody.replaceChildren(el('p','Не загрузилось. Закрой и открой раздел ещё раз.','field-hint'));}
+  }
+  visual.addEventListener('toggle',()=>{if(visual.open&&!visualReady&&!visualBody.firstChild)void showVisual();});
+  visual.addEventListener('toggle',()=>{if(!visual.open&&!visualReady)visualBody.replaceChildren();});
+
   const briefCard=card(manages?'Руководитель компании':'Помощник компании'),briefHost=el('div'),actions=el('div',undefined,'feature-actions');
   const brief=companyBrief(records,zone);
   const briefResults=(title,rows,empty)=>{
@@ -826,6 +852,7 @@ export function mountCompanyWorkspace(root,{account,currentAccount,signal,isCurr
    if(!rows.length)group.append(el('p','Записей пока нет.','field-hint'));
    for(const row of rows){
     const item=folds(row.title+' · '+(STATUSES[row.status]||''));
+    if(row.kind==='project')item.append(btn('Визуализировать проект',()=>void showVisual(row.id)));
     if(row.detail)item.append(el('p',row.detail));
     if(row.work_reply)item.append(replyNote(row.work_reply));
     if(row.work_review)item.append(reviewText(row.work_review));
@@ -1781,6 +1808,7 @@ export function mountCompanyWorkspace(root,{account,currentAccount,signal,isCurr
   tile(writable?'Дела и задачи':'Дела компании','Задачи, проекты, сделки и записи',objects,!center&&!myDay);
   tile('Открыть ответы по моим задачам','Что на согласовании и что уже решили',answers);
   tile('Кому нужна помощь'+(requests.length?' · '+requests.length:''),'Запросы команды',helpDesk);
+  tile('Визуализировать','Отчёты, карты задач, доска и графики',()=>void showVisual());
   tile('Команда компании','Люди, роли и доступы',team);
   tile('Клиенты и контрагенты','Контакты и связанные дела',clientCard);
   const tools=folds('Все инструменты компании');tools.classList.add('company-toolbox');
@@ -1810,10 +1838,10 @@ export function mountCompanyWorkspace(root,{account,currentAccount,signal,isCurr
    }
    start.append(list);
   }
-  for(const node of [center,answers,myDay,dailyDigest,helpDesk,deadlineDesk,reviewDesk,dispatch,board,calendar,shifts,payments,economics,editorial,contracts]){
+  for(const node of [center,answers,myDay,dailyDigest,helpDesk,deadlineDesk,reviewDesk,dispatch,board,calendar,shifts,payments,economics,editorial,contracts,visual]){
    if(node?.tagName==='DETAILS')node.classList.add('company-panel');
   }
-  workspace.replaceChildren(header,...(start?[start]:[]),briefCard,...(center?[center]:[]),...(answers?[answers]:[]),...(dailyDigest?[dailyDigest]:[]),...(myDay?[myDay]:[]),...(helpDesk?[helpDesk]:[]),...(deadlineDesk?[deadlineDesk]:[]),...(reviewDesk?[reviewDesk]:[]),dispatch,objects,board,calendar,clientCard,shifts,...(payments?[payments]:[]),...(economics?[economics]:[]),editorial,...(contracts?[contracts]:[]),team,journal);
+  workspace.replaceChildren(header,...(start?[start]:[]),briefCard,...(center?[center]:[]),...(answers?[answers]:[]),...(dailyDigest?[dailyDigest]:[]),...(myDay?[myDay]:[]),...(helpDesk?[helpDesk]:[]),...(deadlineDesk?[deadlineDesk]:[]),...(reviewDesk?[reviewDesk]:[]),dispatch,objects,visual,board,calendar,clientCard,shifts,...(payments?[payments]:[]),...(economics?[economics]:[]),editorial,...(contracts?[contracts]:[]),team,journal);
 
   if(pendingEntry){
    const target={home:header,workday:myDay,decisions:center,answers,assign:manages?openAssignment:null,submit:myDay,review:reviewDesk}[pendingEntry];

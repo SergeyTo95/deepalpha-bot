@@ -1,0 +1,9 @@
+.velia-viz-editor{min-width:0; max-width:100%}
+.velia-viz-editor-body{height:clamp(345px,60dvh,690px);min-width:0;position:relative;overflow:hidden;border:1px solid #78849680;border-radius:12px;color:#111827;background:#f8fafc;isolation:isolate}
+.velia-viz-controls{display:flex;flex-wrap:wrap;align-items:center;gap:8px;margin:9px 0}
+.velia-viz-controls button[disabled]{cursor:not-allowed;opacity:.55}
+.velia-viz-controls input[type=text]{min-width:140px;flex:1 1 160px}
+.velia-viz-note{font-size:.85em;margin:.5rem 0}
+.velia-viz-editor .react-flow__node{width:200px;min-height:40px;overflow-wrap:anywhere}
+.velia-viz-editor .react-flow__controls-button{min-width:25px;color:#111827}
+.velia-viz-editor .react-flow__node.selected{box-shadow:0 0 0 2px #345acc}
