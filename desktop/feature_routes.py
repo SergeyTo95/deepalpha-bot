@@ -35,9 +35,9 @@ ROUTES += [
     ("GET", "developer/projects/{projectId}/test-runs/latest"),
 ]
 ROUTES += [("DELETE","attachments/{attachment_id}")]
-# Read-only rollout: no checkout, pricing, ratings or payout mutations.
+# TRON invoice creation is gated by the upstream payment authority.
 ROUTES += [("GET","economy/usdt/catalog"),("GET","economy/usdt/history"),
-           ("GET","economy/usdt/intents/{reference}"),
+           ("GET","economy/usdt/intents/{reference}"),("POST","economy/usdt/intents"),
            ("GET","agentix/developer/dashboard"),("GET","agentix/developer/earnings"),
            ("GET","agentix/developer/payout-history")]
 ROUTES += [("POST", "deepalpha/csv/analyze")]
@@ -190,6 +190,12 @@ def setup_feature_routes(app, *, session_for, same_origin, upstream, json_respon
             if (path == 'notebook' or path.startswith('notebook/materials/') or path == 'pulse' or path.startswith('pulse/')) and request.method != 'GET':
                 account = hashlib.sha256((origin + ':' + str(session.user_id)).encode()).hexdigest()[:24]
                 if data.get('account') != account:return error('notebook_owner_changed', 403)
+            if path == 'economy/usdt/intents' and request.method == 'POST':
+                owner = hashlib.sha256((origin + ':' + str(session.user_id)).encode()).hexdigest()[:24]
+                if data.pop('account', None) != owner:
+                    return error('account_changed', 409)
+                if set(data) != {'product_code', 'network', 'idempotency_key'}:
+                    return error('invalid_request', 400)
             if path == 'deepalpha/csv/analyze':
                 owner = hashlib.sha256((origin + ':' + str(session.user_id)).encode()).hexdigest()[:24]
                 if data.pop('account', None) != owner:

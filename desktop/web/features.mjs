@@ -509,7 +509,7 @@ export function setupFeatures({notebook,pulse,webPush,openPulseResource=()=>{},o
         });
         if(signedIn()){
           const account=secretaryAccount(), active=controller.signal;
-          mountTronCheckout(livePurchases,{request:call,isCurrent:()=>ticket===epoch&&section==='balance'&&signedIn()&&!active.aborted&&secretaryAccount()===account,onPaid:()=>{if(ticket===epoch&&secretaryAccount()===account)open('balance');}});
+          mountTronCheckout(livePurchases,{request:call,account,isCurrent:()=>ticket===epoch&&section==='balance'&&signedIn()&&!active.aborted&&secretaryAccount()===account,onPaid:()=>{if(ticket===epoch&&secretaryAccount()===account)open('balance');}});
         }
       }
       else if (name === 'research' || name === 'medical') {

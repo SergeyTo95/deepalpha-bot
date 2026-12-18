@@ -14,7 +14,7 @@ export function isTronCheckoutReady(catalog) {
 const reference=value=>typeof value==='string'&&/^vpay_[a-f0-9]{32}$/.test(value);
 const states={created:'Счёт создан',awaiting_payment:'Ожидаем перевод',detected:'Перевод обнаружен',confirming:'Подтверждение сети',confirmed:'Платёж подтверждён, ожидаем начисление',fulfilled:'Оплата и начисление завершены',expired:'Срок счёта истёк',failed:'Требуется проверка',cancelled:'Отменён'};
 const pending=new Set(['created','awaiting_payment','detected','confirming','confirmed']);
-export function mountTronCheckout(root,{request,isCurrent=()=>true,onPaid=()=>{}}) {
+export function mountTronCheckout(root,{request,account,isCurrent=()=>true,onPaid=()=>{}}) {
   const el=(tag,text,cls)=>{const x=document.createElement(tag);if(text!==undefined)x.textContent=String(text);if(cls)x.className=cls;return x;};
   const section=el('section',undefined,'feature-card tron-checkout');
   section.hidden=false;root.append(section);
@@ -27,7 +27,7 @@ export function mountTronCheckout(root,{request,isCurrent=()=>true,onPaid=()=>{}
   const stop=()=>{if(timer!==null)clearTimeout(timer);timer=null;};
   const call=async(path,data)=>{
     if(!alive())throw Error('view_closed');
-    if(data!==undefined)throw Error('read_only_rollout');
+    if(data!==undefined&&(!ready||path!=='intents'))throw Error('checkout_unavailable');
     const response=await request('economy/usdt/'+path,data===undefined?undefined:{method:'POST',data});
     if(response?.ok!==true)throw Error(response?.error||'unavailable');
     return response;
@@ -59,9 +59,10 @@ export function mountTronCheckout(root,{request,isCurrent=()=>true,onPaid=()=>{}
     const amount=formatUsdt(i.amount_atomic);
     active=i;detail.replaceChildren(el('h4',states[i.status]||'Требуется проверка'),el('p',amount+' USDT · '+i.public_reference));
     const expiry=new Date(i.expires_at);
-    const canSend=false; // Never display payment instructions during read-only rollout.
+    const canSend=ready&&active.product_code==='credits_800'&&
+      ['created','awaiting_payment'].includes(i.status)&&Number.isFinite(+expiry)&&+expiry>Date.now();
     if(canSend&&/^T[1-9A-HJ-NP-Za-km-z]{33}$/.test(i.deposit_address||'')){
-      detail.append(el('p','Переведите только USDT в сети TRON. Сумма должна совпасть до последнего знака. QR содержит только адрес.'));
+      detail.append(el('p','Переведите только USDT в сети TRON. Сумма должна совпасть до последнего знака.'));
       if(typeof data.qr==='string'&&/^data:image\/png;base64,[A-Za-z0-9+/=]{1,60000}$/.test(data.qr)){
         const qr=el('img');qr.src=data.qr;qr.alt='QR адреса TRON';qr.width=180;qr.height=180;detail.append(qr);
       }
@@ -84,22 +85,31 @@ export function mountTronCheckout(root,{request,isCurrent=()=>true,onPaid=()=>{}
   const init=async()=>{
     try{
       const catalog=await call('catalog');if(!alive())return;
-      ready=false; // Read-only rollout. New payment creation is intentionally disabled.
+      ready=isTronCheckoutReady(catalog);
       section.hidden=false;
-      if(!ready)notice.textContent='Новые платежи TRON временно недоступны. Ранее созданные счета можно проверить.';
-      for(const p of catalog.products||[]){
+      notice.textContent=ready?'Выберите пакет, чтобы создать счёт.':'Новые платежи TRON временно недоступны. Ранее созданные счета можно проверить.';
+      const offer=(Array.isArray(catalog.products)?catalog.products:[]).find(p=>
+        p?.code==='credits_800'&&p.kind==='credits'&&p.credits===800&&p.discount_percent===20&&
+        /^\d+\.\d{2}$/.test(p.usdt_price)&&/^\d+\.\d{2}$/.test(p.store_price_usd));
+      if(offer){
+        const ru=s=>s.replace('.',',');
+        products.append(el('h4','800 токенов · скидка 20%'),
+          el('p',ru(offer.usdt_price)+' USDT · базовая цена $'+ru(offer.store_price_usd)),
+          el('p','Только USDT в сети TRON. Комиссия сети не включена.','field-hint'));
+      }
+      for(const p of (offer?[offer]:[])){
         if(typeof p.code!=='string'||!p.code||typeof p.usdt_price!=='string')continue;
         if(!ready)break;
-        const label=(p.name||p.code)+' · '+p.usdt_price+' USDT (точная сумма в счёте)';
+        const label="Создать счёт · "+p.usdt_price.replace(".",",")+" USDT";
         products.append(button(label,()=>run(async()=>{
           if(!ready||active&&pending.has(active.status)){notice.textContent='Сначала проверьте открытый счёт.';return;}
           if(!attempts.has(p.code))attempts.set(p.code,crypto.randomUUID());
-          const data=await call('intents',{product_code:p.code,network:'tron',idempotency_key:attempts.get(p.code)});
+          const data=await call('intents',{account,product_code:p.code,network:'tron',idempotency_key:attempts.get(p.code)});
           if(!alive())return;attempts.delete(p.code);errors=0;render(data);notice.textContent='';await loadHistory();
         })));
       }
       await loadHistory();
-    }catch{if(alive()&&!section.hidden)note();}
+    }catch{if(alive()){if(!products.childNodes.length)note();else history.replaceChildren(el('p','История платежей сейчас недоступна.'));}}
   };
   void init();
   return ()=>{disposed=true;stop();section.remove();};
