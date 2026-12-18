@@ -1,5 +1,6 @@
+import {mountCompanyTeamChat} from './company-team-chat.mjs';
 import {readCompletion} from './core.mjs';
-/** Company UI. No relation to personal chats or browser storage. */
+/** Company-only UI. Does not read personal chats. */
 const TYPES={project:'Проект',task:'Задача',booking:'Бронь',deal:'Сделка'};
 const ROLES={owner:'Владелец',manager:'Руководитель',member:'Участник',viewer:'Наблюдатель'};
 const STATUSES={todo:'К выполнению',doing:'В работе',done:'Готово'};
@@ -79,6 +80,8 @@ export function companyError(status,code){
   company_deadline_time:'Новый срок должен быть в будущем и отличаться от текущего.',
   company_work_state:'Статус уже изменился. Обнови раздел. Если задача ждёт помощи, сначала сними запрос.',
   company_editorial_missing:'Материал не найден.',
+  company_chat_invalid:'Введи от 1 до 2000 символов.',
+  company_chat_rate:'Сообщения отправляются слишком часто. Подожди немного.',
   company_editorial_state:'Статус уже изменился. Обнови контент-план.',
   company_plan_duplicate:'В плане есть одинаковые задачи. Оставь каждую только один раз.',
   company_payment_amount:'Укажи положительную сумму с допустимым числом знаков после запятой.',
@@ -603,11 +606,11 @@ export function mountCompanyWorkspace(root,{account,currentAccount,signal,isCurr
  root.classList.add('company-shell');root.replaceChildren(state,home,workspace);
  const alive=()=>!signal?.aborted&&isCurrent()&&currentAccount()===account&&root.isConnected;
  const say=(value)=>{state.textContent=value;state.hidden=!value;};
- let listSeq=0,viewSeq=0,selected=null,busy=false,clearVisual=null;
+ let listSeq=0,viewSeq=0,selected=null,busy=false,clearVisual=null,clearChat=null;
  let activeSection='today',activeTool=null;
  const readNotices=new Map();
- function unmountVisual(){clearVisual?.();clearVisual=null;}
- signal?.addEventListener('abort',unmountVisual,{once:true});
+ function unmountCompanyTools(){clearVisual?.();clearVisual=null;clearChat?.();clearChat=null;}
+ signal?.addEventListener('abort',unmountCompanyTools,{once:true});
  let pendingEntry=['home','workday','decisions','answers','assign','submit','review'].includes(entrySection)?entrySection:null;
  const showPayments=new Set(),dispatchPrefs=new Map(),workdayOpen=new Map(),helpOpen=new Map(),deadlineOpen=new Map(),reviewOpen=new Map(),stepsOpen=new Set();
  const call=(path,opts={})=>request(path,{...opts,signal});
@@ -630,7 +633,7 @@ export function mountCompanyWorkspace(root,{account,currentAccount,signal,isCurr
    const a=Array.isArray(packet.companies)?packet.companies:[];
    if(selected&&a.some(c=>c.id===selected))await loadCompany(selected);
    else if(a.length===1||a.length&&!pendingEntry)await loadCompany(a[0].id);
-   else{unmountVisual();selected=null;viewSeq++;workspace.replaceChildren();}
+   else{unmountCompanyTools();selected=null;viewSeq++;workspace.replaceChildren();}
   }catch(e){report(e);}
  }
  function renderHome(packet){
@@ -699,7 +702,7 @@ export function mountCompanyWorkspace(root,{account,currentAccount,signal,isCurr
   home.replaceChildren(area);
  }
  async function loadCompany(id){
-  unmountVisual();
+  unmountCompanyTools();
   if(selected!==id){activeSection='today';activeTool=null;}
   selected=id;const seq=++viewSeq;workspace.replaceChildren(el('p','Открываю компанию…','feature-empty'));
   try{const packet=await call('companies/'+pathId(id));if(alive()&&seq===viewSeq)renderCompany(packet);}
@@ -1842,6 +1845,7 @@ export function mountCompanyWorkspace(root,{account,currentAccount,signal,isCurr
   moreBack.className='company-tool-back';
   more.append(tools,moreBack,toolContent);
 
+  let chat=null,chatOpen=false;
   function showSection(key,tool=null){
    activeSection=views.has(key)?key:'today';
    activeTool=activeSection==='more'&&toolPages.has(tool)?tool:null;
@@ -1852,6 +1856,7 @@ export function mountCompanyWorkspace(root,{account,currentAccount,signal,isCurr
    }
    tools.hidden=Boolean(activeTool);moreBack.hidden=!activeTool;
    for(const [name,body] of toolPages)body.hidden=name!==activeTool;
+   chat?.setVisible(activeSection==='team'&&chatOpen);
   }
   function jump(target){
    if(!target?.isConnected||!alive())return;
@@ -1884,7 +1889,29 @@ export function mountCompanyWorkspace(root,{account,currentAccount,signal,isCurr
   if(plan)taskActions.append(btn('Составить план с Велией',()=>jump(plan)));
   if(aiDraft)taskActions.append(btn('Описать дело Велии',()=>jump(aiDraft)));
   tasksView.append(taskActions,assignHost,...[myDay,answers,objects,plan,aiDraft,board,calendar,dispatch].filter(Boolean));
-  teamView.append(team,shifts);
+  const teamMain=el('div');teamMain.append(team,shifts);
+  teamView.append(teamMain);
+  if(writable){
+   const chatRoot=card('');chatRoot.replaceChildren();chatRoot.classList.add('company-team-chat');chatRoot.hidden=true;
+   const chatView=viewSeq;
+   const openChat=btn('Чат команды',()=>{
+    if(!alive()||chatOpen)return;
+    chatOpen=true;teamMain.hidden=true;chatRoot.hidden=false;
+    if(!chat){
+     chat=mountCompanyTeamChat(chatRoot,{
+      path:prefix+'/chat',call,current:()=>alive()&&viewSeq===chatView,zone,
+      onDenied:e=>{if(e.status===401)onUnauthorized();},
+      onClose:()=>{chatOpen=false;chat?.setVisible(false);chatRoot.hidden=true;teamMain.hidden=false;openChat.focus();},
+     });
+     clearChat=()=>chat?.destroy();
+    }
+    chat.setVisible(true);chat.heading.focus();
+   });
+   openChat.className='company-front-action company-open-chat';
+   if(inviteForm)team.firstElementChild.nextElementSibling.after(openChat);
+   else team.firstElementChild.after(openChat);
+   teamView.append(chatRoot);
+  }
   clientsView.append(clientCard);
   for(const [label,items] of [
    ['Сводки и отчёты',[

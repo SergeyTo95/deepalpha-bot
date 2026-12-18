@@ -2550,3 +2550,23 @@ dialog::backdrop {
 .company-visual-summary{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:.4rem .75rem;max-width:26rem}
 .company-visual-summary dd{margin:0;font-weight:700}
 @media(max-width:600px){.company-visual-engine{height:310px}.company-visual-flow .company-visual-engine,.company-visual-board .company-visual-engine{height:460px}}
+
+/* Company messages stay in the team tab, not in personal conversation history. */
+.company-shell .company-open-chat { margin: 0 5px 7px; }
+.company-chat-header { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; }
+.company-chat-header h3 { margin: 0; }
+.company-shell .company-chat-history {
+  min-height: 60px; max-height: min(48vh, 28rem); overflow: auto; overscroll-behavior: contain;
+  border: 1px solid var(--border); border-radius: 12px; padding: 8px;
+}
+.company-chat-messages { display: grid; gap: 7px; padding: 0; margin: 4px 0; list-style: none; }
+.company-chat-message {
+  padding: 7px 10px; border-radius: 10px; margin-inline-end: 8%;
+  background: var(--surface); overflow-wrap: anywhere; min-width: 0;
+}
+.company-chat-message.is-mine { margin-inline-start: 8%; margin-inline-end: 0; background: var(--hover); }
+.company-chat-author { display: flex; align-items: baseline; flex-wrap: wrap; gap: 3px 9px; }
+.company-chat-author time { color: var(--soft); font-size: .78em; }
+.company-chat-message > p { margin: 3px 0 0; white-space: pre-wrap; }
+.company-chat-composer { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 7px; margin-top: 8px; }
+.company-chat-composer > textarea { width: 100%; resize: vertical; min-height: 52px; }

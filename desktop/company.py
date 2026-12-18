@@ -46,6 +46,13 @@ PAYMENT_MOVEMENT_MAX = 60
 WALL_CLOCK = re.compile(r"(?:[01][0-9]|2[0-3]):[0-5][0-9]\Z")
 INVITE_TTL = 7 * 86400
 
+CHAT_PAGE = 40
+CHAT_BODY_LIMIT = 2000
+CHAT_RATE_WINDOW = 20
+CHAT_RATE_COUNT = 8
+CHAT_CURSOR = re.compile(r"[1-9][0-9]{0,14}\Z")
+
+
 
 def clean(value, size, allow_blank=False):
     require(isinstance(value, str) and len(value) <= size and not any(ord(c) < 32 and c not in "\n\t" for c in value), "company_invalid")
@@ -166,13 +173,24 @@ class CompanyStore:
             cur.execute("""CREATE INDEX IF NOT EXISTS velia_company_target_v1
                 ON velia_company_invites_v1(target, expires)""")
 
+    def initialize_chat(self):
+        with self.transaction(True) as cur:
+            if self.db.sqlite_path is None:
+                cur.execute("SELECT pg_advisory_xact_lock(1648593032)")
+            cur.execute("""CREATE TABLE IF NOT EXISTS velia_company_chat_v1 (
+                company TEXT NOT NULL, seq BIGINT NOT NULL, actor TEXT NOT NULL, client_id TEXT NOT NULL,
+                sent_at BIGINT NOT NULL, encrypted TEXT NOT NULL,
+                PRIMARY KEY(company, seq), UNIQUE(company, actor, client_id))""")
+            cur.execute("""CREATE INDEX IF NOT EXISTS velia_company_chat_actor_v1
+                ON velia_company_chat_v1(company, actor, sent_at)""")
+
     @staticmethod
     def company(doc, actor):
         return {**{k:doc[k] for k in ("id", "name", "description", "template", "timezone")},
                 "role":doc["members"][actor]["role"]}
 
     def read(self, cur, cid, *, lock=False, actor=None):
-        locked = " FOR UPDATE" if lock and self.db.sqlite_path is None else ""
+        locked = (" FOR SHARE" if lock == "share" else " FOR UPDATE") if lock and self.db.sqlite_path is None else ""
         if actor is None:  # acceptance already verified an account-targeted invite
             self.q(cur, "SELECT encrypted FROM velia_company_v1 WHERE id=?" + locked, cid)
         else:
@@ -207,6 +225,65 @@ class CompanyStore:
                 if item and item["target"] == code and item["expires"] > self.clock() and actor not in doc["members"]:
                     invites.append({"id":invite_id, "company_name":doc["name"], "role":item["role"], "expires":item["expires"]})
             return {"companies":companies, "invites":invites, "invite_code":code}
+
+    def chat_list(self, account, cid, before=None, after=None):
+        require(not (before is not None and after is not None), "company_chat_cursor")
+        for cursor in (before, after):
+            require(cursor is None or (isinstance(cursor, str) and CHAT_CURSOR.fullmatch(cursor)), "company_chat_cursor")
+        actor = self.identity(account)
+        with self.transaction() as cur:
+            if self.db.sqlite_path is not None:
+                cur.execute("BEGIN")
+            doc = self.read(cur, cid, lock="share", actor=actor)
+            require((doc["members"].get(actor) or {}).get("role") in EDIT, "company_forbidden", 403)
+            fields = "SELECT seq,actor,encrypted FROM velia_company_chat_v1 WHERE company=?"
+            if after is not None:
+                self.q(cur, fields+" AND seq>? ORDER BY seq LIMIT ?", cid, int(after), CHAT_PAGE+1)
+            elif before is not None:
+                self.q(cur, fields+" AND seq<? ORDER BY seq DESC LIMIT ?", cid, int(before), CHAT_PAGE+1)
+            else:
+                self.q(cur, fields+" ORDER BY seq DESC LIMIT ?", cid, CHAT_PAGE+1)
+            rows = cur.fetchall()
+            limit = len(rows)>CHAT_PAGE
+            items = [self.chat_item(seq, author, blob, actor, cid) for seq,author,blob in rows[:CHAT_PAGE]]
+            return {"messages":items if after is not None else list(reversed(items)), "more":limit}
+
+    def chat_item(self, seq, author, blob, actor, cid):
+        obj = self.decode(blob)
+        require(obj["company"] == cid and obj["seq"] == seq and obj["actor"] == author, "company_unavailable", 503)
+        return {**{k:obj[k] for k in ("author","body","at")}, "seq":seq, "mine":author==actor}
+
+    def chat_send(self, account, cid, data):
+        client_id = data.get("client_id")
+        require(isinstance(client_id,str) and ID.fullmatch(client_id), "company_chat_invalid")
+        try:
+            body = clean(data.get("body"), CHAT_BODY_LIMIT)
+            body.encode("utf-8")
+        except (UnicodeError, MissionError):
+            raise MissionError("company_chat_invalid", 400) from None
+        actor = self.identity(account)
+        with self.transaction(True) as cur:
+            doc = self.read(cur, cid, lock=True, actor=actor)
+            member = doc["members"].get(actor)
+            require(member and member["role"] in EDIT, "company_forbidden", 403)
+            self.q(cur, """SELECT seq,encrypted FROM velia_company_chat_v1
+                WHERE company=? AND actor=? AND client_id=?""", cid, actor, client_id)
+            old = cur.fetchone()
+            if old:
+                message = self.chat_item(old[0], actor, old[1], actor, cid)
+                require(message["body"] == body, "company_chat_conflict", 409)
+                return {"message":message}
+            now = int(self.clock())
+            self.q(cur, """SELECT COUNT(*) FROM velia_company_chat_v1
+                WHERE company=? AND actor=? AND sent_at>?""", cid, actor, now-CHAT_RATE_WINDOW)
+            require(cur.fetchone()[0]<CHAT_RATE_COUNT, "company_chat_rate", 429)
+            self.q(cur, "SELECT COALESCE(MAX(seq),0) FROM velia_company_chat_v1 WHERE company=?", cid)
+            seq = cur.fetchone()[0]+1
+            stamp = datetime.fromtimestamp(now, timezone.utc).isoformat(timespec="seconds")
+            blob = self.encode({"company":cid,"seq":seq,"actor":actor,"author":member["name"],"body":body,"at":stamp})
+            self.q(cur, """INSERT INTO velia_company_chat_v1
+                (company,seq,actor,client_id,sent_at,encrypted) VALUES(?,?,?,?,?,?)""", cid,seq,actor,client_id,now,blob)
+            return {"message":self.chat_item(seq,actor,blob,actor,cid)}
 
     def create(self, account, name, data):
         actor, cid = self.identity(account), new_id()
@@ -814,8 +891,14 @@ def setup_company(app, *, store, session_for, same_origin, json_response):
                 enabled[0] = True
             except Exception:
                 LOG.error("VELIA_COMPANY_INIT_FAILED")
+            if enabled[0]:
+                try:
+                    await asyncio.to_thread(store.initialize_chat)
+                    chat_enabled[0] = True
+                except Exception:
+                    LOG.error("VELIA_COMPANY_CHAT_INIT_FAILED")
         yield
-    enabled = [False]
+    enabled, chat_enabled = [False], [False]
     app.cleanup_ctx.append(lifecycle)
 
     async def handle(request):
@@ -843,6 +926,12 @@ def setup_company(app, *, store, session_for, same_origin, json_response):
                 call, args = store.create, (account,name,data)
             elif route == "company.accept":
                 call, args = store.accept, (account,name,iid)
+            elif route == "company.chat.list":
+                require(chat_enabled[0], "company_chat_unavailable", 503)
+                call, args = store.chat_list, (account,cid,request.query.get("before"),request.query.get("after"))
+            elif route == "company.chat.send":
+                require(chat_enabled[0], "company_chat_unavailable", 503)
+                call, args = store.chat_send, (account,cid,data)
             elif route == "company.booking":
                 call, args = store.booking_preview, (account,cid,data)
             elif route == "company.editorial.list":
@@ -871,6 +960,7 @@ def setup_company(app, *, store, session_for, same_origin, json_response):
     for method,path,name in (
         ("GET","/companies","list"), ("POST","/companies","create"),
         ("GET",company,"view"), ("GET",company+"/brief","brief"),
+        ("GET",company+"/chat","chat.list"), ("POST",company+"/chat","chat.send"),
         ("POST",company+"/booking-preview","booking"),
         ("POST",company+"/plans","plan.create"), ("POST",company+"/records","record.create"), ("PATCH",company+"/records"+item,"record.update"),
         ("POST",company+"/records"+item+"/work","work.update"),
