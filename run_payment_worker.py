@@ -107,6 +107,8 @@ def build_app() -> web.Application:
     app = web.Application()
     app.router.add_get("/health", health)
     app.router.add_get("/ready", ready)
+    from services.payments.company_tron_worker import setup_company_tron_worker
+    setup_company_tron_worker(app)
     app.on_startup.append(_startup)
     app.on_cleanup.append(_cleanup)
     return app

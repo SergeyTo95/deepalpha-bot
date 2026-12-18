@@ -55,3 +55,28 @@ requires successful execution, canonical USDT emitting contract, exact Transfer
 signature/recipient/data, and uses the real position in the receipt's full log
 array. The pending-window scanner and bridge are deliberately not connected.
 
+
+## Disabled app and worker integration
+
+Company owners/managers can use a manual TXID checkout in an enabled test harness.
+Create quotes only after confirming a dedicated, owner-approved receiving address and a
+supported recovery process. Reopen recent quotes after reload. The verified transfer must match
+one event in the requested repository invoice. Settlement and credit grant are atomic. A
+confirmed on-chain timestamp before invoice expiry is valid even if investigated later.
+
+The existing payment worker offers authenticated internal Solidity-receipt checks, not a new
+scanner or transaction signer. The existing personal poll/checkout paths remain untouched.
+Set up the private worker origin `VELIA_COMPANY_TRON_WORKER_ORIGIN` and shared server-only
+`VELIA_COMPANY_TRON_BRIDGE_TOKEN`, and verify `VELIA_COMPANY_TRON_DEPOSIT_ADDRESS` is distinct from
+`VELIA_PAYMENT_TRON_DEPOSIT_ADDRESS`. The separate `VELIA_COMPANY_TRON_ENABLED` flag defaults off.
+No configured values or addresses are included in this branch. Readiness checks both services'
+receiver agreement, not live deposit or fund recovery.
+
+Do not publish this as available: application wiring passes the default false `meter_ready`
+callback. Company AI actions still call the existing individual `/web-api/v1/missions/plan`.
+Implement approved company-only usage metering and a manual exception process before wiring
+that readiness callback. Keep confirmation and support available for outstanding invoices when
+a future operator pauses quote creation. The fixture verifies lease-free manual checks only,
+not production RPC, private network ingress, operational reconciliation or real wallet funds.
+
+This branch's receipt worker only accepts the official mainnet HTTPS RPC root `https://api.trongrid.io` (port 443). A different configured provider fails closed pending review.

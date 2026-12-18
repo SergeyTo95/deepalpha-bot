@@ -1,3 +1,4 @@
+import {mountCompanyCredits} from './company-credits-ui.mjs';
 import {readCompletion} from './core.mjs';
 /** Company UI. No relation to personal chats or browser storage. */
 const TYPES={project:'Проект',task:'Задача',booking:'Бронь',deal:'Сделка'};
@@ -674,6 +675,8 @@ export function mountCompanyWorkspace(root,{account,currentAccount,signal,isCurr
     balance.append(btn('Перейти к учёту оплат',()=>{if(payments){payments.open=true;payments.scrollIntoView({block:'nearest'});}}));briefCard.append(balance);
    }
    briefCard.append(planForm());
+   const firm=selected;
+   mountCompanyCredits({host:briefCard,call,prefix,signal,live:()=>alive()&&selected===firm});
   }
   if(writable){
    const draft=folds('Описать дело Велии'),text=el('textarea'),result=el('div');

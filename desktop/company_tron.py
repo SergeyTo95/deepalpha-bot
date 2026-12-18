@@ -132,7 +132,44 @@ class CompanyTron:
                     return self._view((invoice,pack_code,self.receiver,amount,pack.credits,now+TTL,None))
             raise CompanyCreditsError("company_quote_capacity_exhausted")
 
-    def settle_observed(self, observed, *, watcher_receiver, watcher_contract):
+    def read_invoice(self, account, cid, invoice_id):
+        _cid(cid)
+        if not isinstance(invoice_id,str) or not re.fullmatch(r"[0-9a-f]{32}", invoice_id):
+            raise CompanyCreditsError("invalid_company_invoice")
+        actor=self.company.identity(account)
+        with self.company.transaction() as cur:
+            doc=self.company.read(cur,cid,actor=actor)
+            if doc["members"].get(actor,{}).get("role") not in {"owner","manager"}:
+                raise CompanyCreditsError("company_invoice_access_denied")
+            self.q(cur, """SELECT id,pack,receiver,amount_atomic,credits,expires_at,fulfilled_ref
+                FROM velia_company_tron_intents_v1 WHERE company=? AND id=?""",cid,invoice_id)
+            row=cur.fetchone()
+            if not row or row[2]!=self.receiver:
+                raise CompanyCreditsError("unknown_company_invoice")
+            view=self._view(row)
+            if view["status"]=="unpaid" and int(self.company.clock())>=row[5]:
+                view["status"]="expired"
+            return view
+
+    def recent_invoices(self, account, cid):
+        _cid(cid)
+        actor=self.company.identity(account)
+        now=int(self.company.clock())
+        with self.company.transaction() as cur:
+            doc=self.company.read(cur,cid,actor=actor)
+            if doc["members"].get(actor,{}).get("role") not in {"owner","manager"}:
+                raise CompanyCreditsError("company_invoice_access_denied")
+            self.q(cur, """SELECT id,pack,receiver,amount_atomic,credits,expires_at,fulfilled_ref
+                FROM velia_company_tron_intents_v1 WHERE company=? AND receiver=?
+                ORDER BY created_at DESC,id DESC LIMIT 12""",cid,self.receiver)
+            invoices=[self._view(row) for row in cur.fetchall()]
+        for invoice in invoices:
+            if invoice["status"]=="unpaid" and now>=invoice["expires_at"]:
+                invoice["status"]="expired"
+        return invoices
+
+    def settle_observed(self, observed, *, watcher_receiver, watcher_contract,
+                        expected_cid=None, expected_invoice=None, confirming_account=None):
         """Only the trusted finalized observer may call this; never expose as an HTTP API."""
         from desktop.company_tron_receipt import VerifiedTronEvent
 
@@ -158,9 +195,15 @@ class CompanyTron:
             if row is None:
                 return {"matched":False,"reason":"unknown_quote"}
             id_, cid, amount, start, expiry, already = row
+            if (expected_cid is not None and cid!=expected_cid or
+                    expected_invoice is not None and id_!=expected_invoice):
+                return {"matched":False,"reason":"quote_is_not_this_company_invoice"}
             if not start<=observed.block_timestamp<expiry:
                 return {"matched":False,"reason":"outside_quote_window"}
-            self.company.read(cur,cid,lock=True)
+            actor=self.company.identity(confirming_account) if confirming_account is not None else None
+            doc=self.company.read(cur,cid,lock=True,actor=actor)
+            if actor is not None and doc["members"].get(actor,{}).get("role") not in {"owner","manager"}:
+                raise CompanyCreditsError("company_invoice_access_denied")
             self.q(cur, "SELECT fulfilled_ref FROM velia_company_tron_intents_v1 WHERE id=?", id_)
             already=cur.fetchone()[0]
             if already:
@@ -172,4 +215,3 @@ class CompanyTron:
             result=self.credits._apply(cur,cid,"usdt_tron",ref,amount,None)
             self.q(cur,"UPDATE velia_company_tron_intents_v1 SET fulfilled_ref=? WHERE id=?",ref,id_)
             return {"matched":True,"changed":result["changed"]}
-
