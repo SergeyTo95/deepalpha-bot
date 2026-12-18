@@ -1320,6 +1320,7 @@ const signinMessages = {
   signin_identity_in_use: "Этот способ входа уже связан с другим аккаунтом VELIA.",
   signin_unavailable: "Способ входа временно недоступен. Попробуй позже.",
   signin_google_failed: "Вход через Google не завершился. Попробуй ещё раз.",
+  signin_transfer_expired: "Подтверждение больше не действует. Начни привязку Google заново.",
   unauthorized: "Сессия изменилась. Снова открой окно входа.",
 };
 let authLinking = false;
@@ -2977,6 +2978,33 @@ $("email-verify-form").onsubmit = event => {
     } else await finishBrowserSignin(data);
   });
 };
+async function googleTransfer(confirm) {
+  const dialog = $("google-transfer-dialog");
+  const submit = $("google-transfer-confirm");
+  const cancel = $("google-transfer-cancel");
+  submit.disabled = cancel.disabled = true;
+  $("google-transfer-error").textContent = "";
+  try {
+    const response = await request("auth/google/transfer", {confirm}, AbortSignal.timeout(15000));
+    const data = await response.json();
+    if (!response.ok || !data.ok || (confirm && !data.linked))
+      throw new Error(signinMessages[data.error] || signinMessages.signin_unavailable);
+    dialog.close();
+    if (confirm) toast("Google теперь привязан к этому аккаунту Велии.");
+  } catch (error) {
+    if (!confirm) dialog.close();
+    else $("google-transfer-error").textContent = error.message || signinMessages.signin_unavailable;
+  } finally {
+    submit.disabled = cancel.disabled = false;
+  }
+}
+$("google-transfer-dialog").addEventListener("cancel", event => {
+  event.preventDefault();
+  if (!$("google-transfer-confirm").disabled) void googleTransfer(false);
+});
+$("google-transfer-confirm").onclick = () => googleTransfer(true);
+$("google-transfer-cancel").onclick = () => googleTransfer(false);
+
 $("auth-manage").onclick = () => {
   $("logout-dialog").close();
   openAuth(true);
@@ -3101,7 +3129,12 @@ if (signinReturn.searchParams.has("signin")) {
   signinReturn.searchParams.delete("signin");
   window.history.replaceState(null, "", signinReturn.pathname + signinReturn.search + signinReturn.hash);
   if (profile && outcome === "linked") toast("Google добавлен к твоему аккаунту.");
-  else if (profile && outcome === "signed_in") {
+  else if (profile && outcome === "google_transfer_review") {
+    $("google-transfer-confirm").disabled = false;
+    $("google-transfer-cancel").disabled = false;
+    $("google-transfer-error").textContent = "";
+    $("google-transfer-dialog").showModal();
+  } else if (profile && outcome === "signed_in") {
     notifyAuthChange();
     toast("Ты в VELIA. Можно начинать.");
   } else if (Object.hasOwn(signinMessages, outcome)) {

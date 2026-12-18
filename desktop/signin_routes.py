@@ -21,11 +21,14 @@ AUTHORITY = "/mobile-api/v1/auth/web-signin"
 CALLBACK = "/web-api/v1/auth/google/callback"
 GOOGLE_COOKIE = "__Host-velia-google-flow"
 EMAIL_COOKIE = "__Host-velia-email-flow"
+TRANSFER_COOKIE = "__Host-velia-google-transfer"
+TRANSFER_TTL = 300
+TRANSFER_PROOF = re.compile(r"[A-Za-z0-9_-]{1,255}\.[0-9]{1,12}\.[0-9a-f]{64}")
 FLOW_TTL = 600
 OPAQUE = re.compile(r"[A-Za-z0-9_-]{43}")
 ERRORS = {"signin_rate_limit", "signin_invalid_email", "signin_invalid_code",
           "signin_delivery_failed", "signin_identity_in_use", "signin_unavailable",
-          "signin_google_failed", "unauthorized"}
+          "signin_google_failed", "signin_transfer_expired", "unauthorized"}
 
 
 def setup_signin_routes(app, *, origin, cipher, same_origin, session_for, upstream, json_response,
@@ -53,16 +56,16 @@ def setup_signin_routes(app, *, origin, cipher, same_origin, session_for, upstre
             google = None
         return data.get("email") is True, google
 
-    def save_flow(response, name, flow):
+    def save_flow(response, name, flow, ttl=FLOW_TTL):
         token = cipher.encrypt(json.dumps({"kind": name, **flow}).encode()).decode()
-        response.set_cookie(name, token, max_age=FLOW_TTL, secure=True, httponly=True, samesite="Lax", path="/")
+        response.set_cookie(name, token, max_age=ttl, secure=True, httponly=True, samesite="Lax", path="/")
 
-    def read_flow(request, name):
+    def read_flow(request, name, ttl=FLOW_TTL):
         token = request.cookies.get(name, "")
         if not token or len(token) > 2048:
             return {}
         try:
-            value = json.loads(cipher.decrypt(token.encode(), ttl=FLOW_TTL))
+            value = json.loads(cipher.decrypt(token.encode(), ttl=ttl))
             return value if isinstance(value, dict) and value.get("kind") == name else {}
         except (InvalidToken, ValueError, TypeError):
             return {}
@@ -132,6 +135,9 @@ def setup_signin_routes(app, *, origin, cipher, same_origin, session_for, upstre
         })
         response = json_response({"ok": True, "url": url})
         flow = {"state": state, "verifier": verifier, "member": member.user_id if member else None}
+        if member:
+            flow["session"] = member.id
+            clear_flow(response, TRANSFER_COOKIE)
         if check:
             flow["check"] = check
         save_flow(response, GOOGLE_COOKIE, flow)
@@ -166,14 +172,21 @@ def setup_signin_routes(app, *, origin, cipher, same_origin, session_for, upstre
                 return await failed("signin_rate_limit")
             async with verifies.slots:
                 member = await link_session(request, flow["member"] is not None)
-                if (member.user_id if member else None) != flow["member"]:
+                if (member.user_id if member else None) != flow["member"] or (
+                        member and flow.get("session", member.id) != member.id):
                     return await failed("unauthorized")
                 device = "velia-web:" + secrets.token_hex(16)
-                fields = {"link_token": member.access} if member else {}
+                fields = {"link_token": member.access, "allow_transfer": True} if member else {}
                 status, data = await authority("google_verify", code=code, verifier=flow["verifier"], device_id=device, **fields)
                 if status != 200 or data.get("ok") is not True:
                     return await failed(data.get("error") if data.get("error") in ERRORS else result)
                 if member:
+                    proof = data.get("transfer_proof")
+                    if isinstance(proof, str) and TRANSFER_PROOF.fullmatch(proof):
+                        response = redirect("google_transfer_review")
+                        save_flow(response, TRANSFER_COOKIE, {"member": member.user_id,
+                            "session": member.id, "proof": proof}, ttl=TRANSFER_TTL)
+                        return response
                     return redirect("linked" if data.get("linked") is True else result)
                 completed = await complete_signin(request, data, device, redirect("signed_in"))
                 if completed.status != 303:
@@ -198,6 +211,29 @@ def setup_signin_routes(app, *, origin, cipher, same_origin, session_for, upstre
     async def google_callback(request):
         response = await finish_google(request)
         clear_flow(response, GOOGLE_COOKIE)
+        return response
+
+    async def confirm_google_transfer(request, body):
+        if set(body) != {"confirm"} or type(body["confirm"]) is not bool:
+            return error("signin_invalid_request", 400)
+        if not body["confirm"]:
+            response = json_response({"ok": True})
+        else:
+            flow = read_flow(request, TRANSFER_COOKIE, ttl=TRANSFER_TTL)
+            if not flow:
+                return error("signin_transfer_expired", 409)
+            member = await link_session(request, True)
+            if flow.get("member") != member.user_id or flow.get("session") != member.id:
+                return error("unauthorized", 401)
+            status, data = await authority("google_transfer_confirm",
+                link_token=member.access, proof=flow["proof"])
+            if status == 200 and data.get("ok") is True and data.get("linked") is True:
+                response = json_response({"ok": True, "linked": True})
+            else:
+                code = data.get("error")
+                response = error(code if code in ERRORS else "signin_unavailable",
+                                 status if status >= 400 else 503)
+        clear_flow(response, TRANSFER_COOKIE)
         return response
 
     async def start_email(request, body):
@@ -261,5 +297,6 @@ def setup_signin_routes(app, *, origin, cipher, same_origin, session_for, upstre
     app.router.add_get("/web-api/v1/auth/methods", list_methods)
     app.router.add_post("/web-api/v1/auth/google/start", post(start_google, starts))
     app.router.add_get(CALLBACK, google_callback, allow_head=False)
+    app.router.add_post("/web-api/v1/auth/google/transfer", post(confirm_google_transfer, verifies))
     app.router.add_post("/web-api/v1/auth/email/start", post(start_email, starts))
     app.router.add_post("/web-api/v1/auth/email/verify", post(verify_email, verifies))

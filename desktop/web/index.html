@@ -412,6 +412,16 @@
       </form>
       <div class="auth-error" id="auth-error" role="status"></div>
     </dialog>
+    <dialog class="auth-dialog" id="google-transfer-dialog" aria-labelledby="google-transfer-title">
+      <div class="auth-body">
+        <h2 id="google-transfer-title">Перенести вход через Google?</h2>
+        <p>Google будет открывать этот профиль Велии. История, баланс и подписки обоих профилей не изменятся. Gmail и Диск не переподключатся.</p>
+        <p>Если Google был единственным способом входа в старый профиль, ты больше не сможешь войти в него.</p>
+        <button id="google-transfer-confirm" type="button" class="auth-submit">Перенести вход</button>
+        <button id="google-transfer-cancel" type="button" class="code-ready" autofocus>Отмена</button>
+        <div class="auth-error" id="google-transfer-error" role="status"></div>
+      </div>
+    </dialog>
     <dialog class="takeover-dialog" id="takeover-dialog" aria-labelledby="takeover-title">
       <div class="takeover-header">
         <div>
