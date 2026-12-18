@@ -1,4 +1,4 @@
-import {splitChatReaction,attachChatQuote} from './chat-messenger.mjs';
+import {splitChatReaction,attachChatQuote,asksForChatReaction} from './chat-messenger.mjs';
 import {commandSelection,teamIntent} from './velia-team.mjs';
 import {mountStarter} from './starter.mjs';
 import {navigationIntent,deepAlphaIntent,companyShortcut} from './intelligence-home.mjs';
@@ -840,7 +840,7 @@ function messageNode(message, index) {
     !message.agent&&!message.voiceTurn&&!message.fileCompareTurn&&!message.secretaryTurn&&!message.researcherTurn&&
     !message.coordinatorTurn&&!message.speakerTranscript&&!message.missionTurn;
   const reactsTo=conversational&&turns[index-1]?.role==='user'
-    ?splitChatReaction(message.content):{body:message.content,reaction:null};
+    ?splitChatReaction(message.content,{allowStandalone:asksForChatReaction(turns[index-1].content)}):{body:message.content,reaction:null};
   const article = document.createElement("article");
   article.className = "message " + message.role;
   article.dataset.index = index;
@@ -877,6 +877,7 @@ function messageNode(message, index) {
         reaction.textContent=reactsTo.reaction;reaction.setAttribute('role','img');
         reaction.setAttribute('aria-label','Реакция Велии: '+reactsTo.reaction);target.after(reaction);
       }
+      if(target&&!reactsTo.body)return null;
     }
     attachChatQuote(content,turns,index,{jump:i=>{
       if(current()!==dialog)return;
@@ -1143,7 +1144,7 @@ function render() {
     while(topicIndex<topics.length && (message.pending || Date.parse(topics[topicIndex].created_at)<=message.sentAt)){
       $("messages").append(topicNode(topics[topicIndex++]));
     }
-    $("messages").append(messageNode(message,index));
+    const node=messageNode(message,index);if(node)$("messages").append(node);
   });
   while(topicIndex<topics.length)$("messages").append(topicNode(topics[topicIndex++]));
   if(legacyTopic && !busy)$("messages").append(topicNode(legacyTopic));
