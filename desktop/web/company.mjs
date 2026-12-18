@@ -550,7 +550,7 @@ export function mountCompanyWorkspace(root,{account,currentAccount,signal,isCurr
  const alive=()=>!signal?.aborted&&isCurrent()&&currentAccount()===account&&root.isConnected;
  const say=(value)=>{state.textContent=value;state.hidden=!value;};
  let listSeq=0,viewSeq=0,selected=null,busy=false;
- let pendingEntry=['home','workday','decisions','answers'].includes(entrySection)?entrySection:null;
+ let pendingEntry=['home','workday','decisions','answers','assign','submit','review'].includes(entrySection)?entrySection:null;
  const showPayments=new Set(),dispatchPrefs=new Map(),workdayOpen=new Map(),helpOpen=new Map(),deadlineOpen=new Map(),reviewOpen=new Map(),stepsOpen=new Set();
  const call=(path,opts={})=>request(path,{...opts,signal});
  const report=(e)=>{if(!alive()||e.name==='AbortError')return;if(e.status===401)onUnauthorized();say(e.message||unknown);};
@@ -1529,14 +1529,16 @@ export function mountCompanyWorkspace(root,{account,currentAccount,signal,isCurr
   if(myDay){
    myDay.open=workdayOpen.get(company.id)??role==='member';
    myDay.ontoggle=()=>workdayOpen.set(company.id,myDay.open);
-   const day=companyWorkday(records,packet.member_id,zone);
+   const submitting=pendingEntry==='submit';
+   const ready=row=>row.kind==='task'&&row.review_required&&!row.help&&row.work_review?.state!=='pending'&&Number.isInteger(row.revision);
+   const day=companyWorkday(submitting?records.filter(ready):records,packet.member_id,zone);
    const timing={late:'Просрочено',today:'Сегодня',future:'Позже',unscheduled:'Без срока',draft:'Бронь не подтверждена'};
    myDay.append(el('p','Только дела, назначенные тебе. Сроки и время выездов показаны по поясу компании: '+zone+'.','field-hint'));
-   if(!Object.values(day).some(xs=>xs.length))myDay.append(el('p','Пока нет назначенных тебе дел.','field-hint'));
+   if(!Object.values(day).some(xs=>xs.length))myDay.append(el('p',submitting?'Нет задач, по которым сейчас можно сдать результат.':'Пока нет назначенных тебе дел.','field-hint'));
    for(const [key,title] of [['answers','Ответы руководителя'],['priority','Сегодня и просрочено'],['waiting','Жду помощи'],['upcoming','Следующие по сроку'],['unscheduled','Без срока и черновики']]){
     const rows=day[key];
     if(!rows.length)continue;
-    const lane=folds(title+' · '+rows.length);lane.open=['answers','priority','waiting'].includes(key);
+    const lane=folds(title+' · '+rows.length);lane.open=submitting||['answers','priority','waiting'].includes(key);
     const entries=el('div'),more=btn('Показать все в этой группе',()=>{renderRows(rows);more.remove();});
     function renderRows(items){
      entries.replaceChildren();
@@ -1704,10 +1706,15 @@ export function mountCompanyWorkspace(root,{account,currentAccount,signal,isCurr
    target.scrollIntoView({block:'start'});
    heading?.focus({preventScroll:true});
   }
-  const short=el('div',undefined,'company-shortcuts');
+  const short=el('div',undefined,'company-shortcuts'),assignHost=el('div');
+  function openAssignment(){
+   if(!manages||!alive()||!assignHost.isConnected)return;
+   if(!assignHost.firstChild)assignHost.append(recordForm(null,{kind:'task',review_required:true},true));
+   jump(assignHost.firstElementChild);
+  }
   const tile=(title,detail,target,primary=false)=>{
    if(!target)return;
-   const button=btn('',()=>jump(target));button.className='company-shortcut'+(primary?' is-primary':'');
+   const button=btn('',()=>typeof target==='function'?target():jump(target));button.className='company-shortcut'+(primary?' is-primary':'');
    button.setAttribute('aria-label',title);
    const copy=el('span',undefined,'company-shortcut-copy');
    copy.append(el('strong',title),el('small',detail));
@@ -1715,6 +1722,10 @@ export function mountCompanyWorkspace(root,{account,currentAccount,signal,isCurr
    button.append(copy,arrow);short.append(button);
   };
   tile('К решению'+(need.length?' · '+need.length:''),'Помощь, переносы сроков и проверка',center,true);
+  if(manages){
+   tile('Поставить задачу','Ответственный, срок и проверка результата',openAssignment);
+   tile('Проверить результаты'+(reviewRows.length?' · '+reviewRows.length:''),'Принять или вернуть на доработку',reviewDesk);
+  }
   tile('Открыть мой рабочий день','Что сегодня и что уже просрочено',myDay,!center);
   tile(writable?'Дела и задачи':'Дела компании','Задачи, проекты, сделки и записи',objects,!center&&!myDay);
   tile('Открыть ответы по моим задачам','Что на согласовании и что уже решили',answers);
@@ -1734,7 +1745,7 @@ export function mountCompanyWorkspace(root,{account,currentAccount,signal,isCurr
    for(const [title,target] of shown)row.append(btn(title,()=>jump(target)));
    tools.append(group);
   }
-  header.append(short,tools);
+  header.append(short,assignHost,tools);
   const steps=companyGettingStarted(company.template,role,{hasRecords:records.length>0,
    hasPeople:members.some(m=>m.role!=='owner'&&m.role!=='viewer'),
    hasInvites:Array.isArray(packet.invites)&&packet.invites.length>0,
@@ -1754,9 +1765,11 @@ export function mountCompanyWorkspace(root,{account,currentAccount,signal,isCurr
   workspace.replaceChildren(header,...(start?[start]:[]),briefCard,...(center?[center]:[]),...(answers?[answers]:[]),...(dailyDigest?[dailyDigest]:[]),...(myDay?[myDay]:[]),...(helpDesk?[helpDesk]:[]),...(deadlineDesk?[deadlineDesk]:[]),...(reviewDesk?[reviewDesk]:[]),dispatch,objects,board,calendar,clientCard,shifts,...(payments?[payments]:[]),...(economics?[economics]:[]),editorial,...(contracts?[contracts]:[]),team,journal);
 
   if(pendingEntry){
-   const target={home:header,workday:myDay,decisions:center,answers}[pendingEntry];
+   const target={home:header,workday:myDay,decisions:center,answers,assign:manages?openAssignment:null,submit:myDay,review:reviewDesk}[pendingEntry];
+   if(target&&pendingEntry==='submit')say('Открой свою задачу и нажми «Сдать результат на проверку», если в задаче включена проверка.');
    pendingEntry=null;
-   if(target)jump(target);
+   if(typeof target==='function')target();
+   else if(target)jump(target);
    else say('Этот экран недоступен для твоей роли в компании.');
   }
 
@@ -1771,7 +1784,7 @@ export function mountCompanyWorkspace(root,{account,currentAccount,signal,isCurr
    if(!row&&draft?.example)title.placeholder='Например: '+draft.example;
    const assignee=select({'':'Не назначен',...Object.fromEntries(members.map(m=>[m.id,m.name]))},row?.assignee==null?'':String(row.assignee));
    const project=select({'':'Без проекта',...Object.fromEntries(records.filter(r=>r.kind==='project').map(r=>[r.id,r.title]))},row?.project_id==null?'':String(row.project_id));
-   const consult=input('checkbox');consult.checked=Boolean(row?.review_required);
+   const consult=input('checkbox');consult.checked=Boolean(row?.review_required??draft?.review_required);
    const reviewField=field('Требовать проверку руководителя',consult);
    const submit=el('button',row?'Сохранить запись':'Добавить запись','feature-primary');
    const f=fillForm(submit,async()=>{

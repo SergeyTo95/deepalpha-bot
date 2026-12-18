@@ -137,6 +137,17 @@ def payload(p, reference=None, *, capabilities=None):
         result["reference_audio"]=base64.b64encode(reference).decode("ascii")
     return result
 
+async def wait_for_pcm(job, offset, minimum, *, timeout=None):
+    """Wait for enough bytes or the terminal state without periodic polling."""
+    changed = job["pcm_changed"]
+    async with asyncio.timeout(timeout):
+        while job["state"] == "running" and len(job["pcm"])-offset < minimum:
+            # Producer and consumers share the event loop. There is no await
+            # between checking the current buffer and clearing the prior signal.
+            changed.clear()
+            await changed.wait()
+
+
 async def wait_for_engine(session, url, headers, *, wait=asyncio.sleep, clock=time.monotonic, capabilities=None):
     # Safe, read-only readiness requests wake sleeping private workers.
     # Never retry a synthesis that might already be running.
@@ -466,6 +477,8 @@ def setup_voice_lab_routes(app, *, session_for, same_origin, origin=None,
                     job["upstream_first_pcm_ms"]=round((job["first_pcm_at"]-upstream_started)*1000)
                     logging.getLogger(__name__).info("VOICE_SIGNATURE_FIRST_PCM_MS=%d",round((job["first_pcm_at"]-start)*1000))
                 job["pcm"].extend(chunk)
+                if chunk:
+                    job["pcm_changed"].set()
         if not job["pcm"] or len(job["pcm"])%2:
             raise RuntimeError("invalid_engine_audio")
         job["headers"]={"X-Generation-Ms":str(round((time.monotonic()-start)*1000)),
@@ -502,6 +515,8 @@ def setup_voice_lab_routes(app, *, session_for, same_origin, origin=None,
             logging.getLogger(__name__).warning("VOICE_LAB_JOB_FAILURE type=%s", type(exc).__name__)
             job.update(state="error", error="voice_lab_unavailable")
         finally:
+            if job.get("stream"):
+                job["pcm_changed"].set()
             if job["state"]=="error" and job.get("error") not in {"cancelled","generation_busy"}:
                 token=os.getenv("VELIA_LOCAL_V15_INTERNAL_TOKEN","")
                 readiness.invalidate(url,{"Authorization":"Bearer "+token} if token else {})
@@ -629,10 +644,10 @@ def setup_voice_lab_routes(app, *, session_for, same_origin, origin=None,
                     available=len(job["pcm"])//2*2
                     if offset%2 or offset>available:
                         raise ValueError("invalid_offset")
-                    for _ in range(10):
-                        if job["state"]!="running" or len(job["pcm"])-offset>=24000:
-                            break
-                        await asyncio.sleep(.1)
+                    try:
+                        await wait_for_pcm(job, offset, 24000, timeout=1)
+                    except TimeoutError:
+                        pass
                     if job["state"]=="error":
                         return reply({"ok":False,"error":job["error"]},502)
                     end=min(len(job["pcm"])//2*2,offset+96000)
@@ -761,6 +776,7 @@ def setup_voice_lab_routes(app, *, session_for, same_origin, origin=None,
                 job = {"owner": user, "created": time.monotonic(), "state": "running", "fingerprint": fingerprint,"stream":streaming,"live":live,"kind":kind,"nano_mode":"quality" if quality is not None else "fast"}
                 if streaming:
                     job["pcm"]=bytearray()
+                    job["pcm_changed"]=asyncio.Event()
                 jobs[ident] = job
                 task = asyncio.create_task(complete_job(job, p, url, reference))
                 job["task"]=task
@@ -820,7 +836,11 @@ def setup_voice_lab_routes(app, *, session_for, same_origin, origin=None,
                                     offset=end
                                 if job["state"]=="done" and offset==len(job["pcm"]):
                                     await ws.send_json({"type":"end","id":ident,"offset":offset});break
-                                await asyncio.sleep(.025)
+                                try:
+                                    await wait_for_pcm(job, offset, 2, timeout=1)
+                                except TimeoutError:
+                                    # Re-check socket teardown even if upstream is stalled.
+                                    pass
                     except (ValueError,TypeError,KeyError,TimeoutError):
                         await ws.send_json({"type":"error"})
         except (TimeoutError,ConnectionResetError,OSError,AuthenticationUnavailable):

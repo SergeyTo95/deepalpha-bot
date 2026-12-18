@@ -22,6 +22,9 @@ export function navigationIntent(value){
 }
 // Work requests are navigation only: no prompt, snapshot, or company data goes to a model.
 const companyShortcuts=[
+ ['assign','Открыть форму задачи',/^(?:(?:поставить|назначить|создать) задачу в компании|(?:открой|покажи) форму задачи в компании|(?:assign|create) a company task)$/u],
+ ['submit','Открыть мои задачи для сдачи',/^(?:(?:сдать|отправить) результат задачи в компании|(?:как|где) сдать результат задачи в компании|submit (?:my|a) company task result)$/u],
+ ['review','Открыть результаты на проверке',/^(?:(?:покажи|открой) (?:результаты|задачи) на проверке в компании|(?:show|open) company tasks for review)$/u],
  ['workday','Открыть мой рабочий день',/^(?:что у меня сегодня по работе|(?:покажи|открой) (?:мой рабочий день|мои задачи (?:на работе|в компании))|(?:show|open) my (?:workday|company tasks))$/u],
  ['decisions','Открыть центр решений',/^(?:что (?:жд[её]т решения|нужно согласовать) в компании|(?:покажи|открой) (?:центр решений(?: компании)?|согласования в компании)|(?:show|open) (?:company decisions|the company decision center))$/u],
  ['answers','Открыть ответы по моим задачам',/^(?:есть ли ответы по моим (?:рабочим )?задачам|(?:покажи|открой) ответы по моим (?:рабочим )?задачам|(?:show|open) (?:replies on my work tasks|my company task replies))$/u],

@@ -6,6 +6,9 @@ test('do not hijack real requests or inherited contexts',()=>{for(const input of
 
 test('ordinary chat has explicit links to the relevant company pane',()=>{
  for(const [input,pane] of [
+  ['Велия, поставить задачу в компании','assign'],
+  ['Как сдать результат задачи в компании?','submit'],
+  ['Покажи результаты на проверке в компании','review'],
   ['Велия, что у меня сегодня по работе?','workday'],
   ['Покажи мои задачи в компании','workday'],
   ['Что ждёт решения в компании?','decisions'],
@@ -16,6 +19,6 @@ test('ordinary chat has explicit links to the relevant company pane',()=>{
 });
 test('company shortcut leaves general, side-effect, mixed and multi-line requests alone',()=>{
  for(const input of ['Что у меня сегодня?','Мои задачи','Отправь ответы по моим задачам',
-  'Покажи задачи и перенеси сроки','Что ждёт решения в компании? Найди новости.',
+  'Поставить задачу в компании: отправь договор Саше','Сдать результат задачи в компании и закрой её','Покажи задачи и перенеси сроки','Что ждёт решения в компании? Найди новости.',
   'Открой центр решений\nИ согласуй сроки','',42])assert.equal(companyShortcut(input),null);
 });
