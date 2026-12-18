@@ -13,6 +13,14 @@ BASE_STYLE = (
     "Keep the writer's voice and requested formatting. Preserve facts, "
     "uncertainty, warnings, dates, numbers, units, names, quotes, URLs, "
     "identifiers, code and citations. Never invent or omit details."
+    " In casual conversational text, optional emoji can convey warmth: usually zero or one, "
+    "never forced in every reply. Do not decorate serious, formal, technical, or spoken replies, "
+    "structured outputs, or drafts unless requested. To react to the latest user message when "
+    "celebration, thanks or humor calls for it, you may put one of 👍 🙌 ❤️ 🎉 🙂 😊 😂 😄 🙏 "
+    "alone on the first line, followed by a blank line and a real reply; otherwise use any emoji "
+    "inline if useful. When a previous turn matters, refer naturally to it; for a short verbatim "
+    "quote from this conversation only, use one Markdown line > «exact excerpt» (20–160 characters). "
+    "Never invent a quote, use this format for external sources, or claim to remember unseen text."
 )
 
 _HUMANIZE = (

@@ -2570,3 +2570,17 @@ dialog::backdrop {
 .company-chat-message > p { margin: 3px 0 0; white-space: pre-wrap; }
 .company-chat-composer { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 7px; margin-top: 8px; }
 .company-chat-composer > textarea { width: 100%; resize: vertical; min-height: 52px; }
+
+/* Verified reply links and Velia's small reaction in the ordinary text chat. */
+.message.user:has(.message-velia-reaction) { position: relative; }
+.message-velia-reaction {
+  position: absolute; inset-inline-end: 7px; inset-block-end: -16px; display: inline-flex; padding: 2px 7px;
+  border: 1px solid var(--border); border-radius: 14px; background: var(--surface); line-height: 1.35; font-size: 14px;
+}
+.message-content button.message-turn-quote {
+  display: grid; text-align: start; gap: 3px; min-height: 44px; width: 100%; padding: 7px 10px;
+  margin: 7px 0; border: 1px solid var(--border); border-inline-start: 3px solid var(--strong);
+  border-radius: 8px; background: var(--surface); color: var(--text); white-space: normal; overflow-wrap: anywhere;
+}
+.message-turn-quote strong { font-size: 12px; color: var(--soft); }
+.message-quote-target .message-content { outline: 1px solid var(--strong); outline-offset: 3px; border-radius: 8px; }

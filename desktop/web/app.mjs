@@ -1,3 +1,4 @@
+import {splitChatReaction,attachChatQuote} from './chat-messenger.mjs';
 import {commandSelection,teamIntent} from './velia-team.mjs';
 import {mountStarter} from './starter.mjs';
 import {navigationIntent,deepAlphaIntent,companyShortcut} from './intelligence-home.mjs';
@@ -834,6 +835,12 @@ function fileComparisonReport(message,article){
   block.append(sources);return block;
 }
 function messageNode(message, index) {
+  const turns=current()?.messages||[];
+  const conversational=message.role==='assistant'&&!message.pending&&!message.failed&&!message.stopped&&
+    !message.agent&&!message.voiceTurn&&!message.fileCompareTurn&&!message.secretaryTurn&&!message.researcherTurn&&
+    !message.coordinatorTurn&&!message.speakerTranscript&&!message.missionTurn;
+  const reactsTo=conversational&&turns[index-1]?.role==='user'
+    ?splitChatReaction(message.content):{body:message.content,reaction:null};
   const article = document.createElement("article");
   article.className = "message " + message.role;
   article.dataset.index = index;
@@ -855,11 +862,30 @@ function messageNode(message, index) {
   else if (message.role === "user") content.textContent = message.content;
   else
     content.innerHTML = message.content
-      ? renderMarkdown(readablePdfReferences(mapReplyText(splitGenUI(message.content,{pending:message.pending}).text,message.mapData)), {highlight: !message.pending})
+      ? renderMarkdown(readablePdfReferences(mapReplyText(splitGenUI(reactsTo.body,{pending:message.pending}).text,message.mapData)), {highlight: !message.pending})
       : busy && !message.failed
         ? '<div class="thinking" aria-label="Велия готовит ответ"><span></span><span></span><span></span></div>'
         : "";
   article.append(content);
+  if(conversational){
+    const dialog=current(), root=$('messages');
+    const earlier=i=>root.querySelector('article.message[data-index="'+i+'"]');
+    if(reactsTo.reaction){
+      const target=earlier(index-1)?.querySelector('.message-content');
+      if(target&&!target.nextElementSibling?.classList.contains('message-velia-reaction')){
+        const reaction=document.createElement('span');reaction.className='message-velia-reaction';
+        reaction.textContent=reactsTo.reaction;reaction.setAttribute('role','img');
+        reaction.setAttribute('aria-label','Реакция Велии: '+reactsTo.reaction);target.after(reaction);
+      }
+    }
+    attachChatQuote(content,turns,index,{jump:i=>{
+      if(current()!==dialog)return;
+      const target=earlier(i);if(!target)return;
+      target.scrollIntoView({block:'center'});target.tabIndex=-1;target.focus({preventScroll:true});
+      target.classList.add('message-quote-target');
+      setTimeout(()=>target.classList.remove('message-quote-target'),1800);
+    }});
+  }
   if(message.researcherResult)mountResearchBrief(content,message.researcherResult);
   if(message.coordinatorView&&!message.pending&&profile){
     const chat=current(),owner=profile.account;
@@ -2464,7 +2490,7 @@ async function generate(retry = false, voiceTurn = false) {
     user = chat.messages.at(-1),
     payload = agentMode&&!backgroundAgent ? {prompt: user.content, session_id: chat.id} : chat.remote ? {content: user.content, model: selected,
       idempotency_key: user.requestId || (user.requestId = crypto.randomUUID()), ...(user.attachmentIds?.length ? {attachment_ids:user.attachmentIds} : {})} : chatPayload(chat, selected,{messageContext:message=>pulseMessageContext({...message,content:mapMessageContext({...message,content:missionMessageContext({...message,content:miniAppMessageContext(message)},missions.get(message.missionId))})},pulse.state().items)}),
-    answer = { role: "assistant", content: "", model: selected, pending: true, agent: agentMode, sentAt:Date.now() };
+    answer = { role: "assistant", content: "", model: selected, pending: true, agent: agentMode, voiceTurn:Boolean(voiceTurn), sentAt:Date.now() };
   const privateTurn=nutritionTurn || chat.medicalNoSearch || chat.miniAppPrivate || chat.missionPrivate || chat.remote && chat.topicHistoryChecked===false;
   if(privateTurn && !agentMode){if(chat.remote)payload.medical_no_search=true;payload.web_search=false;}
   if (voiceTurn && !agentMode) payload.voice_turn=true;
@@ -2545,7 +2571,7 @@ async function generate(retry = false, voiceTurn = false) {
     paintFrame = null;
     const progress = flush || reducedMotion.matches || document.hidden
       ? 1 : Math.min(1, (time - revealStarted) / revealDuration);
-    const presentation=mapReplyText(splitGenUI(answer.content,{pending:true}).text,answer.mapData);
+    const presentation=mapReplyText(splitGenUI(!voiceTurn&&!agentMode?splitChatReaction(answer.content).body:answer.content,{pending:true}).text,answer.mapData);
     let end = Math.ceil(revealFrom + (presentation.length - revealFrom) * progress);
     // Keep UTF-16 pairs intact while revealing multilingual text and emoji.
     if (end < presentation.length && /[\uDC00-\uDFFF]/.test(presentation[end])) end++;
@@ -2557,7 +2583,7 @@ async function generate(retry = false, voiceTurn = false) {
     else finishPaint?.();
   };
   const queuePaint = () => {
-    const append = mapReplyText(splitGenUI(answer.content,{pending:true}).text,answer.mapData).startsWith(displayed);
+    const append = mapReplyText(splitGenUI(!voiceTurn&&!agentMode?splitChatReaction(answer.content).body:answer.content,{pending:true}).text,answer.mapData).startsWith(displayed);
     revealFrom = displayed.length;
     revealStarted = performance.now();
     if (!append || reducedMotion.matches || document.hidden) paint(revealStarted, true);
