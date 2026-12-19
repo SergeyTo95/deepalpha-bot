@@ -335,7 +335,7 @@ export function setupFeatures({editSiteLanguage=()=>{},notebook,pulse,webPush,op
     if(name==='studio'){toast('Studio временно закрыта на техническое обслуживание.');return;}
     if (isBusy()) {toast('Дождись завершения ответа.'); return;}
     if (!signedIn() && name === 'work' && openIncomePlanner) {openIncomePlanner(); return;}
-    if (!signedIn() && name !== 'voice' && name !== 'agentix' && name !== 'velia-team' && name !== 'company') {openAuth(); return;}
+    if (!signedIn() && name !== 'voice' && name !== 'agentix' && name !== 'velia-team' && name !== 'company' && name !== 'profile') {openAuth(); return;}
     close(); section = name; controller = new AbortController(); const ticket = epoch;
     root.hidden = false; root.scrollTop = 0; document.getElementById('conversation-scroll').hidden = true; document.querySelector('.composer-area').hidden = true;
     document.getElementById('sidebar').classList.remove('open'); document.getElementById('scrim').hidden = true; document.getElementById('menu').setAttribute('aria-expanded','false'); nav.querySelectorAll('button').forEach(b=>{if(b.dataset.section===name)b.setAttribute('aria-current','page');});
@@ -358,7 +358,7 @@ export function setupFeatures({editSiteLanguage=()=>{},notebook,pulse,webPush,op
       hint.append(node('summary',uiText('example')),node('p',example));
       heading.append(hint);
     }
-    const title=heading.querySelector('h1');title.tabIndex=-1;root.append(head);title.focus({preventScroll:true});
+    const title=heading.querySelector('h1');if(name==='profile')title.dataset.ui='profile';title.tabIndex=-1;root.append(head);title.focus({preventScroll:true});
     const body = node('div',undefined,'feature-body');body.dataset.feature=name;body.classList.add('velia-section'); root.append(body); const loading=node('p','Загрузка…','feature-empty'); loading.setAttribute('role','status'); body.append(loading);
     try {
       if(name==='company'){
@@ -496,10 +496,16 @@ export function setupFeatures({editSiteLanguage=()=>{},notebook,pulse,webPush,op
       if (name === 'profile') {
         body.replaceChildren();
         const preferences = node('div');
-        const language = node('label',uiText('language'),'feature-card profile-site-language');
+        const language = node('label',undefined,'feature-card profile-site-language');
+        const languageText=node('span',uiText('language'));languageText.dataset.ui='language';
         const picker=node('select');picker.dataset.siteLanguage='';picker.dataset.uiLabel='language';picker.setAttribute('aria-label',uiText('language'));
-        language.append(picker);editSiteLanguage(picker);
-        body.append(language,preferences);
+        language.append(languageText,picker);editSiteLanguage(picker);
+        body.append(language);
+        if(!signedIn()){
+          const signIn=button(uiText('signin'),()=>openAuth());signIn.dataset.ui='signin';body.append(signIn);
+          return;
+        }
+        body.append(preferences);
         const advanced=node('details',undefined,'feature-advanced');advanced.append(node('summary','Дополнительные модели ИИ'));const models=node('div');advanced.append(models);body.append(advanced);
         let modelsLoaded=false;advanced.ontoggle=()=>{if(advanced.open&&!modelsLoaded){modelsLoaded=true;void externalModelSettings(models,controller.signal);}};
         const r = await call('profile');

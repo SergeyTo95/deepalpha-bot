@@ -522,7 +522,6 @@ async function updateSiteLocale(value){
 }
 const featureMenu=setupFeatureMenu({nav:$('feature-nav'),search:$('feature-search'),status:$('feature-search-status'),nutrition:$('nutrition-link')});
 refreshSiteLocale(guestLocale(),true);
-mountLocalePicker($('site-language'),updateSiteLocale);
 const hiddenMenuRoutes=[{id:'today',label:'Мой день',description:'Сроки, напоминания и решения на сегодня.'},
   {id:'workbench',label:'Рабочий центр',description:'Работа с документами, таблицами и отчётами.'}];
 const siteEntries=()=>[...featureMenu.entries(),...hiddenMenuRoutes];
