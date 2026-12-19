@@ -217,7 +217,7 @@ function companyLocalValue(value,zone){
 }
 export function companyPlanDate(value,zone){
  if(!value)return null;
- const invalid=()=>new Error('Проверь срок: укажи существующую дату и время в часовом поясе компании.');
+ const invalid=()=>new Error('Проверь срок: укажи существующую дату и время в выбранном часовом поясе.');
  if(!/^20\d{2}-\d{2}-\d{2}T\d{2}:\d{2}$/u.test(value))throw invalid();
  const wall=Date.parse(value+':00Z');
  if(!Number.isFinite(wall)||new Date(wall).toISOString().slice(0,16)!==value)throw invalid();
@@ -688,7 +688,7 @@ export function mountCompanyWorkspace(root,{account,currentAccount,signal,isCurr
   });
   let newWorkshop=false;
   f.addEventListener('submit',event=>{newWorkshop=event.submitter===guided;},true);
-  f.append(field('Название компании',name),field('Чем занимается компания',description),field('Тип компании',template),preview,el('p','Часовой пояс компании: '+zoneOf()+'.','field-hint'),save,guided);
+  f.append(field('Название компании',name),field('Чем занимается компания',description),field('Тип компании',template),preview,save,guided);
   create.open=!companies.length&&!invites.length;create.append(f);
   areaActions.append(btn('Обновить',()=>{if(!busy)say('Обновляю…');if(!busy)void loadHome().then(()=>{if(alive()&&state.textContent==='Обновляю…')say('');});}));
   if(companies.length){
@@ -729,6 +729,7 @@ export function mountCompanyWorkspace(root,{account,currentAccount,signal,isCurr
   const company=packet.company,role=membershipRole(company);
   let zone=company.timezone||'UTC';
   try{new Intl.DateTimeFormat('ru',{timeZone:zone});}catch{zone='UTC';}
+  const localZone=zoneOf(),localStamp=value=>shownDate(value,localZone);
   const records=Array.isArray(packet.records)?packet.records:[],members=Array.isArray(packet.members)?packet.members:[];
   const clients=Array.isArray(packet.clients)?packet.clients:[];
   const schedules=packet.schedules&&typeof packet.schedules==='object'?packet.schedules:{};
@@ -889,14 +890,14 @@ export function mountCompanyWorkspace(root,{account,currentAccount,signal,isCurr
       return {track:t.track,included,title,detail,assignee,due,stepInputs};
      });
      const apply=el('button','Применить план','feature-primary');
-     f.append(el('p','Будут созданы проект, выбранные задачи и недостающие агенты. Новые агенты останутся выключенными. Никаких публикаций и списания токенов.','field-hint'),apply);
+     f.append(el('p','Сроки вводятся по местному времени устройства.','field-hint'),el('p','Будут созданы проект, выбранные задачи и недостающие агенты. Новые агенты останутся выключенными. Никаких публикаций и списания токенов.','field-hint'),apply);
      f.onsubmit=async event=>{
       event.preventDefault();if(!current()||busyHere)return;
       const tasks=[];let sop_steps=[];
       try{
        for(const t of taskInputs.filter(x=>x.included.checked)){
         tasks.push({track:t.track,title:t.title.value,detail:t.detail.value,assignee:t.assignee.value||null,
-         due_at:t.due.value?companyPlanDate(t.due.value,zone):null});
+         due_at:t.due.value?companyPlanDate(t.due.value,localZone):null});
         if(t.track==='sop')sop_steps=t.stepInputs.map(x=>x.value.trim()).filter(Boolean);
         if(t.track==='sop'&&!sop_steps.length)throw Error('Добавьте хотя бы один шаг инструкции или снимите выбор с этой задачи.');
        }
@@ -1329,15 +1330,21 @@ export function mountCompanyWorkspace(root,{account,currentAccount,signal,isCurr
     const save=el('button','Подтвердить и создать задачи','feature-primary');
     const addRow=(title='')=>{
      if(rows.length>=6)return;
-     const section=el('fieldset'),caption=el('legend','Задача'),take=input('text',title,{required:true,maxLength:150}),
+     const section=folds(title||'Новая задача'),take=input('text',title,{required:true,maxLength:150}),
        due=input('datetime-local'),assignee=select(names),suggest=el('div'),row={take,due,assignee};
+     section.classList.add('company-panel');
+     section.open=!title;
+     take.oninput=()=>{section.firstElementChild.textContent=take.value.trim()||'Новая задача';};
+     take.oninvalid=()=>{section.open=true;};
+     due.oninvalid=()=>{section.open=true;};
      const drop=btn('Убрать задачу',()=>{rows.splice(rows.indexOf(row),1);section.remove();sync();});
      const auto=()=>{
       suggest.replaceChildren();
-      try{if(!companyPlanDate(due.value,zone))return;}catch{return;}
-      if(Date.parse(companyPlanDate(due.value,zone))<=Date.now())return;
+      let at;
+      try{at=companyPlanDate(due.value,localZone);}catch{return;}
+      if(!at||Date.parse(at)<=Date.now())return;
       const extra=rows.filter(r=>r!==row&&r.assignee.value).map(r=>({assignee:r.assignee.value,status:'todo'}));
-      const proposed=companyPlanCandidate(due.value,editors,schedules,[...records,...extra]);
+      const proposed=companyPlanCandidate(companyLocalValue(at,zone),editors,schedules,[...records,...extra]);
       if(proposed){
        suggest.append(btn('Предложение: '+proposed.person.name+' · открытых задач '+proposed.open,()=>{
         assignee.value=proposed.person.id;rows.forEach(r=>r.auto());
@@ -1345,24 +1352,27 @@ export function mountCompanyWorkspace(root,{account,currentAccount,signal,isCurr
       }else suggest.append(el('p','Не нашла подходящего сотрудника по рабочим часам. Можно выбрать вручную.','field-hint'));
      };
      row.auto=auto;due.oninput=auto;assignee.onchange=()=>rows.forEach(r=>r.auto());
-     section.append(caption,field('Название задачи',take),field('Срок ('+zone+')',due),
+     section.append(field('Название задачи',take),field('Срок',due),
       field('Ответственный',assignee),suggest,drop);
      rows.push(row);draftRows.append(section);sync();
     };
-    const add=btn('Добавить строку',()=>addRow()),sync=()=>{add.disabled=rows.length>=6;save.disabled=!rows.length;rows.forEach(r=>r.auto());};
+    const add=btn('Добавить задачу',()=>{addRow();rows.at(-1)?.take.focus();}),sync=()=>{add.disabled=rows.length>=6;save.disabled=!rows.length;rows.forEach(r=>r.auto());};
     const approve=fillForm(save,async()=>{
      try{
       const tasks=rows.map(r=>({title:r.take.value.trim(),assignee:r.assignee.value||null,
-       due_at:companyPlanDate(r.due.value,zone),project_id:project.value||null}));
+       due_at:companyPlanDate(r.due.value,localZone),project_id:project.value||null}));
       if(!tasks.length||tasks.some(t=>!t.title))throw new Error('Дай название каждой задаче.');
       if(new Set(tasks.map(t=>t.title.toLocaleLowerCase('ru'))).size!==tasks.length)throw new Error(companyError(400,'company_plan_duplicate'));
       const result=await mutate(prefix+'/plans','POST',{plan_id:token,tasks},{guard:save});
       if(result&&alive())say('Создано задач: '+result.task_ids.length+'. Они в разделе «Работа компании».');
      }catch(e){report(e);}
     });
-    approve.append(field('Связать с проектом',project),draftRows,add,save);
-    preview.replaceChildren(el('p','Черновик. Проверь задачи, поставь сроки и выбери ответственных. Пока ничего не сохранено.'),
-     el('p','Предложения опираются на рабочие часы в момент срока и число открытых задач. Не проверяют квалификацию, отпуска и личные календари.','field-hint'),approve);
+    const options=folds('Настройки плана');options.append(field('Связать с проектом',project),
+     el('p','Сроки вводятся по времени устройства. Подбор исполнителя учитывает рабочие часы команды, но не отпуска и личные календари.','field-hint'));
+    approve.append(draftRows,options,add,save);
+    const heading=el('h4','Черновик задач');heading.tabIndex=-1;
+    preview.replaceChildren(heading,el('p','Открой задачу, чтобы изменить её или назначить срок. Пока ничего не сохранено.','field-hint'),approve);
+    heading.focus();
     titles.forEach(t=>addRow(t));
    };
    const submit=el('button','Предложить шаги','feature-primary');
@@ -1383,8 +1393,9 @@ export function mountCompanyWorkspace(root,{account,currentAccount,signal,isCurr
     }finally{busy=false;submit.disabled=false;}
    });
    form.append(field('Цель компании',goal),el('p','Велия получит только эту фразу, не задачи, состав команды или финансы. Не вставляй личные данные.','field-hint'),submit);
-   const preset=btn('Готовый план для моего бизнеса',()=>{if(!busy){draw(playbook.plan);preview.querySelector('input')?.focus();}});
-   panel.append(form,btn('Составить план вручную',()=>{if(!busy)draw(['']);}),preset,preview);return panel;
+   const preset=btn('Готовый план для моего бизнеса',()=>{if(!busy){draw(playbook.plan);}});
+   const alternatives=folds('Другие способы');alternatives.append(btn('Составить план вручную',()=>{if(!busy)draw(['']);}),preset);
+   panel.append(form,alternatives,preview);return panel;
   }
   const objects=card('Работа компании'),groups=el('div');
   const first=playbook.first;
@@ -1422,7 +1433,7 @@ export function mountCompanyWorkspace(root,{account,currentAccount,signal,isCurr
     }
     if(row.project_id){const project=records.find(p=>p.kind==='project'&&String(p.id)===String(row.project_id));if(project)item.append(el('p','Проект: '+project.title));}
     if(row.assignee){const m=members.find(m=>String(m.id)===String(row.assignee));if(m)item.append(el('p','Ответственный: '+m.name));}
-    if(row.due_at)item.append(el('p',(row.kind==='booking'?'Начало: ':'Срок: ')+shownDate(row.due_at,zone)+' · '+zone));
+    if(row.due_at)item.append(el('p',(row.kind==='booking'?'Начало: ':'Срок: ')+localStamp(row.due_at)));
     if(row.kind==='booking'&&Number.isInteger(row.duration_min))item.append(el('p','Длительность: '+row.duration_min+' мин.'));
     // Never ship a mutation if the server did not supply a revision.
     if(writable&&row.revision!=null)item.append(recordForm(row));
@@ -1442,7 +1453,7 @@ export function mountCompanyWorkspace(root,{account,currentAccount,signal,isCurr
     if(!lanes[status].length)lane.append(el('p','Нет записей.','field-hint'));
     for(const row of lanes[status]){
      const line=card(row.title),person=members.find(m=>m.id===row.assignee),client=clients.find(c=>c.id===row.client_id);
-     const meta=[labels[row.kind],person?.name,client?.name,row.due_at&&shownDate(row.due_at,zone)].filter(Boolean);
+     const meta=[labels[row.kind],person?.name,client?.name,row.due_at&&localStamp(row.due_at)].filter(Boolean);
      line.append(el('p',meta.join(' · ')));
      if(writable&&row.revision!=null){
       const openRecord=btn('Редактировать запись',()=>{const edit=recordForm(row);edit.open=true;openRecord.replaceWith(edit);});line.append(openRecord);
@@ -2039,7 +2050,7 @@ export function mountCompanyWorkspace(root,{account,currentAccount,signal,isCurr
    if(!reviewRows.length)reviewDesk.append(el('p','Нет результатов на проверке.','field-hint'));
    for(const row of [...reviewRows].sort((a,b)=>a.work_review.at.localeCompare(b.work_review.at))){
     const entry=card(row.title),worker=members.find(m=>m.id===row.assignee);
-    entry.append(el('p',[(worker?.name||''),row.due_at&&('Срок: '+shownDate(row.due_at,zone))].filter(Boolean).join(' · ')),
+    entry.append(el('p',[(worker?.name||''),row.due_at&&('Срок: '+localStamp(row.due_at))].filter(Boolean).join(' · ')),
      reviewText(row.work_review),btn('Открыть задачу',()=>viewRow(row)));
     const check=btn('Проверить результат',()=>{
      const note=el('textarea');note.rows=2;note.maxLength=500;
@@ -2193,7 +2204,7 @@ export function mountCompanyWorkspace(root,{account,currentAccount,signal,isCurr
      entries.replaceChildren();
      for(const {row,timing:when} of items){
       const entry=card(row.title);
-      entry.append(el('p',[timing[when],labels[row.kind],STATUSES[row.status],row.due_at&&shownDate(row.due_at,zone)].filter(Boolean).join(' · ')));
+      entry.append(el('p',[timing[when],labels[row.kind],STATUSES[row.status],row.due_at&&localStamp(row.due_at)].filter(Boolean).join(' · ')));
       if(row.help)entry.append(el('p','Твой запрос: '+row.help.note));
       if(row.work_reply)entry.append(replyNote(row.work_reply));
       const rowActions=el('div',undefined,'feature-actions');
@@ -2241,7 +2252,7 @@ export function mountCompanyWorkspace(root,{account,currentAccount,signal,isCurr
    if(!requests.length)helpDesk.append(el('p','Новых запросов о помощи нет.','field-hint'));
    for(const row of [...requests].sort((a,b)=>a.help.at.localeCompare(b.help.at))){
     const m=members.find(member=>member.id===row.assignee),item=card(row.title);
-    item.append(el('p',[m?.name,shownDate(row.help.at,zone),row.due_at?'срок '+shownDate(row.due_at,zone):null].filter(Boolean).join(' · ')),
+    item.append(el('p',[m?.name,shownDate(row.help.at,zone),row.due_at?'срок '+localStamp(row.due_at):null].filter(Boolean).join(' · ')),
      el('p',row.help.note),btn('Открыть дело',()=>viewRow(row)));
     if(row.work_reply)item.append(replyNote(row.work_reply));
     if(Number.isInteger(row.revision)){
@@ -2385,7 +2396,7 @@ export function mountCompanyWorkspace(root,{account,currentAccount,signal,isCurr
       for(const row of rows.slice(0,limit)){
        const li=el('li'),who=members.find(m=>m.id===row.assignee)?.name||'Без ответственного';
        li.append(btn(row.title,()=>{const link=recordLinks.get(row.id);if(link)jump(link.item);}),
-        el('p',[who,row.due_at?shownDate(row.due_at,zone):'Без даты',
+        el('p',[who,row.due_at?localStamp(row.due_at):'Без даты',
          row.industry?.blocker?'Блокер: '+row.industry.blocker:null].filter(Boolean).join(' · '),'field-hint'));
        list.append(li);
       }
@@ -2521,8 +2532,12 @@ export function mountCompanyWorkspace(root,{account,currentAccount,signal,isCurr
     retail:'Добавить заказ',beauty:'Записать клиента',repair:'Запланировать выезд мастера',logistics:'Добавить рейс',agency:'Добавить клиентский проект',training:'Добавить занятие'};
    taskActions.append(btn(custom[playbook.key]||first.title,()=>jump(mainForm)));
   }
-  if(plan)taskActions.append(btn('Составить план с Велией',()=>jump(plan)));
-  if(aiDraft)taskActions.append(btn('Описать дело Велии',()=>jump(aiDraft)));
+  if(plan||aiDraft){
+   const via=folds('Помощь Велии');via.classList.add('company-panel');
+   if(plan)via.append(btn('Составить план с Велией',()=>{via.open=false;jump(plan);}));
+   if(aiDraft)via.append(btn('Описать дело Велии',()=>{via.open=false;jump(aiDraft);}));
+   taskActions.append(via);
+  }
   tasksView.append(taskActions,assignHost,...[myDay,answers,objects,plan,aiDraft,board,calendar,dispatch].filter(Boolean));
   const teamMain=el('div');teamMain.append(team,shifts);
   teamView.append(teamMain);
