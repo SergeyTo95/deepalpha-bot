@@ -196,7 +196,8 @@ RUN python -m pytest -v --tb=short -p no:cacheprovider tests/test_velia_map_rout
 COPY tests/test_velia_company_team_chat.py /app/tests/test_velia_company_team_chat.py
 COPY tests/test_velia_company_development.py /app/tests/test_velia_company_development.py
 COPY tests/test_velia_company_industry.py /app/tests/test_velia_company_industry.py
-RUN python -m pytest -q -p no:cacheprovider tests/test_velia_company_development.py tests/test_velia_company_industry.py
+COPY tests/test_velia_company_starter.py /app/tests/test_velia_company_starter.py
+RUN python -m pytest -q -p no:cacheprovider tests/test_velia_company_development.py tests/test_velia_company_industry.py tests/test_velia_company_starter.py
 RUN python -m pytest -v --tb=short -p no:cacheprovider tests/test_velia_game_missions.py tests/test_velia_missions.py tests/test_velia_task_delivery.py tests/test_velia_secretary.py tests/test_velia_project_checks.py tests/test_velia_collaboration.py tests/test_velia_company.py tests/test_velia_tutor.py tests/test_velia_studio_video_pilot.py tests/test_velia_studio_image.py
 RUN python -m pytest -v --tb=short -p no:cacheprovider tests/test_velia_document_missions.py tests/test_velia_mission_generation.py
 

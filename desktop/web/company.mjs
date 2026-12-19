@@ -77,6 +77,7 @@ export function companyError(status,code){
  const specific={
   company_industry_invalid:'Проверь поля отраслевой карточки.',
   company_industry_checklist:'Перед последним этапом отметь все проверки и сними блокер.',
+  company_starter_seats:'В тарифе «Компания» заняты все пять мест. Освободи место, чтобы пригласить участника.',
   company_dev_invalid:'Проверь репозиторий, ссылку на сервис Railway и токены доступа.',
   company_dev_rate:'Обновить сводку снова можно через 25 секунд.',
   company_invite_invalid:'Это приглашение уже недоступно или предназначено другому аккаунту.',
@@ -739,6 +740,23 @@ export function mountCompanyWorkspace(root,{account,currentAccount,signal,isCurr
   if(company.description)meta.append(el('p',company.description,'company-description'));
   header.append(meta);
   const labels=playbook.labels;
+  const starter=packet.starter;
+  const companyAiBlocked='Оплата ИИ из общего баланса ещё не подключена. Личные кредиты не будут списаны.';
+  const billing=manages&&starter?.offer?.id==='company_starter'?folds('Тариф компании'):null;
+  if(billing){
+   billing.open=true;billing.classList.add('company-panel');
+   const {offer,occupied_seats}=starter;
+   const price=new Intl.NumberFormat('en-US',{style:'currency',currency:offer.currency}).format(offer.price_cents/100);
+   billing.append(el('h4','Компания · '+price+' в месяц'),
+    el('p','До '+offer.seats+' участников; сейчас в команде: '+occupied_seats+'.'),
+    el('p','Проекты, задачи, чат, календарь и отраслевые процессы не расходуют ИИ-кредиты.'),
+    el('p','Платные ИИ-действия тарифа будут использовать общий бюджет только этой компании. Личный баланс отдельно.','field-hint'));
+   if(starter.active)billing.append(el('p','Общий баланс: '+starter.available_credits+' кредитов.'),
+     el('p','Период до: '+shownDate(new Date(starter.period_end*1000).toISOString(),zone),'field-hint'));
+   else billing.append(el('p','Подключение тарифа пока недоступно. Объём ИИ-кредитов определим по пилоту.','field-hint'));
+   if(occupied_seats>offer.seats)billing.append(el('p','Тариф рассчитан на команды до '+offer.seats+' человек. Текущие участники сохранят доступ.','field-hint'));
+  }
+
   const industry=writable&&packet.industry?.kind===playbook.first.kind?packet.industry:null;
   const recordLinks=new Map(),decisionTargets=new Map();
   const visual=folds('Визуализация'),visualBody=el('div'),visualView=viewSeq;
@@ -809,6 +827,7 @@ export function mountCompanyWorkspace(root,{account,currentAccount,signal,isCurr
    const form=fillForm(submit,async()=>{
     const source=text.value.trim();
     if(!source||busy||!alive())return;
+    if(starter?.active){say(companyAiBlocked);return;}
     const firm=selected;busy=true;submit.disabled=true;result.replaceChildren(el('p','Готовлю черновик…'));
     const deadline=AbortSignal.timeout(25000);
     try{
@@ -878,6 +897,7 @@ export function mountCompanyWorkspace(root,{account,currentAccount,signal,isCurr
    const submit=el('button','Предложить шаги','feature-primary');
    const form=fillForm(submit,async()=>{
     const source=goal.value.trim();if(!source)return;
+    if(starter?.active){say(companyAiBlocked);return;}
     const firm=selected;busy=true;submit.disabled=true;
     preview.replaceChildren(el('p','Готовлю план…'));
     const timeout=AbortSignal.timeout(25000);
@@ -1424,6 +1444,7 @@ export function mountCompanyWorkspace(root,{account,currentAccount,signal,isCurr
    const generate=el('button','Подготовить текст','feature-primary');
    const askForm=fillForm(generate,async()=>{
     const source=brief.value.trim();if(!source)return;
+    if(starter?.active){prSay(companyAiBlocked);return;}
     const firm=selected,kind=type.value,channel=where.value;busy=true;generate.disabled=true;prSay('Готовлю текст…');
     const timeout=AbortSignal.timeout(25000);
     try{
@@ -1660,6 +1681,7 @@ export function mountCompanyWorkspace(root,{account,currentAccount,signal,isCurr
    const ask=el('button','Предложить шаги с Велией','feature-primary');
    const brief=fillForm(ask,async()=>{
     const text=description.value.trim();if(!text)return;
+    if(starter?.active){say(companyAiBlocked);return;}
     const firm=selected;busy=true;ask.disabled=true;output.replaceChildren(el('p','Готовлю шаги…'));
     const timeout=AbortSignal.timeout(25000);
     try{
@@ -2059,6 +2081,7 @@ export function mountCompanyWorkspace(root,{account,currentAccount,signal,isCurr
     ['digest','Сводка руководителя','Итоги по задачам и сотрудникам',dailyDigest],
     ['audit','Журнал действий','История изменений',journal]]],
    ['Финансы',[
+    ['billing','Тариф компании','Участники и отдельный баланс ИИ',billing],
     ['payments','Учёт оплат','Ожидаемые и полученные оплаты',payments],
     ['economics','Экономика работ','Выручка, расходы и результат',economics]]],
    ['Документы и коммуникации',[

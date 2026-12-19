@@ -28,6 +28,10 @@ TEMPLATES = {
     "general", "florist", "cleaning", "carwash", "venture",
     "retail", "beauty", "repair", "logistics", "agency", "training", "software",
 }
+COMPANY_STARTER = {"id":"company_starter", "price_cents":1999, "currency":"USD",
+                   "interval":"month", "seats":5}
+COMPANY_BILLING_REF = re.compile(r"[A-Za-z0-9_-]{8,120}\Z")
+
 KINDS = {"project", "task", "booking", "deal"}
 STATES = {"todo", "doing", "done"}
 CLIENT_STATES = {"lead","active","archived"}
@@ -308,6 +312,90 @@ class CompanyStore:
                 id TEXT PRIMARY KEY, company TEXT NOT NULL, target TEXT NOT NULL, expires BIGINT NOT NULL)""")
             cur.execute("""CREATE INDEX IF NOT EXISTS velia_company_target_v1
                 ON velia_company_invites_v1(target, expires)""")
+
+    def initialize_starter(self):
+        # Optional and independent: a billing migration must never stop Company.
+        with self.transaction(True) as cur:
+            if self.db.sqlite_path is None:
+                cur.execute("SELECT pg_advisory_xact_lock(1648593034)")
+            cur.execute("""CREATE TABLE IF NOT EXISTS velia_company_starter_events_v1 (
+                kind TEXT NOT NULL CHECK (kind IN ('invoice','usage')),
+                reference TEXT NOT NULL, company TEXT NOT NULL REFERENCES velia_company_v1(id),
+                period_start BIGINT NOT NULL, amount BIGINT NOT NULL,
+                PRIMARY KEY(kind,reference))""")
+
+    def starter_active(self, doc):
+        plan = doc.get("starter") or {}
+        return plan.get("start",0)<=self.clock()<plan.get("end",0)
+
+    def starter_view(self, doc, role):
+        if role not in EDIT:
+            return None
+        active = self.starter_active(doc)
+        view = {"active":active,"checkout_enabled":False,
+                "available_credits":doc["starter"]["available"] if active else None}
+        if role in ADMIN:
+            view.update(offer=COMPANY_STARTER,occupied_seats=len(doc["members"]),
+                        period_end=doc["starter"]["end"] if active else None)
+        return view
+
+    def apply_verified_starter_period(self, cid, *, owner_account, receipt_ref, expected_product,
+                                      provider_product, paid_minor, currency, period_start,
+                                      period_end, allowance):
+        """Internal only. Requires a provider-verified, final, company-bound paid invoice.
+        Never accept this method's inputs from an HTTP/browser route. The caller
+        must resolve owner, product and allowance from an immutable server intent.
+        """
+        require(isinstance(expected_product,str) and COMPANY_BILLING_REF.fullmatch(expected_product)
+                and provider_product==expected_product and isinstance(receipt_ref,str)
+                and COMPANY_BILLING_REF.fullmatch(receipt_ref)
+                and type(paid_minor) is int and paid_minor==COMPANY_STARTER["price_cents"]
+                and currency==COMPANY_STARTER["currency"],"company_billing_invoice")
+        require(type(period_start) is int and type(period_end) is int and
+                27*86400<=period_end-period_start<=32*86400 and period_start<=self.clock()<period_end
+                and type(allowance) is int and 0<allowance<=100000,"company_billing_period")
+        actor = self.identity(owner_account)
+        with self.transaction(True) as cur:
+            doc = self.read(cur,cid,lock=True,actor=actor)
+            require(doc["members"].get(actor,{}).get("role")=="owner","company_forbidden",403)
+            require(len(doc["members"])<=COMPANY_STARTER["seats"],"company_starter_seats",409)
+            self.q(cur,"""INSERT INTO velia_company_starter_events_v1(kind,reference,company,period_start,amount)
+                          VALUES('invoice',?,?,?,?) ON CONFLICT(kind,reference) DO NOTHING""",
+                   receipt_ref,cid,period_start,allowance)
+            if cur.rowcount!=1:
+                self.q(cur,"""SELECT company,period_start,amount FROM velia_company_starter_events_v1
+                              WHERE kind='invoice' AND reference=?""",receipt_ref)
+                row = cur.fetchone()
+                require(row and tuple(row)==(cid,period_start,allowance),"company_billing_conflict",409)
+                return False
+            require(period_start>=(doc.get("starter") or {}).get("end",0),"company_billing_conflict",409)
+            doc["starter"] = {"start":period_start,"end":period_end,"available":allowance}
+            self.save(cur,doc)
+            return True
+
+    def charge_starter(self, account, cid, *, usage_ref, credits):
+        """Internal only, caller binds a trusted successful operation and cost."""
+        require(isinstance(usage_ref,str) and COMPANY_BILLING_REF.fullmatch(usage_ref) and
+                type(credits) is int and 0<credits<=100000, "company_billing_meter")
+        actor = self.identity(account)
+        with self.transaction(True) as cur:
+            doc = self.read(cur,cid,lock=True,actor=actor)
+            require(doc["members"].get(actor,{}).get("role") in EDIT,"company_forbidden",403)
+            require(self.starter_active(doc),"company_billing_inactive",409)
+            plan = doc["starter"]
+            self.q(cur,"""INSERT INTO velia_company_starter_events_v1(kind,reference,company,period_start,amount)
+                          VALUES('usage',?,?,?,?) ON CONFLICT(kind,reference) DO NOTHING""",
+                   usage_ref,cid,plan["start"],credits)
+            if cur.rowcount!=1:
+                self.q(cur,"""SELECT company,period_start,amount FROM velia_company_starter_events_v1
+                              WHERE kind='usage' AND reference=?""",usage_ref)
+                row = cur.fetchone()
+                require(row and tuple(row)==(cid,plan["start"],credits),"company_billing_conflict",409)
+                return False
+            require(credits<=plan["available"],"company_billing_insufficient",409)
+            plan["available"]-=credits
+            self.save(cur,doc)
+            return True
 
     def initialize_chat(self):
         with self.transaction(True) as cur:
@@ -640,7 +728,7 @@ class CompanyStore:
                          "active_projects":[r for r in pending if r["kind"]=="project"],
                          "stats":{"active":len(pending),"done":len(records)-len(pending),"members":len(doc["members"])}}}
             clients = [self.client_view(c, company["role"]) for c in doc.get("clients",{}).values()]
-            return {"company":company, "development":self.dev_view(doc,company["role"]), "industry":industry_config(doc["template"]) if company["role"] in EDIT else None, "member_id":doc["members"][actor]["id"], "records":records, "clients":clients, "schedules":doc.get("schedules",{}), "members":[{k:m[k] for k in ("id","name","role")} for m in doc["members"].values()],
+            return {"company":company, "starter":self.starter_view(doc,company["role"]), "development":self.dev_view(doc,company["role"]), "industry":industry_config(doc["template"]) if company["role"] in EDIT else None, "member_id":doc["members"][actor]["id"], "records":records, "clients":clients, "schedules":doc.get("schedules",{}), "members":[{k:m[k] for k in ("id","name","role")} for m in doc["members"].values()],
                     "audit":[e for e in doc["audit"] if company["role"] in ADMIN or
                              (not e["action"].startswith("payment.") and
                               (company["role"] in EDIT or not e["action"].startswith("editorial.")) and
@@ -811,6 +899,8 @@ class CompanyStore:
             require(invite and invite["target"] == code and invite["expires"] > self.clock(),
                     "company_invite_invalid", 404)
             if actor not in doc["members"]:
+                require(not self.starter_active(doc) or len(doc["members"])<COMPANY_STARTER["seats"],
+                        "company_starter_seats",409)
                 self.q(cur, "SELECT COUNT(*) FROM velia_company_members_v1 WHERE actor=?", actor)
                 require(cur.fetchone()[0] < MAX_COMPANIES and len(doc["members"]) < MAX_MEMBERS, "company_limit", 409)
                 doc["members"][actor] = {"id":new_id(),"name":name,"role":invite["role"],"invite_key":invite_key}
@@ -1071,6 +1161,8 @@ class CompanyStore:
             elif action.startswith("invite."):
                 require(role in ADMIN, "company_forbidden", 403)
                 if action == "invite.create":
+                    require(not self.starter_active(doc) or len(doc["members"])<COMPANY_STARTER["seats"],
+                            "company_starter_seats",409)
                     target = data.get("target")
                     require(isinstance(target,str) and ACCOUNT.fullmatch(target), "company_invite_invalid")
                     invited_role = choice(data.get("role"), ROLES-{"owner"} if role=="owner" else {"member","viewer"})
@@ -1136,6 +1228,10 @@ def setup_company(app, *, store, session_for, same_origin, json_response):
             except Exception:
                 LOG.error("VELIA_COMPANY_INIT_FAILED")
             if enabled[0]:
+                try:
+                    await asyncio.to_thread(store.initialize_starter)
+                except Exception:
+                    LOG.error("VELIA_COMPANY_STARTER_INIT_FAILED")
                 try:
                     await asyncio.to_thread(store.initialize_chat)
                     chat_enabled[0] = True
