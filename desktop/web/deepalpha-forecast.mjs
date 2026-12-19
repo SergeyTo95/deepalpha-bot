@@ -49,7 +49,7 @@ function sourceCaption(source){
  const date=typeof source.published_at==='string'?source.published_at.match(/^\d{4}-\d{2}-\d{2}(?=T|$)/u)?.[0]:null;
  const d=date?new Date(date+'T00:00:00Z'):null;
  const shown=d&&Number.isFinite(d.getTime())&&d.toISOString().startsWith(date)?d.toLocaleDateString('ru-RU',{timeZone:'UTC'}):null;
- return [host,shown?(source.date_basis==='url'?'дата в ссылке: ':'')+shown:'дата не указана'].filter(Boolean).join(' · ');
+ return [source.official_source===true?'Официальный сайт':null,host,shown?(source.date_basis==='url'?'дата в ссылке: ':'')+shown:'дата не указана'].filter(Boolean).join(' · ');
 }
 function appendDiscovery(output,result){
  if(result.primary_unavailable)output.append(el('p','Основной поиск временно недоступен. Источники не проверены.','feature-notice'));
@@ -220,22 +220,45 @@ const choiceStates={
  too_close:'Есть несколько близких вариантов. Уверенного фаворита нет.',
  insufficient_evidence:'Пока нет достаточных оснований назвать один вариант.',
  conflicting_evidence:'Источники расходятся. Фаворит не определён.',
- resolved:'По источникам, исход уже определился.'
+ resolved:'Велия не строит прогноз: исход может быть уже известен.'
+};
+const choiceGaps={
+ direct_comparison:'Не хватает факта, по которому можно напрямую сравнить два ближайших варианта.',
+ current_evidence:'Нужны свежие источники об этом событии и ближайших вариантах.',
+ settlement:'Нужно уточнить, при каком условии один из вариантов считается победившим.',
+ source_conflict:'Нужен первоисточник, который прояснит, почему сообщения расходятся.'
 };
 function appendNamedForecast(output,result,entered){
- const forecast=result.named_forecast||{},choice=forecast.choice;
+ const forecast=result.named_forecast||{},choice=forecast.choice,comparison=forecast.comparison;
  const name=forecast.status==='leading'&&Number.isInteger(choice?.id)&&
    entered[choice.id-1]===choice.label?choice.label:null;
- if(name){
-  output.append(el('h4','Наиболее вероятный исход'),el('p',name,'feature-notice'));
-  const sources=Array.isArray(result.sources)?result.sources:[];
-  for(const arg of (Array.isArray(forecast.arguments)?forecast.arguments:[])){
-   const ref=sources.find(s=>s.id===arg.source);if(!ref)continue;
-   const row=el('div',undefined,'deepalpha-argument');
-   row.append(el('p',arg.text),el('blockquote',arg.evidence),anchor(ref.url,ref.title));output.append(row);
-  }
+ const rival=comparison?.alternative;
+ const rivalName=Number.isInteger(rival?.id)&&rival.id!==choice?.id&&entered[rival.id-1]===rival.label?rival.label:null;
+ const sources=Array.isArray(result.sources)?result.sources:[];
+ const argumentsList=Array.isArray(forecast.arguments)?forecast.arguments:[];
+ const leadArg=argumentsList.find(x=>x.source===comparison?.lead_source);
+ const rivalArg=argumentsList.find(x=>x.source===comparison?.alternative_source);
+ const refs=[leadArg,rivalArg].map(arg=>sources.find(s=>s.id===arg?.source));
+ function citedArgument(arg,ref,heading){
+  const row=el('div',undefined,'deepalpha-argument');
+  if(heading)row.append(el('strong',heading));
+  row.append(el('p',arg.text),el('blockquote',arg.evidence),anchor(ref.url,ref.title),el('p',sourceCaption(ref),'field-hint'));
+  return row;
+ }
+ if(name&&rivalName&&leadArg&&rivalArg&&leadArg!==rivalArg&&refs.every(Boolean)&&comparison.difference){
+  output.append(el('h4','Наиболее вероятный исход'),el('p',name,'feature-notice'),
+   el('h4','Почему не '+rivalName+'?'),el('p',comparison.difference));
+  const grid=el('div',undefined,'deepalpha-arguments');
+  grid.append(citedArgument(leadArg,refs[0],name),citedArgument(rivalArg,refs[1],rivalName));output.append(grid);
+  const more=argumentsList.filter(arg=>arg!==leadArg&&arg!==rivalArg).flatMap(arg=>{
+   const ref=sources.find(s=>s.id===arg.source);return ref?[citedArgument(arg,ref)]:[];
+  });
+  if(more.length){const detail=el('details');detail.append(el('summary','Другие аргументы и источники'),...more);output.append(detail);}
   if(forecast.uncertainty)output.append(el('h4','Что может изменить прогноз'),el('p',forecast.uncertainty));
- }else output.append(el('p',Object.hasOwn(choiceStates,forecast.status)?choiceStates[forecast.status]:choiceStates.insufficient_evidence));
+ }else{
+  output.append(el('p',Object.hasOwn(choiceStates,forecast.status)?choiceStates[forecast.status]:choiceStates.insufficient_evidence));
+  if(Object.hasOwn(choiceGaps,forecast.missing))output.append(el('p',choiceGaps[forecast.missing],'field-hint'));
+ }
  const variants=el('details'), list=el('ul');
  variants.append(el('summary','Варианты события ('+entered.length+')'));
  for(const name of entered)list.append(el('li',name));

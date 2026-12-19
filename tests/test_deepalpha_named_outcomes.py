@@ -7,13 +7,19 @@ import pytest
 from aiohttp import web
 from aiohttp.test_utils import TestClient, TestServer
 from desktop.deepalpha_forecast import PATH, choice_report, evidence_rows, request_data, setup_deepalpha
-from test_deepalpha_forecast import EVIDENCE, ORIGIN, ACCOUNT, payload
+from test_deepalpha_forecast import ORIGIN, STAMP, payload
 
 RULES="Only one listed team wins the official tournament final."
 CHOICES=["Команда A","Команда B","Команда C","Команда D","Команда E","Другой"]
+EVIDENCE=[{"title":"First report", "url":"https://example.com/team-news","published_at":STAMP,
+           "snippet":"Команда C reports both starting defenders available for the official final."},
+          {"title":"Second report", "url":"https://example.net/final","published_at":STAMP,
+           "snippet":"Команда B will be without both starting defenders for the official final."}]
 MODEL={"status":"leading","choice":3,"rule_excerpt":RULES,
     "arguments":[{"source":i,"evidence":row["snippet"],"text":f"Reason {i}"} for i,row in enumerate(EVIDENCE,1)],
-    "uncertainty":"The official schedule might change."}
+    "comparison":{"alternative":2,"lead_source":1,"alternative_source":2,
+                  "difference":"The leading team has its starters, while its closest rival is missing both."},
+    "missing":None,"uncertainty":"The official schedule might change."}
 
 def assess(model=MODEL, evidence=EVIDENCE):
     now=datetime.now(timezone.utc)
@@ -22,6 +28,7 @@ def assess(model=MODEL, evidence=EVIDENCE):
 
 def test_the_exact_named_choice_is_selected_not_yes_or_no():
     assert assess()["choice"]=={"id":3,"label":"Команда C"}
+    assert assess()["comparison"]["alternative"]=={"id":2,"label":"Команда B"}
     assert assess()["arguments"][1]["evidence"]==EVIDENCE[1]["snippet"]
 
 @pytest.mark.parametrize("change", [
@@ -34,7 +41,8 @@ def test_no_invented_unsupported_or_too_close_choice(change):
     assert assess({**MODEL,**change})["choice"] is None
 
 def test_stale_sources_fail_closed():
-    assert assess(evidence=[{**r,"published_at":"2001-01-01"} for r in EVIDENCE])["choice"] is None
+    result=assess(evidence=[EVIDENCE[0],{**EVIDENCE[1],"published_at":"2001-01-01"}])
+    assert result["choice"] is None and result["missing"]=="current_evidence"
 
 @pytest.mark.parametrize("patch",[{"choices":["A","Ａ"]},{"choices":["Yes","B"]},
     {"choices":["A","B\nC"]},{"choices":["A"]},{"choices":CHOICES,"quote":60},
@@ -69,3 +77,31 @@ def test_named_forecast_reuses_one_search_and_model_call():
             assert result["named_forecast"]["choice"]["label"]=="Команда C"
         assert ran==["Who will win the tournament?","velia-flash"]
     asyncio.run(check())
+
+
+@pytest.mark.parametrize("change", [
+    {"comparison":None},
+    {"comparison":{**MODEL["comparison"],"alternative":3}},
+    {"comparison":{**MODEL["comparison"],"alternative":7}},
+    {"comparison":{**MODEL["comparison"],"alternative":1}},
+    {"comparison":{**MODEL["comparison"],"lead_source":2,"alternative_source":1}},
+    {"comparison":{**MODEL["comparison"],"lead_source":2}},
+    {"comparison":{**MODEL["comparison"],"difference":"It now has a 95% chance of winning."}},
+    {"comparison":{**MODEL["comparison"],"difference":"A very high probability of winning."}},
+])
+def test_a_leader_needs_a_named_direct_sourced_comparison(change):
+    assert assess({**MODEL,**change})["choice"] is None
+
+
+def test_abstention_explains_the_gap_without_releasing_generated_prose():
+    result=assess({**MODEL,"status":"too_close","missing":"direct_comparison"})
+    assert result=={"status":"too_close","choice":None,"arguments":[],"comparison":None,
+                    "missing":"direct_comparison","uncertainty":""}
+
+
+def test_name_match_does_not_use_prefix_inside_other_teams():
+    from desktop.deepalpha_forecast import option_mentioned
+    assert option_mentioned("Команда C","Команда C reports two absences.")
+    assert not option_mentioned("Команда C","Команда City reports two absences.")
+    assert not option_mentioned("C","Completely unrelated")
+    assert not option_mentioned("25","There were 25 participants")
