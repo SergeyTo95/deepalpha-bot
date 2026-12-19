@@ -757,6 +757,137 @@ export function mountCompanyWorkspace(root,{account,currentAccount,signal,isCurr
    if(occupied_seats>offer.seats)billing.append(el('p','Тариф рассчитан на команды до '+offer.seats+' человек. Текущие участники сохранят доступ.','field-hint'));
   }
 
+  const workAgents=role!=='viewer'?card('Агенты команды'):null;
+  let workAgentsOpened=false,workAgentsVersion=0;
+  async function showWorkAgents(){
+   if(!workAgents||!alive()||!workAgents.isConnected)return;
+   workAgentsOpened=true;
+   const epoch=++workAgentsVersion, page=viewSeq, scope='companies/'+company.id+'/work-agents';
+   const current=()=>alive()&&page===viewSeq&&epoch===workAgentsVersion&&activeTool==='work-agents';
+   const titles={tasks:'Задачи и дедлайны',dispatch:'Выезды и записи',approvals:'Решения и согласования',payments:'Неоплаченные работы'};
+   const personas={
+    workday:{name:'Секретарь рабочего дня',goal:'Собрать мои ближайшие и просроченные задачи.',skills:['tasks'],scope:'members'},
+    dispatch:{name:'Диспетчер',goal:'Проверить выезды, назначения и пересечения на выбранные даты.',skills:['dispatch'],scope:'managers'},
+    lead:{name:'Координатор команды',goal:'Подсветить просроченные задачи и решения, которые ждут руководителя.',skills:['tasks','approvals'],scope:'managers'},
+    finance:{name:'Помощник по оплатам',goal:'Показать открытые начисления и суммы отдельно по валютам.',skills:['payments'],scope:'managers'},
+   };
+   const banner=el('p','Загружаю…','field-hint');banner.setAttribute('role','status');
+   const gallery=el('div'),editor=el('div'),list=el('div');
+   workAgents.replaceChildren(workAgents.firstElementChild,el('p','Соберите агента из нужных действий. Он работает внутри этой компании и не подключается к публичному виджету.'),banner,gallery,editor,list);
+   let busyHere=false, modelCost=null;
+   const errors={work_agent_skills:'Выберите хотя бы одно действие.',
+    work_agent_scope:'Согласования и оплаты доступны только руководителям.',
+    work_agent_paused:'Агент выключен. Попросите владельца включить его.',
+    work_agent_cap:'Лимита этого агента не хватает на разбор.',
+    work_agent_busy:'Подождите пару секунд и повторите.',
+    work_agent_duplicate:'Этот запуск уже учтён. Повторного списания не будет.',
+    work_agent_stale:'Агент изменился. Откройте раздел заново.',
+    work_agent_model_failed:'Модель не ответила. Кредиты не списаны.',
+    work_agent_model_cancelled:'Запуск отменён. Кредиты не списаны.',
+    work_agent_model_off:'Разбор с ИИ пока выключен.',
+    work_agent_price:'Цена изменилась. Откройте карточку заново перед списанием.',
+    company_billing_inactive:'Корпоративный ИИ-баланс не активирован.',
+    company_billing_insufficient:'На балансе компании недостаточно кредитов.'};
+   async function requestAgent(id,verb,data){
+    if(!current()||busyHere)return null;
+    busyHere=true;banner.textContent='Обрабатываю…';
+    try{const x=await call(scope+id,{method:verb,data});if(current()){banner.textContent='Готово.';return x;}}
+    catch(e){if(current()){if(e.status===401)onUnauthorized();banner.textContent=errors[e.code]||e.message;}}
+    finally{busyHere=false;}
+    return null;
+   }
+   function editAgent(initial={},saved=null){
+    const f=el('form',undefined,'feature-form'),name=input('text',initial.name||'',{required:true,maxLength:64}),
+     goal=el('textarea'),checks={};
+    goal.value=initial.goal||'';goal.required=true;goal.maxLength=280;goal.rows=2;
+    const access=select({members:'Участники: только свои задачи и выезды',managers:'Владелец и руководители: данные команды'},initial.scope||'members');
+    const max=input('number',String(initial.credit_cap||0),{min:0,max:1000000,step:1,required:true});
+    const fields=el('fieldset');fields.append(el('legend','Что умеет агент'));
+    for(const [id,label] of Object.entries(titles)){
+     checks[id]=input('checkbox');checks[id].checked=Boolean(initial.skills?.includes(id));
+     fields.append(field(label,checks[id]));
+    }
+    function limitScope(){
+     for(const id of ['approvals','payments']){
+      checks[id].disabled=access.value==='members';
+      if(checks[id].disabled)checks[id].checked=false;
+     }
+    }
+    access.onchange=limitScope;limitScope();
+    const save=el('button','Сохранить сценарий');save.type='submit';
+    f.append(el('h4',saved?'Изменить агента':'Новый рабочий агент'),field('Имя рабочего агента',name),field('Что он помогает делать',goal),field('Кто может запускать',access),fields,
+      field('Лимит ИИ-кредитов на период',max),el('p','0 отключает платный разбор. Обычная сводка бесплатна.', 'field-hint'),
+      save,btn('Отмена',()=>editor.replaceChildren()));
+    f.onsubmit=async event=>{
+     event.preventDefault();
+     const payload={name:name.value,goal:goal.value,scope:access.value,
+      skills:Object.keys(checks).filter(k=>checks[k].checked),credit_cap:Number(max.value),...(saved?{rev:saved.rev}:{})};
+     const result=await requestAgent(saved?'/'+saved.id:'',saved?'PATCH':'POST',payload);
+     if(result&&current())void showWorkAgents();
+    };
+    editor.replaceChildren(f);name.focus();
+   }
+   function displayReport(result,out){
+    out.replaceChildren(el('h4','Сводка на '+result.local_start));
+    const rowButton=r=>btn(r.title,()=>{const link=recordLinks.get(r.id);if(link)jump(link.item);else say('Запись можно найти в «Задачах».');});
+    const currency=(n,c)=>new Intl.NumberFormat('ru-RU',{style:'currency',currency:c}).format(n/100);
+    for(const section of result.sections){
+     const block=el('section');block.append(el('h4',titles[section.skill]),
+      el('p',(section.scope==='current'?'Сейчас в работе: ':'За выбранный период: ')+section.count));
+     if(section.skill==='tasks')block.append(el('p','Просрочено: '+section.overdue+' · Без срока: '+section.undated));
+     if(section.skill==='dispatch')block.append(el('p','Записи с пересечениями: '+section.conflicts+' · Без даты или исполнителя: '+section.unplanned));
+     if(section.skill==='payments'){
+      for(const [code,t] of Object.entries(section.totals||{}))block.append(el('p',code+': ожидается '+currency(t.expected_minor,code)+', получено '+currency(t.received_minor,code)+', остаток '+currency(t.open_minor,code)));
+     }
+     if(section.items.length)block.append(...section.items.map(rowButton));
+     if(section.overdue_items?.length)block.append(el('p','Просроченные'),...section.overdue_items.map(rowButton));
+     out.append(block);
+    }
+    if(result.comment)out.append(el('h4','Рекомендации Велии'),el('p',result.comment),el('small','Списано с баланса компании: '+result.credits_used+' кредитов.'));
+   }
+   function agentTile(a){
+    const tile=card(a.name), id='/'+a.id;
+    tile.append(el('p',a.goal),el('p',a.skills.map(k=>titles[k]).join(' · '),'field-hint'),
+      el('p',a.enabled?'Включён':'Черновик', 'field-hint'));
+    if(a.stats)tile.append(el('p','Запусков: '+a.stats.runs+' · с ИИ: '+a.stats.ai_runs+' · списано: '+a.stats.credits+(a.stats.last?' · последний: '+shownDate(new Date(a.stats.last*1000).toISOString(),zone):''),'field-hint'));
+    if(role==='owner'){
+     tile.append(btn('Настроить',()=>editAgent(a,a)),btn(a.enabled?'Выключить':'Включить',async()=>{
+      const x=await requestAgent(id+'/toggle','POST',{rev:a.rev,enabled:!a.enabled});
+      if(x&&current())void showWorkAgents();
+     }));
+    }
+    if(a.enabled||role==='owner'){
+     const out=el('div');out.setAttribute('aria-live','polite');
+     const range=select({today:'Сегодня',tomorrow:'Завтра',week:'Следующие 7 дней'},'today');
+     const run=async mode=>{
+      const ref=mode==='model'?Array.from(crypto.getRandomValues(new Uint8Array(16)),x=>x.toString(16).padStart(2,'0')).join(''):undefined;
+      const x=await requestAgent(id+'/'+mode,'POST',{horizon:range.value,rev:a.rev,ref,quote:mode==='model'?modelCost:undefined});
+      if(x&&current())displayReport(x,out);
+     };
+     tile.append(field('Период',range),btn(a.enabled?'Собрать сводку':'Проверить черновик',()=>void run('run')));
+     if(a.enabled&&modelCost&&a.allows_model){
+      const info=folds('Разбор Велии за '+modelCost+' кр.');
+      info.append(el('p','В модель уйдут только счётчики: без имён, названий задач и сумм. Списание только с баланса компании.'),
+       btn('Запустить и списать '+modelCost+' кр.',()=>void run('model')));
+      tile.append(info);
+     }
+     tile.append(out);
+    }
+    return tile;
+   }
+   try{
+    const packet=await call(scope);
+    if(!current())return;
+    modelCost=packet.model_cost;banner.textContent='';
+    if(role==='owner'){
+     gallery.append(btn('Собрать своего агента',()=>editAgent()),el('h4','Готовые сценарии'));
+     for(const a of Object.values(personas))gallery.append(btn(a.name,()=>editAgent(a)));
+    }
+    if(!packet.agents?.length)list.append(el('p',role==='owner'?'Ещё нет рабочих агентов. Начните с готового сценария или соберите свой.':'Пока нет рабочих агентов, доступных вам.'));
+    for(const a of packet.agents||[])list.append(agentTile(a));
+   }catch(e){if(current()){if(e.status===401)onUnauthorized();banner.textContent=e.message;}}
+  }
+
   const webAgents=role==='owner'?card('Агенты для сайта'):null;
   let webAgentsOpened=false,webAgentsVersion=0;
   async function showWebAgents(){
@@ -2126,6 +2257,8 @@ export function mountCompanyWorkspace(root,{account,currentAccount,signal,isCurr
    tools.hidden=Boolean(activeTool);moreBack.hidden=!activeTool;
    for(const [name,body] of toolPages)body.hidden=name!==activeTool;
    chat?.setVisible(activeSection==='team'&&chatOpen);
+   if(activeTool==='work-agents'){if(!workAgentsOpened)void showWorkAgents();}
+   else if(workAgentsOpened){workAgentsOpened=false;workAgentsVersion++;workAgents.replaceChildren(workAgents.firstElementChild);}
    if(activeTool==='site-agents'){if(!webAgentsOpened)void showWebAgents();}
    else if(webAgentsOpened){webAgentsOpened=false;webAgentsVersion++;webAgents.replaceChildren(webAgents.firstElementChild);}
   }
@@ -2195,8 +2328,10 @@ export function mountCompanyWorkspace(root,{account,currentAccount,signal,isCurr
     ['billing','Тариф компании','Участники и отдельный баланс ИИ',billing],
     ['payments','Учёт оплат','Ожидаемые и полученные оплаты',payments],
     ['economics','Экономика работ','Выручка, расходы и результат',economics]]],
+   ['Агенты',[
+    ['work-agents','Агенты команды','Собрать своего агента из рабочих действий',workAgents],
+    ['site-agents','Агенты для сайта','Конструктор, виджет, API и статистика',webAgents]]],
    ['Документы и коммуникации',[
-    ['site-agents','Агенты для сайта','Конструктор, виджет, API и статистика',webAgents],
     ['pr','PR и контент-план','Черновики и согласования',editorial],
     ['contracts','Сравнить договоры','Изменения между двумя редакциями',contracts]]],
   ]){

@@ -19,6 +19,7 @@ from base64 import urlsafe_b64encode
 
 from desktop.mission_schema import MissionError, require
 from desktop.company_web_agents import owner_action, add_public_routes
+from desktop.company_work_agents import catalog as work_agent_catalog, begin as work_agent_begin, run_model as work_agent_model
 from velia_desktop_routes import AuthenticationUnavailable
 
 LOG = logging.getLogger(__name__)
@@ -1243,6 +1244,8 @@ def setup_company(app, *, store, session_for, same_origin, json_response):
     add_public_routes(app, store, enabled)
     dev_until = {}
     dev_slots = asyncio.Semaphore(3)
+    work_slots = asyncio.Semaphore(6)
+    work_until = {}
     app.cleanup_ctx.append(lifecycle)
 
     async def handle(request):
@@ -1290,6 +1293,22 @@ def setup_company(app, *, store, session_for, same_origin, json_response):
                 return respond({"ok":True,"account":account,**result})
             elif route.startswith("company.site-agent."):
                 call, args = owner_action, (store,account,cid,iid,route.rsplit(".",1)[-1],data)
+            elif route.startswith("company.work-agent."):
+                action=route.rsplit(".",1)[-1]
+                if action in {"run","model"}:
+                    tick=time.monotonic()
+                    if len(work_until)>=4096:
+                        for k,t in list(work_until.items()):
+                            if t<=tick:
+                                del work_until[k]
+                    require(work_until.get(account,0)<=tick and len(work_until)<4096 and not work_slots.locked(),
+                            "work_agent_busy",429)
+                    work_until[account]=tick+1.5
+                    async with work_slots:
+                        result=(await work_agent_model(store,account,cid,iid,data) if action=="model"
+                                else await asyncio.to_thread(work_agent_begin,store,account,cid,iid,data))
+                    return respond({"ok":True,"account":account,**result})
+                call,args=work_agent_catalog,(store,account,cid,iid,action,data)
             elif route == "company.booking":
                 call, args = store.booking_preview, (account,cid,data)
             elif route == "company.editorial.list":
@@ -1328,6 +1347,12 @@ def setup_company(app, *, store, session_for, same_origin, json_response):
         ("POST",company+"/site-agents"+item+"/pause","site-agent.pause"),
         ("POST",company+"/site-agents"+item+"/key","site-agent.key"),
         ("POST",company+"/site-agents"+item+"/revoke","site-agent.revoke"),
+        ("GET",company+"/work-agents","work-agent.list"),
+        ("POST",company+"/work-agents","work-agent.create"),
+        ("PATCH",company+"/work-agents"+item,"work-agent.update"),
+        ("POST",company+"/work-agents"+item+"/toggle","work-agent.toggle"),
+        ("POST",company+"/work-agents"+item+"/run","work-agent.run"),
+        ("POST",company+"/work-agents"+item+"/model","work-agent.model"),
         ("POST",company+"/booking-preview","booking"),
         ("POST",company+"/plans","plan.create"), ("POST",company+"/records","record.create"), ("PATCH",company+"/records"+item,"record.update"),
         ("POST",company+"/records"+item+"/work","work.update"),
