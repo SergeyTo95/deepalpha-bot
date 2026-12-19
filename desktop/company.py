@@ -18,6 +18,7 @@ from cryptography.fernet import Fernet
 from base64 import urlsafe_b64encode
 
 from desktop.mission_schema import MissionError, require
+from desktop.company_web_agents import owner_action, add_public_routes
 from velia_desktop_routes import AuthenticationUnavailable
 
 LOG = logging.getLogger(__name__)
@@ -1239,6 +1240,7 @@ def setup_company(app, *, store, session_for, same_origin, json_response):
                     LOG.error("VELIA_COMPANY_CHAT_INIT_FAILED")
         yield
     enabled, chat_enabled = [False], [False]
+    add_public_routes(app, store, enabled)
     dev_until = {}
     dev_slots = asyncio.Semaphore(3)
     app.cleanup_ctx.append(lifecycle)
@@ -1286,6 +1288,8 @@ def setup_company(app, *, store, session_for, same_origin, json_response):
                 async with dev_slots:
                     result = await asyncio.to_thread(store.dev_brief,account,cid,data.get("project_id"))
                 return respond({"ok":True,"account":account,**result})
+            elif route.startswith("company.site-agent."):
+                call, args = owner_action, (store,account,cid,iid,route.rsplit(".",1)[-1],data)
             elif route == "company.booking":
                 call, args = store.booking_preview, (account,cid,data)
             elif route == "company.editorial.list":
@@ -1316,6 +1320,14 @@ def setup_company(app, *, store, session_for, same_origin, json_response):
         ("GET",company,"view"), ("GET",company+"/brief","brief"),
         ("PATCH",company+"/development","development.update"), ("POST",company+"/development/brief","development.brief"),
         ("GET",company+"/chat","chat.list"), ("POST",company+"/chat","chat.send"),
+        ("GET",company+"/site-agents","site-agent.list"),
+        ("POST",company+"/site-agents","site-agent.create"),
+        ("PATCH",company+"/site-agents"+item,"site-agent.update"),
+        ("POST",company+"/site-agents"+item+"/preview","site-agent.preview"),
+        ("POST",company+"/site-agents"+item+"/publish","site-agent.publish"),
+        ("POST",company+"/site-agents"+item+"/pause","site-agent.pause"),
+        ("POST",company+"/site-agents"+item+"/key","site-agent.key"),
+        ("POST",company+"/site-agents"+item+"/revoke","site-agent.revoke"),
         ("POST",company+"/booking-preview","booking"),
         ("POST",company+"/plans","plan.create"), ("POST",company+"/records","record.create"), ("PATCH",company+"/records"+item,"record.update"),
         ("POST",company+"/records"+item+"/work","work.update"),

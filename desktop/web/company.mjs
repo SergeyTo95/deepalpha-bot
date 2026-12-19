@@ -123,7 +123,7 @@ export function companyClient(account,currentAccount,fetcher=globalThis.fetch){
    credentials:'same-origin',cache:'no-store',headers:write?{'X-Velia-Request':'1','Content-Type':'application/json'}:undefined,
    body:write?JSON.stringify({...data,account}):undefined});
   guard();const body=await response.json().catch(()=>null);guard();
-  if(!response.ok||body?.ok!==true)throw Object.assign(new Error(companyError(response.status,body?.error)),{status:response.status});
+  if(!response.ok||body?.ok!==true)throw Object.assign(new Error(companyError(response.status,body?.error)),{status:response.status,code:body?.error});
   if(body.account&&body.account!==account)throw new Error(companyError(401));
   return body;
  };
@@ -755,6 +755,115 @@ export function mountCompanyWorkspace(root,{account,currentAccount,signal,isCurr
      el('p','Период до: '+shownDate(new Date(starter.period_end*1000).toISOString(),zone),'field-hint'));
    else billing.append(el('p','Подключение тарифа пока недоступно. Объём ИИ-кредитов определим по пилоту.','field-hint'));
    if(occupied_seats>offer.seats)billing.append(el('p','Тариф рассчитан на команды до '+offer.seats+' человек. Текущие участники сохранят доступ.','field-hint'));
+  }
+
+  const webAgents=role==='owner'?card('Агенты для сайта'):null;
+  let webAgentsOpened=false,webAgentsVersion=0;
+  async function showWebAgents(){
+   if(!webAgents||!alive()||!webAgents.isConnected)return;
+   webAgentsOpened=true;
+   const epoch=++webAgentsVersion, page=viewSeq, scope='companies/'+company.id+'/site-agents';
+   const current=()=>alive()&&page===viewSeq&&epoch===webAgentsVersion&&activeTool==='site-agents';
+   const title=webAgents.firstElementChild;
+   const status=el('p','Загружаю…','field-hint');status.setAttribute('role','status');
+   const formWrap=el('div'),list=el('div');
+   webAgents.replaceChildren(title,
+    el('p','Соберите консультанта из вопросов и ответов, затем подключите его к сайту. В этой версии нет вызовов ИИ и списаний.'),status,formWrap,list);
+   let locked=false;
+   const err=e=>({agent_origin:'Укажите один точный HTTPS-адрес сайта, например https://example.com.',
+    agent_faq:'Добавьте от 1 до 20 разных вопросов с ответами.',agent_stale:'Настройки уже изменились. Откройте раздел заново.',
+    agent_text:'Проверьте обязательные поля и длину текста.',agent_limit:'В компании уже восемь агентов.'}[e.code]||e.message||'Не удалось выполнить действие.');
+   async function action(path,method,data){
+    if(!current()||locked)return null;
+    locked=true;status.textContent='Сохраняю…';
+    try{const x=await call(scope+path,{method,data});if(current()){status.textContent='Готово.';return x;}}
+    catch(e){if(current()){if(e.status===401)onUnauthorized();status.textContent=err(e);}}
+    finally{locked=false;}
+    return null;
+   }
+   const editor=(a=null,florist=false)=>{
+    const draft=a?.draft||{name:florist?'Консультант цветочного магазина':'',site:'',
+     faq:florist?[{question:'Как оформить доставку?',answer:'Укажите здесь ваши условия доставки.'}]:[{question:'',answer:''}],
+     fallback:'Я пока не знаю ответа на этот вопрос. Пожалуйста, обратитесь к сотруднику компании.'};
+    const f=el('form',undefined,'feature-form');
+    const name=input('text',draft.name,{required:true,maxLength:60}),site=input('url',draft.site,{required:true,maxLength:260,placeholder:'https://example.com'});
+    function textarea(value,max){const t=el('textarea');t.value=value;t.required=true;t.maxLength=max;t.rows=2;return t;}
+    const fallback=textarea(draft.fallback,300), rows=el('div'),entries=[];
+    const add=btn('Добавить вопрос',()=>addRow({question:'',answer:''}));
+    function addRow(row){
+     if(entries.length>=20)return;
+     const block=el('fieldset'),q=input('text',row.question,{required:true,maxLength:140}),r=textarea(row.answer,600);
+     const entry={q,r,block},remove=btn('Убрать вопрос',()=>{
+      if(entries.length>1){entries.splice(entries.indexOf(entry),1);block.remove();add.disabled=false;}
+     });
+     block.append(field('Вопрос',q),field('Публичный ответ',r),remove);entries.push(entry);rows.append(block);add.disabled=entries.length>=20;
+    }
+    draft.faq.forEach(addRow);
+    const save=el('button','Сохранить черновик');save.type='submit';
+    f.append(el('h4',a?'Изменить черновик':'Новый агент'),field('Имя агента',name),field('Адрес сайта',site),rows,add,field('Ответ на незнакомый вопрос',fallback),save,
+      btn('Отмена',()=>formWrap.replaceChildren()));
+    f.onsubmit=async event=>{
+     event.preventDefault();
+     const x=await action(a?'/'+a.id:'',a?'PATCH':'POST',
+      {name:name.value,site:site.value,faq:entries.map(e=>({question:e.q.value,answer:e.r.value})),fallback:fallback.value,...(a?{rev:a.rev}:{})});
+     if(x&&current())void showWebAgents();
+    };
+    formWrap.replaceChildren(f);name.focus();
+   };
+   const copyable=(caption,value)=>{
+    const b=el('div'),t=el('textarea');t.readOnly=true;t.rows=3;t.value=value;t.spellcheck=false;
+    b.append(field(caption,t),btn('Копировать',async()=>{
+      try{await globalThis.navigator.clipboard.writeText(value);if(current())status.textContent='Скопировано.';}
+      catch{if(current()){t.focus();t.select();status.textContent='Скопируйте выделенный текст.';}}
+    }));
+    return b;
+   };
+   function agentCard(a){
+    const c=card(a.draft.name),id='/'+a.id;
+    const frameUrl=globalThis.location.origin+'/embed/v1/company/'+company.id+id;
+    const apiUrl=globalThis.location.origin+'/api/v1/company/'+company.id+'/agents'+id+'/message';
+    c.append(el('p',a.published?(a.draft_changed?'Опубликован · есть изменения в черновике':'Опубликован'):'Не опубликован'),
+     el('p','За последние 30 дней: виджет '+a.stats.widget+' · API '+a.stats.api+' · ответы найдены '+a.stats.matched+' · списано '+a.stats.credits,'field-hint'),
+     btn('Изменить черновик',()=>editor(a)));
+    const preview=folds('Проверить черновик'), output=el('output'), q=input('text','',{required:true,maxLength:500});
+    const test=el('button','Спросить');test.type='submit';
+    const trial=el('form',undefined,'feature-form');trial.append(field('Тестовый вопрос',q),test,output);
+    trial.onsubmit=async event=>{event.preventDefault();const x=await action(id+'/preview','POST',{message:q.value});if(x&&current())output.textContent=x.answer;};
+    preview.append(trial);c.append(preview);
+    if(!a.published||a.draft_changed){
+     const review=folds('Проверить и опубликовать'), consent=input('checkbox');
+     const publicFields=el('ul');
+     for(const r of a.draft.faq)publicFields.append(el('li',r.question+' → '+r.answer));
+     const publish=btn('Опубликовать',async()=>{
+      if(!consent.checked)return;
+      const x=await action(id+'/publish','POST',{rev:a.rev,confirm_public:true});if(x&&current())void showWebAgents();
+     });
+     publish.disabled=true;consent.onchange=()=>{publish.disabled=!consent.checked;};
+     review.append(el('p','На сайте '+a.draft.site+' посетители увидят имя агента и ответы ниже. Не включайте личные или внутренние сведения.'),
+       publicFields,el('p','Ответ по умолчанию: '+a.draft.fallback),field('Эти данные можно показывать публично',consent),publish);
+     c.append(review);
+    }
+    if(a.published){
+     const connect=folds('Подключить к сайту'),keyOut=el('div');
+     connect.append(el('p','Разрешённый сайт: '+a.published_site,'field-hint'),copyable('Код для сайта','<iframe src="'+frameUrl+'" title="Консультант" loading="lazy" style="width:100%;height:360px;border:0"></iframe>'),
+      copyable('Запрос с вашего сервера',"curl '"+apiUrl+"' -H 'Authorization: Bearer YOUR_KEY' -H 'Content-Type: application/json' --data '{\"message\":\"Как оформить доставку?\"}'"),
+      el('p','Храните ключ только на своём сервере. Новый ключ сразу отключит прежний.','field-hint'),
+      btn(a.has_key?'Заменить ключ API':'Выпустить ключ API',async()=>{
+       const x=await action(id+'/key','POST',{rev:a.rev});
+       if(x&&current()){a.rev=x.rev;keyOut.replaceChildren(copyable('Ключ API. Скопируйте сейчас',x.key));}
+      }),
+      btn('Отключить ключ API',async()=>{const x=await action(id+'/revoke','POST',{rev:a.rev});if(x&&current())void showWebAgents();}),keyOut);
+     c.append(connect,btn('Приостановить агента',async()=>{const x=await action(id+'/pause','POST',{rev:a.rev});if(x&&current())void showWebAgents();}));
+    }
+    return c;
+   }
+   try{
+    const packet=await call(scope);
+    if(!current())return;
+    status.textContent='';
+    list.append(btn('Создать агента',()=>editor()),btn('Шаблон: цветочный магазин',()=>editor(null,true)));
+    for(const a of packet.agents||[])list.append(agentCard(a));
+   }catch(e){if(current()){if(e.status===401)onUnauthorized();status.textContent=err(e);}}
   }
 
   const industry=writable&&packet.industry?.kind===playbook.first.kind?packet.industry:null;
@@ -2017,6 +2126,8 @@ export function mountCompanyWorkspace(root,{account,currentAccount,signal,isCurr
    tools.hidden=Boolean(activeTool);moreBack.hidden=!activeTool;
    for(const [name,body] of toolPages)body.hidden=name!==activeTool;
    chat?.setVisible(activeSection==='team'&&chatOpen);
+   if(activeTool==='site-agents'){if(!webAgentsOpened)void showWebAgents();}
+   else if(webAgentsOpened){webAgentsOpened=false;webAgentsVersion++;webAgents.replaceChildren(webAgents.firstElementChild);}
   }
   function jump(target){
    if(!target?.isConnected||!alive())return;
@@ -2085,6 +2196,7 @@ export function mountCompanyWorkspace(root,{account,currentAccount,signal,isCurr
     ['payments','Учёт оплат','Ожидаемые и полученные оплаты',payments],
     ['economics','Экономика работ','Выручка, расходы и результат',economics]]],
    ['Документы и коммуникации',[
+    ['site-agents','Агенты для сайта','Конструктор, виджет, API и статистика',webAgents],
     ['pr','PR и контент-план','Черновики и согласования',editorial],
     ['contracts','Сравнить договоры','Изменения между двумя редакциями',contracts]]],
   ]){
