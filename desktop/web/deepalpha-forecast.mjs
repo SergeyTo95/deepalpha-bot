@@ -209,6 +209,38 @@ function mountMarketFinder(root,{signal,isCurrent,account,draft,onSelect}){
  // The explicit DeepAlpha command is itself search consent. Opening the tab never requests anything.
  if(query.value.length>=5)queueMicrotask(()=>{if(active())form.requestSubmit();});
 }
+export function namedChoices(value){
+ const names=value.split(/\r?\n/u).map(v=>v.trim().replace(/\s+/gu,' ')).filter(Boolean);
+ const keys=names.map(v=>v.normalize('NFKC').toLowerCase());
+ if(names.length<2||names.length>12||names.some(v=>v.length>80||/[\p{Cc}\p{Cf}]/u.test(v))||
+    new Set(keys).size!==names.length||keys.some(v=>['yes','no','да','нет'].includes(v)))return null;
+ return names;
+}
+const choiceStates={
+ too_close:'Есть несколько близких вариантов. Уверенного фаворита нет.',
+ insufficient_evidence:'Пока нет достаточных оснований назвать один вариант.',
+ conflicting_evidence:'Источники расходятся. Фаворит не определён.',
+ resolved:'По источникам, исход уже определился.'
+};
+function appendNamedForecast(output,result,entered){
+ const forecast=result.named_forecast||{},choice=forecast.choice;
+ const name=forecast.status==='leading'&&Number.isInteger(choice?.id)&&
+   entered[choice.id-1]===choice.label?choice.label:null;
+ if(name){
+  output.append(el('h4','Наиболее вероятный исход'),el('p',name,'feature-notice'));
+  const sources=Array.isArray(result.sources)?result.sources:[];
+  for(const arg of (Array.isArray(forecast.arguments)?forecast.arguments:[])){
+   const ref=sources.find(s=>s.id===arg.source);if(!ref)continue;
+   const row=el('div',undefined,'deepalpha-argument');
+   row.append(el('p',arg.text),el('blockquote',arg.evidence),anchor(ref.url,ref.title));output.append(row);
+  }
+  if(forecast.uncertainty)output.append(el('h4','Что может изменить прогноз'),el('p',forecast.uncertainty));
+ }else output.append(el('p',Object.hasOwn(choiceStates,forecast.status)?choiceStates[forecast.status]:choiceStates.insufficient_evidence));
+ const variants=el('details'), list=el('ul');
+ variants.append(el('summary','Варианты события ('+entered.length+')'));
+ for(const name of entered)list.append(el('li',name));
+ variants.append(list);output.append(variants);
+}
 function mountForecast(root,{signal,account,isCurrent,draft={}}){
  const valid=()=>!signal.aborted&&isCurrent()&&root.isConnected;
  const card=el('section',undefined,'feature-card deepalpha-step'),f=el('form',undefined,'feature-form deepalpha-forecast-form');
@@ -220,6 +252,13 @@ function mountForecast(root,{signal,account,isCurrent,draft={}}){
  quote.type='number';quote.min='0';quote.max='100';quote.step='any';quote.inputMode='decimal';
  const market=el('details'),linkBox=el('p',undefined,'field-hint');market.open=Boolean(url.value);
  market.append(el('summary','Добавить ссылку Polymarket'),label('Ссылка на Polymarket (необязательно)',url),linkBox);
+ const mode=el('select'),yesNo=el('option','Да / Нет'),named=el('option','Несколько вариантов');
+ yesNo.value='binary';named.value='named';mode.append(yesNo,named);
+ const options=el('textarea');options.rows=5;options.maxLength=1800;
+ options.placeholder='Например:\nКоманда A\nКоманда B\nНичья';
+ const choicesField=label('Названия исходов (по одному на строку)',options);
+ choicesField.append(el('small','Добавь все исходы одной группы, включая «Другой», если он есть. Они не должны сбываться одновременно.','field-hint'));
+ choicesField.hidden=true;options.disabled=true;
  const optional=el('details');optional.append(el('summary','Сравнить с котировкой Polymarket'),label('Котировка «Да», % (необязательно)',quote),
    el('p','Это ориентир, а не подтверждённая цена покупки с комиссиями. На сам прогноз не влияет.','field-hint'));
  const localHint='Время устройства · '+(Intl.DateTimeFormat().resolvedOptions().timeZone||'местное время');
@@ -228,7 +267,8 @@ function mountForecast(root,{signal,account,isCurrent,draft={}}){
  const status=el('p',undefined,'feature-notice');status.setAttribute('role','status');status.hidden=true;
  const announce=text=>{status.textContent=text;status.hidden=!text;};
  const verified=el('input');verified.type='checkbox';verified.required=true;
- const confirmation=el('label',undefined,'feature-check');confirmation.append(verified,document.createTextNode(' Вопрос, правила и срок относятся к одному и тому же рынку'));
+ const confirmation=el('label',undefined,'feature-check'),confirmText=document.createTextNode(' Вопрос, правила и срок относятся к одному и тому же рынку');
+ confirmation.append(verified,confirmText);
  const send=el('button','Получить ИИ-прогноз','feature-primary');send.type='submit';
  const output=el('section',undefined,'feature-card deepalpha-report');output.hidden=true;
  const showLink=()=>{const ref=marketReference(url.value);linkBox.replaceChildren();
@@ -256,7 +296,18 @@ function mountForecast(root,{signal,account,isCurrent,draft={}}){
  }});
  let currentRef=marketReference(url.value);
  url.addEventListener('input',()=>{const next=marketReference(url.value);if(next!==currentRef){currentRef=next;pasted.reset();}});
- fields.append(label('Условие исхода «Да»',rules),dateField);
+ const ruleField=label('Условие исхода «Да»',rules);
+ fields.append(label('Тип исхода',mode),choicesField,ruleField,dateField);
+ const isNamed=()=>mode.value==='named';
+ function syncMode(){
+   const multi=isNamed();choicesField.hidden=!multi;options.disabled=!multi;options.required=multi;
+   optional.hidden=multi;quote.disabled=multi;
+   ruleField.firstChild.textContent=multi?'Правила определения победившего исхода':'Условие исхода «Да»';
+   rules.placeholder=multi?'Вставь точные правила: что считается победой одного из вариантов?':'При каких условиях исход будет «Да»? Кто подтверждает результат?';
+   confirmText.nodeValue=multi?' Варианты относятся к одному событию, перечислены все и только один может сбыться':' Вопрос, правила и срок относятся к одному и тому же рынку';
+ }
+ mode.addEventListener('input',()=>{verified.checked=false;options.setCustomValidity('');syncMode();});
+ options.addEventListener('input',()=>{options.setCustomValidity('');verified.checked=false;});
  const submitArea=el('div',undefined,'deepalpha-submit');
  submitArea.append(confirmation,send,
   el('p','Новости ищутся только после нажатия. В поиск отправляется вопрос рынка; ставок и списаний нет.','field-hint'),status);
@@ -267,7 +318,7 @@ function mountForecast(root,{signal,account,isCurrent,draft={}}){
   if(send.disabled)return false;
   if(onlyIfBlank&&(url.value||question.value||rules.value||deadline.value||quote.value))return false;
   if(candidate!==marketReference(url.value)){
-   question.value=rules.value=deadline.value=quote.value='';
+   question.value=rules.value=deadline.value=quote.value=options.value='';
    deadline.dispatchEvent(new Event('input'));
    question.dispatchEvent(new Event('input'));
    rules.dispatchEvent(new Event('input'));
@@ -280,7 +331,7 @@ function mountForecast(root,{signal,account,isCurrent,draft={}}){
  }});
  root.append(card,output);
  appendOfficial(root,{signal,isCurrent});
- const controls=[url,question,rules,deadline,quote,verified];
+ const controls=[url,question,rules,deadline,quote,verified,mode,options];
  for(const input of [url,question,rules,deadline])input.addEventListener('input',()=>{verified.checked=false;});
  for(const input of controls)input.addEventListener('input',()=>{if(!output.hidden){
   output.hidden=true;output.replaceChildren();announce('Поля изменились. Запусти новый прогноз.');
@@ -295,18 +346,30 @@ function mountForecast(root,{signal,account,isCurrent,draft={}}){
     const input=question.value.trim().length<12?question:rules;
     input.setCustomValidity('Укажи условия подробнее.');input.reportValidity();return;
    }
+   const variants=isNamed()?namedChoices(options.value):null;
+   if(isNamed()&&!variants){
+    options.setCustomValidity('Введи от 2 до 12 разных исходов, по одному на строку (до 80 символов каждый).');
+    options.reportValidity();return;
+   }
    const data={url:marketReference(url.value),question:question.value.trim(),rules:rules.value.trim(),deadline:utc,
-    quote:quote.value===''?null:Number(quote.value),account,language:(document.documentElement.lang||'ru').slice(0,2)};
+    quote:variants||quote.value===''?null:Number(quote.value),account,language:(document.documentElement.lang||'ru').slice(0,2)};
+   if(variants)data.choices=variants;
    output.hidden=true;output.replaceChildren();announce('Ищу источники и готовлю прогноз…');
    send.disabled=true;f.setAttribute('aria-busy','true');for(const input of controls)input.disabled=true;pasted.setBusy(true);
    try{
     let key=null,prior=null;
-    try{key=await snapshotKey(data);if(key)prior=readSnapshot(account,key,localStorage);}catch{}
+    try{if(!variants){key=await snapshotKey(data);if(key)prior=readSnapshot(account,key,localStorage);}}catch{}
     if(!valid())return;
     const result=await requestDeepAlpha(prior?.status==='estimated'?{...data,previous_evidence:prior.evidence_token}:data,{signal});if(!valid())return;
     const forecast=result.forecast||(result.unchanged&&prior?.evidence_token===result.evidence_token?prior:{}),sources=Array.isArray(result.sources)?result.sources:[];
     const read=forecastComparison(forecast,result.market_quote);
     const title=el('h3',data.question);title.tabIndex=-1;output.append(title);
+    if(variants){
+     appendNamedForecast(output,result,variants);
+     appendDiscovery(output,result);
+     const ref=marketReference(result.market_url||'');if(ref)output.append(anchor(ref,'Открыть событие на Polymarket'));
+     announce('Разбор готов.');output.hidden=false;title.focus({preventScroll:true});title.scrollIntoView({block:'start'});return;
+    }
     const comparison=el('div',undefined,'deepalpha-metrics');
     const metric=(name,value,note)=>{const box=el('div',undefined,'feature-card deepalpha-metric');
       box.append(el('h4',name),el('strong',value));if(note)box.append(el('p',note,'field-hint'));return box;};
@@ -361,7 +424,7 @@ function mountForecast(root,{signal,account,isCurrent,draft={}}){
     const edit=el('button','Изменить событие');edit.type='button';edit.onclick=()=>question.focus();output.append(edit);
     announce('Разбор готов.');output.hidden=false;title.focus({preventScroll:true});title.scrollIntoView({block:'start'});
    }catch(err){if(valid()&&err.name!=='AbortError')announce(err.message);}
-   finally{if(valid()){f.removeAttribute('aria-busy');send.disabled=false;for(const input of controls)input.disabled=false;pasted.setBusy(false);}}
+   finally{if(valid()){f.removeAttribute('aria-busy');send.disabled=false;for(const input of controls)input.disabled=false;syncMode();pasted.setBusy(false);}}
  };
 }
 
