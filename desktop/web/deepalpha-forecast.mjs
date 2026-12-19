@@ -147,7 +147,7 @@ function mountPublicJournal(root,opts){
 }
 function mountMarketFinder(root,{signal,isCurrent,account,draft,onSelect}){
  const card=el('section',undefined,'feature-card deepalpha-step'),form=el('form',undefined,'feature-form deepalpha-find-form');
- const query=el('input');query.required=true;query.minLength=5;query.maxLength=240;
+ const query=el('input');query.required=true;query.minLength=5;query.maxLength=520;
  query.placeholder='Например: сегодня Арсенал против Ливерпуля';
  query.value=typeof draft==='string'?draft.slice(0,240):'';
  const search=el('button','Найти рынок');search.type='submit';
@@ -163,7 +163,7 @@ function mountMarketFinder(root,{signal,isCurrent,account,draft,onSelect}){
   e.preventDefault();if(!active()||search.disabled)return;
   const request=query.value.trim();if(request.length<5)return;
   if(marketReference(request)){
-   if(onSelect(marketReference(request),{focus:true})){choices.replaceChildren();status.textContent='Ссылка перенесена в форму прогноза.';}
+   if(onSelect(marketReference(request),{load:true})){choices.replaceChildren();status.textContent='Ссылка добавлена. Проверь результат загрузки в форме.';}
    return;
   }
   choices.replaceChildren();status.textContent='Ищу ссылки на рынки…';search.disabled=query.disabled=true;
@@ -189,8 +189,8 @@ function mountMarketFinder(root,{signal,isCurrent,account,draft,onSelect}){
    const list=el('ul',undefined,'deepalpha-market-list');for(const link of links){
     const row=el('li'),use=el('button','Выбрать ссылку');use.type='button';
     use.onclick=()=>{
-     if(!onSelect(link.url,{focus:true}))return;
-     status.textContent='Рынок выбран. Теперь сверь вопрос, правила и срок.';
+     if(!onSelect(link.url,{load:true}))return;
+     status.textContent='Рынок выбран. Проверь результат загрузки в форме.';
     };
     const key=link.label.toLowerCase();
     const caption=/(?:^| )(?:regulation|regular time|90 min)(?: |$)/u.test(key)?'Основное время (по адресу)':
@@ -274,7 +274,11 @@ function mountForecast(root,{signal,account,isCurrent,draft={}}){
  deadline.type='datetime-local';deadline.required=true;deadline.min=localMinute(new Date(Date.now()+60000));
  quote.type='number';quote.min='0';quote.max='100';quote.step='any';quote.inputMode='decimal';
  const market=el('details'),linkBox=el('p',undefined,'field-hint');market.open=Boolean(url.value);
- market.append(el('summary','Добавить ссылку Polymarket'),label('Ссылка на Polymarket (необязательно)',url),linkBox);
+ const importButton=el('button','Загрузить по ссылке');importButton.type='button';
+ const importStatus=el('p',undefined,'field-hint');importStatus.setAttribute('role','status');
+ const importChoices=el('div',undefined,'deepalpha-choices');
+ market.append(el('summary','Добавить ссылку Polymarket'),label('Ссылка на Polymarket (необязательно)',url),
+  importButton,linkBox,importStatus,importChoices);
  const mode=el('select'),yesNo=el('option','Да / Нет'),named=el('option','Несколько вариантов');
  yesNo.value='binary';named.value='named';mode.append(yesNo,named);
  const options=el('textarea');options.rows=5;options.maxLength=1800;
@@ -298,11 +302,11 @@ function mountForecast(root,{signal,account,isCurrent,draft={}}){
    if(ref){
     const event=marketReferenceKind(ref)==='event';
     linkBox.append(anchor(ref,event?'Открыть страницу события':'Открыть ссылку на рынок'),document.createTextNode(event
-      ?' · На странице может быть несколько рынков. Скопируй вопрос и правила нужного.'
-      :' · Проверь точный вопрос и правила. Ввод ниже не подставляется автоматически.'));
+      ?' · Если рынков несколько, Велия предложит выбрать.'
+      :' · Можно загрузить вопрос и правила по ссылке.'));
    }
    else if(url.value.trim())linkBox.textContent='Нужна ссылка на событие или рынок на polymarket.com.';
-   linkBox.hidden=!url.value.trim();url.setCustomValidity(url.value.trim()&&!ref?'Проверь ссылку на событие Polymarket.':'');
+   linkBox.hidden=!url.value.trim();importButton.hidden=!ref;url.setCustomValidity(url.value.trim()&&!ref?'Проверь ссылку на событие Polymarket.':'');
  };
  url.addEventListener('input',showLink);showLink();
  deadline.addEventListener('input',()=>{const utc=deadlineToUtc(deadline.value);
@@ -318,12 +322,12 @@ function mountForecast(root,{signal,account,isCurrent,draft={}}){
   rules.value=original;rules.dispatchEvent(new Event('input'));rules.focus();return true;
  }});
  let currentRef=marketReference(url.value);
- url.addEventListener('input',()=>{const next=marketReference(url.value);if(next!==currentRef){currentRef=next;pasted.reset();}});
+ let applying=false, importedRef='', revision=0;
  const ruleField=label('Условие исхода «Да»',rules);
  fields.append(label('Тип исхода',mode),choicesField,ruleField,dateField);
  const isNamed=()=>mode.value==='named';
  function syncMode(){
-   const multi=isNamed();choicesField.hidden=!multi;options.disabled=!multi;options.required=multi;
+   const multi=isNamed();rules.maxLength=multi?6000:1600;choicesField.hidden=!multi;options.disabled=!multi;options.required=multi;
    optional.hidden=multi;quote.disabled=multi;
    ruleField.firstChild.textContent=multi?'Правила определения победившего исхода':'Условие исхода «Да»';
    rules.placeholder=multi?'Вставь точные правила: что считается победой одного из вариантов?':'При каких условиях исход будет «Да»? Кто подтверждает результат?';
@@ -335,32 +339,116 @@ function mountForecast(root,{signal,account,isCurrent,draft={}}){
  submitArea.append(confirmation,send,
   el('p','Новости ищутся только после нажатия. В поиск отправляется вопрос рынка; ставок и списаний нет.','field-hint'),status);
  f.append(market,fields,optional,submitArea);
- card.append(stepTitle('2','Проверь условия рынка'),
+ card.append(stepTitle('2','Сверь условия перед прогнозом'),
   el('p','Вопрос, правила и срок бери с одной страницы. Победа за 90 минут и проход дальше могут быть разными рынками.','field-hint'),f);
- mountMarketFinder(root,{signal,isCurrent,account,draft:draft.marketQuery,onSelect:(candidate,{focus=false,onlyIfBlank=false}={})=>{
-  if(send.disabled)return false;
+ function clearFields(){
+  question.value=rules.value=deadline.value=quote.value=options.value='';
+  for(const input of [question,rules,deadline,options])input.dispatchEvent(new Event('input'));
+  mode.value='binary';syncMode();
+ }
+ url.addEventListener('input',()=>{
+  const next=marketReference(url.value);
+  if(next===currentRef)return;
+  currentRef=next;pasted.reset();
+  if(applying)return;
+  importStatus.textContent='';importChoices.replaceChildren();
+  if(importedRef){importedRef='';clearFields();}
+ });
+ function applyImport(item){
+  if(!valid()||send.disabled)return;
+  applying=true;
+  try{
+   url.value=item.url;url.dispatchEvent(new Event('input'));
+   importedRef=marketReference(url.value);
+   mode.value=item.choices?'named':'binary';syncMode();
+   question.value=item.question;rules.value=item.rules;options.value=item.choices?.join('\n')||'';quote.value='';
+   const stamp=item.deadline && /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}Z$/u.test(item.deadline)?new Date(item.deadline):null;
+   const local=stamp&&stamp.getTime()>Date.now()?localMinute(stamp):'';
+   deadline.value=local&&deadlineToUtc(local)+'Z'===item.deadline?local:'';
+   for(const input of [question,rules,deadline,options])input.dispatchEvent(new Event('input'));
+  }finally{applying=false;}
+  importChoices.replaceChildren();
+  importStatus.textContent=deadline.value
+   ?'Вопрос и правила загружены с Polymarket. Сверь дату с правилами (это дата из карточки рынка) и подтверди перед прогнозом.'
+   :'Вопрос и правила загружены. Срок нужно сверить на Polymarket и указать вручную.';
+ }
+ function validImport(row){
+  const ref=marketReference(row?.url||'');
+  return Boolean(ref&&typeof row.question==='string'&&row.question.length>=12&&row.question.length<=280&&
+    typeof row.rules==='string'&&row.rules.length>=25&&row.rules.length<=(row.choices?6000:1600)&&
+    (row.choices===null||(Array.isArray(row.choices)&&row.choices.every(x=>typeof x==='string'&&!/[\r\n]/u.test(x))&&namedChoices(row.choices.join('\n')))));
+ }
+ let importing=false;
+ async function loadImport({replace=false}={}){
+  const ref=marketReference(url.value);
+  if(!valid()||!ref||send.disabled||importing)return;
+  const original=revision;
+  importing=true;importButton.disabled=true;market.open=true;
+  importChoices.replaceChildren();importStatus.textContent='Загружаю правила Polymarket…';
+  try{
+   const response=await fetch('/web-api/v1/deepalpha/import-market',{method:'POST',credentials:'same-origin',cache:'no-store',signal,
+    headers:{'Content-Type':'application/json','X-Velia-Request':'1'},body:JSON.stringify({url:ref,account})});
+   const data=await response.json();
+   if(!valid())return;
+   if(original!==revision||ref!==marketReference(url.value)||send.disabled){
+    if(importStatus.textContent==='Загружаю правила Polymarket…')importStatus.textContent='Поля изменились. Загрузить заново можно кнопкой выше.';
+    return;
+   }
+   if(!response.ok||!data.ok){
+    importStatus.textContent=response.status===429?'Подожди несколько секунд и попробуй снова.':data.error==='market_import_disabled'
+      ?'Автозагрузка пока недоступна. Вопрос и правила можно вставить вручную.'
+      :'Не удалось подтвердить условия по ссылке. Открой Polymarket и сверь их вручную.';
+    return;
+   }
+   const list=Array.isArray(data.markets)?data.markets.slice(0,80).filter(validImport):[];
+   if(!list.length){importStatus.textContent='Не удалось подтвердить условия. Проверь страницу рынка.';return;}
+   if(list.length===1&&data.selection_required===false&&(replace||!(question.value||rules.value||deadline.value||options.value||quote.value))){
+    applyImport(list[0]);return;
+   }
+   importStatus.textContent=data.selection_required?'Выбери конкретный рынок. Это разные условия прогноза.':'Выбери рынок, чтобы заменить введённые условия.';
+   const use=item=>{
+    if(!item)return;
+    if(original!==revision||ref!==marketReference(url.value)){importChoices.replaceChildren();importStatus.textContent='Поля изменились. Загрузи условия заново.';return;}
+    applyImport(item);
+   };
+   if(list.length>8){
+    const selector=el('select'),choose=el('button','Загрузить выбранный рынок');choose.type='button';
+    const empty=el('option','Выбери рынок');empty.value='';selector.append(empty);choose.disabled=true;
+    list.forEach((item,i)=>{const candidate=el('option',item.question);candidate.value=String(i);selector.append(candidate);});
+    selector.addEventListener('change',()=>{choose.disabled=selector.value==='';});
+    choose.onclick=()=>{if(selector.value!=='')use(list[Number(selector.value)]);};
+    importChoices.append(label('Рынок Polymarket',selector),choose);
+   }else{
+    const optionsList=el('ul',undefined,'deepalpha-market-list');
+    for(const item of list){
+     const li=el('li'),choose=el('button',item.question);choose.type='button';choose.onclick=()=>use(item);
+     li.append(choose);optionsList.append(li);
+    }
+    importChoices.append(optionsList);
+   }
+  }catch(err){if(valid()&&err.name!=='AbortError')importStatus.textContent='Автозагрузка не ответила. Попробуй снова или вставь правила вручную.';}
+  finally{importing=false;if(valid())importButton.disabled=false;}
+ }
+ importButton.onclick=()=>loadImport({replace:true});
+ mountMarketFinder(root,{signal,isCurrent,account,draft:draft.marketQuery,onSelect:(candidate,{load=false,onlyIfBlank=false}={})=>{
+  if(send.disabled||importing)return false;
   if(onlyIfBlank&&(url.value||question.value||rules.value||deadline.value||quote.value))return false;
   if(candidate!==marketReference(url.value)){
-   question.value=rules.value=deadline.value=quote.value=options.value='';
-   deadline.dispatchEvent(new Event('input'));
-   question.dispatchEvent(new Event('input'));
-   rules.dispatchEvent(new Event('input'));
-   url.value=candidate;
-   url.dispatchEvent(new Event('input'));
+   clearFields();url.value=candidate;url.dispatchEvent(new Event('input'));
   }
   market.open=true;
-  if(focus)question.focus();
+  if(load)void loadImport();
   return true;
  }});
  root.append(card,output);
  appendOfficial(root,{signal,isCurrent});
  const controls=[url,question,rules,deadline,quote,verified,mode,options];
  for(const input of [url,question,rules,deadline])input.addEventListener('input',()=>{verified.checked=false;});
- for(const input of controls)input.addEventListener('input',()=>{if(!output.hidden){
+ for(const input of controls)input.addEventListener('input',()=>{revision++;if(!output.hidden){
   output.hidden=true;output.replaceChildren();announce('Поля изменились. Запусти новый прогноз.');
  }});
  f.onsubmit=async e=>{
-   e.preventDefault();if(send.disabled||!valid()||!verified.checked)return;
+   e.preventDefault();if(send.disabled||importing||!valid()||!verified.checked)return;
    const utc=deadlineToUtc(deadline.value);
    if(!utc||new Date(utc+'Z').getTime()<=Date.now()){
     deadline.setCustomValidity('Выбери однозначное будущее время по правилам рынка.');deadline.reportValidity();return;
@@ -449,6 +537,7 @@ function mountForecast(root,{signal,account,isCurrent,draft={}}){
    }catch(err){if(valid()&&err.name!=='AbortError')announce(err.message);}
    finally{if(valid()){f.removeAttribute('aria-busy');send.disabled=false;for(const input of controls)input.disabled=false;syncMode();pasted.setBusy(false);}}
  };
+ if(url.value)queueMicrotask(()=>{if(valid())void loadImport();});
 }
 
 const newsStates={
