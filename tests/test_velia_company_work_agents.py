@@ -153,3 +153,46 @@ def test_no_public_routes_and_session_origin(ws):
             aid=(await data.json())["id"]
             assert (await client.post(base+"/"+aid+"/model",headers=h,json={"account":x.o})).status==409
     asyncio.run(scenario())
+
+
+def test_dispatch_preview_and_saved_filter_use_same_conflicts(ws):
+    from desktop.company_work_agents import dispatch_preview
+    x=ws
+    # Simulate confirmed overlaps from older/imported schedules. Normal booking
+    # confirmation already prevents creating this conflict through the UI.
+    staff=x.people["member"]
+    ids={}
+    for name,when,who in (("First","2026-12-20T08:00:00Z",staff),
+                          ("Overlap","2026-12-20T08:20:00Z",staff),
+                          ("Clean","2026-12-20T09:05:00Z",staff),
+                          ("Different worker","2026-12-20T08:20:00Z",x.people["owner"]),
+                          ("Cross day","2026-12-19T20:50:00Z",staff),
+                          ("Early","2026-12-19T21:05:00Z",staff)):
+        r=x.s.edit(x.o,"Owner",x.cid,"record.create",{"kind":"booking","title":name,
+                  "due_at":when,"duration_min":45,"assignee":who,"status":"todo"})["record"]
+        ids[name]=r["id"]
+    with x.s.transaction(True) as cur:
+        d=x.s.read(cur,x.cid,lock=True)
+        for rid in ids.values(): d["records"][rid]["status"]="doing"
+        x.s.save(cur,d)
+    data={"scope":"managers","horizon":"tomorrow","dispatch_mode":"conflicts"}
+    with x.s.transaction() as cur:
+        original=x.s.read(cur,x.cid)
+    view=dispatch_preview(x.s,x.o,x.cid,data)
+    sec=view["sections"][0]
+    assert view["selected_mode"]=="conflicts"
+    assert sec["total"]==5 and sec["conflicts"]==3
+    assert {i["title"] for i in sec["conflict_items"]}=={"First","Overlap","Early"}
+    with x.s.transaction() as cur:
+        assert original==x.s.read(cur,x.cid)
+    for user,cid in [(x.m,x.cid),(x.v,x.cid),(x.o,x.other_cid)]:
+        with pytest.raises(MissionError): dispatch_preview(x.s,user,cid,data)
+    with pytest.raises(MissionError,match="work_agent_dispatch_mode"):
+        dispatch_preview(x.s,x.o,x.cid,{**data,"dispatch_mode":"any"})
+    team=create(x,{**PERSONAL,**data,"skills":["dispatch"]})
+    result=begin(x.s,x.o,x.cid,team["id"],{"rev":team["rev"]})
+    assert result["horizon"]=="tomorrow"
+    assert result["sections"][0]["items"]==sec["conflict_items"]
+    owned=create(x,{**PERSONAL,**data,"scope":"members","skills":["dispatch"]})
+    scoped=begin(x.s,x.m,x.cid,owned["id"],{"rev":owned["rev"]})["sections"][0]
+    assert scoped["total"]==4 and all(r["id"]!=ids["Different worker"] for r in scoped["items"])

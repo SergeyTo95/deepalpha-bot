@@ -765,9 +765,11 @@ export function mountCompanyWorkspace(root,{account,currentAccount,signal,isCurr
    const epoch=++workAgentsVersion, page=viewSeq, scope='companies/'+company.id+'/work-agents';
    const current=()=>alive()&&page===viewSeq&&epoch===workAgentsVersion&&activeTool==='work-agents';
    const titles={tasks:'Задачи и дедлайны',dispatch:'Выезды и записи',approvals:'Решения и согласования',payments:'Неоплаченные работы'};
+   const horizons={today:'Сегодня',tomorrow:'Завтра',week:'Следующие 7 дней'};
+   const dispatchModes={all:'Все выезды',conflicts:'Только пересечения'};
    const personas={
     workday:{name:'Секретарь рабочего дня',goal:'Собрать мои ближайшие и просроченные задачи.',skills:['tasks'],scope:'members'},
-    dispatch:{name:'Диспетчер',goal:'Проверить выезды, назначения и пересечения на выбранные даты.',skills:['dispatch'],scope:'managers'},
+    dispatch:{name:'Диспетчер',goal:'Проверить выезды, назначения и пересечения на выбранные даты.',skills:['dispatch'],scope:'managers',horizon:'tomorrow'},
     lead:{name:'Координатор команды',goal:'Подсветить просроченные задачи и решения, которые ждут руководителя.',skills:['tasks','approvals'],scope:'managers'},
     finance:{name:'Помощник по оплатам',goal:'Показать открытые начисления и суммы отдельно по валютам.',skills:['payments'],scope:'managers'},
    };
@@ -776,6 +778,8 @@ export function mountCompanyWorkspace(root,{account,currentAccount,signal,isCurr
    workAgents.replaceChildren(workAgents.firstElementChild,el('p','Соберите агента из нужных действий. Он работает внутри этой компании и не подключается к публичному виджету.'),banner,gallery,editor,list);
    let busyHere=false, modelCost=null;
    const errors={work_agent_skills:'Выберите хотя бы одно действие.',
+    work_agent_dispatch_mode:'Выберите режим выездов из списка.',
+    work_agent_horizon:'Выберите период из списка.',
     work_agent_scope:'Согласования и оплаты доступны только руководителям.',
     work_agent_paused:'Агент выключен. Попросите владельца включить его.',
     work_agent_cap:'Лимита этого агента не хватает на разбор.',
@@ -813,34 +817,66 @@ export function mountCompanyWorkspace(root,{account,currentAccount,signal,isCurr
       if(checks[id].disabled)checks[id].checked=false;
      }
     }
-    access.onchange=limitScope;limitScope();
+    const period=select(horizons,initial.horizon||'today'),mode=select(dispatchModes,initial.dispatch_mode||'all');
+    const resultBox=el('div');resultBox.setAttribute('aria-live','polite');
+    const dispatchControls=el('div');
+    let draftRevision=0;
+    const compare=btn('Сравнить режимы',async()=>{
+     const revision=draftRevision;
+     const data={horizon:period.value,dispatch_mode:mode.value,scope:access.value};
+     const x=await requestAgent('/dispatch-preview','POST',data);
+     if(!x||!current()||!f.isConnected||draftRevision!==revision)return;
+     const d=x.sections[0];
+     resultBox.replaceChildren(el('h4','Предпросмотр на '+x.local_start),
+      el('p','Выбранный режим: '+dispatchModes[x.selected_mode]+'. Расписание не изменится.','field-hint'));
+     const group=(label,count,items)=>{
+      const part=el('section');part.append(el('h4',label+' · '+count));
+      if(!count)part.append(el('p',label===dispatchModes.conflicts?'В этом периоде нет пересечений.':'В этом периоде нет выездов.'));
+      else part.append(...items.map(r=>reportRow(r,true)));
+      if(count>items.length)part.append(el('p','Показаны первые '+items.length+' из '+count+'.','field-hint'));
+      return part;
+     };
+     resultBox.append(group(dispatchModes.all,d.total,d.items),group(dispatchModes.conflicts,d.conflicts,d.conflict_items));
+    });
+    dispatchControls.append(field('Режим выездов',mode),compare,resultBox);
+    const refreshPreview=()=>{
+     draftRevision++;
+     dispatchControls.hidden=!checks.dispatch.checked;
+     resultBox.replaceChildren();
+    };
+    access.onchange=()=>{limitScope();refreshPreview();};limitScope();
+    checks.dispatch.onchange=refreshPreview;period.onchange=refreshPreview;mode.onchange=refreshPreview;refreshPreview();
     const save=el('button','Сохранить сценарий');save.type='submit';
-    f.append(el('h4',saved?'Изменить агента':'Новый рабочий агент'),field('Имя рабочего агента',name),field('Что он помогает делать',goal),field('Кто может запускать',access),fields,
-      field('Лимит ИИ-кредитов на период',max),el('p','0 отключает платный разбор. Обычная сводка бесплатна.', 'field-hint'),
+    f.append(el('h4',saved?'Изменить агента':'Новый рабочий агент'),field('Имя рабочего агента',name),field('Описание агента',goal),field('Кто может запускать',access),fields,
+      field('Период по умолчанию',period),dispatchControls,field('Лимит ИИ-кредитов на период',max),el('p','0 отключает платный разбор. Обычная сводка бесплатна.', 'field-hint'),
       save,btn('Отмена',()=>editor.replaceChildren()));
     f.onsubmit=async event=>{
      event.preventDefault();
      const payload={name:name.value,goal:goal.value,scope:access.value,
-      skills:Object.keys(checks).filter(k=>checks[k].checked),credit_cap:Number(max.value),...(saved?{rev:saved.rev}:{})};
+      skills:Object.keys(checks).filter(k=>checks[k].checked),horizon:period.value,dispatch_mode:checks.dispatch.checked?mode.value:'all',credit_cap:Number(max.value),...(saved?{rev:saved.rev}:{})};
      const result=await requestAgent(saved?'/'+saved.id:'',saved?'PATCH':'POST',payload);
      if(result&&current())void showWorkAgents();
     };
     editor.replaceChildren(f);name.focus();
    }
+   function reportRow(row,mark=false){
+    const when=row.when?shownDate(row.when,zone):'';
+    const label=row.title+(when?' · '+when:'')+(mark&&row.conflict?' · Пересечение':'');
+    return btn(label,()=>{const link=recordLinks.get(row.id);if(link)jump(link.item);else say('Запись можно найти в «Задачах».');});
+   }
    function displayReport(result,out){
     out.replaceChildren(el('h4','Сводка на '+result.local_start));
-    const rowButton=r=>btn(r.title,()=>{const link=recordLinks.get(r.id);if(link)jump(link.item);else say('Запись можно найти в «Задачах».');});
     const currency=(n,c)=>new Intl.NumberFormat('ru-RU',{style:'currency',currency:c}).format(n/100);
     for(const section of result.sections){
      const block=el('section');block.append(el('h4',titles[section.skill]),
       el('p',(section.scope==='current'?'Сейчас в работе: ':'За выбранный период: ')+section.count));
      if(section.skill==='tasks')block.append(el('p','Просрочено: '+section.overdue+' · Без срока: '+section.undated));
-     if(section.skill==='dispatch')block.append(el('p','Записи с пересечениями: '+section.conflicts+' · Без даты или исполнителя: '+section.unplanned));
+     if(section.skill==='dispatch')block.append(el('p',dispatchModes[section.mode]+' · Записей с пересечениями: '+section.conflicts+' из '+section.total+' · Без даты или исполнителя: '+section.unplanned));
      if(section.skill==='payments'){
       for(const [code,t] of Object.entries(section.totals||{}))block.append(el('p',code+': ожидается '+currency(t.expected_minor,code)+', получено '+currency(t.received_minor,code)+', остаток '+currency(t.open_minor,code)));
      }
-     if(section.items.length)block.append(...section.items.map(rowButton));
-     if(section.overdue_items?.length)block.append(el('p','Просроченные'),...section.overdue_items.map(rowButton));
+     if(section.items.length)block.append(...section.items.map(r=>reportRow(r,section.skill==='dispatch')));
+     if(section.overdue_items?.length)block.append(el('p','Просроченные'),...section.overdue_items.map(r=>reportRow(r)));
      out.append(block);
     }
     if(result.comment)out.append(el('h4','Рекомендации Велии'),el('p',result.comment),el('small','Списано с баланса компании: '+result.credits_used+' кредитов.'));
@@ -849,6 +885,7 @@ export function mountCompanyWorkspace(root,{account,currentAccount,signal,isCurr
     const tile=card(a.name), id='/'+a.id;
     tile.append(el('p',a.goal),el('p',a.skills.map(k=>titles[k]).join(' · '),'field-hint'),
       el('p',a.enabled?'Включён':'Черновик', 'field-hint'));
+    if(a.skills.includes('dispatch'))tile.append(el('p',dispatchModes[a.dispatch_mode||'all']+' · По умолчанию: '+horizons[a.horizon||'today'],'field-hint'));
     if(a.stats)tile.append(el('p','Запусков: '+a.stats.runs+' · с ИИ: '+a.stats.ai_runs+' · списано: '+a.stats.credits+(a.stats.last?' · последний: '+shownDate(new Date(a.stats.last*1000).toISOString(),zone):''),'field-hint'));
     if(role==='owner'){
      tile.append(btn('Настроить',()=>editAgent(a,a)),btn(a.enabled?'Выключить':'Включить',async()=>{
@@ -858,7 +895,7 @@ export function mountCompanyWorkspace(root,{account,currentAccount,signal,isCurr
     }
     if(a.enabled||role==='owner'){
      const out=el('div');out.setAttribute('aria-live','polite');
-     const range=select({today:'Сегодня',tomorrow:'Завтра',week:'Следующие 7 дней'},'today');
+     const range=select(horizons,a.horizon||'today');
      const run=async mode=>{
       const ref=mode==='model'?Array.from(crypto.getRandomValues(new Uint8Array(16)),x=>x.toString(16).padStart(2,'0')).join(''):undefined;
       const x=await requestAgent(id+'/'+mode,'POST',{horizon:range.value,rev:a.rev,ref,quote:mode==='model'?modelCost:undefined});

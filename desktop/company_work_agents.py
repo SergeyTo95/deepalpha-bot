@@ -16,6 +16,8 @@ ADMIN = {"owner","manager"}
 USERS = ADMIN | {"member"}
 SKILLS = {"tasks","dispatch","approvals","payments"}
 RESTRICTED = {"approvals","payments"}
+HORIZONS = ("today","tomorrow","week")
+DISPATCH_MODES = ("all","conflicts")
 REF = re.compile(r"[a-f0-9]{32}\Z")
 MAX_AGE = 90
 
@@ -45,10 +47,32 @@ def config(data):
     require(scope in ("managers","members") and
             (scope=="managers" or not RESTRICTED.intersection(skills)),
             "work_agent_scope")
+    horizon,mode=dispatch_settings(data)
     cap=data.get("credit_cap",0)
     require(type(cap) is int and 0<=cap<=1000000,"work_agent_cap")
-    return {"credit_cap":cap,"name":text_value(data.get("name"),64),"goal":text_value(data.get("goal"),280),
+    return {"credit_cap":cap,"horizon":horizon,"dispatch_mode":mode if "dispatch" in skills else "all","name":text_value(data.get("name"),64),"goal":text_value(data.get("goal"),280),
             "skills":skills,"scope":scope}
+
+
+def dispatch_settings(data):
+    horizon=data.get("horizon","today")
+    mode=data.get("dispatch_mode","all")
+    require(horizon in HORIZONS,"work_agent_horizon")
+    require(mode in DISPATCH_MODES,"work_agent_dispatch_mode")
+    return horizon,mode
+
+
+def dispatch_preview(store,account,cid,data):
+    actor=store.identity(account)
+    horizon,mode=dispatch_settings(data)
+    scope=data.get("scope")
+    require(scope in ("managers","members"),"work_agent_scope")
+    with store.transaction() as cur:
+        doc=store.read(cur,cid,actor=actor)
+        require(actor_access(doc,actor)=="owner","company_forbidden",403)
+        agent={"scope":scope,"skills":["dispatch"],"dispatch_mode":"all"}
+        preview=make_result(store,doc,actor,agent,horizon,int(store.clock()),compare_dispatch=True)
+        return {**preview,"selected_mode":mode}
 
 
 def catalog(store, account, cid, aid, action, data):
@@ -89,8 +113,8 @@ def next_action(row):
     return {"id":row["id"],"title":row["title"],"when":row.get("due_at")}
 
 
-def make_result(store,doc,actor,agent,horizon,now):
-    require(horizon in ("today","tomorrow","week"),"work_agent_horizon")
+def make_result(store,doc,actor,agent,horizon,now,*,compare_dispatch=False):
+    require(horizon in HORIZONS,"work_agent_horizon")
     local=ZoneInfo(doc["timezone"])
     today=datetime.fromtimestamp(now,local).date()
     start=today+timedelta(days=horizon=="tomorrow")
@@ -135,7 +159,14 @@ def make_result(store,doc,actor,agent,horizon,now):
                         if end<=next_start:
                             break
                         conflicts.update({rid,next_id}&relevant_ids)
-            result.append(section("dispatch",found,unplanned=unplanned,conflicts=len(conflicts)))
+            mode=agent.get("dispatch_mode","all")
+            overlapping=[r for r in found if r["id"] in conflicts]
+            shown=overlapping if mode=="conflicts" else found
+            def decorate(rows):
+                return [{**next_action(r),"conflict":r["id"] in conflicts} for r in rows[:8]]
+            result.append({"skill":"dispatch","count":len(shown),"items":decorate(shown),
+                           "unplanned":unplanned,"conflicts":len(overlapping),"total":len(found),"mode":mode,
+                           **({"conflict_items":decorate(overlapping)} if compare_dispatch else {})})
         elif skill=="approvals":
             require(team,"company_forbidden",403)
             found=sorted_rows([r for r in rows if r.get("help") or r.get("deadline_request") or
@@ -190,7 +221,7 @@ def begin(store, account, cid, aid, data, cost=None):
         require(agent["enabled"] or (role=="owner" and cost is None),"work_agent_paused",409)
         require(type(data.get("rev")) is int and data["rev"]==agent["rev"],"work_agent_stale",409)
         now=int(store.clock())
-        result=make_result(store,doc,actor,agent,data.get("horizon"),now)
+        result=make_result(store,doc,actor,agent,data.get("horizon",agent.get("horizon","today")),now)
         holds=expire(doc,now)
         if cost is not None:
             ref=data.get("ref")
@@ -254,7 +285,7 @@ def finish(store,account,cid,ref,success):
 def model_input(result):
     # Only derived numerical observations. No company name, record titles,
     # people, text fields, IDs, payment details or instructions from workspace data.
-    allowed={"skill","count","overdue","undated","unplanned","conflicts"}
+    allowed={"skill","count","overdue","undated","unplanned","conflicts","total"}
     return {"period":result["horizon"],"sections":[{k:v for k,v in row.items() if k in allowed}
                                                     for row in result["sections"]]}
 
