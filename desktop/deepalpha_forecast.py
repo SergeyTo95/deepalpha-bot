@@ -83,7 +83,7 @@ def field(data, key, limit, minimum=0):
 def request_data(data, now):
     if not isinstance(data, dict) or set(data) - {"question", "rules", "deadline", "url", "quote", "language", "account", "previous_evidence", "choices"}:
         raise ValueError()
-    result = {k: field(data,k,n,m) for k,n,m in (("question",280,12),("rules",1600,25),("deadline",16,16),("url",480,0),("language",2,2))}
+    result = {k: field(data,k,n,m) for k,n,m in (("question",280,12),("rules",6000 if "choices" in data else 1600,25),("deadline",16,16),("url",480,0),("language",2,2))}
     deadline = datetime.strptime(result["deadline"], "%Y-%m-%dT%H:%M").replace(tzinfo=timezone.utc)
     if deadline.strftime("%Y-%m-%dT%H:%M") != result["deadline"]:
         raise ValueError()
@@ -437,9 +437,11 @@ def setup_deepalpha(app, *, session_for, same_origin, json_response, origin, web
             body=bytearray()
             async for part in request.content.iter_chunked(2048):
                 body.extend(part)
-                if len(body)>8192:
+                if len(body)>28672:
                     return error("request_too_large",413)
             data=json.loads(body)
+            if len(body)>8192 and (research or not isinstance(data,dict) or "choices" not in data or "mode" in data):
+                return error("request_too_large",413)
             news=isinstance(data,dict) and data.get("mode")=="news"
             if research:
                 prepared=researcher_brief.prepare(data)
@@ -595,5 +597,8 @@ def setup_deepalpha(app, *, session_for, same_origin, json_response, origin, web
     from desktop.deepalpha_market_lookup import setup_market_lookup
     setup_market_lookup(app,session_for=session_for,same_origin=same_origin,
         json_response=json_response,origin=origin,web_search=web_search)
+    from desktop.deepalpha_market_import import setup_market_import
+    setup_market_import(app,session_for=session_for,same_origin=same_origin,
+        json_response=json_response,origin=origin)
     app.router.add_post(PATH,handle)
     app.router.add_post(researcher_brief.PATH,handle)
