@@ -75,6 +75,8 @@ const unknown='Не удалось выполнить действие. Попр
 
 export function companyError(status,code){
  const specific={
+  company_industry_invalid:'Проверь поля отраслевой карточки.',
+  company_industry_checklist:'Перед последним этапом отметь все проверки и сними блокер.',
   company_dev_invalid:'Проверь репозиторий, ссылку на сервис Railway и токены доступа.',
   company_dev_rate:'Обновить сводку снова можно через 25 секунд.',
   company_invite_invalid:'Это приглашение уже недоступно или предназначено другому аккаунту.',
@@ -737,6 +739,7 @@ export function mountCompanyWorkspace(root,{account,currentAccount,signal,isCurr
   if(company.description)meta.append(el('p',company.description,'company-description'));
   header.append(meta);
   const labels=playbook.labels;
+  const industry=writable&&packet.industry?.kind===playbook.first.kind?packet.industry:null;
   const recordLinks=new Map(),decisionTargets=new Map();
   const visual=folds('Визуализация'),visualBody=el('div'),visualView=viewSeq;
   visual.classList.add('company-visualization');visual.append(visualBody);
@@ -909,6 +912,14 @@ export function mountCompanyWorkspace(root,{account,currentAccount,signal,isCurr
      if(DEV_PR_URL.test(row.dev.pr)){const link=el('a','Открыть PR в GitHub');link.href=row.dev.pr;link.target='_blank';link.rel='noopener noreferrer';item.append(link);}
     }
     if(row.kind==='project')item.append(btn('Визуализировать проект',()=>void showVisual(row.id)));
+    if(industry&&row.kind===industry.kind&&row.industry){
+     const flow=row.industry;
+     const info=folds(industry.title+' · '+industry.stages[flow.stage]);
+     info.append(el('p','Проверки: '+flow.checks.filter(Boolean).length+' из '+industry.checks.length,'field-hint'));
+     for(const [i,label] of industry.fields.entries())if(flow.fields[i])info.append(el('p',label+': '+flow.fields[i]));
+     if(flow.blocker)info.append(el('p','Блокер: '+flow.blocker));
+     item.append(info);
+    }
     if(row.detail)item.append(el('p',row.detail));
     if(row.work_reply)item.append(replyNote(row.work_reply));
     if(row.work_review)item.append(reviewText(row.work_review));
@@ -1853,6 +1864,54 @@ export function mountCompanyWorkspace(root,{account,currentAccount,signal,isCurr
    navButtons.set(key,button);views.set(key,body);navigation.append(button);
    return body;
   };
+  const industryPanel=industry?folds('Отраслевой процесс'):null;
+  if(industryPanel){
+   industryPanel.classList.add('company-panel');industryPanel.open=true;
+   const options={active:'Открытые',mine:'Мои',blocked:'С блокерами',unassigned:'Без ответственного',done:'Завершённые'};
+   const filter=select(options,'active'),body=el('div');
+   const available=records.filter(row=>row.kind===industry.kind);
+   const renderIndustry=()=>{
+    const matches=available.filter(row=>{
+     if(filter.value==='done')return row.status==='done';
+     if(row.status==='done')return false;
+     if(filter.value==='mine')return row.assignee===packet.member_id;
+     if(filter.value==='blocked')return Boolean(row.industry?.blocker);
+     if(filter.value==='unassigned')return !row.assignee;
+     return true;
+    }).sort((a,b)=>Number(Boolean(b.industry?.blocker))-Number(Boolean(a.industry?.blocker))||
+       (a.due_at||'9999').localeCompare(b.due_at||'9999'));
+    const groups=new Map();
+    for(const row of matches){const stage=row.industry?.stage??-1;if(!groups.has(stage))groups.set(stage,[]);groups.get(stage).push(row);}
+    body.replaceChildren();
+    for(const i of [-1,...industry.stages.keys()]){
+     const rows=groups.get(i);
+     if(!rows?.length)continue;
+     const block=folds((i===-1?'Этап не настроен':industry.stages[i])+' · '+rows.length),list=el('ul');
+     const draw=(limit)=>{
+      list.replaceChildren();
+      for(const row of rows.slice(0,limit)){
+       const li=el('li'),who=members.find(m=>m.id===row.assignee)?.name||'Без ответственного';
+       li.append(btn(row.title,()=>{const link=recordLinks.get(row.id);if(link)jump(link.item);}),
+        el('p',[who,row.due_at?shownDate(row.due_at,zone):'Без даты',
+         row.industry?.blocker?'Блокер: '+row.industry.blocker:null].filter(Boolean).join(' · '),'field-hint'));
+       list.append(li);
+      }
+      if(rows.length>limit){
+       const tail=el('li');
+       tail.append(btn('Показать ещё',()=>draw(limit+20)));
+       list.append(tail);
+      }
+     };
+     block.open=i<industry.stages.length-1||filter.value==='blocked';draw(20);block.append(list);body.append(block);
+    }
+    if(!matches.length)body.append(el('p','Подходящих записей пока нет.','field-hint'));
+   };
+   filter.onchange=renderIndustry;renderIndustry();
+   const quickCreate=recordForm(null,{kind:industry.kind,example:playbook.first.example},true);
+   industryPanel.append(el('p',industry.title+' · этапы, проверки и ответственные.','field-hint'),
+    btn('Добавить: '+industry.title,()=>jump(quickCreate)),quickCreate,
+    field('Показать записи',filter),body);
+  }
   const releasePanel=manages?folds(development.enabled?'Разработка и релизы':'Настроить разработку'):null;
   if(releasePanel){
    releasePanel.open=true;releasePanel.classList.add('company-panel');
@@ -1995,6 +2054,7 @@ export function mountCompanyWorkspace(root,{account,currentAccount,signal,isCurr
   for(const [label,items] of [
    ['Сводки и отчёты',[
     ['visual','Визуализировать','Отчёт, карта, процесс, доска и графики',visual],
+    ['industry','Отраслевой процесс','Этапы, проверки и блокеры',industryPanel],
     ['release','Разработка и релизы','Блокеры, PR и статус выпуска',releasePanel&&(devEnabled||role==='owner')?releasePanel:null],
     ['digest','Сводка руководителя','Итоги по задачам и сотрудникам',dailyDigest],
     ['audit','Журнал действий','История изменений',journal]]],
@@ -2053,6 +2113,7 @@ export function mountCompanyWorkspace(root,{account,currentAccount,signal,isCurr
   }
   extra.classList.add('company-panel','company-brief-details');
   extra.append(briefCard,...[center,helpDesk,deadlineDesk,reviewDesk].filter(Boolean));
+  if(industryPanel)firstActions.append(btn('Отраслевой процесс',()=>jump(industryPanel)));
   if(devEnabled&&releasePanel)firstActions.append(btn('Что с релизом?',()=>jump(releasePanel)));
   today.append(firstActions,extra);
 
@@ -2139,6 +2200,28 @@ export function mountCompanyWorkspace(root,{account,currentAccount,signal,isCurr
    if(!row&&draft?.example)title.placeholder='Например: '+draft.example;
    const assignee=select({'':'Не назначен',...Object.fromEntries(members.map(m=>[m.id,m.name]))},row?.assignee==null?'':String(row.assignee));
    const project=select({'':'Без проекта',...Object.fromEntries(records.filter(r=>r.kind==='project').map(r=>[r.id,r.title]))},row?.project_id==null?'':String(row.project_id));
+   const canEditIndustry=industry&&(!row||manages||row.assignee===packet.member_id);
+   const industryFields=el('div');
+   let flowStage,flowBlocker,flowFields=[],flowChecks=[];
+   if(canEditIndustry){
+    const original=row?.industry;
+    const work=folds('Отраслевая карточка: '+industry.title);
+    work.open=Boolean(row?.industry||draft?.kind===industry.kind);
+    flowStage=select({'-1':'Не вести этапы',...Object.fromEntries(industry.stages.map((text,i)=>[String(i),text]))},
+      String(original?.stage??(row?-1:0)));
+    flowBlocker=input('text',original?.blocker||'',{maxLength:240,placeholder:'Что мешает перейти дальше?'});
+    flowFields=industry.fields.map((label,i)=>[label,input('text',original?.fields?.[i]||'',{maxLength:160})]);
+    flowChecks=industry.checks.map((label,i)=>{
+     const check=input('checkbox');check.checked=Boolean(original?.checks?.[i]);return [label,check];
+    });
+    const checkGroup=el('fieldset');checkGroup.append(el('legend','Проверки перед последним этапом'),
+     ...flowChecks.map(([label,check])=>field(label,check)));
+    work.append(field('Отраслевой этап',flowStage),...flowFields.map(([label,control])=>field(label,control)),
+     field('Блокер процесса',flowBlocker),checkGroup,
+     el('p','Последний этап отмечается вручную и не закрывает общую запись. Не вводи пароли, коды доступа и чувствительные данные.','field-hint'));
+    if(original)flowStage.querySelector('option[value="-1"]')?.remove();
+    industryFields.append(work);
+   }
    const canEditDev=devEnabled&&(!row||manages||row.assignee===packet.member_id);
    const devKind=select(DEV_KINDS,row?.dev?.kind||'feature');
    const devStage=select(DEV_STAGES,row?.dev?.stage||'');
@@ -2154,6 +2237,14 @@ export function mountCompanyWorkspace(root,{account,currentAccount,signal,isCurr
     const booking=kind.value==='booking';
     if(booking&&!due_at){say('Укажи дату и время начала брони.');due.focus();return;}
     const data={title:title.value.trim(),detail:detail.value.trim(),status:status.value,assignee:assignee.value||null,due_at,client_id:client.value||null};
+    if(canEditIndustry&&kind.value===industry.kind&&Number(flowStage.value)>=0){
+     const checks=flowChecks.map(([,check])=>check.checked),blocker=flowBlocker.value.trim();
+     const stage=Number(flowStage.value);
+     if(stage===industry.stages.length-1&&(blocker||checks.some(checked=>!checked))){
+      say(companyError(409,'company_industry_checklist'));flowStage.focus();return;
+     }
+     data.industry={stage,fields:flowFields.map(([,control])=>control.value.trim()),checks,blocker};
+    }
     if(canEditDev&&kind.value==='task'){
      const pr=devPull.value.trim();
      if(pr&&!DEV_PR_URL.test(pr)){say('Укажи ссылку GitHub на pull request.');devPull.focus();return;}
@@ -2185,7 +2276,7 @@ export function mountCompanyWorkspace(root,{account,currentAccount,signal,isCurr
    const options=clients.filter(c=>c.status!=='archived'||c.id===row?.client_id).map(c=>[c.id,c.name]);
    const client=select({'':'Без клиента',...Object.fromEntries(options)},row?.client_id||'');
    const durationField=field('Длительность, минут',duration),projectField=field('Проект',project);
-   const useKind=()=>{const booking=kind.value==='booking';devFields.hidden=!canEditDev||kind.value!=='task';durationField.hidden=!booking;duration.disabled=!booking;checkSlot.hidden=!booking;due.required=booking;projectField.hidden=project.disabled=kind.value==='project';reviewField.hidden=!manages||kind.value!=='task';consult.disabled=reviewField.hidden||row?.work_review?.state==='pending';};
+   const useKind=()=>{const booking=kind.value==='booking';industryFields.hidden=!canEditIndustry||kind.value!==industry.kind;devFields.hidden=!canEditDev||kind.value!=='task';durationField.hidden=!booking;duration.disabled=!booking;checkSlot.hidden=!booking;due.required=booking;projectField.hidden=project.disabled=kind.value==='project';reviewField.hidden=!manages||kind.value!=='task';consult.disabled=reviewField.hidden||row?.work_review?.state==='pending';};
    const syncReview=()=>{
     const doneOption=status.querySelector('option[value="done"]');
     const blocked=kind.value==='task'&&consult.checked&&row?.status!=='done';
@@ -2194,7 +2285,7 @@ export function mountCompanyWorkspace(root,{account,currentAccount,signal,isCurr
    kind.onchange=()=>{useKind();syncReview();};consult.onchange=syncReview;useKind();syncReview();
    if(!row)f.append(field('Тип записи',kind));
    f.append(field('Название',title),field('Описание',detail),field('Статус',status),projectField,field('Клиент или контрагент',client),field('Ответственный',assignee),
-    field('Срок / начало брони',due),el('p',companyClock?'Поле времени использует часовой пояс компании: '+zone+'.':'Поле времени использует часовой пояс этого устройства: '+zoneOf()+'. В списке время показано по поясу компании: '+zone+'.','field-hint'),durationField,checkSlot,reviewField,devFields,submit);
+    field('Срок / начало брони',due),el('p',companyClock?'Поле времени использует часовой пояс компании: '+zone+'.':'Поле времени использует часовой пояс этого устройства: '+zoneOf()+'. В списке время показано по поясу компании: '+zone+'.','field-hint'),durationField,checkSlot,reviewField,industryFields,devFields,submit);
    details.append(f);return details;
   }
  }

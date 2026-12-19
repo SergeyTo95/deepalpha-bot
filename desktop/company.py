@@ -56,6 +56,70 @@ CHAT_CURSOR = re.compile(r"[1-9][0-9]{0,14}\Z")
 
 
 
+# Industry metadata for the existing company record store. No new services or
+# third-party code. Field/check indexes are append-only once a template ships.
+INDUSTRY = {
+    "general": ("project", "Рабочий проект", ("Цель","Результат","Приёмка"),
+                ("Критерий результата","Следующая контрольная точка"),
+                ("Критерии согласованы","Результат проверен","Следующий шаг записан")),
+    "florist": ("booking", "Доставка букета", ("Заказ принят","Букет собран","Курьер выехал","Вручение подтверждено"),
+                ("Состав и замены","Внутренняя отметка по доставке"),
+                ("Подтверждены состав и окно доставки","Букет проверен","Получение подтверждено")),
+    "cleaning": ("booking", "Выезд бригады", ("Выезд согласован","Бригада назначена","Уборка идёт","Объект принят"),
+                 ("Зоны и объём работ","Инструкция бригаде без кодов доступа"),
+                 ("Доступ и объём подтверждены","Работа проверена","Приёмка записана")),
+    "carwash": ("booking", "Заказ автомойки", ("Запись","На посту","Контроль качества","Авто выдано"),
+                ("Пакет услуг","Пост / зона работ"),
+                ("Пакет услуг подтверждён","Контроль качества пройден","Выдача отмечена")),
+    "venture": ("deal", "Инвестиционная сделка", ("Первичный отбор","Проверка материалов","Внутреннее обсуждение","Решение записано"),
+                ("Раунд и направление","Документ или следующий вопрос (без секретов)"),
+                ("Материалы собраны","Риски и вопросы записаны","Решение ответственного зафиксировано")),
+    "retail": ("deal", "Клиентский заказ", ("Заказ принят","Комплектация","Готов к отправке","Передача подтверждена"),
+               ("Внутренний номер заказа","Комплектация / способ выдачи"),
+               ("Наличие проверено","Комплект сверён","Передача или отправка подтверждена")),
+    "beauty": ("booking", "Визит клиента", ("Запись согласована","Мастер готов","Услуга выполнена","Визит закрыт"),
+               ("Услуга и материалы","Рабочее место"),
+               ("Услуга и время подтверждены","Место и материалы готовы","Итог визита отмечен")),
+    "repair": ("booking", "Выезд мастера", ("Заявка подтверждена","Диагностика","Ремонт и проверка","Работа сдана"),
+               ("Оборудование и симптом","Нужные детали / материалы"),
+               ("Неисправность зафиксирована","Объём работ согласован","Исправность проверена")),
+    "logistics": ("booking", "Рейс", ("Подача согласована","Погрузка","В пути","Груз сдан"),
+                  ("Маршрут или номер рейса","Особенности груза и окна"),
+                  ("Окна и исполнитель подтверждены","Груз и документы сверены","Сдача подтверждена")),
+    "agency": ("project", "Клиентский проект", ("Бриф","Производство","Согласование","Материалы сданы"),
+                ("Результат по брифу","Этап согласования / версия"),
+                ("Бриф утверждён","Правки обработаны","Клиентская приёмка записана")),
+    "training": ("booking", "Занятие", ("Урок запланирован","Материалы готовы","Урок проведён","Итог записан"),
+                 ("Группа и тема","Материалы / следующее занятие"),
+                 ("Материалы готовы","Посещение отмечено без списка персональных данных","Следующий шаг записан")),
+    "software": ("project", "Подготовка релиза", ("Объём согласован","Разработка","Проверка релиза","Итог записан"),
+                 ("Версия / область релиза","План проверки или отката"),
+                 ("Критерии готовности согласованы","QA и план отката проверены","Результат релиза записан")),
+}
+
+
+def industry_config(template):
+    kind, title, stages, fields, checks = INDUSTRY[template]
+    return dict(kind=kind,title=title,stages=stages,fields=fields,checks=checks)
+
+
+def industry_record(template, kind, data):
+    config = industry_config(template)
+    require(kind==config["kind"] and isinstance(data,dict)
+            and set(data)=={"stage","fields","checks","blocker"}, "company_industry_invalid")
+    stage = data["stage"]
+    require(type(stage) is int and 0<=stage<len(config["stages"]), "company_industry_invalid")
+    fields, checks = data["fields"], data["checks"]
+    require(isinstance(fields,list) and len(fields)==len(config["fields"]) and
+            isinstance(checks,list) and len(checks)==len(config["checks"]) and
+            all(type(value) is bool for value in checks), "company_industry_invalid")
+    blocker = clean(data["blocker"],240,True)
+    require(stage<len(config["stages"])-1 or (all(checks) and not blocker),
+            "company_industry_checklist",409)
+    return dict(stage=stage,fields=[clean(value,160,True) for value in fields],
+                checks=checks,blocker=blocker)
+
+
 DEV_KINDS = {"feature", "bug", "debt"}
 DEV_STAGES = {"review", "qa", "ready"}
 DEV_REPO = re.compile(r"[A-Za-z0-9][A-Za-z0-9-]{0,38}/[A-Za-z0-9_.-]{1,100}")
@@ -448,7 +512,7 @@ class CompanyStore:
     @staticmethod
     def record_view(row, member):
         private = {"assignment_notice","help","work_reply","work_steps","completed_at","deadline_request","deadline_result","work_review"}
-        visible = {k:v for k,v in row.items() if k not in private and (k != "dev" or member["role"] in EDIT)}
+        visible = {k:v for k,v in row.items() if k not in private and (k not in {"dev","industry"} or member["role"] in EDIT)}
         if member["role"] in ADMIN or (member["role"] in EDIT and row.get("assignee")==member["id"]):
             visible.update({k:row[k] for k in private if row.get(k)})
         return visible
@@ -576,7 +640,7 @@ class CompanyStore:
                          "active_projects":[r for r in pending if r["kind"]=="project"],
                          "stats":{"active":len(pending),"done":len(records)-len(pending),"members":len(doc["members"])}}}
             clients = [self.client_view(c, company["role"]) for c in doc.get("clients",{}).values()]
-            return {"company":company, "development":self.dev_view(doc,company["role"]), "member_id":doc["members"][actor]["id"], "records":records, "clients":clients, "schedules":doc.get("schedules",{}), "members":[{k:m[k] for k in ("id","name","role")} for m in doc["members"].values()],
+            return {"company":company, "development":self.dev_view(doc,company["role"]), "industry":industry_config(doc["template"]) if company["role"] in EDIT else None, "member_id":doc["members"][actor]["id"], "records":records, "clients":clients, "schedules":doc.get("schedules",{}), "members":[{k:m[k] for k in ("id","name","role")} for m in doc["members"].values()],
                     "audit":[e for e in doc["audit"] if company["role"] in ADMIN or
                              (not e["action"].startswith("payment.") and
                               (company["role"] in EDIT or not e["action"].startswith("editorial.")) and
@@ -838,6 +902,12 @@ class CompanyStore:
                         require(start >= other_end or other_start >= end, "company_booking_conflict", 409)
         saved = {**row,"title":title,"detail":detail,"status":status,"assignee":assignee,"due_at":due,
                  "duration_min":duration,"project_id":project_id,"client_id":client_id,"revision":row["revision"]+1,"review_required":review_required}
+        if "industry" in data:
+            payload = data["industry"]
+            if payload != row.get("industry"):
+                require(not old or role in ADMIN or (member_id and member_id==row.get("assignee")),
+                        "company_forbidden",403)
+                saved["industry"] = industry_record(doc["template"],row["kind"],payload)
         if "dev" in data:
             dev = data["dev"]
             previous = row.get("dev")
