@@ -10,6 +10,8 @@ import logging
 import re
 import secrets
 import time
+from urllib.error import URLError
+from urllib.request import HTTPRedirectHandler, Request, build_opener
 
 from aiohttp import web
 from cryptography.fernet import Fernet
@@ -24,7 +26,7 @@ EDIT = {"owner", "manager", "member"}
 ADMIN = {"owner", "manager"}
 TEMPLATES = {
     "general", "florist", "cleaning", "carwash", "venture",
-    "retail", "beauty", "repair", "logistics", "agency", "training",
+    "retail", "beauty", "repair", "logistics", "agency", "training", "software",
 }
 KINDS = {"project", "task", "booking", "deal"}
 STATES = {"todo", "doing", "done"}
@@ -52,6 +54,76 @@ CHAT_RATE_WINDOW = 20
 CHAT_RATE_COUNT = 8
 CHAT_CURSOR = re.compile(r"[1-9][0-9]{0,14}\Z")
 
+
+
+DEV_KINDS = {"feature", "bug", "debt"}
+DEV_STAGES = {"review", "qa", "ready"}
+DEV_REPO = re.compile(r"[A-Za-z0-9][A-Za-z0-9-]{0,38}/[A-Za-z0-9_.-]{1,100}")
+DEV_UUID = re.compile(r"[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}")
+DEV_SHA = re.compile(r"[0-9a-f]{40}")
+DEV_PR = re.compile(r"https://github\.com/([A-Za-z0-9][A-Za-z0-9-]{0,38}/[A-Za-z0-9_.-]{1,100})/pull/([1-9][0-9]{0,8})/?")
+DEV_RAIL = re.compile(r"https://railway\.com/project/("+DEV_UUID.pattern+r")/service/("+DEV_UUID.pattern+r")\?environmentId=("+DEV_UUID.pattern+r")")
+DEV_DEPLOYMENT_QUERY = """query Release($service: String!, $environment: String!) {
+  serviceInstance(serviceId: $service, environmentId: $environment) {
+    latestDeployment { id status meta }
+  }
+}"""
+
+
+class _DevNoRedirect(HTTPRedirectHandler):
+    def redirect_request(self, *args, **kwargs):
+        return None
+
+
+def dev_provider_json(url, headers, payload=None):
+    request = Request(url, headers={**headers, "User-Agent":"VELIA-Company-Release",
+                                    "Accept-Encoding":"identity"}, data=payload)
+    try:
+        with build_opener(_DevNoRedirect()).open(request, timeout=3) as response:
+            data = response.read(512 * 1024 + 1)
+            return json.loads(data) if len(data) <= 512 * 1024 else None
+    except (URLError, OSError, ValueError):
+        return None
+
+
+def dev_sources(config, pull_numbers, fetch=dev_provider_json):
+    pulls = {}
+    repo = config.get("repo")
+    if repo:
+        headers = {"Accept":"application/vnd.github+json"}
+        if config.get("github_token"):
+            headers["Authorization"] = "Bearer " + config["github_token"]
+        for number in pull_numbers:
+            data = fetch(f"https://api.github.com/repos/{repo}/pulls/{number}", headers)
+            if not isinstance(data,dict) or data.get("number") != number:
+                pulls[number] = {"status":"unavailable"}
+                continue
+            if data.get("merged") is True:
+                sha = data.get("merge_commit_sha")
+                pulls[number] = {"status":"merged","sha":sha if isinstance(sha,str) and DEV_SHA.fullmatch(sha) else None}
+            elif data.get("merged") is False and data.get("state") in {"open","closed"}:
+                pulls[number] = {"status":data["state"]}
+            else:
+                pulls[number] = {"status":"unavailable"}
+    railway = {"status":"not_connected"}
+    rail = config.get("rail")
+    if rail:
+        host = "https://backboard.railway.com/graphql/v2"
+        headers = {"Content-Type":"application/json","Project-Access-Token":rail["token"]}
+        def graphql(query, variables=None):
+            result = fetch(host,headers,json.dumps({"query":query,"variables":variables or {}}).encode())
+            return result.get("data") if isinstance(result,dict) and not result.get("errors") and isinstance(result.get("data"),dict) else {}
+        scope = graphql("query { projectToken { projectId environmentId } }").get("projectToken")
+        railway = {"status":"unavailable"}
+        if isinstance(scope,dict) and scope.get("projectId")==rail["project"] and scope.get("environmentId")==rail["environment"]:
+            instance = graphql(DEV_DEPLOYMENT_QUERY,{"service":rail["service"],"environment":rail["environment"]}).get("serviceInstance")
+            dep = instance.get("latestDeployment") if isinstance(instance,dict) else None
+            if isinstance(dep,dict):
+                sha = dep["meta"].get("commitHash") if isinstance(dep.get("meta"),dict) else None
+                status = dep.get("status")
+                if isinstance(status,str) and status in {"SUCCESS","FAILED","CRASHED","BUILDING","DEPLOYING","INITIALIZING","WAITING","QUEUED","NEEDS_APPROVAL","SLEEPING","REMOVED","REMOVING","SKIPPED"}:
+                    railway = {"status":status,"sha":sha if isinstance(sha,str) and DEV_SHA.fullmatch(sha) else None}
+    return pulls, railway
 
 
 def clean(value, size, allow_blank=False):
@@ -376,7 +448,7 @@ class CompanyStore:
     @staticmethod
     def record_view(row, member):
         private = {"assignment_notice","help","work_reply","work_steps","completed_at","deadline_request","deadline_result","work_review"}
-        visible = {k:v for k,v in row.items() if k not in private}
+        visible = {k:v for k,v in row.items() if k not in private and (k != "dev" or member["role"] in EDIT)}
         if member["role"] in ADMIN or (member["role"] in EDIT and row.get("assignee")==member["id"]):
             visible.update({k:row[k] for k in private if row.get(k)})
         return visible
@@ -504,7 +576,7 @@ class CompanyStore:
                          "active_projects":[r for r in pending if r["kind"]=="project"],
                          "stats":{"active":len(pending),"done":len(records)-len(pending),"members":len(doc["members"])}}}
             clients = [self.client_view(c, company["role"]) for c in doc.get("clients",{}).values()]
-            return {"company":company, "member_id":doc["members"][actor]["id"], "records":records, "clients":clients, "schedules":doc.get("schedules",{}), "members":[{k:m[k] for k in ("id","name","role")} for m in doc["members"].values()],
+            return {"company":company, "development":self.dev_view(doc,company["role"]), "member_id":doc["members"][actor]["id"], "records":records, "clients":clients, "schedules":doc.get("schedules",{}), "members":[{k:m[k] for k in ("id","name","role")} for m in doc["members"].values()],
                     "audit":[e for e in doc["audit"] if company["role"] in ADMIN or
                              (not e["action"].startswith("payment.") and
                               (company["role"] in EDIT or not e["action"].startswith("editorial.")) and
@@ -512,6 +584,91 @@ class CompanyStore:
                     **(self.finance_view(doc) if company["role"] in ADMIN else {}),
                     "invites":[{**i,"id":key} for key,i in doc["invites"].items()
                          if i["expires"] > self.clock()] if company["role"] in ADMIN else []}
+
+    @staticmethod
+    def dev_view(doc, role):
+        cfg = doc.get("development", {})
+        if role not in EDIT:
+            return {}
+        visible = {"enabled": bool(cfg.get("enabled") or doc["template"]=="software")}
+        if role in ADMIN:
+            visible.update(repo=cfg.get("repo"), github_auth=bool(cfg.get("github_token")),
+                           railway=cfg.get("rail_url"))
+        return visible
+
+    def set_dev(self, doc, data):
+        cfg = doc.setdefault("development", {})
+        cfg["enabled"] = True
+        repo = data.get("repo", "")
+        rail_url = data.get("railway", "")
+        require(isinstance(repo,str) and (not repo or DEV_REPO.fullmatch(repo)) and
+                isinstance(rail_url,str) and (not rail_url or DEV_RAIL.fullmatch(rail_url)), "company_dev_invalid")
+        if repo:
+            require(repo.split("/")[1] not in {".",".."},"company_dev_invalid")
+        if cfg.get("repo") != (repo or None):
+            cfg.pop("github_token",None)
+        cfg["repo"] = repo or None
+        gh = data.get("github_token","")
+        require(isinstance(gh,str) and (not gh or (repo and re.fullmatch(r"github_pat_[A-Za-z0-9_]{20,250}",gh))),
+                "company_dev_invalid")
+        if gh:
+            cfg["github_token"] = gh
+        if data.get("remove_github_token") is True:
+            cfg.pop("github_token",None)
+        rt = data.get("railway_token","")
+        require(isinstance(rt,str) and (not rt or (rail_url and re.fullmatch(r"[A-Za-z0-9_-]{24,180}",rt))),
+                "company_dev_invalid")
+        rail = DEV_RAIL.fullmatch(rail_url)
+        if rail:
+            if not rt and cfg.get("rail_url")==rail_url:
+                rt = (cfg.get("rail") or {}).get("token","")
+            require(rt,"company_dev_invalid")
+            project, service, env = rail.groups()
+            cfg["rail"] = dict(project=project,service=service,environment=env,token=rt)
+        else:
+            cfg.pop("rail",None)
+        cfg["rail_url"] = rail_url or None
+        cfg["revision"] = cfg.get("revision",0)+1
+        return self.dev_view(doc,"owner")
+
+    def dev_brief(self, account, cid, project_id=None, fetch=dev_provider_json):
+        actor = self.identity(account)
+        def take():
+            with self.transaction() as cur:
+                doc = self.read(cur,cid,actor=actor)
+                m = doc["members"].get(actor)
+                require(m,"company_not_found",404)
+                require(m["role"] in ADMIN,"company_forbidden",403)
+                cfg = doc.get("development",{})
+                require(cfg.get("enabled") or doc["template"]=="software","company_dev_invalid",409)
+                if project_id is not None:
+                    require(isinstance(project_id,str) and ID.fullmatch(project_id) and
+                            doc["records"].get(project_id,{}).get("kind")=="project","company_project_invalid")
+                return cfg, [r for r in doc["records"].values()
+                             if project_id is None or r.get("project_id")==project_id]
+        cfg, rows = take()
+        def number(r):
+            match = DEV_PR.fullmatch((r.get("dev") or {}).get("pr",""))
+            return int(match[2]) if match and match[1].lower()==(cfg.get("repo") or "").lower() else None
+        dev_rows = [r for r in rows if r.get("dev")]
+        numbers = list(dict.fromkeys(n for r in reversed(dev_rows) if (n:=number(r)) is not None))[:4]
+        pulls, rail = dev_sources(cfg,numbers,fetch)
+        new_cfg, latest = take()
+        require(new_cfg.get("revision")==cfg.get("revision"),"company_conflict",409)
+        # Data may change while providers are responding. Never return stale task details.
+        result = {}
+        for r in latest:
+            n = number(r)
+            pr = pulls.get(n,{"status":"not_checked"}) if n is not None else {"status":"not_connected"}
+            if not (r.get("dev") or {}).get("pr"):
+                continue
+            same = bool(pr.get("sha") and pr["sha"]==rail.get("sha"))
+            result[r["id"]] = {"pr":pr["status"],"deployment":
+                "released" if same and rail["status"]=="SUCCESS" else
+                "failed" if same and rail["status"] in {"FAILED","CRASHED"} else
+                "pending" if same and rail["status"] in {"BUILDING","DEPLOYING","INITIALIZING","WAITING","QUEUED","NEEDS_APPROVAL"} else
+                "unverified"}
+        return {"release":{"records":result,"railway":rail["status"]}}
 
     def booking_preview(self, account, cid, data):
         """Suggest an internal gap, not an employee's external availability."""
@@ -625,7 +782,7 @@ class CompanyStore:
         plans[key] = {"digest":digest,"ids":ids}
         return ids, False
 
-    def record(self, doc, data, rid=None, role=None):
+    def record(self, doc, data, rid=None, role=None, member_id=None):
         old = doc["records"].get(rid) if rid else None
         if rid:
             require(old, "company_record_not_found", 404)
@@ -681,6 +838,20 @@ class CompanyStore:
                         require(start >= other_end or other_start >= end, "company_booking_conflict", 409)
         saved = {**row,"title":title,"detail":detail,"status":status,"assignee":assignee,"due_at":due,
                  "duration_min":duration,"project_id":project_id,"client_id":client_id,"revision":row["revision"]+1,"review_required":review_required}
+        if "dev" in data:
+            dev = data["dev"]
+            previous = row.get("dev")
+            if dev != previous:
+                require(not old or role in ADMIN or (member_id and member_id==row.get("assignee")),
+                        "company_forbidden",403)
+                require(row["kind"]=="task" and (doc["template"]=="software" or doc.get("development",{}).get("enabled"))
+                        and isinstance(dev,dict) and set(dev)=={"kind","stage","blocker","pr"}, "company_dev_invalid")
+                dkind = choice(dev["kind"],DEV_KINDS)
+                stage = choice(dev["stage"],DEV_STAGES|{""})
+                blocker = clean(dev["blocker"],240,True)
+                pr = dev["pr"]
+                require(isinstance(pr,str) and (not pr or DEV_PR.fullmatch(pr)), "company_dev_invalid")
+                saved["dev"] = dict(kind=dkind,stage=stage,blocker=blocker,pr=pr)
         if status=="done" and (not old or old.get("status")!="done"):
             saved["completed_at"] = datetime.fromtimestamp(self.clock(), timezone.utc).isoformat(timespec="seconds")
         elif status!="done":
@@ -791,7 +962,10 @@ class CompanyStore:
             require(member, "company_not_found", 404)
             role = member["role"]
             result = {}
-            if action == "work.update":
+            if action == "development.update":
+                require(role=="owner","company_forbidden",403)
+                result["development"] = self.set_dev(doc,data)
+            elif action == "work.update":
                 result["record"], action = self.work_action(doc, member, data, item_id)
             elif action.startswith("editorial."):
                 result["draft"], event = self.edit_editorial(doc, role, actor, name, data, item_id)
@@ -806,7 +980,7 @@ class CompanyStore:
                     return result
             elif action.startswith("record."):
                 require(role in EDIT, "company_forbidden", 403)
-                result["record"] = self.record_view(self.record(doc, data, item_id, role), member)
+                result["record"] = self.record_view(self.record(doc, data, item_id, role, member["id"]), member)
             elif action.startswith("payment."):
                 require(role in ADMIN, "company_forbidden", 403)
                 result["payment"] = self.edit_payment(doc, action, data, item_id, name)
@@ -899,6 +1073,8 @@ def setup_company(app, *, store, session_for, same_origin, json_response):
                     LOG.error("VELIA_COMPANY_CHAT_INIT_FAILED")
         yield
     enabled, chat_enabled = [False], [False]
+    dev_until = {}
+    dev_slots = asyncio.Semaphore(3)
     app.cleanup_ctx.append(lifecycle)
 
     async def handle(request):
@@ -932,6 +1108,18 @@ def setup_company(app, *, store, session_for, same_origin, json_response):
             elif route == "company.chat.send":
                 require(chat_enabled[0], "company_chat_unavailable", 503)
                 call, args = store.chat_send, (account,cid,data)
+            elif route == "company.development.brief":
+                tick = time.monotonic()
+                if len(dev_until)>=2048:
+                    for k,t in list(dev_until.items()):
+                        if t<=tick:
+                            del dev_until[k]
+                require(dev_until.get(account,0)<=tick and len(dev_until)<2048 and not dev_slots.locked(),
+                        "company_dev_rate",429)
+                dev_until[account] = tick+25
+                async with dev_slots:
+                    result = await asyncio.to_thread(store.dev_brief,account,cid,data.get("project_id"))
+                return respond({"ok":True,"account":account,**result})
             elif route == "company.booking":
                 call, args = store.booking_preview, (account,cid,data)
             elif route == "company.editorial.list":
@@ -960,6 +1148,7 @@ def setup_company(app, *, store, session_for, same_origin, json_response):
     for method,path,name in (
         ("GET","/companies","list"), ("POST","/companies","create"),
         ("GET",company,"view"), ("GET",company+"/brief","brief"),
+        ("PATCH",company+"/development","development.update"), ("POST",company+"/development/brief","development.brief"),
         ("GET",company+"/chat","chat.list"), ("POST",company+"/chat","chat.send"),
         ("POST",company+"/booking-preview","booking"),
         ("POST",company+"/plans","plan.create"), ("POST",company+"/records","record.create"), ("PATCH",company+"/records"+item,"record.update"),

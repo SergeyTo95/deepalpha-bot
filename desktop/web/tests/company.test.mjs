@@ -326,9 +326,9 @@ test('Company decision center keeps separate requests, overdue first, and answer
 });
 
 test('each new industry has a mapped record form and an editable, no-model starter plan',()=>{
- const types={retail:'deal',beauty:'booking',repair:'booking',logistics:'booking',agency:'project',training:'booking'};
+ const types={retail:'deal',beauty:'booking',repair:'booking',logistics:'booking',agency:'project',training:'booking',software:'project'};
  const options=companyTemplateOptions();
- assert.equal(Object.keys(options).length,11);
+ assert.equal(Object.keys(options).length,12);
  for(const [key,kind] of Object.entries(types)){
   const p=companyPlaybook(key);
   assert.equal(p.key,key);

@@ -3,6 +3,12 @@ import {readCompletion} from './core.mjs';
 /** Company-only UI. Does not read personal chats. */
 const TYPES={project:'Проект',task:'Задача',booking:'Бронь',deal:'Сделка'};
 const ROLES={owner:'Владелец',manager:'Руководитель',member:'Участник',viewer:'Наблюдатель'};
+const DEV_KINDS={feature:'Фича',bug:'Баг',debt:'Техдолг'};
+const DEV_STAGES={'':'По статусу задачи',review:'На ревью',qa:'На проверке',ready:'Готово к выпуску'};
+const DEV_PR_LABELS={merged:'PR влит',open:'PR открыт',closed:'PR закрыт без слияния',unavailable:'GitHub не подтвердил статус',not_connected:'PR не из подключённого репозитория',not_checked:'PR не вошёл в последние четыре проверки'};
+const DEV_DEPLOY_LABELS={released:'Railway подтвердил выпуск этого коммита',failed:'Деплой этого коммита упал',pending:'Деплой этого коммита ещё не завершился',unverified:'Выпуск не подтверждён'};
+const DEV_RAIL_LABELS={SUCCESS:'Последний деплой успешен',FAILED:'Последний деплой упал',CRASHED:'Последний деплой аварийно завершился',not_connected:'Railway не подключён',unavailable:'Railway не подтвердил статус'};
+const DEV_PR_URL=/^https:\/\/github\.com\/[A-Za-z0-9][A-Za-z0-9-]{0,38}\/[A-Za-z0-9_.-]{1,100}\/pull\/[1-9][0-9]{0,8}\/?$/u;
 const STATUSES={todo:'К выполнению',doing:'В работе',done:'Готово'};
 const CLIENT_STATES={lead:'Новый',active:'Активный',archived:'Архив'};
 const CLIENT_KINDS={person:'Человек',organization:'Организация'};
@@ -14,10 +20,11 @@ const WORK_DAYS=['Понедельник','Вторник','Среда','Чет�
 const TEMPLATE_GROUPS={
  'Торговля и доставка':{florist:'Цветочный магазин',retail:'Магазин / интернет-магазин',logistics:'Доставка / логистика'},
  'Запись и выезд':{cleaning:'Клининг',carwash:'Автомойка',beauty:'Салон / барбершоп',repair:'Ремонт / выездной сервис',training:'Школа / курсы'},
- 'Проекты и сделки':{agency:'Агентство / студия',venture:'Венчурный фонд'},
+ 'Проекты и сделки':{agency:'Агентство / студия',software:'Разработка ПО',venture:'Венчурный фонд'},
 };
 const TEMPLATES={general:'Универсальная / свой бизнес',...Object.assign({},...Object.values(TEMPLATE_GROUPS))};
 const ONBOARDING={
+ software:{kind:'project',title:'Добавить первый IT-проект',hint:'Например, выпуск новой версии. Затем создай задачи и назначь ответственных.',example:'Релиз новой версии'},
  general:{kind:'project',title:'Добавить первый проект',hint:'Например, запуск новой услуги. Позже к проекту можно привязать задачи и назначить команду.',example:'Запуск новой услуги'},
  florist:{kind:'booking',title:'Добавить первый заказ на доставку',hint:'Укажи, какой букет нужен и к какому времени. Потом назначь ответственного.',example:'Доставка букета для клиента'},
  cleaning:{kind:'booking',title:'Добавить первый выезд',hint:'Укажи время начала и длительность. Ответственного можно выбрать позже.',example:'Уборка офиса после ремонта'},
@@ -31,6 +38,7 @@ const ONBOARDING={
  training:{kind:'booking',title:'Добавить первое занятие',hint:'Укажи преподавателя, время и длительность. Подготовку занятия можно вести в задачах.',example:'Пробный урок по английскому'},
 };
 const SERVICE_PLAYBOOKS={
+ software:{summary:'Фичи, баги, техдолг и проверка выпуска по GitHub и Railway.',labels:{project:'IT-проект'},plan:['Описать изменение и критерии приёмки','Назначить проверяющего и проверить изменение','Подтвердить деплой и записать итог релиза']},
  general:{summary:'Проекты, задачи, клиенты и записи. Не нужно подгонять работу под отрасль.',labels:{},plan:['Уточнить результат и критерии готовности','Назначить ответственного','Сверить сроки и проверить результат']},
  florist:{summary:'Доставка по времени, карточки клиентов и подготовка заказов.',labels:{booking:'Заказ / доставка'},plan:['Подтвердить состав букета и пожелания','Собрать и проверить заказ','Подготовить доставку и отметить вручение']},
  cleaning:{summary:'Выезды, график бригад и контроль выполненной уборки.',labels:{booking:'Выезд'},plan:['Уточнить объём работ и доступ на объект','Подготовить бригаду и материалы','Проверить результат по списку работ']},
@@ -67,6 +75,8 @@ const unknown='Не удалось выполнить действие. Попр
 
 export function companyError(status,code){
  const specific={
+  company_dev_invalid:'Проверь репозиторий, ссылку на сервис Railway и токены доступа.',
+  company_dev_rate:'Обновить сводку снова можно через 25 секунд.',
   company_invite_invalid:'Это приглашение уже недоступно или предназначено другому аккаунту.',
   company_booking_conflict:'На это время уже есть бронь. Выбери другое время или другого ответственного.',
   company_booking_assignment:'Для брони выбери ответственного из команды.',
@@ -719,6 +729,7 @@ export function mountCompanyWorkspace(root,{account,currentAccount,signal,isCurr
   const reviewRows=manages?records.filter(r=>r.kind==='task'&&r.status!=='done'&&r.work_review?.state==='pending'):[];
   const deadlineRows=manages?records.filter(r=>r.kind==='task'&&r.status!=='done'&&r.deadline_request):[];
   const prefix='companies/'+pathId(company.id);
+  const development=packet.development||{},devEnabled=writable&&Boolean(development.enabled||company.template==='software');
   const header=card(company.name);header.classList.add('company-hero');
   const playbook=companyPlaybook(company.template);
   const meta=folds('О компании');meta.className='company-about';
@@ -891,7 +902,12 @@ export function mountCompanyWorkspace(root,{account,currentAccount,signal,isCurr
    const rows=records.filter(r=>r.kind===kind);
    if(!rows.length)group.append(el('p','Записей пока нет.','field-hint'));
    for(const row of rows){
-    const item=folds(row.title+' · '+(STATUSES[row.status]||''));
+    const item=folds(row.title+' · '+(devEnabled&&row.status!=='done'&&DEV_STAGES[row.dev?.stage]||STATUSES[row.status]||''));
+    if(devEnabled&&row.dev){
+     item.append(el('p',DEV_KINDS[row.dev.kind]||'Задача разработки','field-hint'));
+     if(row.dev.blocker)item.append(el('p','Блокер: '+row.dev.blocker));
+     if(DEV_PR_URL.test(row.dev.pr)){const link=el('a','Открыть PR в GitHub');link.href=row.dev.pr;link.target='_blank';link.rel='noopener noreferrer';item.append(link);}
+    }
     if(row.kind==='project')item.append(btn('Визуализировать проект',()=>void showVisual(row.id)));
     if(row.detail)item.append(el('p',row.detail));
     if(row.work_reply)item.append(replyNote(row.work_reply));
@@ -1837,6 +1853,69 @@ export function mountCompanyWorkspace(root,{account,currentAccount,signal,isCurr
    navButtons.set(key,button);views.set(key,body);navigation.append(button);
    return body;
   };
+  const releasePanel=manages?folds(development.enabled?'Разработка и релизы':'Настроить разработку'):null;
+  if(releasePanel){
+   releasePanel.open=true;releasePanel.classList.add('company-panel');
+   if(role==='owner'){
+    const settings=folds('Подключения GitHub и Railway');
+    settings.open=!development.enabled;
+    const repo=input('text',development.repo||'',{placeholder:'owner/repo',maxLength:140});
+    const github=input('password','',{autocomplete:'new-password',maxLength:262});
+    const removeGithub=input('checkbox');
+    const railway=input('url',development.railway||'',{placeholder:'Ссылка на сервис с environmentId',maxLength:240});
+    const railwayToken=input('password','',{autocomplete:'new-password',maxLength:180});
+    const save=el('button',development.enabled?'Сохранить подключения':'Включить разработку','feature-primary');
+    const form=fillForm(save,async()=>{
+     const payload={repo:repo.value.trim(),github_token:github.value.trim(),railway:railway.value.trim(),
+      railway_token:railwayToken.value.trim(),remove_github_token:removeGithub.checked};
+     github.value=railwayToken.value='';
+     await mutate(prefix+'/development','PATCH',payload,{guard:save});
+    });
+    form.append(field('Репозиторий GitHub',repo),field('Токен GitHub (для приватного репозитория)',github),
+     el('p','Для приватного репозитория создай fine-grained token только для него, с Pull requests: Read-only. Пустое поле сохраняет текущий токен для того же репозитория.','field-hint'));
+    if(development.github_auth)form.append(field('Удалить текущий токен GitHub',removeGithub));
+    form.append(field('Ссылка на сервис Railway',railway),field('Токен проекта Railway',railwayToken),
+     el('p','Используй токен проекта для нужного окружения, не токен аккаунта. Велия только читает статус; токен хранится зашифрованным и не показывается. Очисти ссылку, чтобы отключить Railway.','field-hint'),save);
+    settings.append(form);releasePanel.append(settings);
+   }
+   if(devEnabled){
+    const statusBox=el('div'),localRows=records.filter(r=>r.kind==='task'&&r.dev&&r.status!=='done');
+    const chooseProject=select({'':'Все проекты',...Object.fromEntries(records.filter(r=>r.kind==='project').map(r=>[r.id,r.title]))});
+    const renderRelease=(result=null)=>{
+     const scope=r=>!chooseProject.value||r.project_id===chooseProject.value;
+     const lines=el('ul');
+     const addLine=(title,info)=>{
+      const li=el('li');li.append(btn(title,()=>{const rec=recordLinks.get(info.id);if(rec)jump(rec.item);}));
+      return li;
+     };
+     const blocked=localRows.filter(r=>scope(r)&&r.dev.blocker);
+     statusBox.replaceChildren(el('p',blocked.length?'Блокеры: '+blocked.length:'Явных блокеров нет.','field-hint'));
+     for(const row of blocked.slice(0,12)){
+      const who=members.find(m=>m.id===row.assignee);
+      const li=addLine(row.title,row);li.append(el('p',row.dev.blocker+' · '+(who?.name||'Нет ответственного')));lines.append(li);
+     }
+     const links=records.filter(r=>scope(r)&&r.dev?.pr).slice(-16).reverse();
+     for(const row of links){
+      const li=addLine(row.title,row),state=result?.records?.[row.id];
+      li.append(el('p',state?[DEV_PR_LABELS[state.pr],DEV_DEPLOY_LABELS[state.deployment]].filter(Boolean).join(' · '):
+       'PR привязан. Статус выпуска ещё не проверен.','field-hint'));lines.append(li);
+     }
+     statusBox.append(lines);
+     if(result)statusBox.append(el('p','Railway: '+(DEV_RAIL_LABELS[result.railway]||'Статус '+result.railway)+'. Совпадение проверяется по коммиту последнего деплоя; другой коммит не значит, что изменения не выпускали.','field-hint'));
+    };
+    let last=null;chooseProject.onchange=()=>{last=null;renderRelease();};renderRelease();
+    const refresh=btn('Проверить PR и деплой',async()=>{
+     refresh.disabled=true;const current=viewSeq,projectId=chooseProject.value;
+     statusBox.append(el('p','Проверяю источники…','field-hint'));
+     try{
+      const res=await call(prefix+'/development/brief',{method:'POST',data:{project_id:projectId||null}});
+      if(alive()&&current===viewSeq&&projectId===chooseProject.value){last=res.release;renderRelease(last);}
+     }catch(e){if(alive()&&current===viewSeq&&projectId===chooseProject.value){last=null;renderRelease();statusBox.append(el('p',e.message||unknown));}}
+     finally{refresh.disabled=false;}
+    });
+    releasePanel.append(field('Проект для сводки',chooseProject),el('p','Велия проверяет до четырёх последних привязанных PR и последний деплой сервиса только по кнопке.','field-hint'),refresh,statusBox);
+   }
+  }
   const today=view('today','Сегодня'),tasksView=view('tasks','Задачи'),
    teamView=view('team','Команда'),clientsView=view('clients','Клиенты'),more=view('more','Ещё');
   const tools=el('div',undefined,'company-tool-menu'),toolContent=el('div'),moreBack=btn('← Все инструменты',()=>{
@@ -1916,6 +1995,7 @@ export function mountCompanyWorkspace(root,{account,currentAccount,signal,isCurr
   for(const [label,items] of [
    ['Сводки и отчёты',[
     ['visual','Визуализировать','Отчёт, карта, процесс, доска и графики',visual],
+    ['release','Разработка и релизы','Блокеры, PR и статус выпуска',releasePanel&&(devEnabled||role==='owner')?releasePanel:null],
     ['digest','Сводка руководителя','Итоги по задачам и сотрудникам',dailyDigest],
     ['audit','Журнал действий','История изменений',journal]]],
    ['Финансы',[
@@ -1973,6 +2053,7 @@ export function mountCompanyWorkspace(root,{account,currentAccount,signal,isCurr
   }
   extra.classList.add('company-panel','company-brief-details');
   extra.append(briefCard,...[center,helpDesk,deadlineDesk,reviewDesk].filter(Boolean));
+  if(devEnabled&&releasePanel)firstActions.append(btn('Что с релизом?',()=>jump(releasePanel)));
   today.append(firstActions,extra);
 
   for(const node of [center,answers,myDay,dailyDigest,helpDesk,deadlineDesk,reviewDesk,dispatch,board,calendar,shifts,payments,economics,editorial,contracts,visual,plan,aiDraft]){
@@ -2058,6 +2139,12 @@ export function mountCompanyWorkspace(root,{account,currentAccount,signal,isCurr
    if(!row&&draft?.example)title.placeholder='Например: '+draft.example;
    const assignee=select({'':'Не назначен',...Object.fromEntries(members.map(m=>[m.id,m.name]))},row?.assignee==null?'':String(row.assignee));
    const project=select({'':'Без проекта',...Object.fromEntries(records.filter(r=>r.kind==='project').map(r=>[r.id,r.title]))},row?.project_id==null?'':String(row.project_id));
+   const canEditDev=devEnabled&&(!row||manages||row.assignee===packet.member_id);
+   const devKind=select(DEV_KINDS,row?.dev?.kind||'feature');
+   const devStage=select(DEV_STAGES,row?.dev?.stage||'');
+   const devBlock=input('text',row?.dev?.blocker||'',{maxLength:240,placeholder:'Например: ждём доступ к тестовым данным'});
+   const devPull=input('url',row?.dev?.pr||'',{maxLength:190,placeholder:'https://github.com/owner/repo/pull/123'});
+   const devFields=el('div');devFields.append(field('Тип IT-задачи',devKind),field('Этап разработки',devStage),field('Что блокирует задачу',devBlock),field('Ссылка на PR',devPull));
    const consult=input('checkbox');consult.checked=Boolean(row?.review_required??draft?.review_required);
    const reviewField=field('Требовать проверку руководителя',consult);
    const submit=el('button',row?'Сохранить запись':'Добавить запись','feature-primary');
@@ -2067,6 +2154,12 @@ export function mountCompanyWorkspace(root,{account,currentAccount,signal,isCurr
     const booking=kind.value==='booking';
     if(booking&&!due_at){say('Укажи дату и время начала брони.');due.focus();return;}
     const data={title:title.value.trim(),detail:detail.value.trim(),status:status.value,assignee:assignee.value||null,due_at,client_id:client.value||null};
+    if(canEditDev&&kind.value==='task'){
+     const pr=devPull.value.trim();
+     if(pr&&!DEV_PR_URL.test(pr)){say('Укажи ссылку GitHub на pull request.');devPull.focus();return;}
+     data.dev={kind:devKind.value,stage:devStage.value,blocker:devBlock.value.trim(),pr};
+     if(data.dev.stage&&data.status==='todo')data.status='doing';
+    }
     if(booking)data.duration_min=Number(duration.value);
     if(manages&&kind.value==='task'&&consult.checked!==Boolean(row?.review_required))data.review_required=consult.checked;
     if(kind.value!=='project'&&project.value!==String(row?.project_id??''))data.project_id=project.value||null;
@@ -2092,7 +2185,7 @@ export function mountCompanyWorkspace(root,{account,currentAccount,signal,isCurr
    const options=clients.filter(c=>c.status!=='archived'||c.id===row?.client_id).map(c=>[c.id,c.name]);
    const client=select({'':'Без клиента',...Object.fromEntries(options)},row?.client_id||'');
    const durationField=field('Длительность, минут',duration),projectField=field('Проект',project);
-   const useKind=()=>{const booking=kind.value==='booking';durationField.hidden=!booking;duration.disabled=!booking;checkSlot.hidden=!booking;due.required=booking;projectField.hidden=project.disabled=kind.value==='project';reviewField.hidden=!manages||kind.value!=='task';consult.disabled=reviewField.hidden||row?.work_review?.state==='pending';};
+   const useKind=()=>{const booking=kind.value==='booking';devFields.hidden=!canEditDev||kind.value!=='task';durationField.hidden=!booking;duration.disabled=!booking;checkSlot.hidden=!booking;due.required=booking;projectField.hidden=project.disabled=kind.value==='project';reviewField.hidden=!manages||kind.value!=='task';consult.disabled=reviewField.hidden||row?.work_review?.state==='pending';};
    const syncReview=()=>{
     const doneOption=status.querySelector('option[value="done"]');
     const blocked=kind.value==='task'&&consult.checked&&row?.status!=='done';
@@ -2101,7 +2194,7 @@ export function mountCompanyWorkspace(root,{account,currentAccount,signal,isCurr
    kind.onchange=()=>{useKind();syncReview();};consult.onchange=syncReview;useKind();syncReview();
    if(!row)f.append(field('Тип записи',kind));
    f.append(field('Название',title),field('Описание',detail),field('Статус',status),projectField,field('Клиент или контрагент',client),field('Ответственный',assignee),
-    field('Срок / начало брони',due),el('p',companyClock?'Поле времени использует часовой пояс компании: '+zone+'.':'Поле времени использует часовой пояс этого устройства: '+zoneOf()+'. В списке время показано по поясу компании: '+zone+'.','field-hint'),durationField,checkSlot,reviewField,submit);
+    field('Срок / начало брони',due),el('p',companyClock?'Поле времени использует часовой пояс компании: '+zone+'.':'Поле времени использует часовой пояс этого устройства: '+zoneOf()+'. В списке время показано по поясу компании: '+zone+'.','field-hint'),durationField,checkSlot,reviewField,devFields,submit);
    details.append(f);return details;
   }
  }
