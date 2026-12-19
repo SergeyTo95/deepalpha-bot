@@ -2606,3 +2606,8 @@ dialog::backdrop {
 .profile-site-language{display:flex;align-items:center;gap:12px;margin:0 0 14px}
 .profile-site-language select{max-width:100%;margin-inline-start:auto}
 @media(max-width:400px){#site-language{max-width:88px}.topbar .web-badge{display:none}}
+
+.pulse-inbox{min-width:0;scroll-margin-top:12px}
+.pulse-inbox-tools{align-items:center}
+.pulse-opened-notice{margin-top:12px}
+.pulse-inbox-history{margin-top:12px}

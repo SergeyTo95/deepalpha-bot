@@ -162,3 +162,34 @@ test('different time choices stay a draft and do not trigger the model or save',
   assert.equal(choice.ids.length,1);
   assert.equal(f.calls[0].schedule.time,'11:00');
 });
+
+test('mark-all uses a bounded snapshot, leaves failed and new entries unread',async()=>{
+  const originalDocument=globalThis.document, originalChannel=globalThis.BroadcastChannel;
+  globalThis.document={addEventListener(){}};
+  globalThis.BroadcastChannel=undefined;
+  const account='a'.repeat(24), reminder=id=>({id,title:id,status:'unread'});
+  const rows=['a','b','c','d','e','f'].map(reminder);
+  let active=0,peak=0;const done=[],task=[];
+  const api=setupPulse({profile:()=>({account}),taskInbox:()=>[{...reminder('task'),kind:'task'}],
+    readTask:async id=>{task.push(id);},request:async(path,{method})=>{
+      if(method==='GET')return {account,items:[],notifications:[...rows]};
+      const id=path.split('/').at(-2);
+      peak=Math.max(peak,++active);
+      await new Promise(resolve=>setTimeout(resolve,4));
+      active--;
+      if(id==='b')throw Error('Unavailable');
+      done.push(id);
+      return {account};
+    }});
+  try{
+    await api.sync();
+    const clearing=api.readAll();
+    rows.push(reminder('new'));
+    await api.sync();
+    assert.deepEqual(await clearing,{failed:1,changedAccount:false});
+    assert.ok(peak<=3);
+    assert.deepEqual(task,['task']);
+    assert.deepEqual(done.sort(),['a','c','d','e','f']);
+    assert.deepEqual(api.state().notifications.filter(n=>n.status==='unread').map(n=>n.id),['b','new']);
+  }finally{globalThis.document=originalDocument;globalThis.BroadcastChannel=originalChannel;}
+});

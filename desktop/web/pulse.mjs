@@ -147,6 +147,22 @@ export function setupPulse({request,profile,toast=()=>{},changed=()=>{},accountC
     reads.set(id,pending);
     try {await pending;} finally {if(reads.get(id)===pending)reads.delete(id);}
   }
+  async function readAll() {
+    const account=profile()?.account,epoch=generation;
+    const snapshot=combined().notifications.filter(n=>n.status==='unread').map(n=>n.id);
+    let cursor=0,failed=0;
+    const current=()=>account&&profile()?.account===account&&epoch===generation;
+    // Only mark the current snapshot. Keep a bounded number of requests in flight.
+    async function worker() {
+      while(current()&&cursor<snapshot.length){
+        const id=snapshot[cursor++];
+        try{await read(id);}
+        catch(error){if(current()&&error.name!=='AbortError')failed++;}
+      }
+    }
+    await Promise.all(Array.from({length:Math.min(3,snapshot.length)},worker));
+    return {failed,changedAccount:!current()};
+  }
   async function remove(id){await call('/'+id,{method:'DELETE'});state={...state,items:state.items.filter(p=>p.item_id!==id),notifications:state.notifications.filter(n=>n.item_id!==id)};emit();}
   document.addEventListener('visibilitychange',()=>{if(!document.hidden)poll();});
   function combined() {
@@ -157,7 +173,7 @@ export function setupPulse({request,profile,toast=()=>{},changed=()=>{},accountC
     return {...state,items:state.items.filter(i=>!taskIds.has(i.item_id)),
       notifications:[...notices.values()].sort((a,b)=>(b.at||b.created_at||0)-(a.at||a.created_at||0))};
   }
-  return {call,sync,poll,reset,refreshTasks:emit,create,act,settings,read,remove,state:combined,subscribe:fn=>{listeners.add(fn);return()=>listeners.delete(fn);}};
+  return {call,sync,poll,reset,refreshTasks:emit,create,act,settings,read,readAll,remove,state:combined,subscribe:fn=>{listeners.add(fn);return()=>listeners.delete(fn);}};
 }
 
 /** Only reminder rows already displayed in this conversation enter model context. */

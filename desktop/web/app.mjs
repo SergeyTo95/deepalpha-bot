@@ -3312,7 +3312,7 @@ $('chat-collaborate').onclick=async()=>{
   }catch(error){if(profile?.account===account)toast(error.message);}
 };
 
-$('pulse-open').onclick=()=>features.open('pulse');
+$('pulse-open').onclick=()=>features.open('pulse',{showInbox:true});
 $('chat-reminder').onclick=()=>{const chat=current(),last=chat?.messages.findLast(m=>m.role==='user');$('chat-tools-menu').hidden=true;features.open('pulse',{title:last?.content.slice(0,500)||'',...(chat?{resource:{kind:'chat',id:chat.id}}:{})});};
 $("chat-schedule").onclick=()=>{const chat=chats.find(c=>c.id===currentId),last=chat?.messages.findLast(m=>m.role==='user');$("chat-tools-menu").hidden=true;features.open('autopilot',{instruction:last?.content?.slice(0,200)||''});};
 
