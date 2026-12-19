@@ -19,7 +19,7 @@ from base64 import urlsafe_b64encode
 
 from desktop.mission_schema import MissionError, require
 from desktop.company_web_agents import owner_action, add_public_routes
-from desktop.company_work_agents import catalog as work_agent_catalog, begin as work_agent_begin, run_model as work_agent_model, dispatch_preview as work_agent_dispatch_preview
+from desktop.company_work_agents import catalog as work_agent_catalog, begin as work_agent_begin, run_model as work_agent_model, dispatch_preview as work_agent_dispatch_preview, decisions as work_agent_decisions
 from velia_desktop_routes import AuthenticationUnavailable
 
 LOG = logging.getLogger(__name__)
@@ -1295,7 +1295,7 @@ def setup_company(app, *, store, session_for, same_origin, json_response):
                 call, args = owner_action, (store,account,cid,iid,route.rsplit(".",1)[-1],data)
             elif route.startswith("company.work-agent."):
                 action=route.rsplit(".",1)[-1]
-                if action in {"run","model","dispatch-preview"}:
+                if action in {"run","model","dispatch-preview","propose"}:
                     tick=time.monotonic()
                     if len(work_until)>=4096:
                         for k,t in list(work_until.items()):
@@ -1309,10 +1309,16 @@ def setup_company(app, *, store, session_for, same_origin, json_response):
                             result=await work_agent_model(store,account,cid,iid,data)
                         elif action=="dispatch-preview":
                             result=await asyncio.to_thread(work_agent_dispatch_preview,store,account,cid,data)
+                        elif action=="propose":
+                            result=await asyncio.to_thread(work_agent_decisions,store,account,cid,iid,action,data,
+                                                           working_bounds,unique_local_instant,utc_time)
                         else:
                             result=await asyncio.to_thread(work_agent_begin,store,account,cid,iid,data)
                     return respond({"ok":True,"account":account,**result})
-                call,args=work_agent_catalog,(store,account,cid,iid,action,data)
+                if action in {"journal","propose","confirm","dismiss"}:
+                    call,args=work_agent_decisions,(store,account,cid,iid,action,data,working_bounds,unique_local_instant,utc_time)
+                else:
+                    call,args=work_agent_catalog,(store,account,cid,iid,action,data)
             elif route == "company.booking":
                 call, args = store.booking_preview, (account,cid,data)
             elif route == "company.editorial.list":
@@ -1358,6 +1364,10 @@ def setup_company(app, *, store, session_for, same_origin, json_response):
         ("POST",company+"/work-agents"+item+"/toggle","work-agent.toggle"),
         ("POST",company+"/work-agents"+item+"/run","work-agent.run"),
         ("POST",company+"/work-agents"+item+"/model","work-agent.model"),
+        ("GET",company+"/work-agents"+item+"/journal","work-agent.journal"),
+        ("POST",company+"/work-agents"+item+"/propose","work-agent.propose"),
+        ("POST",company+"/work-agents"+item+"/confirm","work-agent.confirm"),
+        ("POST",company+"/work-agents"+item+"/dismiss","work-agent.dismiss"),
         ("POST",company+"/booking-preview","booking"),
         ("POST",company+"/plans","plan.create"), ("POST",company+"/records","record.create"), ("PATCH",company+"/records"+item,"record.update"),
         ("POST",company+"/records"+item+"/work","work.update"),

@@ -784,6 +784,7 @@ export function mountCompanyWorkspace(root,{account,currentAccount,signal,isCurr
     work_agent_paused:'Агент выключен. Попросите владельца включить его.',
     work_agent_cap:'Лимита этого агента не хватает на разбор.',
     work_agent_busy:'Подождите пару секунд и повторите.',
+    work_agent_decision_stale:'Предложение устарело или уже обработано. Запросите новые решения.',
     work_agent_duplicate:'Этот запуск уже учтён. Повторного списания не будет.',
     work_agent_stale:'Агент изменился. Откройте раздел заново.',
     work_agent_model_failed:'Модель не ответила. Кредиты не списаны.',
@@ -881,6 +882,85 @@ export function mountCompanyWorkspace(root,{account,currentAccount,signal,isCurr
     }
     if(result.comment)out.append(el('h4','Рекомендации Велии'),el('p',result.comment),el('small','Списано с баланса компании: '+result.credits_used+' кредитов.'));
    }
+   function agentDecisions(a,tile,range){
+    if(!manages||a.scope!=='managers'||!a.skills.some(k=>['dispatch','tasks','approvals'].includes(k)))return;
+    const panel=folds('Журнал агента'),log=el('div'),summary=el('p',undefined,'field-hint');
+    const id='/'+a.id, reasons={dispatch:'Пересечения выездов',blocked:'Запросы о помощи',overdue:'Просрочки'};
+    const entries={pending:'На подтверждении',accepted:'Принято',rejected:'Отклонено',expired:'Устарело'};
+    const persons=Object.fromEntries([['','Без исполнителя'],...members.filter(m=>m.role!=='viewer').map(m=>[m.id,m.name])]);
+    let requestVersion=0;
+    const panelAlive=()=>current()&&panel.isConnected;
+    const stamp=value=>value?shownDate(value,zone):'без срока';
+    function render(packet){
+     if(!panelAlive())return;
+     log.replaceChildren();
+     const keys=Object.keys(packet.counts||{});
+     if(keys.length){
+      const stat=el('ul');for(const k of keys){
+       const n=packet.counts[k];
+       stat.append(el('li',reasons[k]+': предложено '+n.proposed+', принято '+n.accepted+', отклонено '+n.rejected));
+      }
+      log.append(el('h4','Повторяющиеся проблемы в журнале за 30 дней'),stat);
+     }
+     for(const e of packet.events||[]){
+      const item=card(e.title);
+      item.append(el('p',reasons[e.reason]+' · '+entries[e.status]+' · '+stamp(new Date(e.at*1000).toISOString()),'field-hint'),
+       el('p','Исходная запись: '+e.source_title));
+      if(e.reason==='dispatch'){
+       item.append(el('p','Было: '+(e.before_name||'без исполнителя')+' · '+stamp(e.before.due_at)),
+        el('p',(e.status==='accepted'?'Стало: ':'Станет по предложению: ')+(e.after_name||'без исполнителя')+' · '+stamp(e.after.due_at)));
+      }
+      if(e.by)item.append(el('p','Решение: '+e.by,'field-hint'));
+      if(e.status==='pending'&&a.enabled){
+       async function decision(action,extra={}){
+        const out=await requestAgent(id+'/'+action,'POST',{rev:a.rev,decision_id:e.id,...extra});
+        if(!out||!panelAlive())return;
+        if(action==='confirm'){
+         say(e.reason==='dispatch'?'Выезд перенесён.':'Задача создана.');
+         await loadCompany(company.id);
+        }else render(out);
+       }
+       if(e.reason==='dispatch'){
+        item.append(btn('Подтвердить перенос',()=>void decision('confirm',{confirm:true})));
+       }else{
+        const title=input('text',e.title,{required:true,maxLength:150});
+        const assignee=select(persons,e.after.assignee||'');
+        const due=input('datetime-local');const form=el('form',undefined,'feature-form');
+        const save=el('button','Подтвердить и создать задачу');save.type='submit';
+        form.append(field('Название новой задачи',title),field('Ответственный',assignee),field('Срок задачи',due),save);
+        form.onsubmit=event=>{
+         event.preventDefault();
+         let value=null;
+         try{if(due.value)value=companyPlanDate(due.value,zone);}catch(err){banner.textContent=err.message;return;}
+         void decision('confirm',{confirm:true,title:title.value,assignee:assignee.value,due_at:value});
+        };
+        item.append(form);
+       }
+       item.append(btn('Отклонить',()=>void decision('dismiss')));
+      }
+      if(e.result)item.append(reportRow({id:e.result,title:'Открыть результат'}));
+      log.append(item);
+     }
+     if(!packet.events?.length)log.append(el('p','Решений пока нет.'));
+    }
+    async function refresh(){
+     const version=++requestVersion;
+     try{const packet=await call(scope+id+'/journal');if(version===requestVersion)render(packet);}
+     catch(e){if(panelAlive()&&version===requestVersion)banner.textContent=e.message;}
+    }
+    panel.ontoggle=()=>{if(panel.open)void refresh();};
+    panel.append(summary,log);
+    if(a.enabled)tile.append(btn('Подготовить решения',async()=>{
+     const version=++requestVersion;
+     const out=await requestAgent(id+'/propose','POST',{rev:a.rev,horizon:range.value});
+     if(!out||!panelAlive()||version!==requestVersion)return;
+     panel.open=true;
+     summary.textContent='Новых предложений: '+out.added+(out.unresolved?' · Выездов без свободного слота: '+out.unresolved:'')+'. Без подтверждения ничего не изменится.';
+     render(out);
+    }));
+    tile.append(panel);
+   }
+
    function agentTile(a){
     const tile=card(a.name), id='/'+a.id;
     tile.append(el('p',a.goal),el('p',a.skills.map(k=>titles[k]).join(' · '),'field-hint'),
@@ -909,6 +989,7 @@ export function mountCompanyWorkspace(root,{account,currentAccount,signal,isCurr
       tile.append(info);
      }
      tile.append(out);
+     agentDecisions(a,tile,range);
     }
     return tile;
    }

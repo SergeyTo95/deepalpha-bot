@@ -196,3 +196,67 @@ def test_dispatch_preview_and_saved_filter_use_same_conflicts(ws):
     owned=create(x,{**PERSONAL,**data,"scope":"members","skills":["dispatch"]})
     scoped=begin(x.s,x.m,x.cid,owned["id"],{"rev":owned["rev"]})["sections"][0]
     assert scoped["total"]==4 and all(r["id"]!=ids["Different worker"] for r in scoped["items"])
+
+
+def make_decisions(x):
+    from desktop.company import working_bounds,unique_local_instant,utc_time
+    from desktop.company_work_agents import decisions
+    a=create(x,{**PERSONAL,"skills":["dispatch","tasks","approvals"],"scope":"managers","horizon":"tomorrow"})
+    def invoke(action,data=None,who=None,cid=None):
+        return decisions(x.s,who or x.o,cid or x.cid,a["id"],action,{"rev":a["rev"],**(data or {})},
+                         working_bounds,unique_local_instant,utc_time)
+    return invoke
+
+
+def test_confirm_only_and_records_schedule_revalidated(ws):
+    x=ws
+    staff=x.people["member"]
+    x.s.edit(x.o,"Owner",x.cid,"schedule.update",{"revision":0,"days":{"7":{"start":"09:00","end":"18:00"}}},staff)
+    rows=[]
+    for hour in ("08:00","08:15"):
+        rows.append(x.s.edit(x.o,"Owner",x.cid,"record.create",{"kind":"booking","title":"Booking "+hour,
+          "assignee":staff,"due_at":"2026-12-20T"+hour+":00Z","duration_min":45})["record"])
+    with x.s.transaction(True) as cur:
+        doc=x.s.read(cur,x.cid,lock=True)
+        for r in rows: doc["records"][r["id"]]["status"]="doing"
+        x.s.save(cur,doc)
+    call=make_decisions(x)
+    assert call("journal")["events"]==[]
+    with pytest.raises(MissionError): call("propose",who=x.m)
+    with pytest.raises(MissionError): call("journal",cid=x.other_cid)
+    packet=call("propose")
+    assert packet["counts"]["dispatch"]["proposed"]==2
+    e=next(item for item in packet["events"] if item["source"]==rows[0]["id"])
+    assert next(r for r in x.s.view(x.o,x.cid)["records"] if r["id"]==e["source"])["due_at"]==e["before"]["due_at"]
+    assert call("propose")["added"]==0
+    with pytest.raises(MissionError): call("confirm",{"decision_id":e["id"]})
+    applied=call("confirm",{"decision_id":e["id"],"confirm":True})
+    assert applied["counts"]["dispatch"]["accepted"]==1
+    assert next(r for r in x.s.view(x.o,x.cid)["records"] if r["id"]==e["source"])["due_at"]==e["after"]["due_at"]
+    with pytest.raises(MissionError,match="work_agent_decision_stale"):
+        call("confirm",{"decision_id":e["id"],"confirm":True})
+    other=next(p for p in packet["events"] if p["reason"]=="dispatch" and p["id"]!=e["id"])
+    with pytest.raises(MissionError,match="work_agent_decision_stale"):
+        call("confirm",{"decision_id":other["id"],"confirm":True})
+
+
+def test_confirm_tasks_or_decline_and_preserve_original(ws):
+    x=ws
+    staff=x.people["member"]
+    blocked=x.s.edit(x.o,"Owner",x.cid,"record.create",{"kind":"task","title":"Need supplies","assignee":staff})["record"]
+    x.s.edit(x.m,"Member",x.cid,"work.update",{"revision":blocked["revision"],"change":"help","note":"Supply missing"},blocked["id"])
+    call=make_decisions(x)
+    packet=call("propose")
+    over=next(e for e in packet["events"] if e["reason"]=="overdue")
+    e=next(e for e in packet["events"] if e["reason"]=="blocked")
+    total=len(x.s.view(x.o,x.cid)["records"])
+    assert call("dismiss",{"decision_id":over["id"]})["counts"]["overdue"]["rejected"]==1
+    assert len(x.s.view(x.o,x.cid)["records"])==total and call("propose")["added"]==0
+    updated=call("confirm",{"decision_id":e["id"],"confirm":True,"title":"Order supplies",
+                            "assignee":staff,"due_at":"2026-12-20T08:00:00Z"})
+    event=next(z for z in updated["events"] if z["id"]==e["id"])
+    rows={r["id"]:r for r in x.s.view(x.o,x.cid)["records"]}
+    assert len(rows)==total+1 and rows[blocked["id"]]["help"] and event["status"]=="accepted"
+    saved=rows[event["result"]]
+    assert saved["title"]=="Order supplies" and saved["assignee"]==staff and saved["due_at"].startswith("2026-12-20")
+    assert saved["assignment_notice"] and call("propose")["added"]==0

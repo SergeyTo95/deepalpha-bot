@@ -326,3 +326,180 @@ async def run_model(store,account,cid,aid,data,runner=model_summary):
         settled=await asyncio.shield(asyncio.to_thread(finish,store,account,cid,data["ref"],ok))
     require(settled,"work_agent_model_cancelled",409)
     return {**result,"comment":comment,"credits_used":settings[3]}
+
+
+DECISION_LIMIT = 80
+DECISION_TTL = 30 * 60
+
+
+def booking_edges(row):
+    start=datetime.fromisoformat(row["due_at"])
+    return start,start+timedelta(minutes=row["duration_min"])
+
+
+def slot_fits(doc,row,member,start,bounds,unique,now):
+    if member not in {p["id"] for p in doc["members"].values() if p["role"] in USERS}:
+        return False
+    zone=ZoneInfo(doc["timezone"])
+    original=datetime.fromisoformat(row["due_at"]).astimezone(zone)
+    local=start.astimezone(zone)
+    end=start+timedelta(minutes=row["duration_min"])
+    local_end=end.astimezone(zone)
+    if start.timestamp()<=now or local.date()!=original.date() or local_end.date()!=local.date():
+        return False
+    shift=bounds(doc.get("schedules",{}).get(member,{}),local.date(),zone)
+    if not shift or not shift[0]<=start<end<=shift[1]:
+        return False
+    if unique(local.replace(tzinfo=None),zone)!=start or unique(local_end.replace(tzinfo=None),zone)!=end:
+        return False
+    for other in doc["records"].values():
+        if other["id"]!=row["id"] and other["kind"]=="booking" and other["status"]=="doing" and other.get("assignee")==member and other.get("due_at"):
+            lo,hi=booking_edges(other)
+            if start<hi and lo<end:
+                return False
+    return True
+
+
+def replacement(doc,row,bounds,unique,now):
+    start,_=booking_edges(row)
+    if start.timestamp()<=now:
+        return None
+    crew=[p["id"] for p in doc["members"].values() if p["role"] in USERS]
+    same=row["assignee"]
+    candidates=[(same,start+timedelta(minutes=15*n)) for n in range(1,17)]
+    candidates.extend((p,start) for p in crew if p!=same)
+    for person,when in candidates:
+        if slot_fits(doc,row,person,when,bounds,unique,now):
+            return {"assignee":person,"due_at":when.isoformat(timespec="seconds")}
+    return None
+
+
+def task_reason(row,today,zone):
+    if row["kind"]!="task" or row["status"]=="done":
+        return None
+    if row.get("help"):
+        return "blocked"
+    if row.get("due_at") and datetime.fromisoformat(row["due_at"]).astimezone(zone).date()<today:
+        return "overdue"
+    return None
+
+
+def decision_projection(doc,agent,now):
+    entries=[e for e in doc.get("work_agent_decisions",[]) if e["agent"]==agent["id"]]
+    recent=[e for e in entries if e["at"]>=now-30*86400]
+    counts={}
+    for entry in recent:
+        bucket=counts.setdefault(entry["reason"],{"proposed":0,"accepted":0,"rejected":0})
+        bucket["proposed"]+=1
+        if entry["status"] in ("accepted","rejected"):
+            bucket[entry["status"]]+=1
+    return {"events":[{**e,"status":"expired" if e["status"]=="pending" and
+                       (e["at"]+DECISION_TTL<=now or e["agent_rev"]!=agent["rev"]) else e["status"]} for e in entries[:30]],
+            "counts":counts}
+
+
+def decisions(store,account,cid,aid,action,data,bounds,unique,parse_due):
+    actor=store.identity(account)
+    write=action!="journal"
+    with store.transaction(write) as cur:
+        doc=store.read(cur,cid,lock=write,actor=actor)
+        role=actor_access(doc,actor)
+        require(role in ADMIN,"company_forbidden",403)
+        agent=agent_find(doc,aid,role)
+        require(agent["scope"]=="managers","company_forbidden",403)
+        now=int(store.clock())
+        if action=="journal":
+            return decision_projection(doc,agent,now)
+        require(agent["enabled"] and type(data.get("rev")) is int and data["rev"]==agent["rev"],
+                "work_agent_stale",409)
+        entries=doc.setdefault("work_agent_decisions",[])
+        member=doc["members"][actor]
+        team={p["id"]:p["name"] for p in doc["members"].values() if p["role"] in USERS}
+        zone=ZoneInfo(doc["timezone"])
+        today=datetime.fromtimestamp(now,zone).date()
+        if action=="propose":
+            horizon=data.get("horizon",agent.get("horizon","today"))
+            report=make_result(store,doc,actor,{**agent,"dispatch_mode":"conflicts"},horizon,now)
+            drafts=[]
+            unresolved=0
+            for sec in report["sections"]:
+                if sec["skill"]=="dispatch":
+                    for item in sec["items"][:5]:
+                        row=doc["records"][item["id"]]
+                        move=replacement(doc,row,bounds,unique,now)
+                        if move is None:
+                            unresolved+=1
+                            continue
+                        drafts.append(("dispatch",row,move,"Перенести выезд"))
+                elif sec["skill"] in {"tasks","approvals"}:
+                    picks=sec.get("overdue_items",[]) if sec["skill"]=="tasks" else sec["items"]
+                    for item in picks[:5]:
+                        row=doc["records"][item["id"]]
+                        reason=task_reason(row,today,zone)
+                        if reason:
+                            verb="Устранить блокер: " if reason=="blocked" else "Уточнить план по просрочке: "
+                            drafts.append((reason,row,{"assignee":row.get("assignee"),"due_at":None},(verb+row["title"])[:150]))
+            added=0
+            for reason,row,after,label in drafts:
+                matching=[e for e in entries if e["source"]==row["id"] and e["reason"]==reason]
+                if any(e["status"]=="pending" and e["source_rev"]==row["revision"] and e["at"]+DECISION_TTL>now
+                       and e["agent"]==aid and e["agent_rev"]==agent["rev"] and e["after"]==after for e in matching):
+                    continue
+                if reason!="dispatch" and any(e["status"]=="accepted" and doc["records"].get(e.get("result"),{}).get("status") in ("todo","doing")
+                                              for e in matching):
+                    continue
+                if any(e["status"]=="rejected" and e["source_rev"]==row["revision"] and e["after"]==after for e in matching):
+                    continue
+                before={"assignee":row.get("assignee"),"due_at":row.get("due_at")}
+                entries.insert(0,{"id":secrets.token_hex(16),"agent":aid,"agent_rev":agent["rev"],"source":row["id"],
+                                  "source_rev":row["revision"],"source_title":row["title"],"title":label,"reason":reason,
+                                  "before":before,"after":after,"at":now,"status":"pending",
+                                  "before_name":team.get(before["assignee"]),"after_name":team.get(after["assignee"])})
+                added+=1
+            if added:
+                del entries[DECISION_LIMIT:]
+                store.save(cur,doc)
+            return {**decision_projection(doc,agent,now),"added":added,"unresolved":unresolved}
+        decision_id=data.get("decision_id")
+        require(isinstance(decision_id,str) and REF.fullmatch(decision_id),"work_agent_decision")
+        e=next((x for x in entries if x["agent"]==aid and x["id"]==decision_id),None)
+        require(e and e["status"]=="pending" and e["agent_rev"]==agent["rev"] and now-e["at"]<DECISION_TTL,
+                "work_agent_decision_stale",409)
+        if action=="dismiss":
+            e.update(status="rejected",decided=now,by=member["name"])
+        else:
+            require(action=="confirm" and data.get("confirm") is True,"work_agent_decision")
+            row=doc["records"].get(e["source"])
+            require(row and row["revision"]==e["source_rev"] and row["status"]!="done","work_agent_decision_stale",409)
+            if e["reason"]=="dispatch":
+                require(row["kind"]=="booking" and row["status"]=="doing" and row.get("due_at"),
+                        "work_agent_decision_stale",409)
+                lo,hi=booking_edges(row)
+                def collides(other):
+                    if (other["id"]==row["id"] or other["kind"]!="booking" or other["status"]!="doing"
+                        or other.get("assignee")!=row["assignee"] or not other.get("due_at")):
+                        return False
+                    start,end=booking_edges(other)
+                    return start<hi and lo<end
+                target=datetime.fromisoformat(e["after"]["due_at"])
+                require(any(collides(r) for r in doc["records"].values()) and
+                        slot_fits(doc,row,e["after"]["assignee"],target,bounds,unique,now),
+                        "work_agent_decision_stale",409)
+                saved=store.record(doc,{**e["after"],"revision":row["revision"]},row["id"],role,member["id"])
+            else:
+                require(task_reason(row,today,zone)==e["reason"],"work_agent_decision_stale",409)
+                require(not any(x["source"]==row["id"] and x["reason"]==e["reason"] and x["status"]=="accepted"
+                                and doc["records"].get(x.get("result"),{}).get("status") in ("todo","doing") for x in entries),
+                        "work_agent_decision_stale",409)
+                assignee=data.get("assignee") or None
+                require(assignee is None or isinstance(assignee,str) and assignee in team,"company_assignee_invalid")
+                due=parse_due(data.get("due_at") or None)
+                require(due is None or datetime.fromisoformat(due).timestamp()>now,"company_invalid_time")
+                saved=store.record(doc,{"kind":"task","title":data.get("title",e["title"]),"assignee":assignee,
+                                     "due_at":due,"project_id":row.get("project_id")},
+                                     role=role,member_id=member["id"])
+                e.update(title=saved["title"],after={"assignee":assignee,"due_at":due},after_name=team.get(assignee))
+            e.update(status="accepted",decided=now,by=member["name"],result=saved["id"])
+            store.audit(doc,member["name"],"work_agent."+("reschedule" if e["reason"]=="dispatch" else "task_created"))
+        store.save(cur,doc)
+        return decision_projection(doc,agent,now)
