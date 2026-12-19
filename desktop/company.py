@@ -19,7 +19,7 @@ from base64 import urlsafe_b64encode
 
 from desktop.mission_schema import MissionError, require
 from desktop.company_web_agents import owner_action, add_public_routes
-from desktop.company_work_agents import catalog as work_agent_catalog, begin as work_agent_begin, run_model as work_agent_model, dispatch_preview as work_agent_dispatch_preview, decisions as work_agent_decisions
+from desktop.company_work_agents import catalog as work_agent_catalog, begin as work_agent_begin, run_model as work_agent_model, dispatch_preview as work_agent_dispatch_preview, decisions as work_agent_decisions, workshop as work_agent_workshop
 from velia_desktop_routes import AuthenticationUnavailable
 
 LOG = logging.getLogger(__name__)
@@ -602,7 +602,7 @@ class CompanyStore:
     @staticmethod
     def record_view(row, member):
         private = {"assignment_notice","help","work_reply","work_steps","completed_at","deadline_request","deadline_result","work_review"}
-        visible = {k:v for k,v in row.items() if k not in private and (k not in {"dev","industry"} or member["role"] in EDIT)}
+        visible = {k:v for k,v in row.items() if k not in private and k!="workshop_track" and (k not in {"dev","industry"} or member["role"] in EDIT)}
         if member["role"] in ADMIN or (member["role"] in EDIT and row.get("assignee")==member["id"]):
             visible.update({k:row[k] for k in private if row.get(k)})
         return visible
@@ -1027,7 +1027,10 @@ class CompanyStore:
         if not review_required or assignee!=row.get("assignee") or (row.get("status")=="done" and status!="done"):
             saved.pop("work_review", None)
         if assignee!=row.get("assignee"):
-            saved.pop("work_steps", None)
+            if saved.get("workshop_track")=="sop":
+                saved["work_steps"]=[{"text":step["text"],"done":False} for step in saved.get("work_steps",[])]
+            else:
+                saved.pop("work_steps", None)
             saved.pop("assignment_notice", None)
             if assignee and saved["kind"] == "task" and status != "done":
                 saved["assignment_notice"] = {
@@ -1209,7 +1212,10 @@ class CompanyStore:
                             rec.pop("assignment_notice", None)
                             rec.pop("help", None)
                             rec.pop("work_reply", None)
-                            rec.pop("work_steps", None)
+                            if rec.get("workshop_track")=="sop":
+                                rec["work_steps"]=[{"text":step["text"],"done":False} for step in rec.get("work_steps",[])]
+                            else:
+                                rec.pop("work_steps", None)
                             rec.pop("deadline_request", None)
                             rec.pop("deadline_result", None)
                             rec.pop("work_review", None)
@@ -1315,7 +1321,9 @@ def setup_company(app, *, store, session_for, same_origin, json_response):
                         else:
                             result=await asyncio.to_thread(work_agent_begin,store,account,cid,iid,data)
                     return respond({"ok":True,"account":account,**result})
-                if action in {"journal","propose","confirm","dismiss"}:
+                if action in {"workshop-preview","workshop-apply"}:
+                    call,args=work_agent_workshop,(store,account,cid,action,data,utc_time,MAX_RECORDS)
+                elif action in {"journal","propose","confirm","dismiss"}:
                     call,args=work_agent_decisions,(store,account,cid,iid,action,data,working_bounds,unique_local_instant,utc_time)
                 else:
                     call,args=work_agent_catalog,(store,account,cid,iid,action,data)
@@ -1360,6 +1368,8 @@ def setup_company(app, *, store, session_for, same_origin, json_response):
         ("GET",company+"/work-agents","work-agent.list"),
         ("POST",company+"/work-agents","work-agent.create"),
         ("POST",company+"/work-agents/dispatch-preview","work-agent.dispatch-preview"),
+        ("POST",company+"/work-agents/workshop-preview","work-agent.workshop-preview"),
+        ("POST",company+"/work-agents/workshop-apply","work-agent.workshop-apply"),
         ("PATCH",company+"/work-agents"+item,"work-agent.update"),
         ("POST",company+"/work-agents"+item+"/toggle","work-agent.toggle"),
         ("POST",company+"/work-agents"+item+"/run","work-agent.run"),

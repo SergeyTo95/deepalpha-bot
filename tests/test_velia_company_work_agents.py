@@ -260,3 +260,84 @@ def test_confirm_tasks_or_decline_and_preserve_original(ws):
     saved=rows[event["result"]]
     assert saved["title"]=="Order supplies" and saved["assignee"]==staff and saved["due_at"].startswith("2026-12-20")
     assert saved["assignment_notice"] and call("propose")["added"]==0
+
+
+def workshop_apply_data(d):
+    return {"confirm":True,"request_id":"a"*32,"project":d["project"],"agents":d["agents"],"tasks":d["tasks"],"sop_steps":d["sop_steps"]}
+
+
+def workshop_call(x, action, data, *, account=None, cid=None):
+    from desktop.company import MAX_RECORDS, utc_time
+    from desktop.company_work_agents import workshop
+    return workshop(x.s,account or x.o,cid or x.cid,"workshop-"+action,data,utc_time,MAX_RECORDS)
+
+
+def test_workshop_editable_preview_atomic_apply_replay_and_growth(ws):
+    x=ws
+    with x.s.transaction(True) as cur:
+        doc=x.s.read(cur,x.cid,lock=True)
+        doc["template"]="cleaning"
+        x.s.save(cur,doc)
+    before=x.s.view(x.o,x.cid)
+    d=workshop_call(x,"preview",{"goal":"Два сотрудника, теряются заявки","customer":"Управляющие",
+                                 "evidence":"Отзывы двух клиентов","process":"1. Принять заявку\n2. Подтвердить время\n3. Проверить результат"})["draft"]
+    assert d["focus"]=="dispatch" and d["agents"]==["coordinator","dispatch","growth"]
+    assert d["sop_steps"]==["Принять заявку","Подтвердить время","Проверить результат"]
+    assert "не проверены" in d["tasks"][2]["detail"]
+    assert x.s.view(x.o,x.cid)==before
+    assert catalog(x.s,x.o,x.cid,None,"list",{})["agents"]==[]
+    data=workshop_apply_data(d)
+    data["tasks"][-1]["assignee"]=x.people["member"]
+    data["tasks"][0]["title"]="Следить за заявками"
+    with pytest.raises(MissionError,match="workshop_confirmation"):
+        workshop_call(x,"apply",{**data,"confirm":False})
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        futures=[pool.submit(workshop_call,x,"apply",data) for _ in range(2)]
+        result=futures[0].result()
+        assert futures[1].result()==result
+    with pytest.raises(MissionError,match="company_conflict"):
+        workshop_call(x,"apply",{**data,"project":"Другое название"})
+    with pytest.raises(MissionError,match="workshop_duplicate"):
+        workshop_call(x,"apply",{**data,"request_id":"b"*32})
+    records={r["id"]:r for r in x.s.view(x.m,x.cid)["records"]}
+    assert len(records)==len(before["records"])+7
+    assert records[result["task_ids"][0]]["title"]=="Следить за заявками"
+    assert records[result["task_ids"][-1]]["work_steps"][1]=={"text":"Подтвердить время","done":False}
+    x.s.edit(x.m,"Member",x.cid,"work.update",{"revision":1,"change":"step","index":0,"done":True},result["task_ids"][-1])
+    steps=x.s.view(x.o,x.cid)["records"]
+    assert next(r for r in steps if r["id"]==result["task_ids"][-1])["work_steps"][0]["done"]
+    changed=x.s.edit(x.o,"Owner",x.cid,"record.update",{"revision":2,"assignee":x.people["owner"]},result["task_ids"][-1])["record"]
+    assert changed["work_steps"][0]=={"text":"Принять заявку","done":False}
+    agents=catalog(x.s,x.o,x.cid,None,"list",{})["agents"]
+    assert len(agents)==3 and not any(a["enabled"] or a["credit_cap"] for a in agents)
+    assert catalog(x.s,x.m,x.cid,None,"list",{})["agents"]==[]
+    growth=next(a for a in agents if a["skills"]==["growth"])
+    assert begin(x.s,x.o,x.cid,growth["id"],{"rev":1})["sections"][0]["count"]==3
+    x.s.edit(x.o,"Owner",x.cid,"record.update",{"revision":1,"status":"done"},result["task_ids"][2])
+    numbers=begin(x.s,x.o,x.cid,growth["id"],{"rev":1})["sections"][0]
+    assert numbers["completed"]==1 and numbers["count"]==2
+    assert x.s.view(x.o,x.cid)["starter"]==before["starter"]
+
+
+def test_workshop_permissions_validation_and_safe_template_coverage(ws):
+    from desktop.company import TEMPLATES
+    from desktop.company_work_agents import WORKSHOP_FLOWS
+    x=ws
+    assert set(WORKSHOP_FLOWS)==TEMPLATES
+    payload={"goal":"Наладить работу","focus":"operations"}
+    for account,cid in ((x.m,x.cid),(x.v,x.cid),(x.other,x.cid),(x.o,x.other_cid)):
+        with pytest.raises(MissionError):
+            workshop_call(x,"preview",payload,account=account,cid=cid)
+        with pytest.raises(MissionError):
+            workshop_call(x,"apply",{},account=account,cid=cid)
+    before=x.s.view(x.o,x.cid)
+    d=workshop_call(x,"preview",{**payload,"process":"\n".join(f"Шаг {i}" for i in range(8))})["draft"]
+    assert d["sop_overflow"] is True and len(d["sop_steps"])==6
+    data=workshop_apply_data(d)
+    data["tasks"][0]["assignee"]=x.people["viewer"]
+    with pytest.raises(MissionError,match="company_assignee_invalid"):
+        workshop_call(x,"apply",data)
+    with pytest.raises(MissionError,match="workshop_invalid"):
+        workshop_call(x,"apply",{**data,"agents":["shell"]})
+    assert x.s.view(x.o,x.cid)==before
+    assert catalog(x.s,x.o,x.cid,None,"list",{})["agents"]==[]

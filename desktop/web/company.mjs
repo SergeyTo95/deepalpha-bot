@@ -620,7 +620,7 @@ export function mountCompanyWorkspace(root,{account,currentAccount,signal,isCurr
  const alive=()=>!signal?.aborted&&isCurrent()&&currentAccount()===account&&root.isConnected;
  const say=(value)=>{state.textContent=value;state.hidden=!value;};
  let listSeq=0,viewSeq=0,selected=null,busy=false,clearVisual=null,clearChat=null;
- let activeSection='today',activeTool=null;
+ let activeSection='today',activeTool=null,openWorkshop=false,lastWorkshop=null;
  const readNotices=new Map();
  function unmountCompanyTools(){clearVisual?.();clearVisual=null;clearChat?.();clearChat=null;}
  signal?.addEventListener('abort',unmountCompanyTools,{once:true});
@@ -680,11 +680,15 @@ export function mountCompanyWorkspace(root,{account,currentAccount,signal,isCurr
    preview.textContent=plan.summary+' Первый шаг: «'+plan.first.title+'».';
   };
   template.onchange=showTemplate;showTemplate();
+  const guided=el('button','Создать и настроить с Велией');guided.type='submit';
   const f=fillForm(save,async()=>{
+   const withWorkshop=newWorkshop;
    const result=await mutate('companies','POST',{name:name.value.trim(),description:description.value.trim(),template:template.value,timezone:zoneOf()},{guard:save,reload:false});
-   if(result?.company?.id&&alive()){selected=result.company.id;activeSection='today';activeTool=null;await loadHome();}
+   if(result?.company?.id&&alive()){selected=result.company.id;activeSection=withWorkshop?'more':'today';activeTool=withWorkshop?'work-agents':null;openWorkshop=withWorkshop;await loadHome();}
   });
-  f.append(field('Название компании',name),field('Чем занимается компания',description),field('Тип компании',template),preview,el('p','Часовой пояс компании: '+zoneOf()+'.','field-hint'),save);
+  let newWorkshop=false;
+  f.addEventListener('submit',event=>{newWorkshop=event.submitter===guided;},true);
+  f.append(field('Название компании',name),field('Чем занимается компания',description),field('Тип компании',template),preview,el('p','Часовой пояс компании: '+zoneOf()+'.','field-hint'),save,guided);
   create.open=!companies.length&&!invites.length;create.append(f);
   areaActions.append(btn('Обновить',()=>{if(!busy)say('Обновляю…');if(!busy)void loadHome().then(()=>{if(alive()&&state.textContent==='Обновляю…')say('');});}));
   if(companies.length){
@@ -764,7 +768,7 @@ export function mountCompanyWorkspace(root,{account,currentAccount,signal,isCurr
    workAgentsOpened=true;
    const epoch=++workAgentsVersion, page=viewSeq, scope='companies/'+company.id+'/work-agents';
    const current=()=>alive()&&page===viewSeq&&epoch===workAgentsVersion&&activeTool==='work-agents';
-   const titles={tasks:'Задачи и дедлайны',dispatch:'Выезды и записи',approvals:'Решения и согласования',payments:'Неоплаченные работы'};
+   const titles={tasks:'Задачи и дедлайны',dispatch:'Выезды и записи',approvals:'Решения и согласования',payments:'Неоплаченные работы',growth:'Эксперименты по развитию'};
    const horizons={today:'Сегодня',tomorrow:'Завтра',week:'Следующие 7 дней'};
    const dispatchModes={all:'Все выезды',conflicts:'Только пересечения'};
    const personas={
@@ -772,6 +776,7 @@ export function mountCompanyWorkspace(root,{account,currentAccount,signal,isCurr
     dispatch:{name:'Диспетчер',goal:'Проверить выезды, назначения и пересечения на выбранные даты.',skills:['dispatch'],scope:'managers',horizon:'tomorrow'},
     lead:{name:'Координатор команды',goal:'Подсветить просроченные задачи и решения, которые ждут руководителя.',skills:['tasks','approvals'],scope:'managers'},
     finance:{name:'Помощник по оплатам',goal:'Показать открытые начисления и суммы отдельно по валютам.',skills:['payments'],scope:'managers'},
+    growth:{name:'Помощник по развитию',goal:'Показать открытые и завершённые эксперименты, созданные мастером компании.',skills:['growth'],scope:'managers'},
    };
    const banner=el('p','Загружаю…','field-hint');banner.setAttribute('role','status');
    const gallery=el('div'),editor=el('div'),list=el('div');
@@ -780,7 +785,14 @@ export function mountCompanyWorkspace(root,{account,currentAccount,signal,isCurr
    const errors={work_agent_skills:'Выберите хотя бы одно действие.',
     work_agent_dispatch_mode:'Выберите режим выездов из списка.',
     work_agent_horizon:'Выберите период из списка.',
-    work_agent_scope:'Согласования и оплаты доступны только руководителям.',
+    workshop_invalid:'Проверьте названия, задачи и шаги чек-листа.',
+    workshop_duplicate:'Проект или агент с таким названием уже есть. Измените название или снимите выбор.',
+    work_agent_limit:'В компании уже 12 агентов. Снимите выбор с лишних агентов.',
+    company_limit:'Не хватает места для проекта и задач.',
+    company_assignee_invalid:'Один из исполнителей больше не в команде. Откройте мастер заново.',
+    company_conflict:'Этот черновик уже применён с другими значениями. Откройте мастер заново.',
+    agent_text:'Проверьте длину и содержимое полей.',
+    work_agent_scope:'Согласования, оплаты и развитие доступны только руководителям.',
     work_agent_paused:'Агент выключен. Попросите владельца включить его.',
     work_agent_cap:'Лимита этого агента не хватает на разбор.',
     work_agent_busy:'Подождите пару секунд и повторите.',
@@ -801,6 +813,106 @@ export function mountCompanyWorkspace(root,{account,currentAccount,signal,isCurr
     finally{busyHere=false;}
     return null;
    }
+   if(role==='owner'){
+    const wizard=folds('Собрать компанию с Велией');
+    wizard.classList.add('company-panel');
+    workAgents.insertBefore(wizard,banner);
+    if(lastWorkshop?.companyId===company.id){
+     const result=lastWorkshop;
+     const completed=card('Рабочий план создан');
+     completed.append(el('p',result.task_ids.length+' задач · новых агентов: '+result.agent_ids.length+(result.existing_agents?' · уже было: '+result.existing_agents:'')),
+      btn('Открыть проект',()=>{const found=recordLinks.get(result.project_id);if(found)jump(found.item);}));
+     const firstTask=()=>{const found=recordLinks.get(result.task_ids[0]);if(found)jump(found.item);};
+     completed.append(btn('Открыть первую задачу',firstTask));
+     workAgents.insertBefore(completed,wizard);
+    }
+    const intake=el('form',undefined,'feature-form'), draftArea=el('div');
+    const textArea=(value,max,rows=2)=>{const x=el('textarea');x.value=value;x.maxLength=max;x.rows=rows;return x;};
+    const goal=textArea(company.description||'',600), audience=input('text','',{maxLength:180}),
+      evidence=textArea('',600), process=textArea('',1200,3);
+    goal.value=goal.value.slice(0,600);
+    goal.required=true;goal.placeholder='Два сотрудника, заявки на уборку теряются.';
+    process.placeholder='Вставьте описание работы, список шагов или расшифровку голосового.';
+    const focus=select({auto:'Предложить по описанию',dispatch:'Заявки и расписание',operations:'Повседневная работа',growth:'Клиенты и рост'},'auto');
+    const prepare=el('button','Подготовить черновик','feature-primary');
+    const feedback=el('p',undefined,'field-hint');feedback.setAttribute('role','status');
+    intake.append(field('Что хотите наладить?',goal),field('Главный приоритет',focus),field('Для каких клиентов? (необязательно)',audience),
+     field('Что уже известно о клиентах? (необязательно)',evidence),field('Как вы работаете сейчас? (необязательно)',process),prepare);
+    wizard.append(el('p','Подготовим рабочий процесс, задачи на первую неделю и подходящих агентов. До подтверждения ничего не меняется.'),intake,feedback,draftArea);
+    if(openWorkshop){openWorkshop=false;wizard.open=true;goal.focus();}
+    const agentLabels={coordinator:'Координатор запуска',dispatch:'Диспетчер запуска',growth:'Помощник по развитию'};
+    const trackLabels={setup:'Запуск',growth:'Проверка спроса',sop:'Рабочая инструкция'};
+    const people=Object.fromEntries([['','Без исполнителя'],...members.filter(m=>m.role!=='viewer').map(m=>[m.id,m.name])]);
+    let intakeRevision=0;
+    intake.onsubmit=async event=>{
+     event.preventDefault();if(!current()||busyHere)return;
+     const revision=++intakeRevision;
+     draftArea.replaceChildren();prepare.disabled=true;feedback.textContent='Подбираю рабочий сценарий…';
+     const p=await requestAgent('/workshop-preview','POST',{goal:goal.value,focus:focus.value,customer:audience.value,evidence:evidence.value,process:process.value});
+     prepare.disabled=false;
+     if(intakeRevision!==revision||!current())return;
+     feedback.textContent=p?'Черновик готов. Проверьте его ниже.':banner.textContent;
+     if(p&&current())renderDraft(p.draft);
+    };
+    intake.oninput=()=>{
+     intakeRevision++;
+     if(draftArea.childElementCount||prepare.disabled){
+      draftArea.replaceChildren();feedback.textContent='Описание изменено. Подготовьте новый черновик.';
+     }
+    };
+    function renderDraft(d){
+     const request_id=Array.from(crypto.getRandomValues(new Uint8Array(16)),b=>b.toString(16).padStart(2,'0')).join('');
+     const f=el('form',undefined,'feature-form'), project=input('text',d.project,{maxLength:150,required:true});
+     const roles=el('fieldset');roles.append(el('legend','Агенты для компании'));
+     const selectedRoles=d.agents.map(key=>{const x=input('checkbox');x.checked=true;roles.append(field(agentLabels[key],x));return [key,x];});
+     const split=el('ul');d.automation.forEach(x=>split.append(el('li',x.label+': '+x.detail)));
+     f.append(el('h4','Черновик компании'),el('p',d.flow),el('h4','Что кому поручить'),split,field('Название проекта',project),roles);
+     const taskInputs=d.tasks.map((t,i)=>{
+      const box=folds(trackLabels[t.track]+' · '+t.title);
+      box.open=i===0;
+      const included=input('checkbox');included.checked=true;
+      const title=input('text',t.title,{maxLength:150,required:true}),detail=textArea(t.detail,2000,3);
+      const assignee=select(people,t.track==='sop'?packet.member_id:'');
+      const due=input('datetime-local');
+      box.append(field('Добавить задачу '+(i+1),included),field('Название задачи '+(i+1),title),field('Описание задачи '+(i+1),detail),
+       field('Ответственный '+(i+1),assignee),field('Срок задачи '+(i+1),due));
+      const stepInputs=t.track==='sop'?Array.from({length:6},(_,idx)=>input('text',d.sop_steps[idx]||'',{maxLength:150})):[];
+      stepInputs.forEach((x,idx)=>box.append(field('Шаг инструкции '+(idx+1),x)));
+      if(t.track==='sop'&&d.sop_overflow)box.append(el('p','В чек-лист помещаются 6 шагов. Проверьте, что важные шаги не остались за пределами.','field-hint'));
+      included.onchange=()=>{
+       [title,detail,assignee,due,...stepInputs].forEach(x=>x.disabled=!included.checked);
+       box.firstElementChild.textContent=trackLabels[t.track]+' · '+title.value+(included.checked?'':' (не добавлять)');
+      };
+      title.oninput=()=>{box.firstElementChild.textContent=trackLabels[t.track]+' · '+title.value;};
+      title.oninvalid=()=>{box.open=true;};
+      f.append(box);
+      return {track:t.track,included,title,detail,assignee,due,stepInputs};
+     });
+     const apply=el('button','Применить план','feature-primary');
+     f.append(el('p','Будут созданы проект, выбранные задачи и недостающие агенты. Новые агенты останутся выключенными. Никаких публикаций и списания токенов.','field-hint'),apply);
+     f.onsubmit=async event=>{
+      event.preventDefault();if(!current()||busyHere)return;
+      const tasks=[];let sop_steps=[];
+      try{
+       for(const t of taskInputs.filter(x=>x.included.checked)){
+        tasks.push({track:t.track,title:t.title.value,detail:t.detail.value,assignee:t.assignee.value||null,
+         due_at:t.due.value?companyPlanDate(t.due.value,zone):null});
+        if(t.track==='sop')sop_steps=t.stepInputs.map(x=>x.value.trim()).filter(Boolean);
+        if(t.track==='sop'&&!sop_steps.length)throw Error('Добавьте хотя бы один шаг инструкции или снимите выбор с этой задачи.');
+       }
+       if(!tasks.length)throw Error('Выберите хотя бы одну задачу.');
+      }catch(e){feedback.textContent=e.message;return;}
+      apply.disabled=true;prepare.disabled=true;feedback.textContent='Создаю рабочий план…';
+      const result=await requestAgent('/workshop-apply','POST',{request_id,confirm:true,project:project.value,tasks,sop_steps,agents:selectedRoles.filter(([,x])=>x.checked).map(([k])=>k)});
+      apply.disabled=false;prepare.disabled=false;
+      if(!result||!current()){feedback.textContent=banner.textContent;return;}
+      lastWorkshop={...result,companyId:company.id};
+      await loadCompany(company.id);
+      if(alive()&&selected===company.id)say('План создан. Новые агенты ждут включения в «Агентах команды».');
+     };
+     draftArea.replaceChildren(f);
+    }
+   }
    function editAgent(initial={},saved=null){
     const f=el('form',undefined,'feature-form'),name=input('text',initial.name||'',{required:true,maxLength:64}),
      goal=el('textarea'),checks={};
@@ -813,7 +925,7 @@ export function mountCompanyWorkspace(root,{account,currentAccount,signal,isCurr
      fields.append(field(label,checks[id]));
     }
     function limitScope(){
-     for(const id of ['approvals','payments']){
+     for(const id of ['approvals','payments','growth']){
       checks[id].disabled=access.value==='members';
       if(checks[id].disabled)checks[id].checked=false;
      }
@@ -873,6 +985,7 @@ export function mountCompanyWorkspace(root,{account,currentAccount,signal,isCurr
       el('p',(section.scope==='current'?'Сейчас в работе: ':'За выбранный период: ')+section.count));
      if(section.skill==='tasks')block.append(el('p','Просрочено: '+section.overdue+' · Без срока: '+section.undated));
      if(section.skill==='dispatch')block.append(el('p',dispatchModes[section.mode]+' · Записей с пересечениями: '+section.conflicts+' из '+section.total+' · Без даты или исполнителя: '+section.unplanned));
+     if(section.skill==='growth')block.append(el('p','Завершено: '+section.completed));
      if(section.skill==='payments'){
       for(const [code,t] of Object.entries(section.totals||{}))block.append(el('p',code+': ожидается '+currency(t.expected_minor,code)+', получено '+currency(t.received_minor,code)+', остаток '+currency(t.open_minor,code)));
      }
@@ -1888,7 +2001,7 @@ export function mountCompanyWorkspace(root,{account,currentAccount,signal,isCurr
   }
   const journal=card('Журнал действий'),audit=Array.isArray(packet.audit)?packet.audit:[];
   const terms={company_created:'Создана компания',record_created:'Добавлена запись',record_updated:'Изменена запись',invite_created:'Создано приглашение',invite_revoked:'Отозвано приглашение',invite_accepted:'Принято приглашение',member_updated:'Изменена роль',member_removed:'Участник удалён'};
-  const events=el('ul');for(const x of audit.slice(0,15))events.append(el('li',[shownDate(x.at,zone),x.name,terms[x.action]||({'company.created':'Создана компания','record.create':'Добавлена запись','record.update':'Изменена запись','invite.create':'Создано приглашение','invite.revoke':'Отозвано приглашение','invite.accepted':'Принято приглашение','member.role':'Изменена роль','member.remove':'Закрыт доступ','client.create':'Добавлен клиент','client.update':'Изменена карточка клиента','schedule.update':'Изменены рабочие часы','payment.set':'Изменена ожидаемая оплата','payment.receipt':'Учтено поступление','payment.reverse':'Сторнирована запись об оплате','payment.cost':'Обновлены прямые расходы','plan.create':'Подтверждён план задач','editorial.create':'Сохранён PR-черновик','editorial.edit':'Изменён PR-черновик','editorial.review':'PR-текст на согласовании','editorial.approve':'PR-текст согласован','editorial.return':'PR-текст возвращён в черновики','work.start':'Задача взята в работу','work.finish':'Задача завершена','work.help':'Добавлен запрос о помощи','work.clear':'Снят запрос о помощи','work.reply':'Руководитель ответил на запрос','work.steps':'Добавлен чек-лист задачи','work.step':'Обновлена отметка шага','work.deadline':'Предложен новый срок','work.deadline_accept':'Согласован перенос срока','work.deadline_decline':'Срок оставлен без изменений','work.deadline_cancel':'Запрос переноса отозван','work.review_send':'Результат передан на проверку','work.review_return':'Результат возвращён на доработку','work.review_accept':'Результат принят'})[x.action]||x.action].filter(Boolean).join(' · ')));
+  const events=el('ul');for(const x of audit.slice(0,15))events.append(el('li',[shownDate(x.at,zone),x.name,terms[x.action]||({'company.created':'Создана компания','record.create':'Добавлена запись','record.update':'Изменена запись','invite.create':'Создано приглашение','invite.revoke':'Отозвано приглашение','invite.accepted':'Принято приглашение','member.role':'Изменена роль','member.remove':'Закрыт доступ','client.create':'Добавлен клиент','client.update':'Изменена карточка клиента','schedule.update':'Изменены рабочие часы','payment.set':'Изменена ожидаемая оплата','payment.receipt':'Учтено поступление','payment.reverse':'Сторнирована запись об оплате','payment.cost':'Обновлены прямые расходы','plan.create':'Подтверждён план задач','workshop.applied':'Создан рабочий план компании','editorial.create':'Сохранён PR-черновик','editorial.edit':'Изменён PR-черновик','editorial.review':'PR-текст на согласовании','editorial.approve':'PR-текст согласован','editorial.return':'PR-текст возвращён в черновики','work.start':'Задача взята в работу','work.finish':'Задача завершена','work.help':'Добавлен запрос о помощи','work.clear':'Снят запрос о помощи','work.reply':'Руководитель ответил на запрос','work.steps':'Добавлен чек-лист задачи','work.step':'Обновлена отметка шага','work.deadline':'Предложен новый срок','work.deadline_accept':'Согласован перенос срока','work.deadline_decline':'Срок оставлен без изменений','work.deadline_cancel':'Запрос переноса отозван','work.review_send':'Результат передан на проверку','work.review_return':'Результат возвращён на доработку','work.review_accept':'Результат принят'})[x.action]||x.action].filter(Boolean).join(' · ')));
   journal.append(audit.length?events:el('p','Пока нет действий.','field-hint'));
   const myDay=writable&&packet.member_id?folds('Мой рабочий день'):null;
   const requests=manages?records.filter(r=>r.status!=='done'&&r.help):

@@ -14,8 +14,8 @@ from desktop.company_web_agents import text_value
 
 ADMIN = {"owner","manager"}
 USERS = ADMIN | {"member"}
-SKILLS = {"tasks","dispatch","approvals","payments"}
-RESTRICTED = {"approvals","payments"}
+SKILLS = {"tasks","dispatch","approvals","payments","growth"}
+RESTRICTED = {"approvals","payments","growth"}
 HORIZONS = ("today","tomorrow","week")
 DISPATCH_MODES = ("all","conflicts")
 REF = re.compile(r"[a-f0-9]{32}\Z")
@@ -40,7 +40,7 @@ def agent_find(doc, aid, role):
 
 def config(data):
     skills=data.get("skills")
-    require(isinstance(skills,list) and 1<=len(skills)<=4 and
+    require(isinstance(skills,list) and 1<=len(skills)<=len(SKILLS) and
             all(isinstance(x,str) and x in SKILLS for x in skills)
             and len(set(skills))==len(skills),"work_agent_skills")
     scope=data.get("scope")
@@ -172,6 +172,11 @@ def make_result(store,doc,actor,agent,horizon,now,*,compare_dispatch=False):
             found=sorted_rows([r for r in rows if r.get("help") or r.get("deadline_request") or
                                (r.get("work_review") or {}).get("state")=="pending"])
             result.append(section("approvals",found,scope="current"))
+        elif skill=="growth":
+            require(team,"company_forbidden",403)
+            all_growth=[r for r in doc["records"].values() if r.get("workshop_track")=="growth"]
+            found=sorted_rows([r for r in all_growth if r["status"]!="done"])
+            result.append(section("growth",found,completed=len(all_growth)-len(found),scope="current"))
         elif skill=="payments":
             require(team,"company_forbidden",403)
             finance=store.finance_view(doc)
@@ -503,3 +508,154 @@ def decisions(store,account,cid,aid,action,data,bounds,unique,parse_due):
             store.audit(doc,member["name"],"work_agent."+("reschedule" if e["reason"]=="dispatch" else "task_created"))
         store.save(cur,doc)
         return decision_projection(doc,agent,now)
+
+
+# VELIA-native playbooks. Trusted, bounded text and existing Company actions.
+# GitHub projects referenced in docs are design references, not executed plug-ins.
+WORKSHOP_FLOWS = {
+    "general": ("Заявка → работа → проверка результата", "Определить, что считаем принятым результатом"),
+    "florist": ("Заказ → сборка букета → доставка", "Проверить заказ, наличие цветов и адрес доставки"),
+    "cleaning": ("Заявка → выезд → приёмка уборки", "Согласовать объём работ и критерии приёмки"),
+    "carwash": ("Запись → мойка → выдача автомобиля", "Уточнить пакет услуг и время выдачи"),
+    "venture": ("Заявка → первичный разбор → решение команды", "Записать критерии первичного отбора"),
+    "retail": ("Заказ → комплектация → отправка", "Проверить остатки и условия отправки"),
+    "beauty": ("Запись → визит → обратная связь", "Уточнить услугу, длительность и свободные окна"),
+    "repair": ("Заявка → диагностика → выдача", "Зафиксировать симптомы, смету и согласие клиента"),
+    "logistics": ("Заявка → маршрут → подтверждение доставки", "Подтвердить адреса, окна и ответственного"),
+    "agency": ("Бриф → работа → согласование", "Согласовать объём, результат и число итераций"),
+    "training": ("Запись → занятие → контроль результата", "Определить цель занятия и способ проверки"),
+    "software": ("Задача → реализация → проверка → выпуск", "Записать критерии приёмки и условия релиза"),
+}
+WORKSHOP_AGENTS = {
+    "coordinator": ("Координатор запуска", "Собрать просрочки, блокеры и согласования команды.", ["tasks","approvals"]),
+    "dispatch": ("Диспетчер запуска", "Проверить записи без назначения и пересечения выездов.", ["dispatch"]),
+    "growth": ("Помощник по развитию", "Собрать открытые эксперименты по клиентам, предложениям и запуску.", ["growth"]),
+}
+FIELD_WORK = {"florist","cleaning","carwash","beauty","repair","logistics"}
+
+
+def workshop_text(raw, limit, optional=False):
+    if optional and isinstance(raw,str) and not raw.strip():
+        return ""
+    return text_value(raw,limit)
+
+
+def workshop_lines(raw):
+    if not raw:
+        return []
+    # A pasted list or existing transcript. Do not infer facts or run user text.
+    strip_prefix=lambda x:re.sub(r"^\s*(?:(?:[-•*]|\d+[.)])\s+)+","",x).strip()
+    split=[part for line in raw.splitlines() for part in re.split(r"(?<=[.!?;])\s+(?!\d)",strip_prefix(line))]
+    lines=[strip_prefix(x) for x in split]
+    return list(dict.fromkeys(x for x in lines if x))
+
+
+def workshop_preview(doc,data):
+    goal=workshop_text(data.get("goal"),600)
+    customer=workshop_text(data.get("customer",""),180,True)
+    evidence=workshop_text(data.get("evidence",""),600,True)
+    process=workshop_text(data.get("process",""),1200,True)
+    key=doc["template"]
+    flow,check=WORKSHOP_FLOWS[key]
+    focus=data.get("focus","auto")
+    require(isinstance(focus,str) and focus in {"auto","dispatch","operations","growth"},"workshop_invalid")
+    if focus=="auto":
+        focus=("dispatch" if key in FIELD_WORK and re.search(r"выезд|заяв|запис|достав|schedule|booking",goal,re.I)
+               else "growth" if re.search(r"продаж|клиен|рост|спрос|customer|sales",goal,re.I)
+               else "operations")
+    labels={"dispatch":"Не терять заявки и записи","growth":"Проверить спрос и предложение","operations":"Наладить повседневную работу"}
+    agents=["coordinator"]+(["dispatch"] if focus=="dispatch" or key in FIELD_WORK else [])+["growth"]
+    lines=workshop_lines(process) if process else ["Принять входящую работу и записать ожидаемый результат",check,
+             "Передать результат на проверку и записать замечания"]
+    # Split long passages rather than trimming away the user's words silently.
+    import textwrap
+    split=[part for line in lines for part in textwrap.wrap(line,150,replace_whitespace=True) if part.strip()]
+    sop=list(dict.fromkeys(split))[:6]
+    return {"focus":focus,"focus_label":labels[focus],"flow":flow,"agents":agents,
+            "project":"Запуск: "+labels[focus].lower(),
+            "automation":[
+                {"label":"Агентам","detail":"Собрать открытые задачи, просрочки и блокеры."+(" Проверить назначения и пересечения." if "dispatch" in agents else "")},
+                {"label":"Правилам","detail":"Проверять обязательные поля и этапы приёмки по отраслевому процессу."},
+                {"label":"Людям","detail":"Подтверждать переносы, условия и контакты с клиентами."}],
+            "tasks":[
+                {"track":"setup","title":"Назначить ответственного за процесс","detail":"Процесс: "+flow+"\nЦель владельца: "+goal},
+                {"track":"setup","title":"Проверить процесс на 3 реальных примерах","detail":"В конце первой недели сравнить, сколько заявок или задач потерялось и где работа простаивала."},
+                {"track":"growth","title":"Проверить гипотезу о клиентах","detail":"Кого проверить: "+(customer or "аудиторию ещё нужно определить.")+
+                 "\nСобрать 3–5 интервью или отзывов. Не считать гипотезу фактом."+
+                 ("\nИсходные наблюдения владельца (не проверены): "+evidence if evidence else "")},
+                {"track":"growth","title":"Сравнить предложения 3 конкурентов","detail":"Зафиксировать сегмент, обещание, цену, условия и ссылки. Не делать выводов без источников."},
+                {"track":"growth","title":"Подготовить предложение и проверить его на малой выборке","detail":"Один сегмент, одна задача клиента, одно предложение. Считать квалифицированные заявки или согласия на пилот; решение о публикации принимает человек."},
+                {"track":"sop","title":"Первый рабочий чек-лист","detail":"Процесс: "+flow+"\nОтветственный выполняет шаги, руководитель проверяет критерий приёмки. Если шаг не получается, отметить блокер."}],
+            "sop_steps":sop,"sop_overflow":len(list(dict.fromkeys(split)))>6}
+
+
+def workshop(store,account,cid,action,data,parse_due,max_records):
+    import hashlib
+    actor=store.identity(account)
+    apply=action=="workshop-apply"
+    with store.transaction(apply) as cur:
+        doc=store.read(cur,cid,lock=apply,actor=actor)
+        require(actor_access(doc,actor)=="owner","company_forbidden",403)
+        if not apply:
+            return {"draft":workshop_preview(doc,data)}
+        require(data.get("confirm") is True,"workshop_confirmation")
+        ref=data.get("request_id")
+        require(isinstance(ref,str) and REF.fullmatch(ref),"workshop_invalid")
+        project=workshop_text(data.get("project"),150)
+        rows,roles,steps=data.get("tasks"),data.get("agents"),data.get("sop_steps")
+        require(isinstance(rows,list) and 1<=len(rows)<=6 and isinstance(roles,list) and len(roles)<=3
+                and all(isinstance(k,str) and k in WORKSHOP_AGENTS for k in roles)
+                and len(set(roles))==len(roles) and isinstance(steps,list) and len(steps)<=6,
+                "workshop_invalid")
+        checked=[]
+        for row in rows:
+            require(isinstance(row,dict) and row.get("track") in ("setup","growth","sop"),"workshop_invalid")
+            person=row.get("assignee") or None
+            require(person is None or isinstance(person,str),"workshop_invalid")
+            checked.append({"track":row["track"],"title":workshop_text(row.get("title"),150),
+                "detail":workshop_text(row.get("detail",""),2000,True),"assignee":person,"due_at":parse_due(row.get("due_at"))})
+        steps=[workshop_text(x,150) for x in steps]
+        require(all(not any(ord(c)<32 for c in x) for x in steps)
+                and len({t.casefold() for t in steps})==len(steps)
+                and len({t["title"].casefold() for t in checked})==len(checked)
+                and sum(t["track"]=="sop" for t in checked)<=1
+                and any(t["track"]=="sop" for t in checked)==bool(steps),"workshop_invalid")
+        runs=doc.get("workshop_receipts",{})
+        digest=hashlib.sha256(json.dumps([project,checked,roles,steps],sort_keys=True,ensure_ascii=True).encode()).hexdigest()
+        if ref in runs:
+            require(runs[ref]["digest"]==digest,"company_conflict",409)
+            return runs[ref]["result"]
+        editors={m["id"] for m in doc["members"].values() if m["role"] in USERS}
+        require(all(t["assignee"] is None or t["assignee"] in editors for t in checked),"company_assignee_invalid")
+        require(not any(r["kind"]=="project" and r["title"].casefold()==project.casefold() for r in doc["records"].values()),"workshop_duplicate",409)
+        require(len(doc["records"])+len(checked)+1<=max_records and len(runs)<100,"company_limit",409)
+        agents=doc.get("work_agents",{})
+        new=[]
+        for k in roles:
+            name,goal,skills=WORKSHOP_AGENTS[k]
+            if not any(a.get("scope")=="managers" and set(a.get("skills",[]))==set(skills) for a in agents.values()):
+                require(not any(a["name"].casefold()==name.casefold() for a in agents.values()),"workshop_duplicate",409)
+                new.append((name,goal,skills))
+        require(len(agents)+len(new)<=12,"work_agent_limit",409)
+        pid=store.record(doc,{"kind":"project","title":project,"status":"todo"})["id"]
+        ids=[]
+        for row in checked:
+            r=store.record(doc,{**row,"project_id":pid,"kind":"task","status":"todo"})
+            ids.append(r["id"])
+            if row["track"]=="sop":
+                r["workshop_track"]="sop"
+                r["work_steps"]=[{"text":x,"done":False} for x in steps]
+            if row["track"]=="growth":
+                r["workshop_track"]="growth"
+        created=[]
+        for name,goal,skills in new:
+            aid=secrets.token_hex(16)
+            opts=config({"name":name,"goal":goal,"skills":skills,"scope":"managers"})
+            agents[aid]={"id":aid,**opts,"enabled":False,"rev":1,"stats":{"runs":0,"ai_runs":0,"credits":0}}
+            created.append(aid)
+        result={"project_id":pid,"task_ids":ids,"agent_ids":created,"existing_agents":len(roles)-len(created)}
+        runs[ref]={"digest":digest,"result":result}
+        doc["work_agents"],doc["workshop_receipts"]=agents,runs
+        store.audit(doc,doc["members"][actor]["name"],"workshop.applied")
+        store.save(cur,doc)
+        return result
