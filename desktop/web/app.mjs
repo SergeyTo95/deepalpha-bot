@@ -618,6 +618,7 @@ function syncModelControls() {
   $("external-model-option").hidden = !profile?.external_models;
   $("external-model-availability").textContent = externalModel || "Подключить OpenRouter";
   $("voice-open").disabled = own;
+  $("home-voice-open").disabled = own;
   $("attach").disabled = busy || own;
   $("attachment-input").disabled = busy || own;
   $("agent-toggle").disabled = busy || own || !profile?.browser_agent;
@@ -3243,6 +3244,7 @@ if(connectionReturn.searchParams.has('connection')){
 }
 
 $("voice-open").onclick=()=>voice.open();
+$("home-voice-open").onclick=()=>{if(!busy)voice.open();};
 $("attach").onclick=()=>{if(!profile){openAuth();return;}if(agentMode){toast("Файлы доступны в обычном диалоге.");return;}$("attachment-input").click();};
 $("attachment-input").onchange=()=>{addFiles([...$("attachment-input").files]);$("attachment-input").value='';};
 $('composer').addEventListener('dragover',e=>{if([...e.dataTransfer.types].includes('Files')){e.preventDefault();$('composer').classList.add('file-drag');}});

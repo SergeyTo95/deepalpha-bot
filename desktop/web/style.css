@@ -2585,20 +2585,19 @@ dialog::backdrop {
 .message-turn-quote strong { font-size: 12px; color: var(--soft); }
 .message-quote-target .message-content { outline: 1px solid var(--strong); outline-offset: 3px; border-radius: 8px; }
 
-/* Two entry points; the chat and searchable tool catalogue remain unchanged. */
-.home-entry{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px;align-items:start;width:100%;max-width:680px;margin:18px auto 8px;text-align:left}
-.home-entry-person{display:contents}
-.home-entry-team,.home-entry-person>summary{display:flex;flex-direction:column;align-items:flex-start;justify-content:center;gap:5px;min-width:0;min-height:72px;padding:12px 14px;border:1px solid var(--border);border-radius:14px;background:var(--surface);color:var(--text);text-align:left;white-space:normal;cursor:pointer}
-.home-entry-person>summary{grid-column:1;grid-row:1;list-style:none}
-.home-entry-person>summary::-webkit-details-marker{display:none}
-.home-entry-person>summary strong::after{content:" +";color:var(--soft)}
-.home-entry-person[open]>summary strong::after{content:" −"}
-.home-entry-team{grid-column:2;grid-row:1}
-.home-entry-team:hover,.home-entry-person>summary:hover{border-color:var(--strong)}
-.home-entry-team:focus-visible,.home-entry-person>summary:focus-visible,.home-more>summary:focus-visible{outline:2px solid var(--strong);outline-offset:2px}
-.home-entry small{color:var(--soft);font-size:12px;line-height:1.4;overflow-wrap:anywhere}
-.home-entry-examples{grid-column:1/-1;grid-row:2;min-width:0}
-.home-entry-examples .suggestions{margin:0}
+/* One personal starting point, with all other tools still in the catalogue. */
+.home-personal{width:100%;max-width:540px;box-sizing:border-box;margin:14px auto 4px;padding:13px 16px;text-align:left;border:1px solid var(--border);border-radius:14px;background:var(--surface)}
+.home-personal h2{font-size:15px;margin:0 0 5px}
+.home-personal p{font-size:13px;line-height:1.4;margin:0 0 7px;color:var(--soft);overflow-wrap:anywhere}
+.home-personal-actions{display:flex;flex-wrap:wrap;gap:6px}
+.home-personal-actions button{display:inline-flex;align-items:center;justify-content:center;gap:6px;min-height:44px;padding:6px 10px;border:1px solid var(--border);border-radius:9px;background:transparent;color:var(--text);font:inherit;font-size:13px;cursor:pointer}
+#home-voice-open{border-color:var(--strong);font-weight:700}
+.home-personal-actions svg{width:16px;height:16px}
+.home-personal-actions button:focus-visible,.home-more>summary:focus-visible,.section-example summary:focus-visible{outline:2px solid var(--strong);outline-offset:2px}
 .home-more>summary{min-height:44px;box-sizing:border-box}
 .home-more .home-destinations{margin-top:5px}
-@media(max-width:520px){.welcome{padding-top:20px}.welcome-symbol{margin-bottom:12px}.home-entry{margin-top:12px}.home-entry-team,.home-entry-person>summary{padding:8px 9px;min-height:68px}.home-entry strong{font-size:14px}}
+.home-more .starter-suggestions{margin:4px 0}
+.section-example{font-size:13px;margin-top:3px;max-width:540px}
+.section-example summary{min-height:44px;align-content:center;width:fit-content;cursor:pointer;color:var(--strong)}
+.section-example p{padding:0 0 6px;margin:0;overflow-wrap:anywhere}
+@media(max-width:520px){.welcome{padding-top:16px}.welcome-symbol{margin-bottom:10px}.home-personal{margin-top:10px;padding:10px 12px}}

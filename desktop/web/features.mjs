@@ -247,6 +247,26 @@ function display(value, depth = 0) {
   return box;
 }
 
+// Examples explain the existing workflow; they never execute or change a form.
+const SECTION_EXAMPLES = Object.freeze({
+  today: 'Загляни сюда утром: сначала проверь просроченное, потом выбери главное дело на сегодня.',
+  pulse: 'В чате: «Напомни завтра в 10:00 позвонить мастеру». Сохранённое напоминание появится здесь.',
+  notes: 'Создай список «В поездку»: паспорт, зарядка, билеты. Отмечай собранное по ходу.',
+  workbench: 'Например: загрузи сводку продаж и попроси подготовить короткий отчёт для встречи.',
+  research: 'В чате: «Сравни два способа утепления дома и укажи источники». Сохранённые исследования появятся здесь.',
+  medical: 'В чате: «Помоги составить вопросы к врачу по результатам анализа». Велия не заменяет врача.',
+  finance: 'Начни с одного месяца: внеси доходы и расходы, чтобы увидеть, куда ушли деньги.',
+  company: 'Создай задачу «Подготовить смету», выбери участника и срок. Команда увидит её в задачах.',
+  projects: 'Создай проект «Переезд», чтобы собирать связанные задачи, диалоги и материалы в одном месте.',
+  shared: 'Для общего обсуждения проекта создай комнату и пригласи участника.',
+  agents: 'Создай помощника для повторяющегося задания, например для еженедельного отчёта.',
+  agentix: 'Опиши результат: «Нужен калькулятор сметы с количеством, ценой и итогом».',
+  autopilot: 'После запуска поручения загляни сюда, чтобы увидеть статус и открыть результат.',
+  secretary: 'Добавь заметки со встречи в проект. Проверь предложенные дела и сроки перед сохранением.',
+  map: 'Сохрани адрес, который понадобится снова, например место следующей встречи.',
+  memory: 'Сохрани то, что Велии стоит учитывать в будущем, например предпочтительный формат отчётов.',
+  voice: 'Чтобы начать разговор, нажми микрофон в чате. Здесь можно настроить голос.',
+});
 export function setupFeatures({notebook,pulse,webPush,openPulseResource=()=>{},openMemorySource=()=>{},openSavedMiniApp=()=>{},previewFile=async()=>{},discussNote=()=>{},signedIn, openAuth, openIncomePlanner, toast, isBusy, voiceSettings, openConversation, prepareMedicalChat, openTopic, prepareAgentixChat=()=>{}, prepareFigmaChat=()=>{}, prepareConnectionChat=()=>{}, missionClient=null,workModels=()=>[],collab,openLinkedChat,collectLocalHistory,closeInvite,secretaryAccount=()=>null,secretaryModel,tutorReminder,tutorLanguage,prepareMissionChat=()=>{}, remindMission,productEvent,taskState=()=>null, prepareTask=()=>{}, prepareTeamCommand=()=>{}, externalModelSettings=()=>{}, onUnauthorized = () => {}}) {
   const root = document.getElementById('feature-view'), nav = document.getElementById('feature-nav');
   let epoch = 0, section = null, controller = null, inlineBody = null, cleanup=()=>{};
@@ -328,6 +348,15 @@ export function setupFeatures({notebook,pulse,webPush,openPulseResource=()=>{},o
       node('p',study?.description||(name==='today'?'Дела, сроки и решения в одном месте.':name==='workbench'?'Документы, презентации, таблицы и отчёты.':name==='deepalpha'&&draft.portfolio?'Сравнение активов, стресс-тест и риск портфеля.':descriptions[name])));
     head.append(heading,button(study?.back||'К диалогу',close));
     if(study)head.lang=studyLocale;
+    const example = name==='deepalpha' && draft.portfolio
+      ? 'Загрузи CSV с позициями, чтобы разобрать концентрацию и сценарии риска.'
+      : name==='deepalpha' ? 'Вставь ссылку на конкретный рынок Polymarket, чтобы разобрать условия и аргументы.'
+      : SECTION_EXAMPLES[name];
+    if(typeof example==='string'){
+      const hint=node('details',undefined,'section-example');
+      hint.append(node('summary','Пример'),node('p',example));
+      heading.append(hint);
+    }
     const title=heading.querySelector('h1');title.tabIndex=-1;root.append(head);title.focus({preventScroll:true});
     const body = node('div',undefined,'feature-body');body.dataset.feature=name;body.classList.add('velia-section'); root.append(body); const loading=node('p','Загрузка…','feature-empty'); loading.setAttribute('role','status'); body.append(loading);
     try {

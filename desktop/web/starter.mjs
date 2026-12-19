@@ -1,4 +1,10 @@
 const examples = {
+  reminder: {
+    title: 'Не забыть важное',
+    input: 'Напомни завтра в 10:00 позвонить мастеру',
+    result: ['После отправки Велия покажет, на когда сохранила напоминание.', 'Кнопка «Открыть напоминание» ведёт к нему. Для сохранения нужен аккаунт.'],
+    prompt: 'Напомни завтра в 10:00 позвонить мастеру',
+  },
   meeting: {
     title: 'Разобрать встречу',
     input: 'Анна готовит макет к пятнице. Олег пришлёт смету завтра к 12:00. Клиент ещё не подтвердил бюджет.',
@@ -34,7 +40,7 @@ export function mountStarter({onDraft, onEvent = () => {}}) {
   close.onclick = () => dialog.close();
   use.onclick = () => {
     if (onDraft(selected.prompt) === false) return;
-    onEvent('example_used', selected.key);
+    if(selected.key!=='reminder')onEvent('example_used', selected.key);
     dialog.close();
   };
   for (const button of document.querySelectorAll('[data-starter]')) {
@@ -47,7 +53,7 @@ export function mountStarter({onDraft, onEvent = () => {}}) {
       const quote = element('blockquote', selected.input);
       content.replaceChildren(element('h3', 'Входные данные'), quote, element('h3', 'Пример результата'), list);
       dialog.showModal();
-      onEvent('example_viewed', key);
+      if(key!=='reminder')onEvent('example_viewed', key);
     });
   }
   document.getElementById('starter-demo-game').addEventListener('click', () => onEvent('example_viewed', 'game'));
