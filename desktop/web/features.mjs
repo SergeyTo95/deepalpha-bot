@@ -314,7 +314,7 @@ export function setupFeatures({notebook,pulse,webPush,openPulseResource=()=>{},o
     if(name==='studio'){toast('Studio временно закрыта на техническое обслуживание.');return;}
     if (isBusy()) {toast('Дождись завершения ответа.'); return;}
     if (!signedIn() && name === 'work' && openIncomePlanner) {openIncomePlanner(); return;}
-    if (!signedIn() && name !== 'voice' && name !== 'agentix' && name !== 'velia-team') {openAuth(); return;}
+    if (!signedIn() && name !== 'voice' && name !== 'agentix' && name !== 'velia-team' && name !== 'company') {openAuth(); return;}
     close(); section = name; controller = new AbortController(); const ticket = epoch;
     root.hidden = false; root.scrollTop = 0; document.getElementById('conversation-scroll').hidden = true; document.querySelector('.composer-area').hidden = true;
     document.getElementById('sidebar').classList.remove('open'); document.getElementById('scrim').hidden = true; document.getElementById('menu').setAttribute('aria-expanded','false'); nav.querySelectorAll('button').forEach(b=>{if(b.dataset.section===name)b.setAttribute('aria-current','page');});
@@ -332,12 +332,20 @@ export function setupFeatures({notebook,pulse,webPush,openPulseResource=()=>{},o
     const body = node('div',undefined,'feature-body');body.dataset.feature=name;body.classList.add('velia-section'); root.append(body); const loading=node('p','Загрузка…','feature-empty'); loading.setAttribute('role','status'); body.append(loading);
     try {
       if(name==='company'){
+        if(!signedIn()){
+          const demo=node('section',undefined,'feature-card');
+          demo.append(node('h2','Сегодня в компании'),node('p','Пример: клининговая команда. Это демонстрация, записи не сохраняются.'));
+          const examples=node('ul');
+          for(const example of ['На сегодня: 2 выезда','Ждёт решения: клиент не подтвердил время','Готово: утренняя уборка принята'])examples.append(node('li',example));
+          demo.append(examples,button('Войти, чтобы настроить свою компанию',openAuth));body.replaceChildren(demo);
+          return;
+        }
         const active=controller.signal,account=secretaryAccount();
         const {mountCompanyWorkspace}=await import('./company.mjs');
         active.throwIfAborted();
         if(ticket!==epoch||!signedIn()||secretaryAccount()!==account)return;
         mountCompanyWorkspace(body,{account,currentAccount:secretaryAccount,signal:active,
-          isCurrent:()=>ticket===epoch&&signedIn(),onUnauthorized,entrySection:draft.companySection});
+          isCurrent:()=>ticket===epoch&&signedIn(),onUnauthorized,entrySection:draft.companySection,notePlan:draft.companyPlan});
         return;
       }
       if(name==='velia-team'){

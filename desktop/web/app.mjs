@@ -1035,6 +1035,32 @@ function messageNode(message, index) {
       const favorite=document.createElement('button');favorite.textContent='☆';favorite.title='В избранное';favorite.setAttribute('aria-label','Сохранить ответ в избранное');
       favorite.onclick=async()=>{if(!profile){openAuth();return;}favorite.disabled=true;try{await notebook.save({id:favoriteId,kind:'favorite',title:message.content.replace(/[#*`]/g,'').slice(0,100).trim()||'Ответ Велии',content:message.content,tags:['Из чата']},{ifAbsent:true});favorite.textContent='★';toast('Ответ сохранён в избранном.');}catch(error){toast(error.message);}finally{favorite.disabled=false;}};actions.append(favorite);const remind=document.createElement('button');remind.type='button';remind.textContent='Напомнить';remind.onclick=()=>{if(!profile){openAuth();return;}features.open('pulse',{title:message.content.slice(0,500),resource:{kind:'chat',id:current().id}});};actions.append(remind);
     }
+    const sourceChat=current();
+    const turn=sourceChat?.messages.slice(0,index).findLast(m=>m.role==='user');
+    if(!message.pending&&!message.failed&&!message.stopped&&message.finish!=='length'&&
+       !message.missionTurn&&!message.fileCompareTurn&&!message.researcherTurn&&!message.coordinatorTurn&&
+       !sourceChat?.medicalNoSearch&&!sourceChat?.connectionProvider&&!sourceChat?.externalModel&&
+       !sourceChat?.shared&&!turn?.attachmentIds?.length&&!turn?.attachments?.length){
+      const titles=companyHandoffTitles(turn?.content,splitGenUI(message.content||'').text);
+      if(titles.length){
+        const transfer=document.createElement('button');
+        transfer.type='button';transfer.textContent='Создать задачи из списка';
+        const owner=profile?.account;
+        transfer.onclick=async()=>{
+          if(busy||current()!==sourceChat||profile?.account!==owner)return;
+          if(!owner){openAuth();return;}
+          transfer.disabled=true;
+          try{
+            const raw=new TextEncoder().encode(JSON.stringify(['company-note-plan-v1',sourceChat.id,index,titles]));
+            const id=Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',raw)).slice(0,16),x=>x.toString(16).padStart(2,'0')).join('');
+            if(!busy&&current()===sourceChat&&profile?.account===owner&&article.isConnected)
+              await features.open('company',{companySection:'note-plan',companyPlan:{id,titles}});
+          }catch{toast('Не удалось открыть черновик задач.');}
+          finally{transfer.disabled=false;}
+        };
+        actions.prepend(transfer);
+      }
+    }
     if (index === current().messages.length - 1 && (!message.local||message.missionTurn)) {
       if (canContinuePartialAnswer(message)) {
         const resume = document.createElement("button");
@@ -1064,6 +1090,34 @@ function messageNode(message, index) {
     article.append(state);
   }
   return article;
+}
+// Only offer an editable draft for a note-to-actions turn. It never creates
+// anything, and lines from the response never supply IDs or dates.
+function wantsCompanyNoteDraft(request){
+  return /^(?:велия[,! ]+)?(?:разбер[иите]+|обобщи|подведи итог|выдели|summarize|extract)\b/i.test(request||'')?
+   /(?:замет|протокол|итог.{0,12}встреч|расшифров|meeting notes|transcript)/iu.test(request):
+   /^(?:велия[,! ]+)?(?:разбери|обобщи|подведи итог|выдели)\s+(?:мои\s+)?(?:замет|протокол|итог|расшифров)/iu.test(request||'');
+}
+function companyHandoffTitles(request,response){
+  if(!/(?:замет|протокол|итог.{0,12}встреч|расшифров|meeting notes|transcript|toplantı not)/iu.test(request||'')||
+     !/(?:разбер|разбор|задач|выдел|собери|extract|action items|tasks|görev)/iu.test(request||''))return [];
+  if(typeof response!=='string'||response.length>12000)return [];
+  const titles=[];let excluded=false;
+  for(const raw of response.split(/\r?\n/u)){
+    const source=raw.trim().replace(/[*_]/gu,'');
+    const skip=/^(?:блокер(?:ы|ов)?|риски|вопросы|зависимости|без ответа|blockers?|risks?|open questions?|dependencies|engeller)\b|^(?:блокер(?:ы|ов)?|риски|вопросы|зависимости|без ответа|engeller)(?:[:\s]|$)/iu;
+    const bullet=/^(?:[-+•*]|\d{1,2}[.)])\s+(.+)$/u.exec(raw.trim());
+    if(!bullet){
+      if(skip.test(source.replace(/^#+\s*/u,'')))excluded=true;
+      else if(/^(?:#+\s*)?(?:задачи|действия|следующие шаги|action items|tasks|görevler)(?:[:\s]|$)/iu.test(source))excluded=false;
+      continue;
+    }
+    const line=bullet[1].replace(/\*\*|__|[`]/gu,'').replace(/^(?:\[[ xX]\])\s*/u,'').trim();
+    if(!excluded&&!skip.test(line)&&!/[\x00-\x1f\x7f]/u.test(line)&&line.length>=4&&line.length<=150&&
+       !titles.some(t=>t.toLowerCase()===line.toLowerCase()))titles.push(line);
+    if(titles.length===6)break;
+  }
+  return titles;
 }
 function sourceNode(value) {
   const result = safeSearch(value);
@@ -2322,7 +2376,9 @@ async function generate(retry = false, voiceTurn = false) {
   // A previous misroute can have moved the user to a local finance chat, so
   // recover an explicitly named spreadsheet from this account's chat history.
   const routingText=retry?(current()?.messages?.filter(m=>m.role==='user').at(-1)?.content||text):text;
-  const explicitCloud=nutritionTurn?null:cloudProvider(routingText);
+  const localNoteDraft=!agentMode&&!selectedFiles.length&&!current()?.connectionProvider&&!current()?.figma&&
+    wantsCompanyNoteDraft(routingText)&&!/\b(?:google|gmail|outlook|notion|shopify|railway|vercel)\b|гугл|джимейл|ноушен|в календарь|из календаря/iu.test(routingText);
+  const explicitCloud=nutritionTurn||localNoteDraft?null:cloudProvider(routingText);
   const tableAction=/таблиц|ячейк|столб|колонк|строк|spreadsheet|\bcells?\b|\brows?\b|\bcolumns?\b/iu.test(routingText)&&
     /добав|встав|запиш|измени|обнов|редактир|исправ|сохрани|прочитай|покажи|посчитай|пересчитай|найди|открой|append|insert|update|edit|write|read|show|calculate|find|open/iu.test(routingText);
   const namedTable=routingText.match(/(?:^|\s)(?:в|из)\s+таблиц[еуы]\s+(.+?)\s+(?:добав|встав|запиш|измени|обнов|редактир|исправ|сохрани|прочитай|покажи|посчитай|пересчитай|найди|открой)/iu)?.[1]?.trim().replace(/^["«“]|["»”]$/gu,'');
@@ -2359,7 +2415,7 @@ async function generate(retry = false, voiceTurn = false) {
     if(!profile.models.includes(model)){toast(apiError(profile.pro_locked_reason||'pro_tokens_required'));return;}
     await runMiniAppChat(text,voiceTurn);return;
   }
-  if(!nutritionTurn&&shouldRouteMission(text,{provider:cloudIntent,retry,templateDraft:missionTemplateDraft,projectDraft:missionProjectDraft,agentMode,hasFiles:selectedFiles.length>0,pending:current()?.missionPending})){
+  if(!nutritionTurn&&!localNoteDraft&&shouldRouteMission(text,{provider:cloudIntent,retry,templateDraft:missionTemplateDraft,projectDraft:missionProjectDraft,agentMode,hasFiles:selectedFiles.length>0,pending:current()?.missionPending})){
     if(!profile){toast('Войди, чтобы сохранить поручение и вернуться к результату.');openAuth();return;}
     if(selectedFiles.length){toast('Для первой версии миссий опиши исходные данные текстом или сохрани их в заметках.');return;}
     if(!profile.models.includes(model)){toast(apiError(profile.pro_locked_reason||'pro_tokens_required'));return;}
@@ -2375,7 +2431,7 @@ async function generate(retry = false, voiceTurn = false) {
     await runMemoryChat(memory,text,voiceTurn);return;
   }
   const retriedMeeting=!nutritionTurn&&retry&&current()?.messages.filter(m=>m.role==='user').at(-1)?.meetingTurn?current().messages.filter(m=>m.role==='user').at(-1):null;
-  if(!nutritionTurn&&(retriedMeeting||!retry&&wantsMeeting(text,selectedFiles.map(item=>item.file)))){if(!profile){openAuth();return;}if(!profile.models.includes(model)){toast(apiError(profile.pro_locked_reason||'pro_tokens_required'));return;}await runMeetingChat(retriedMeeting?.content||text,voiceTurn,retriedMeeting);return;}
+  if(!nutritionTurn&&!localNoteDraft&&(retriedMeeting||!retry&&wantsMeeting(text,selectedFiles.map(item=>item.file)))){if(!profile){openAuth();return;}if(!profile.models.includes(model)){toast(apiError(profile.pro_locked_reason||'pro_tokens_required'));return;}await runMeetingChat(retriedMeeting?.content||text,voiceTurn,retriedMeeting);return;}
   const provider=cloudIntent,crmContinuation=current()?.messages.filter(m=>m.role==='assistant').at(-1)?.crm;
   if(!nutritionTurn&&!retry&&!wantsFigma(text)&&!wantsMap(text,current()?.messages||[])&&(!provider||provider==='google'&&/встреч|календар|meeting|calendar|импорт|подгрузи|загрузи|import/iu.test(text))&&
       (wantsCrm(text)||crmContinuation&&crmFollowup(text)||current()?.crmPending&&!wantsFinance(text)&&!wantsPulse(text)&&!/погод|weather|новост|news/iu.test(text))){
@@ -2481,7 +2537,7 @@ async function generate(retry = false, voiceTurn = false) {
       catch(error){toast(error.name==="AbortError"?"Отправка остановлена.":error.message);return;}finally{abort=null;setBusy(false);$("generation-status").textContent="";}
     }
     chat.messages.push({ role: "user", content: text, attachmentIds:attachments, fileNames:filesForTurn.map(x=>x.file.name), requestId: crypto.randomUUID(),
-      internet: !nutritionTurn && !agentMode && internetAvailable && !chat.medicalNoSearch && !chat.miniAppPrivate && !chat.missionPrivate, agent: agentMode, sentAt:Date.now(), specialty });
+      internet: !nutritionTurn && !localNoteDraft && !agentMode && internetAvailable && !chat.medicalNoSearch && !chat.miniAppPrivate && !chat.missionPrivate, agent: agentMode, sentAt:Date.now(), specialty });
     if(!mapTurn)for(const item of filesForTurn)item.consumed=true;
     clearFiles();
     $("prompt").value = "";

@@ -605,7 +605,7 @@ export function companyNoticeEntries(records,memberId,role,instant=Date.now()){
  }
  return [...result.values()].sort((a,b)=>b.time-a.time||a.id.localeCompare(b.id)).slice(0,100);
 }
-export function mountCompanyWorkspace(root,{account,currentAccount,signal,isCurrent=()=>true,request=companyClient(account,currentAccount),onUnauthorized=()=>{},entrySection=null}){
+export function mountCompanyWorkspace(root,{account,currentAccount,signal,isCurrent=()=>true,request=companyClient(account,currentAccount),onUnauthorized=()=>{},entrySection=null,notePlan=null}){
  const doc=root.ownerDocument;
  const el=(tag,text,css)=>{const n=doc.createElement(tag);if(text!==undefined)n.textContent=text;if(css)n.className=css;return n;};
  const btn=(title,cb)=>{const b=el('button',title);b.type='button';b.onclick=cb;return b;};
@@ -624,6 +624,9 @@ export function mountCompanyWorkspace(root,{account,currentAccount,signal,isCurr
  const readNotices=new Map();
  function unmountCompanyTools(){clearVisual?.();clearVisual=null;clearChat?.();clearChat=null;}
  signal?.addEventListener('abort',unmountCompanyTools,{once:true});
+ const planTransfer=notePlan&&typeof notePlan.id==='string'&&/^[0-9a-f]{32}$/u.test(notePlan.id)&&Array.isArray(notePlan.titles)&&
+  notePlan.titles.length>=1&&notePlan.titles.length<=6&&notePlan.titles.every(x=>typeof x==='string'&&x.trim()&&x.length<=150)?notePlan:null;
+ let transferOpen=entrySection==='note-plan'&&Boolean(planTransfer),transferResult=null;
  let pendingEntry=['home','workday','decisions','answers','assign','submit','review'].includes(entrySection)?entrySection:null;
  const showPayments=new Set(),dispatchPrefs=new Map(),workdayOpen=new Map(),helpOpen=new Map(),deadlineOpen=new Map(),reviewOpen=new Map(),stepsOpen=new Set();
  const call=(path,opts={})=>request(path,{...opts,signal});
@@ -644,25 +647,33 @@ export function mountCompanyWorkspace(root,{account,currentAccount,signal,isCurr
   try{const packet=await call('companies');if(!alive()||seq!==listSeq)return;
    renderHome(packet);
    const a=Array.isArray(packet.companies)?packet.companies:[];
+   if(transferOpen){
+    const own=a.filter(x=>['owner','manager'].includes(x.role));
+    if(selected&&own.some(x=>x.id===selected))await loadCompany(selected);
+    else if(own.length===1)await loadCompany(own[0].id);
+    else{unmountCompanyTools();selected=null;viewSeq++;workspace.replaceChildren();say(own.length?'Выбери компанию, в которой нужно создать задачи.':'Создавать задачи из чата может владелец или руководитель компании.');}
+    return;
+   }
    if(selected&&a.some(c=>c.id===selected))await loadCompany(selected);
    else if(a.length===1||a.length&&!pendingEntry)await loadCompany(a[0].id);
    else{unmountCompanyTools();selected=null;viewSeq++;workspace.replaceChildren();}
   }catch(e){report(e);}
  }
  function renderHome(packet){
-  const companies=Array.isArray(packet.companies)?packet.companies:[], invites=Array.isArray(packet.invites)?packet.invites:[];
+  const allCompanies=Array.isArray(packet.companies)?packet.companies:[],
+    companies=transferOpen?allCompanies.filter(x=>['owner','manager'].includes(x.role)):allCompanies, invites=Array.isArray(packet.invites)?packet.invites:[];
   const area=card('Компании'),areaActions=el('div',undefined,'company-switch-tools');
   area.classList.add('company-switcher');
   if(companies.length){
    area.firstElementChild.hidden=true;
-   const needsChoice=Boolean(pendingEntry&&companies.length>1&&!companies.some(c=>c.id===selected));
+   const needsChoice=Boolean((pendingEntry||transferOpen)&&companies.length>1&&!companies.some(c=>c.id===selected));
    const choose=select({...needsChoice?{'':'Выбери компанию'}:{},...Object.fromEntries(companies.map(c=>[c.id,c.name+' · '+(ROLES[c.role]||'')]))},
     needsChoice?'':selected||companies[0].id);
    if(needsChoice)choose.options[0].disabled=true;
    if(!choose.value&&!needsChoice)choose.value=String(companies[0].id);
    choose.onchange=()=>{if(choose.value)void loadCompany(choose.value);};
    const chooser=field('Выбрать компанию',choose);chooser.classList.add('company-select');area.append(chooser);
-  }else area.append(el('p','Создай компанию или прими приглашение. Личные чаты сюда не попадают.'));
+  }else area.append(el('p',transferOpen?'Нет компании, в которой у тебя есть право создавать задачи из чата.':'Создай компанию или прими приглашение. Личные чаты сюда не попадают.'));
   const create=folds('Создать компанию'),name=input('text','',{required:true,minLength:2,maxLength:120});
   const template=select(TEMPLATES,'general'),description=el('textarea'),save=el('button','Создать компанию','feature-primary');
   description.maxLength=700;description.rows=2;
@@ -1322,12 +1333,12 @@ export function mountCompanyWorkspace(root,{account,currentAccount,signal,isCurr
    goal.placeholder={florist:'В субботу подготовить и доставить 30 букетов',cleaning:'Подготовить бригаду к уборке офиса',
     carwash:'Подготовить мойку к открытию второго поста',venture:'Подготовить встречу с основателями'}[company.template]
     ||playbook.plan[0];
-   const draw=titles=>{
-    const token=doc.defaultView.crypto.randomUUID().replaceAll('-',''),rows=[];
+   const draw=(titles,transfer=null)=>{
+    const token=transfer?.id||doc.defaultView.crypto.randomUUID().replaceAll('-',''),rows=[];
     const draftRows=el('div'),project=select({'':'Без проекта',...Object.fromEntries(records.filter(r=>r.kind==='project'&&r.status!=='done').map(r=>[r.id,r.title]))});
     const editors=members.filter(m=>m.role!=='viewer'&&Object.hasOwn(ROLES,m.role));
     const names={'':'Без ответственного',...Object.fromEntries(editors.map(m=>[m.id,m.name]))};
-    const save=el('button','Подтвердить и создать задачи','feature-primary');
+    const save=el('button',transfer?'Создать задачи в компании':'Подтвердить и создать задачи','feature-primary');
     const addRow=(title='')=>{
      if(rows.length>=6)return;
      const section=folds(title||'Новая задача'),take=input('text',title,{required:true,maxLength:150}),
@@ -1363,15 +1374,19 @@ export function mountCompanyWorkspace(root,{account,currentAccount,signal,isCurr
        due_at:companyPlanDate(r.due.value,localZone),project_id:project.value||null}));
       if(!tasks.length||tasks.some(t=>!t.title))throw new Error('Дай название каждой задаче.');
       if(new Set(tasks.map(t=>t.title.toLocaleLowerCase('ru'))).size!==tasks.length)throw new Error(companyError(400,'company_plan_duplicate'));
-      const result=await mutate(prefix+'/plans','POST',{plan_id:token,tasks},{guard:save});
-      if(result&&alive())say('Создано задач: '+result.task_ids.length+'. Они в разделе «Работа компании».');
+      const result=await mutate(prefix+'/plans','POST',{plan_id:token,tasks},{guard:save,reload:!transfer});
+      if(result&&alive()&&transfer&&selected===company.id){
+       transferOpen=false;transferResult={company:company.id,ids:result.task_ids};
+       activeSection='today';activeTool=null;await loadHome();
+       if(alive()&&selected===company.id)say('Задачи сохранены в «'+company.name+'».');
+      }else if(result&&alive())say('Создано задач: '+result.task_ids.length+'. Они в разделе «Работа компании».');
      }catch(e){report(e);}
     });
     const options=folds('Настройки плана');options.append(field('Связать с проектом',project),
      el('p','Сроки вводятся по времени устройства. Подбор исполнителя учитывает рабочие часы команды, но не отпуска и личные календари.','field-hint'));
     approve.append(draftRows,options,add,save);
     const heading=el('h4','Черновик задач');heading.tabIndex=-1;
-    preview.replaceChildren(heading,el('p','Открой задачу, чтобы изменить её или назначить срок. Пока ничего не сохранено.','field-hint'),approve);
+    preview.replaceChildren(heading,el('p',transfer?'Задачи будут видны участникам «'+company.name+'». Весь чат не передаётся. Пока ничего не сохранено.':'Открой задачу, чтобы изменить её или назначить срок. Пока ничего не сохранено.','field-hint'),approve);
     heading.focus();
     titles.forEach(t=>addRow(t));
    };
@@ -1395,7 +1410,11 @@ export function mountCompanyWorkspace(root,{account,currentAccount,signal,isCurr
    form.append(field('Цель компании',goal),el('p','Велия получит только эту фразу, не задачи, состав команды или финансы. Не вставляй личные данные.','field-hint'),submit);
    const preset=btn('Готовый план для моего бизнеса',()=>{if(!busy){draw(playbook.plan);}});
    const alternatives=folds('Другие способы');alternatives.append(btn('Составить план вручную',()=>{if(!busy)draw(['']);}),preset);
-   panel.append(form,alternatives,preview);return panel;
+   if(transferOpen&&planTransfer){
+    panel.firstElementChild.textContent='Задачи из чата';panel.append(preview);
+    draw(planTransfer.titles,planTransfer);
+   }else panel.append(form,alternatives,preview);
+   return panel;
   }
   const objects=card('Работа компании'),groups=el('div');
   const first=playbook.first;
@@ -2631,6 +2650,14 @@ export function mountCompanyWorkspace(root,{account,currentAccount,signal,isCurr
   extra.append(briefCard,...[center,helpDesk,deadlineDesk,reviewDesk].filter(Boolean));
   if(industryPanel)firstActions.append(btn('Отраслевой процесс',()=>jump(industryPanel)));
   if(devEnabled&&releasePanel)firstActions.append(btn('Что с релизом?',()=>jump(releasePanel)));
+  if(transferResult?.company===company.id){
+   const imported=card('Задачи из чата');
+   for(const id of transferResult.ids){
+    const row=records.find(r=>r.id===id);
+    if(row)imported.append(btn(row.title,()=>jump(recordLinks.get(id)?.item)));
+   }
+   today.append(imported);
+  }
   today.append(firstActions,extra);
 
   for(const node of [center,answers,myDay,dailyDigest,helpDesk,deadlineDesk,reviewDesk,dispatch,board,calendar,shifts,payments,economics,editorial,contracts,visual,plan,aiDraft]){
@@ -2639,6 +2666,7 @@ export function mountCompanyWorkspace(root,{account,currentAccount,signal,isCurr
   const notices=makeNotices();
   workspace.replaceChildren(header,navigation,...(notices?[notices]:[]),...views.values());
   showSection(activeSection,activeTool);
+  if(transferOpen&&plan&&manages){say('');jump(plan);}
 
   if(pendingEntry){
    const target={home:header,workday:myDay,decisions:center,answers,assign:manages?openAssignment:null,submit:myDay,review:reviewDesk}[pendingEntry];
