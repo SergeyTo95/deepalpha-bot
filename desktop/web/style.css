@@ -2601,3 +2601,8 @@ dialog::backdrop {
 .section-example summary{min-height:44px;align-content:center;width:fit-content;cursor:pointer;color:var(--strong)}
 .section-example p{padding:0 0 6px;margin:0;overflow-wrap:anywhere}
 @media(max-width:520px){.welcome{padding-top:16px}.welcome-symbol{margin-bottom:10px}.home-personal{margin-top:10px;padding:10px 12px}}
+
+#site-language,.profile-site-language select{min-height:36px;max-width:102px;padding:4px 6px;color:var(--text);background:var(--surface);border:1px solid var(--border);border-radius:8px}
+.profile-site-language{display:flex;align-items:center;gap:12px;margin:0 0 14px}
+.profile-site-language select{max-width:100%;margin-inline-start:auto}
+@media(max-width:400px){#site-language{max-width:88px}.topbar .web-badge{display:none}}

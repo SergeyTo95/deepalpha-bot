@@ -1,3 +1,4 @@
+import {sectionLabel,uiText,uiLocale} from './site-locale.mjs';
 import {mountVeliaTeam,teamTitle} from './velia-team.mjs';
 import {mountPullRequestReview} from "./pr-review.mjs";
 import {mountProjectTests, openProjectCloudShell} from './project-tools.mjs';
@@ -267,7 +268,7 @@ const SECTION_EXAMPLES = Object.freeze({
   memory: 'Сохрани то, что Велии стоит учитывать в будущем, например предпочтительный формат отчётов.',
   voice: 'Чтобы начать разговор, нажми микрофон в чате. Здесь можно настроить голос.',
 });
-export function setupFeatures({notebook,pulse,webPush,openPulseResource=()=>{},openMemorySource=()=>{},openSavedMiniApp=()=>{},previewFile=async()=>{},discussNote=()=>{},signedIn, openAuth, openIncomePlanner, toast, isBusy, voiceSettings, openConversation, prepareMedicalChat, openTopic, prepareAgentixChat=()=>{}, prepareFigmaChat=()=>{}, prepareConnectionChat=()=>{}, missionClient=null,workModels=()=>[],collab,openLinkedChat,collectLocalHistory,closeInvite,secretaryAccount=()=>null,secretaryModel,tutorReminder,tutorLanguage,prepareMissionChat=()=>{}, remindMission,productEvent,taskState=()=>null, prepareTask=()=>{}, prepareTeamCommand=()=>{}, externalModelSettings=()=>{}, onUnauthorized = () => {}}) {
+export function setupFeatures({editSiteLanguage=()=>{},notebook,pulse,webPush,openPulseResource=()=>{},openMemorySource=()=>{},openSavedMiniApp=()=>{},previewFile=async()=>{},discussNote=()=>{},signedIn, openAuth, openIncomePlanner, toast, isBusy, voiceSettings, openConversation, prepareMedicalChat, openTopic, prepareAgentixChat=()=>{}, prepareFigmaChat=()=>{}, prepareConnectionChat=()=>{}, missionClient=null,workModels=()=>[],collab,openLinkedChat,collectLocalHistory,closeInvite,secretaryAccount=()=>null,secretaryModel,tutorReminder,tutorLanguage,prepareMissionChat=()=>{}, remindMission,productEvent,taskState=()=>null, prepareTask=()=>{}, prepareTeamCommand=()=>{}, externalModelSettings=()=>{}, onUnauthorized = () => {}}) {
   const root = document.getElementById('feature-view'), nav = document.getElementById('feature-nav');
   let epoch = 0, section = null, controller = null, inlineBody = null, cleanup=()=>{};
   const close = () => {epoch++; cleanup();cleanup=()=>{};controller?.abort(); inlineBody?.remove(); inlineBody=null; root.replaceChildren(); root.hidden = true; section = null; nav.querySelectorAll('button').forEach(b=>b.removeAttribute('aria-current')); document.getElementById('conversation-scroll').hidden = false; document.querySelector('.composer-area').hidden = false;};
@@ -344,9 +345,9 @@ export function setupFeatures({notebook,pulse,webPush,openPulseResource=()=>{},o
     const study=studyLocale?tutorCopy(studyLocale):null;
     if(!study)heading.append(node('span',name==='agentix'?'VELIA / AGENTIX':'VELIA','feature-eyebrow'));
     const friendlyTitles={'velia-team':teamTitle,today:'Мой день',workbench:'Выполнить работу',shared:'Совместная работа',autopilot:'Задачи и поручения',medical:'Здоровье',agents:'ИИ-помощники',agentix:'Создание приложений',pulse:'Напоминания',map:'Места и маршруты',profile:'Мой профиль',plugins:'Подключения',balance:'Тариф и токены'};
-    heading.append(node('h1',study?.title||(name==='deepalpha'&&draft.portfolio?'Анализ портфеля по CSV':friendlyTitles[name])||SECTIONS.find(s=>s[0]===name)?.[1]||'VELIA'),
+    heading.append(node('h1',study?.title||(name==='deepalpha'&&draft.portfolio?'Анализ портфеля по CSV':sectionLabel(name,friendlyTitles[name]||SECTIONS.find(s=>s[0]===name)?.[1])||'VELIA')),
       node('p',study?.description||(name==='today'?'Дела, сроки и решения в одном месте.':name==='workbench'?'Документы, презентации, таблицы и отчёты.':name==='deepalpha'&&draft.portfolio?'Сравнение активов, стресс-тест и риск портфеля.':descriptions[name])));
-    head.append(heading,button(study?.back||'К диалогу',close));
+    head.append(heading,button(study?.back||uiText('back'),close));
     if(study)head.lang=studyLocale;
     const example = name==='deepalpha' && draft.portfolio
       ? 'Загрузи CSV с позициями, чтобы разобрать концентрацию и сценарии риска.'
@@ -354,7 +355,7 @@ export function setupFeatures({notebook,pulse,webPush,openPulseResource=()=>{},o
       : SECTION_EXAMPLES[name];
     if(typeof example==='string'){
       const hint=node('details',undefined,'section-example');
-      hint.append(node('summary','Пример'),node('p',example));
+      hint.append(node('summary',uiText('example')),node('p',example));
       heading.append(hint);
     }
     const title=heading.querySelector('h1');title.tabIndex=-1;root.append(head);title.focus({preventScroll:true});
@@ -495,7 +496,10 @@ export function setupFeatures({notebook,pulse,webPush,openPulseResource=()=>{},o
       if (name === 'profile') {
         body.replaceChildren();
         const preferences = node('div');
-        body.append(preferences);
+        const language = node('label',uiText('language'),'feature-card profile-site-language');
+        const picker=node('select');picker.dataset.siteLanguage='';picker.dataset.uiLabel='language';picker.setAttribute('aria-label',uiText('language'));
+        language.append(picker);editSiteLanguage(picker);
+        body.append(language,preferences);
         const advanced=node('details',undefined,'feature-advanced');advanced.append(node('summary','Дополнительные модели ИИ'));const models=node('div');advanced.append(models);body.append(advanced);
         let modelsLoaded=false;advanced.ontoggle=()=>{if(advanced.open&&!modelsLoaded){modelsLoaded=true;void externalModelSettings(models,controller.signal);}};
         const r = await call('profile');

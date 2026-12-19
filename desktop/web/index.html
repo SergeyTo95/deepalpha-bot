@@ -36,13 +36,13 @@
           ></a
         >
         <button class="new-chat" id="new-chat">
-          <span data-icon="plus"></span>Новый диалог<span class="key-hint"
+          <span data-icon="plus"></span><span data-en="New chat">Новый диалог</span><span class="key-hint"
             >↗</span
           >
         </button>
         <a class="research-link voice-lab-shortcut" id="voice-lab-link" href="/voice-lab" hidden><span class="research-icon" data-icon="mic"></span><span>Лаборатория голосов<small>Voice Lab · личный доступ</small></span><span data-icon="chevron"></span></a>
-        <div class="feature-menu-label">ИНСТРУМЕНТЫ VELIA</div>
-        <label class="feature-menu-search"><span data-icon="search"></span><input id="feature-search" type="search" placeholder="Найти инструмент" aria-label="Поиск по категориям и инструментам" autocomplete="off" /></label>
+        <div class="feature-menu-label" data-en="VELIA TOOLS">ИНСТРУМЕНТЫ VELIA</div>
+        <label class="feature-menu-search"><span data-icon="search"></span><input id="feature-search" type="search" placeholder="Найти инструмент" data-en-placeholder="Find a tool" aria-label="Поиск по категориям и инструментам" autocomplete="off" /></label>
         <div id="feature-search-status" class="feature-search-status" role="status" aria-live="polite" hidden></div>
         <nav class="feature-nav" id="feature-nav" aria-label="Категории и инструменты VELIA"></nav>
         <button type="button" class="new-chat" id="nutrition-link"><span class="feature-nav-icon" aria-hidden="true">✧</span>Нутрициологический центр</button>
@@ -51,11 +51,11 @@
           ><input
             id="search"
             type="search"
-            placeholder="Поиск в чатах"
+            placeholder="Поиск в чатах" data-en-placeholder="Search chats"
             aria-label="Поиск по чатам и сообщениям"
             autocomplete="off"
         /></label>
-        <div class="history-heading">ТВОИ ДИАЛОГИ</div>
+        <div class="history-heading" data-en="YOUR CHATS">ТВОИ ДИАЛОГИ</div>
         <nav class="history" id="history" aria-label="История диалогов"></nav>
         <div class="sidebar-bottom">
           <a class="research-link" id="research-link" href="/admin" hidden>
@@ -70,7 +70,7 @@
           <button class="account" id="account">
             <span class="account-avatar" data-icon="user"></span
             ><span id="account-label"
-              >Войти в VELIA<small>Твоё личное пространство</small></span
+              ><span data-en="Sign in to Velia">Войти в VELIA</span><small>Твоё личное пространство</small></span
             ><span data-icon="chevron"></span>
           </button>
         </div>
@@ -90,8 +90,9 @@
             >
           </div>
           <div class="topbar-actions">
+            <select id="site-language" data-site-language data-ui-label="language" aria-label="Язык"><option value="ru">Русский</option></select>
             <button id="chat-tools" class="icon-button" aria-label="Действия с диалогом">⋯</button>
-            <div id="chat-tools-menu" class="chat-tools-menu" hidden><button id="chat-rename" type="button">Переименовать</button><button id="chat-pin" type="button">Закрепить / открепить</button><button id="chat-reminder" type="button">Создать напоминание</button><button id="chat-schedule" type="button">Повторять поручение</button><button id="chat-export" type="button">Скачать диалог .md</button><button id="chat-project" type="button">Добавить в проект</button><button id="chat-collaborate" type="button">Сделать совместным</button><button id="chat-share" type="button">Поделиться копией</button></div>
+            <div id="chat-tools-menu" class="chat-tools-menu" hidden><button id="chat-rename" type="button"><span data-en="Rename">Переименовать</span></button><button id="chat-pin" type="button"><span data-en="Pin / unpin">Закрепить / открепить</span></button><button id="chat-reminder" type="button"><span data-en="Create a reminder">Создать напоминание</span></button><button id="chat-schedule" type="button"><span data-en="Repeat task">Повторять поручение</span></button><button id="chat-export" type="button"><span data-en="Download chat .md">Скачать диалог .md</span></button><button id="chat-project" type="button"><span data-en="Add to project">Добавить в проект</span></button><button id="chat-collaborate" type="button"><span data-en="Make collaborative">Сделать совместным</span></button><button id="chat-share" type="button"><span data-en="Share a copy">Поделиться копией</span></button></div>
             <button id="pulse-open" class="icon-button" aria-label="Пульс — напоминания" title="Пульс" hidden><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><path d="M18 8a6 6 0 0 0-12 0c0 7-3 7-3 9h18c0-2-3-2-3-9M10 21h4"/></svg></button><span class="web-badge">VELIA Web</span
             ><button id="theme" class="icon-button" aria-label="Светлая тема">
               <span data-icon="sun"></span>
@@ -105,43 +106,43 @@
             <div class="welcome-symbol">
               <img src="/web/favicon.svg" alt="" width="58" height="58" />
             </div>
-            <h1>Чем могу помочь<br /><span>сегодня?</span></h1>
-            <p class="welcome-copy">Напиши или скажи, что у тебя на уме.</p>
+            <h1 data-ui="title">Чем могу помочь сегодня?</h1>
+            <p class="welcome-copy" data-ui="lead">Напиши или скажи, что у тебя на уме.</p>
             <section class="home-personal" aria-labelledby="home-personal-title">
-              <h2 id="home-personal-title">Не держи всё в голове</h2>
-              <p>«Напомни завтра в 10:00 позвонить мастеру»</p>
+              <h2 id="home-personal-title" data-ui="personal">Не держи всё в голове</h2>
+              <p id="home-personal-sample">«Напомни завтра в 10:00 позвонить мастеру»</p>
               <div class="home-personal-actions">
-                <button type="button" id="home-voice-open"><span data-icon="mic" aria-hidden="true"></span> Начать разговор</button>
-                <button type="button" data-starter="reminder">Попробовать в чате</button>
+                <button type="button" id="home-voice-open"><span data-icon="mic" aria-hidden="true"></span> <span data-ui="speak">Начать разговор</span></button>
+                <button type="button" data-starter="reminder" data-ui="try">Попробовать в чате</button>
               </div>
             </section>
             <details class="home-examples home-more">
-              <summary>Все инструменты и примеры</summary>
+              <summary data-ui="tools">Все инструменты и примеры</summary>
               <div class="suggestions starter-suggestions">
                 <button class="suggestion" type="button" data-starter="meeting">
-                  <span data-icon="pen"></span><strong>Разобрать встречу</strong>
-                  <small>Решения, ответственные и сроки</small>
+                  <span data-icon="pen"></span><strong><span data-en="Summarize a meeting">Разобрать встречу</span></strong>
+                  <small><span data-en="Decisions, owners and dates">Решения, ответственные и сроки</span></small>
                 </button>
                 <button class="suggestion" type="button" data-starter="comparison">
-                  <span data-icon="layers"></span><strong>Сравнить варианты</strong>
-                  <small>Цена, сроки и выбор</small>
+                  <span data-icon="layers"></span><strong><span data-en="Compare options">Сравнить варианты</span></strong>
+                  <small><span data-en="Price, timing and trade-offs">Цена, сроки и выбор</span></small>
                 </button>
                 <button class="suggestion" type="button" data-starter="day">
-                  <span data-icon="bolt"></span><strong>Спланировать день</strong>
-                  <small>Порядок дел и ближайшие сроки</small>
+                  <span data-icon="bolt"></span><strong><span data-en="Plan a day">Спланировать день</span></strong>
+                  <small><span data-en="Priorities and upcoming deadlines">Порядок дел и ближайшие сроки</span></small>
                 </button>
               </div>
             <div class="home-destinations" aria-label="Возможности Велии">
-              <button type="button" data-home-section="today"><strong>Мой день</strong><small>Дела и напоминания</small></button>
-              <button type="button" data-home-section="workbench"><strong>Выполнить работу</strong><small>Поручения и файлы</small></button>
-              <button type="button" data-home-section="research"><strong>Исследовать</strong><small>Источники и отчёты</small></button>
-              <button type="button" data-home-section="finance"><strong>Мои финансы</strong><small>Бюджет и инвестиции</small></button>
-              <button type="button" data-home-section="medical"><strong>Здоровье</strong><small>Вопросы и материалы</small></button>
-              <button type="button" data-home-section="agentix"><strong>Agentix</strong><small>Агенты и приложения</small></button>
-              <button type="button" data-home-section="company"><strong>Компания</strong><small>Задачи и работа с командой</small></button>
+              <button type="button" data-home-section="today"><strong data-ui="today">Мой день</strong><small><span data-en="Tasks and reminders">Дела и напоминания</span></small></button>
+              <button type="button" data-home-section="workbench"><strong data-ui="work">Выполнить работу</strong><small><span data-en="Tasks and files">Поручения и файлы</span></small></button>
+              <button type="button" data-home-section="research"><strong data-ui="research">Исследовать</strong><small><span data-en="Sources and reports">Источники и отчёты</span></small></button>
+              <button type="button" data-home-section="finance"><strong data-ui="finance">Мои финансы</strong><small><span data-en="Budget and investments">Бюджет и инвестиции</span></small></button>
+              <button type="button" data-home-section="medical"><strong data-ui="health">Здоровье</strong><small><span data-en="Questions and material">Вопросы и материалы</span></small></button>
+              <button type="button" data-home-section="agentix"><strong>Agentix</strong><small><span data-en="Agents and apps">Агенты и приложения</span></small></button>
+              <button type="button" data-home-section="company"><strong data-ui="company">Компания</strong><small><span data-en="Tasks and teamwork">Задачи и работа с командой</span></small></button>
             </div>
             <details class="starter-gallery">
-              <summary>Галерея примеров</summary>
+              <summary><span data-en="Example gallery">Галерея примеров</span></summary>
               <div class="starter-gallery-grid">
                 <section class="feature-card">
                   <h2>Калькулятор заказа</h2>
@@ -192,9 +193,9 @@
             aria-live="polite"
           ></div>
           <form class="composer" id="composer">
-            <label class="sr-only" for="prompt">Сообщение Велии</label
+            <label class="sr-only" for="prompt" data-ui="prompt">Сообщение Велии</label
             ><textarea
-              id="prompt"
+              id="prompt" data-ui-placeholder="prompt"
               placeholder="Расскажи Велии, что задумал…"
               rows="1"
               maxlength="32000"
@@ -203,9 +204,9 @@
               <label id="background-option" title="Quantum или PRO выполнит задачу на сервере; разговор можно продолжить с Flash" hidden><input id="background-enabled" type="checkbox" /> В фоне</label>
               <button id="autoloop-create" type="button" title="Создать повторяющееся поручение" hidden>Повторять…</button>
             <div class="composer-toolbar">
-              <button type="button" id="attach" class="icon-button" aria-label="Прикрепить файл"><span data-icon="attachment"></span></button>
+              <button type="button" id="attach" data-ui-label="attach" class="icon-button" aria-label="Прикрепить файл"><span data-icon="attachment"></span></button>
               <input type="file" id="attachment-input" multiple hidden accept="image/jpeg,image/png,image/webp,.pdf,.txt,.md,.csv,.xlsx,.json,.docx,.mp3,.m4a,.wav,.ogg,.webm,.flac,.srt,.vtt" />
-              <button type="button" id="voice-open" class="icon-button" aria-label="Голосовой разговор"><span data-icon="mic"></span></button>
+              <button type="button" id="voice-open" data-ui-label="speak" class="icon-button" aria-label="Голосовой разговор"><span data-icon="mic"></span></button>
               <div class="model-control">
                 <button
                   type="button"
@@ -276,7 +277,7 @@
               ><button
                 type="submit"
                 class="send-button"
-                id="send"
+                id="send" data-ui-label="send"
                 aria-label="Отправить сообщение"
                 disabled
               >
@@ -293,7 +294,7 @@
             </div>
           </form>
           <div class="guest-notice" id="guest-notice" hidden>
-            <span id="guest-counter"></span><button type="button" id="guest-login">Войти</button>
+            <span id="guest-counter"></span><button type="button" id="guest-login" data-ui="signin">Войти</button>
           </div>
           <div class="composer-caption">
             <span>VELIA</span><span>·</span>Velyon Core
@@ -305,8 +306,8 @@
     <h2 id="starter-title"></h2>
     <div id="starter-content"></div>
     <div class="feature-actions">
-      <button id="starter-use" type="button">Подставить свои данные</button>
-      <button id="starter-close" type="button">Закрыть</button>
+      <button id="starter-use" type="button"><span data-en="Use this example">Подставить свои данные</span></button>
+      <button id="starter-close" data-ui="close" type="button">Закрыть</button>
     </div>
   </dialog>
 
@@ -368,7 +369,7 @@
     <dialog class="auth-dialog" id="auth-dialog" aria-labelledby="auth-title">
       <button
         class="dialog-close icon-button"
-        id="auth-close"
+        id="auth-close" data-ui-label="close"
         aria-label="Закрыть"
       >
         <span data-icon="close"></span></button
@@ -376,9 +377,9 @@
       <div class="eyebrow">ТВОЁ ПРОСТРАНСТВО VELIA</div>
       <h2 id="auth-title">Вход и регистрация</h2>
       <div id="auth-methods" class="auth-methods" hidden>
-        <button id="auth-google" type="button" class="pairing-link" hidden>Продолжить с Google</button>
-        <button id="auth-email" type="button" class="pairing-link" hidden>Продолжить по почте</button>
-        <button id="auth-telegram-option" type="button" class="pairing-link" hidden>Продолжить через Telegram</button>
+        <button id="auth-google" data-ui="google" type="button" class="pairing-link" hidden>Продолжить с Google</button>
+        <button id="auth-email" data-ui="email" type="button" class="pairing-link" hidden>Продолжить по почте</button>
+        <button id="auth-telegram-option" data-ui="telegram" type="button" class="pairing-link" hidden>Продолжить через Telegram</button>
       </div>
       <div id="auth-telegram">
       <p id="auth-help">
@@ -390,11 +391,11 @@
         href="https://t.me/VelyonCoreAI?start=velia_connect"
         target="_blank"
         rel="noopener noreferrer"
-        >Получить код в Telegram<span>↗</span></a
+        ><span data-en="Get a code in Telegram">Получить код в Telegram</span><span>↗</span></a
       >
-      <button type="button" class="code-ready" id="code-ready">Код уже есть — ввести</button>
+      <button type="button" class="code-ready" id="code-ready"><span data-en="I already have a code">Код уже есть — ввести</span></button>
       <form id="auth-form">
-        <label for="pairing-code">Код подключения</label
+        <label for="pairing-code"><span data-en="Connection code">Код подключения</span></label
         ><input
           id="pairing-code"
           placeholder="XXXX-XXXX-XXXX-XXXX"
@@ -409,16 +410,16 @@
       </form>
       </div>
       <form id="email-start-form" hidden>
-        <label for="auth-email-address">Электронная почта</label>
+        <label for="auth-email-address"><span data-en="Email address">Электронная почта</span></label>
         <input id="auth-email-address" type="email" autocomplete="email" maxlength="254" required />
-        <button id="email-start-submit" type="submit" class="auth-submit">Отправить код<span>→</span></button>
+        <button id="email-start-submit" type="submit" class="auth-submit"><span data-en="Send code">Отправить код</span><span>→</span></button>
       </form>
       <form id="email-verify-form" hidden>
         <p id="auth-email-hint"></p>
-        <label for="auth-email-code">Код из письма</label>
+        <label for="auth-email-code"><span data-en="Email code">Код из письма</span></label>
         <input id="auth-email-code" type="text" inputmode="numeric" autocomplete="one-time-code" maxlength="8" pattern="[0-9]{8}" required />
-        <button id="email-verify-submit" type="submit" class="auth-submit">Подтвердить<span>→</span></button>
-        <button id="email-change" type="button" class="code-ready">Отправить новый код или сменить адрес</button>
+        <button id="email-verify-submit" type="submit" class="auth-submit"><span data-en="Confirm">Подтвердить</span><span>→</span></button>
+        <button id="email-change" type="button" class="code-ready"><span data-en="Request a new code or change email">Отправить новый код или сменить адрес</span></button>
       </form>
       <div class="auth-error" id="auth-error" role="status"></div>
     </dialog>

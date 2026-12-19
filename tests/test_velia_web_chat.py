@@ -488,7 +488,8 @@ def test_opaque_secure_cookie_and_no_authority_secrets(monkeypatch):
             cookie, result, wire = await login(server, client)
             assert all(value not in json.dumps(result) + wire for value in (TOKEN, REFRESH, "never-return-this", "authority_cookie"))
             assert all(flag in wire for flag in ("HttpOnly", "Secure", "SameSite=Lax", "Path=/"))
-            assert set(result) == {"ok", "account", "name", "models", "credits", "pro_locked_reason", "web_search", "browser_agent", "history_cache_key", "selected_model_inputs", "language"}
+            assert set(result) == {"ok", "account", "name", "models", "credits", "pro_locked_reason", "web_search", "browser_agent", "history_cache_key", "selected_model_inputs", "language", "site_locale"}
+            assert result["site_locale"] == "en"
             assert result["browser_agent"] is True
             assert result["models"] == ["velia-pro", "velia-flash"]
             async with client.get(server.make_url("/web-api/v1/session"), headers=headers(cookie)) as response:
@@ -1248,3 +1249,22 @@ def test_browser_agent_polling_is_owned_and_deduplicated(monkeypatch):
                 assert response.status == 401
             assert len(state["agent_calls"]) == 1
     asyncio.run(run())
+
+
+def test_web_interface_locale_persists_without_overwriting_other_account(tmp_path):
+    from desktop.mission_store import MissionStore
+    from desktop.web_locale import WebLocaleStore, request_locale
+    from types import SimpleNamespace
+    db = MissionStore(session_key="locale-unit-test", sqlite_path=tmp_path / "locale.sqlite")
+    db.initialize()
+    store = WebLocaleStore(db)
+    request = SimpleNamespace(cookies={}, headers={"Accept-Language":"de-DE;q=0.3,fr-CA;q=0.9"})
+    assert request_locale(request) == "fr"
+    assert store.read_or_seed(1, request_locale(request)) == "fr"
+    assert store.read_or_seed(1, "tr") == "fr"
+    assert store.save(1, "uk") == "uk"
+    assert WebLocaleStore(db).read_or_seed(1, "de") == "uk"
+    assert store.read_or_seed(2, "ja") == "ja"
+    assert db.transaction(1)["missions"] == []
+    request.cookies["velia_site_language"] = "pt"
+    assert request_locale(request) == "pt"

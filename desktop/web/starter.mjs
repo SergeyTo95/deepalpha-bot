@@ -1,3 +1,4 @@
+import {uiLocale,uiText} from './site-locale.mjs';
 const examples = {
   reminder: {
     title: 'Не забыть важное',
@@ -46,12 +47,20 @@ export function mountStarter({onDraft, onEvent = () => {}}) {
   for (const button of document.querySelectorAll('[data-starter]')) {
     const key = button.dataset.starter;
     button.addEventListener('click', () => {
-      selected = {...examples[key], key};
+      if(key==='reminder'&&uiLocale()!=='ru'&&uiLocale()!=='en'){onDraft(uiText('plan'));return;}
+      const english = key==='reminder'&&uiLocale()==='en';
+      selected = english ? {
+        key,title:'Keep track of what matters',input:'Remind me tomorrow at 10:00 to call the repair shop',
+        result:['After you send this, Velia shows when the reminder is due.','Sign in to save it.'],
+        prompt:'Remind me tomorrow at 10:00 to call the repair shop',
+      } : {...examples[key], key};
+      use.textContent=uiLocale()==='ru'?'Подставить свои данные':'Use this example';
+
       title.textContent = selected.title;
       const list = element('ul');
       for (const item of selected.result) list.append(element('li', item));
       const quote = element('blockquote', selected.input);
-      content.replaceChildren(element('h3', 'Входные данные'), quote, element('h3', 'Пример результата'), list);
+      content.replaceChildren(element('h3', uiLocale()==='ru'?'Входные данные':'Example request'), quote, element('h3', uiLocale()==='ru'?'Пример результата':'Example result'), list);
       dialog.showModal();
       if(key!=='reminder')onEvent('example_viewed', key);
     });

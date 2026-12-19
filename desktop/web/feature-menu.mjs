@@ -1,3 +1,4 @@
+import {sectionLabel} from './site-locale.mjs';
 // Local menu catalog: existing sections only; no network, auth changes or generated HTML.
 export const MENU_GROUPS = [
  {id:'workspace',title:'Рабочее пространство',icon:'folder',keywords:'работа workspace business',sections:[
@@ -115,6 +116,11 @@ export function setupFeatureMenu({nav,search,status,nutrition}){
  const known=new Set(menuIds());
  const friendly={shared:'Совместная работа',autopilot:'Задачи и поручения',medical:'Здоровье',nutrition:'Питание',agents:'ИИ-помощники',agentix:'Agentix',pulse:'Напоминания',map:'Места и маршруты',profile:'Мой профиль',plugins:'Подключить сервисы',balance:'Тариф и токены'};
  for(const [id,button] of buttons){if(!friendly[id])continue;const label=Array.from(button.childNodes).find(n=>n.nodeType===3&&n.textContent.trim());if(label)label.textContent=friendly[id];else{const span=button.querySelector('.feature-menu-text');if(span)span.textContent=friendly[id];}}
+ const rawLabels=new Map();
+ for(const [id,button] of buttons){
+  const label=Array.from(button.childNodes).find(n=>n.nodeType===3&&n.textContent.trim())||button.querySelector('.feature-menu-text');
+  if(label)rawLabels.set(id,{label,source:label.textContent});
+ }
  // Preserve existing node identity, listeners, auth checks, badges and section actions.
  nav.replaceChildren();
  let saved={};try{const v=JSON.parse(localStorage.getItem('velia-menu-expanded-v1')||'{}');if(v&&typeof v==='object')saved=v;}catch{}
@@ -181,5 +187,10 @@ export function setupFeatureMenu({nav,search,status,nutrition}){
   id:btn.dataset.section,
   label:Array.from(btn.childNodes).filter(n=>n.nodeType===3||n.classList?.contains('feature-menu-text')).map(n=>n.textContent).join('').trim(),
  })));
- return {revealActive,entries};
+ function localize(){
+  for(const [id,{label,source}] of rawLabels)label.textContent=sectionLabel(id,source);
+  for(const {group,summary} of groups)summary.querySelector('.feature-menu-title').textContent=sectionLabel(group.id==='personal'?'personalGroup':group.id,group.title);
+  apply();
+ }
+ return {revealActive,entries,localize};
 }

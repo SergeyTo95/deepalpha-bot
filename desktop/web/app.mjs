@@ -1,3 +1,4 @@
+import {applyLocale,guestLocale,mountLocalePicker,sectionLabel,uiText,uiLocale,normalizeLocale} from './site-locale.mjs';
 import {splitChatReaction,attachChatQuote,asksForChatReaction} from './chat-messenger.mjs';
 import {commandSelection,teamIntent} from './velia-team.mjs';
 import {mountStarter} from './starter.mjs';
@@ -429,7 +430,7 @@ async function openLinkedChat(link){
   if(!chat)throw Error('Этот локальный чат доступен на устройстве, где он был создан.');
   await openChat(chat);
 }
-const features = setupFeatures({collab,openLinkedChat,collectLocalHistory,closeInvite,
+const features = setupFeatures({editSiteLanguage:select=>mountLocalePicker(select,updateSiteLocale),collab,openLinkedChat,collectLocalHistory,closeInvite,
 prepareTeamCommand:async ({command,edit})=>{
   if(busy)return;
   if(agentMode||model===EXTERNAL_MODEL||current()?.nutritionCenter){toast('Эти помощники доступны в обычном чате Велии.');return;}
@@ -501,7 +502,27 @@ secretaryModel:(messages,signal)=>{
 },taskState:()=>profile?.background_tasks?background:null,
   prepareTask:()=>{const selected=['velia-quantum','velia-pro'].includes(model)?model:profile?.models?.find(id=>['velia-quantum','velia-pro'].includes(id));if(!selected){toast('Фоновые поручения сейчас недоступны.');return;}features.close();setAgentMode(false,true);setModel(selected);background.prepare(selected);$('prompt').focus();toast('Напиши задачу — результат появится в этом диалоге и в разделе «Задачи».');},
   onUnauthorized:()=>{lockHistory();profile=null;guest=null;notifyAuthChange('lock');render();openAuth();},signedIn:()=>!!profile,openAuth,toast,isBusy:()=>busy,voiceSettings:voice.settings,openImage:fileTools.openImage,prepareMedicalChat:async prompt=>{if(busy)throw new Error('Дождись завершения ответа.');if(!profile?.models?.includes(model))throw new Error('Выбранная модель сейчас недоступна.');setAgentMode(false);medicalDraftMode=true;$('prompt').value=prompt;resizePrompt();$('prompt').focus();toast('Прикрепи заключения и проверь текст перед отправкой.');},openTopic,openConversation:async c=>{await syncHistory();const chat=chats.find(x=>x.id===c.id);if(chat)await openChat(chat);}});
+function refreshSiteLocale(locale,device=false,remember=false){
+  applyLocale(locale,{device,remember});
+  featureMenu.localize();
+  if(!profile)$('account-label').textContent=uiText('signin');
+}
+async function updateSiteLocale(value){
+  const locale=normalizeLocale(value);
+  if(!locale)return;
+  const owner=profile?.account;
+  if(!owner){refreshSiteLocale(locale,true,true);return;}
+  try{
+    const result=await jsonRequest('profile/site-locale',{site_locale:locale,account:owner},AbortSignal.timeout(8000));
+    if(profile?.account!==owner)return;
+    if(result.site_locale!==locale)throw Error();
+    profile.site_locale=locale;
+    refreshSiteLocale(locale,false);
+  }catch{if(profile?.account===owner)toast(uiText('changeFailed'));}
+}
 const featureMenu=setupFeatureMenu({nav:$('feature-nav'),search:$('feature-search'),status:$('feature-search-status'),nutrition:$('nutrition-link')});
+refreshSiteLocale(guestLocale(),true);
+mountLocalePicker($('site-language'),updateSiteLocale);
 const hiddenMenuRoutes=[{id:'today',label:'Мой день',description:'Сроки, напоминания и решения на сегодня.'},
   {id:'workbench',label:'Рабочий центр',description:'Работа с документами, таблицами и отчётами.'}];
 const siteEntries=()=>[...featureMenu.entries(),...hiddenMenuRoutes];
@@ -1425,7 +1446,7 @@ function openAuth(linking = false) {
   if (dialog.open) return;
   authLinking = linking === true;
   const view = ++authView;
-  $("auth-title").textContent = authLinking ? "Добавить способ входа" : "Вход и регистрация";
+  $("auth-title").textContent = authLinking ? (uiLocale()==='ru'?"Добавить способ входа":"Add a sign-in method") : uiText("signin");
   $("auth-methods").hidden = true;
   $("auth-email-address").value = "";
   $("auth-email-code").value = "";
@@ -1664,6 +1685,7 @@ async function applyProfile(value) {
   const changed = profile?.account !== value.account;
   if(changed){if(profile?.account)await webPush.disable().catch(()=>{});lockHistory(); guest = null;}
   profile = value;
+  refreshSiteLocale(normalizeLocale(value.site_locale)||guestLocale());
   if(changed)recordProductEvent('visit');
   missions.poll().catch(()=>{});
   background.poll();
@@ -1713,7 +1735,7 @@ async function applyProfile(value) {
   missionHistoryReady=true;restoreTaskMessages();
   $("account-label").replaceChildren(document.createTextNode(value.name || "Аккаунт VELIA"));
   const small = document.createElement("small");
-  small.textContent = (Number.isInteger(value.credits) ? value.credits + " токенов · " : "") + "Выйти из аккаунта";
+  small.textContent = (Number.isInteger(value.credits) ? value.credits + " токенов · " : "") + (uiLocale()==='ru'?"Выйти из аккаунта":"Sign out");
   $("account-label").append(small);
   if (model !== EXTERNAL_MODEL && !value.models.includes(model)) toast("Выбранная модель сейчас недоступна. Выбери другую модель.");
   if (changed && value.external_models) {
@@ -1773,8 +1795,8 @@ function applyGuest(value) {
   }
   model = "velia-flash";
   setModel(model);
-  $("history-state").textContent = "Гостевая история только до закрытия вкладки";
-  $("account-label").innerHTML = "Войти в VELIA<small>Синхронизация истории и доступ к PRO</small>";
+  $("history-state").textContent = uiLocale()==='ru'?"Гостевая история только до закрытия вкладки":"Guest history lasts until you close this tab";
+  refreshSiteLocale(guestLocale(),true);
   $("pro-availability").textContent = "Войди в аккаунт с токенами для PRO";
   $("quantum-availability").textContent = "Войди в аккаунт для доступа";
   $("guest-notice").hidden = false;
@@ -2965,7 +2987,7 @@ $("guest-login").onclick = openAuth;
 $("pairing-link").onclick = () => {
   try { sessionStorage.setItem("velia-auth-pending", "1"); } catch {}
   $("auth-title").textContent = "Введи код из Telegram";
-  $("auth-help").textContent = "Скопируй одноразовый код от бота и вернись сюда. Поле ввода уже открыто.";
+  $("auth-help").textContent = uiLocale()==='ru'?"Скопируй одноразовый код от бота и вернись сюда. Поле ввода уже открыто.":"Copy the one-time code from Telegram and enter it here.";
 };
 $("code-ready").onclick = () => $("pairing-code").focus();
 function resumeAuth() {
@@ -3048,7 +3070,7 @@ $("email-start-form").onsubmit = event => {
   return signinAction($("email-start-submit"), "auth/email/start", {email, link: authLinking}, () => {
     if ($("email-start-form").hidden) return;
     authSection("code");
-    $("auth-email-hint").textContent = "Введи восьмизначный код из письма на " + email + ". Он действует 10 минут.";
+    $("auth-email-hint").textContent = uiLocale()==='ru'?"Введи восьмизначный код из письма на " + email + ". Он действует 10 минут.":"Enter the eight-digit code sent to " + email + ". It expires in 10 minutes.";
     $("auth-email-code").value = "";
     $("auth-email-code").focus();
   });
