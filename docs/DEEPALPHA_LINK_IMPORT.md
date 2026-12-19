@@ -16,7 +16,11 @@ If a deadline is unavailable or ambiguous, the user can supply it manually.
 The server switch is off by default. For a closed, eligible pilot, set
 VELIA_POLYMARKET_LINK_IMPORT=pilot and its dedicated
 VELIA_POLYMARKET_LINK_IMPORT_TESTER_IDS allowlist (comma-separated VELIA
-account IDs). Empty or missing allowlist denies all. Pilot reviewers should
+account IDs), or VELIA_POLYMARKET_LINK_IMPORT_TESTER_ACCOUNTS (comma-separated
+24-character Velia invitation profile codes). A profile code is compared
+against the server-derived identity from an authenticated session, never
+accepted as a credential or from the untrusted request body. Empty or
+missing allowlists deny all. Pilot reviewers should
 verify an actual link from the gateway and a non-allowlisted account.
 Keep broad availability (VELIA_POLYMARKET_LINK_IMPORT=1) off until the
 intended use and audience have been reviewed against

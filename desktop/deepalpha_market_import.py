@@ -236,6 +236,8 @@ def setup_market_import(app, *, session_for, same_origin, json_response, origin,
     pilot = enabled is None and setting == "pilot"
     tester_ids = {ident for value in os.environ.get("VELIA_POLYMARKET_LINK_IMPORT_TESTER_IDS", "").split(",")
                   if (ident := identifier(value.strip()))}
+    pilot_accounts = {v for item in os.environ.get("VELIA_POLYMARKET_LINK_IMPORT_TESTER_ACCOUNTS", "").split(",")
+                      if re.fullmatch(r"[a-f0-9]{24}", v := item.strip().lower())}
     enabled = (setting == "1" or pilot) if enabled is None else enabled
     recent, calls, active = {}, deque(), set()
 
@@ -250,7 +252,8 @@ def setup_market_import(app, *, session_for, same_origin, json_response, origin,
             return error("authentication_unavailable", 503)
         if not session:
             return error("unauthorized", 401)
-        if not enabled or (pilot and identifier(session.user_id) not in tester_ids):
+        owner = sha256((origin+":"+str(session.user_id)).encode()).hexdigest()[:24]
+        if not enabled or (pilot and identifier(session.user_id) not in tester_ids and owner not in pilot_accounts):
             return error("market_import_disabled", 503)
         try:
             body = bytearray()
@@ -266,7 +269,6 @@ def setup_market_import(app, *, session_for, same_origin, json_response, origin,
                 raise ValueError
         except (ValueError, TypeError):
             return error("market_import_invalid", 422)
-        owner = sha256((origin+":"+str(session.user_id)).encode()).hexdigest()[:24]
         if data["account"] != owner:
             return error("account_changed", 409)
         tick = monotonic()

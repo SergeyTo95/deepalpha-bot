@@ -174,3 +174,36 @@ def test_closed_pilot_allows_only_configured_tester(monkeypatch):
             assert (await test_user(42)).status==200
             assert calls==["match"]
     asyncio.run(go())
+
+
+def test_pilot_profile_code_is_verified_against_authenticated_owner(monkeypatch):
+    origin="https://velyoncore.ai"
+    def code(uid):
+        return sha256((origin+f":{uid}").encode()).hexdigest()[:24]
+    monkeypatch.setenv("VELIA_POLYMARKET_LINK_IMPORT","pilot")
+    monkeypatch.delenv("VELIA_POLYMARKET_LINK_IMPORT_TESTER_IDS",raising=False)
+    monkeypatch.setenv("VELIA_POLYMARKET_LINK_IMPORT_TESTER_ACCOUNTS",f" bad, {code(42).upper()}")
+    async def go():
+        calls=[]
+        async def session_for(req):
+            return SimpleNamespace(user_id=int(req.headers["X-QA-User"])) if "X-QA-User" in req.headers else None
+        async def importer(link):
+            calls.append(link["event_slug"])
+            return [{"question":"Known market"}], False
+        app=web.Application()
+        imp.setup_market_import(app,session_for=session_for,same_origin=lambda req:req.headers.get("Origin")==origin,
+            json_response=lambda obj,status:web.json_response(obj,status=status),
+            origin=origin,importer=importer)
+        async with TestClient(TestServer(app)) as client:
+            async def test_user(user,account):
+                headers={"Origin":origin}
+                if user is not None:
+                    headers["X-QA-User"]=str(user)
+                return await client.post(imp.PATH,json={"url":EVENT,"account":account},headers=headers)
+            assert (await test_user(None,code(42))).status==401
+            assert (await test_user(77,code(42))).status==503
+            assert (await test_user(42,code(77))).status==409
+            assert not calls
+            assert (await test_user(42,code(42))).status==200
+            assert calls==["match"]
+    asyncio.run(go())
