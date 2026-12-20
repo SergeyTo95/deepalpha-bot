@@ -1,0 +1,96 @@
+name: VELIA Studio tests
+run-name: VELIA Studio tests · ${{ inputs.request_id || github.ref_name }}
+
+on:
+  workflow_dispatch:
+    inputs:
+      request_id:
+        description: Optional VELIA run correlation ID
+        required: false
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: velia-tests-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  evidence:
+    name: Web tests and browser smoke
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Check out the requested revision
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
+      - name: Require the pilot suite on the selected branch
+        run: |
+          if [ ! -f desktop/studio-ci/package-lock.json ]; then
+            echo "::error::Choose the branch containing the VELIA Studio pilot suite."
+            exit 1
+          fi
+      - name: Validate this workflow
+        run: |
+          tool_dir="$(mktemp -d)"
+          curl --fail --silent --show-error --location --max-time 30 \
+            https://github.com/rhysd/actionlint/releases/download/v1.7.10/actionlint_1.7.10_linux_amd64.tar.gz \
+            --output "$tool_dir/actionlint.tgz"
+          printf '%s  %s\n' 'f4c76b71db5755a713e6055cbb0857ed07e103e028bda117817660ebadb4386f' \
+            "$tool_dir/actionlint.tgz" | sha256sum --check
+          tar -xzf "$tool_dir/actionlint.tgz" -C "$tool_dir" actionlint
+          "$tool_dir/actionlint" -color .github/workflows/velia-tests.yml
+      - name: Set up Node.js
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: '24'
+      - name: Record tested commit
+        run: |
+          printf '### Tested commit\n\n`%s`\n' "$GITHUB_SHA" >> "$GITHUB_STEP_SUMMARY"
+          tested_sha="$(git rev-parse HEAD)"
+          test "$tested_sha" = "$GITHUB_SHA"
+          printf 'Checkout verified: `%s`\n' "$tested_sha" >> "$GITHUB_STEP_SUMMARY"
+          mkdir -p desktop/studio-ci/reports
+      - name: Run web tests
+        id: web
+        continue-on-error: true
+        run: |
+          exit_code=0
+          node --test --test-reporter=junit desktop/web/tests/*.test.mjs > "$RUNNER_TEMP/node-junit.xml" || exit_code=$?
+          python3 desktop/studio-ci/normalize-node-junit.py "$RUNNER_TEMP/node-junit.xml" desktop/studio-ci/reports/node.xml
+          exit "$exit_code"
+      - name: Install locked browser-test dependencies
+        working-directory: desktop/studio-ci
+        run: |
+          npm ci --ignore-scripts
+          npm exec -- playwright install --with-deps chromium
+      - name: Test the IT Studio in Chromium
+        id: smoke
+        working-directory: desktop/studio-ci
+        continue-on-error: true
+        run: npm test
+      - name: Publish JUnit results to the GitHub run summary
+        if: ${{ !cancelled() && hashFiles('desktop/studio-ci/reports/*.xml') != '' }}
+        uses: dorny/test-reporter@a43b3a5f7366b97d083190328d2c652e1a8b6aa2 # v3.0.0
+        with:
+          name: VELIA Studio test evidence
+          path: desktop/studio-ci/reports/*.xml
+          reporter: java-junit
+          use-actions-summary: 'true'
+          list-tests: failed
+          list-suites: failed
+          fail-on-error: 'true'
+          fail-on-empty: 'true'
+      - name: Retain browser evidence only if browser tests failed
+        if: ${{ !cancelled() && steps.smoke.outcome == 'failure' }}
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: velia-studio-browser-failures
+          path: desktop/studio-ci/test-results/
+          retention-days: 3
+          if-no-files-found: ignore
+      - name: Require both suites to pass
+        if: ${{ !cancelled() && (steps.web.outcome != 'success' || steps.smoke.outcome != 'success') }}
+        run: exit 1
