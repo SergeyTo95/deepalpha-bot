@@ -12,6 +12,11 @@ separate workers or enforced permission roles. Creating a draft in the UI
 does not call the model or start execution. No new billing, provider, or service
 is added by this release.
 
+Comparison accepts two to five user-provided Git patches against the same base.
+It shows file lists, additions/deletions, binary files and shared paths,
+including both names of a renamed file. It never applies patches, saves or sends
+their content, calls a model, or claims that a shared file will conflict.
+
 The next step is a small, isolated-runner pilot for owned repositories. Pin the
 base commit; use a disposable per-run execution sandbox with a task-specific
 checkout, scoped credentials, no production secrets, time/cost cap, and explicit
