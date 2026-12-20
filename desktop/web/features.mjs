@@ -99,13 +99,42 @@ export async function featureRequest(path, {method = 'GET', data, file, digest, 
 }
 export function researchReportView(item) {
   const report=item?.report || {};
-  const citations=Array.isArray(report.evidence?.citations)?report.evidence.citations:[];
+  const objects=value=>Array.isArray(value)?value.filter(x=>x&&typeof x==='object'&&!Array.isArray(x)):[];
+  const citations=objects(report.evidence?.citations).slice(0,24);
+  const excluded=objects(report.evidence?.excluded_sources).slice(0,20);
+  const assessmentRows=objects(report.evidence?.assessments).slice(0,24);
+  const statuses=new Set(['retracted','no_indexed_retraction','unknown']);
+  const sourceView=source=>{
+    let url=null;
+    try{const parsed=new URL(source.url);if(['https:','http:'].includes(parsed.protocol)&&!parsed.username&&!parsed.password)url=parsed.href;}catch{}
+    return {id:source.source_id,title:source.title || source.doi || 'Source',year:source.published_year || '',url,
+      retraction:statuses.has(source.retraction_status)?source.retraction_status:'unknown',possibleDuplicate:source.possible_duplicate===true};
+  };
+  const sources=citations.map(sourceView);
+  const excludedSources=excluded.map(sourceView).filter(x=>x.retraction==='retracted'&&!sources.some(s=>s.id===x.id));
+  const refs=new Map(sources.filter(s=>typeof s.id==='string'&&s.id).map(s=>[s.id,s]));
+  const assessmentMap=new Map(assessmentRows.filter(a=>refs.has(a.source_id)).map(a=>[a.source_id,a]));
+  const seenQuotes=new Map();
+  const checkable=[];
+  for(const claim of objects(report.evidence?.claim_evidence).slice(0,12)){
+    if(typeof claim.statement!=='string'||!claim.statement.trim()||!Array.isArray(claim.source_ids)||!claim.source_ids.length||
+      claim.source_ids.some(id=>!refs.has(id)||refs.get(id).retraction==='retracted'))continue;
+    const claimRefs=[...new Set(claim.source_ids)].slice(0,12).map(id=>{
+      const span=objects(claim.spans).find(x=>x.source_id===id&&typeof x.quote==='string');
+      let quote=span?.quote.trim()||'';
+      if(quote.length>240||quote.split(/\s+/u).length>20||seenQuotes.has(id)&&seenQuotes.get(id)!==quote)quote='';
+      if(quote)seenQuotes.set(id,quote);
+      return {source:refs.get(id),stance:assessmentMap.get(id)?.stance,quote};
+    });
+    checkable.push({statement:claim.statement,verdict:claim.verdict,rationale:typeof claim.rationale==='string'?claim.rationale:'',
+      refs:claimRefs});
+  }
   return {goal:report.mission?.goal || '',summary:report.conclusion?.summary || '',
     limitations:report.limitations || [],questions:report.open_questions || [],
     boundary:report.conclusion?.boundary || '',
     findings:Array.isArray(report.conclusion?.claim_findings)?report.conclusion.claim_findings:[],
-    assessments:(Array.isArray(report.evidence?.assessments)?report.evidence.assessments:[]).filter(a=>citations.some(c=>c.source_id===a.source_id)).map(a=>({...a,source:citations.find(c=>c.source_id===a.source_id)?.title || a.source_id})),
-    sources:citations.map(source=>{let url=null;try{const parsed=new URL(source.url);if(['https:','http:'].includes(parsed.protocol)&&!parsed.username&&!parsed.password)url=parsed.href;}catch{}return {title:source.title || source.doi || 'Source',year:source.published_year || '',url};})};
+    assessments:assessmentRows.filter(a=>refs.has(a.source_id)).map(a=>({...a,source:refs.get(a.source_id).title})),
+    sources,excludedSources,checkable,staleRetraction:report.conclusion?.stale_retraction===true};
 }
 const MEDICAL_VAULT_KEY='velia-medical-encrypted-v1';
 const vaultEncode=bytes=>{let value='';for(const byte of new Uint8Array(bytes))value+=String.fromCharCode(byte);return btoa(value);};
@@ -199,32 +228,109 @@ function renderMedicalResult(item){
   box.append(button('Скачать результат · JSON',()=>{const url=URL.createObjectURL(new Blob([JSON.stringify(item.result,null,2)],{type:'application/json;charset=utf-8'}));const link=node('a');link.href=url;link.download='VELIA-medical-result.json';box.append(link);link.click();link.remove();setTimeout(()=>URL.revokeObjectURL(url),1000);}));return box;
 }
 export function researchReportJSON(item){return JSON.stringify(item?.report || {},null,2);}
-function renderResearchReport(item) {
+export function renderResearchReport(item) {
   const view=researchReportView(item),box=node('article',undefined,'feature-card research-report');
   const ru=(document.documentElement.lang || navigator.language || '').startsWith('ru');
   box.append(node('h3',view.goal || (ru?'Отчёт исследования':'Research report')));
-  for(const [title,value] of [[ru?'Вывод':'Conclusion',view.summary],[ru?'Ограничения':'Limitations',view.limitations],[ru?'Открытые вопросы':'Open questions',view.questions],[ru?'Границы выводов':'Evidence boundary',view.boundary]]){box.append(node('h4',title),display(value));}
-  if(view.findings.length)box.append(node('h4',ru?'Выводы реестра утверждений':'Claim ledger findings'),display(view.findings));
-  if(view.assessments.length){box.append(node('h4',ru?'Оценка источников':'Source assessment'));for(const assessment of view.assessments){const entry=node('div');entry.append(node('strong',assessment.source),node('p',assessment.notes));box.append(entry);}}
+  const caution=ru?'Исходный вывод скрыт: один из использованных источников отозван. Нужен новый анализ.':'The original conclusion is hidden: a cited source has been retracted. A new analysis is needed.';
+  box.append(node('h4',ru?'Вывод':'Conclusion'),display(view.staleRetraction?caution:view.summary));
+  const sourceRow=(source,stance,quote)=>{
+    const row=node('li',undefined,'research-source-row');
+    row.append(node('strong',source.title+(source.year?' · '+source.year:'')));
+    const states={retracted:ru?'Отозвана. Не использовать как доказательство.':'Retracted. Do not use as evidence.',
+      no_indexed_retraction:ru?'В индексе отметка об отзыве не найдена':'No retraction found in the index',
+      unknown:ru?'Статус отзыва не подтверждён':'Retraction status unverified'};
+    const stances={supports:ru?'Поддерживает':'Supports',challenges:ru?'Оспаривает':'Challenges',
+      mixed:ru?'Смешанные данные':'Mixed',context:ru?'Контекст':'Context',uncertain:ru?'Неясно':'Uncertain'};
+    const status=[states[source.retraction],source.possibleDuplicate?(ru?'Возможный дубль':'Possible duplicate'):'',
+      source.retraction!=='retracted'&&Object.hasOwn(stances,stance)?stances[stance]:''].filter(Boolean).join(' · ');
+    row.append(node('p',status,'field-hint'));
+    if(quote){
+      const snippet=node('blockquote',quote);
+      row.append(node('p',ru?'Фрагмент доступной аннотации (не полный текст)':'Excerpt from the available abstract (not full text)','field-hint'),snippet);
+    }else if(stance!==undefined)row.append(node('p',ru?'Проверенного фрагмента нет.':'No verified excerpt available.','field-hint'));
+    if(source.url){const link=node('a',ru?'Открыть источник':'Open source');link.href=source.url;link.target='_blank';link.rel='noopener noreferrer';row.append(link);}
+    return row;
+  };
+  const why=node('details',undefined,'research-details research-evidence');
+  why.append(node('summary',ru?'На чём основано':'What the findings are based on'));
+  if(!view.checkable.length)why.append(node('p',ru?'В этом отчёте нет проверяемых привязок к отдельным выводам. Общий список источников не подтверждает каждый вывод.':'This report has no verifiable links for individual findings. A source list alone does not verify each finding.'));
+  else{
+    why.append(node('p',ru?'Здесь выводы по литературе. Привязка к источнику не доказывает, что интерпретация верна.':'These are literature findings. A source link does not prove the interpretation is correct.','field-hint'));
+    const verdicts={supported:ru?'Есть поддержка':'Supported',contradicted:ru?'Противоречит данным':'Contradicted',
+      conflicting:ru?'Данные расходятся':'Conflicting',insufficient:ru?'Недостаточно данных':'Insufficient'};
+    for(const claim of view.checkable){
+      const block=node('details',undefined,'research-claim');
+      block.append(node('summary',claim.statement));
+      if(Object.hasOwn(verdicts,claim.verdict))block.append(node('p',verdicts[claim.verdict],'research-verdict'));
+      if(claim.rationale)block.append(node('p',claim.rationale));
+      const list=node('ul',undefined,'research-source-list');
+      for(const {source,stance,quote} of claim.refs)list.append(sourceRow(source,stance??'uncertain',quote));
+      block.append(list);why.append(block);
+    }
+  }
+  box.append(why);
+  const details=node('details',undefined,'research-details');
+  details.append(node('summary',ru?'Ограничения и подробности':'Limitations and details'));
+  for(const [title,value] of [[ru?'Ограничения':'Limitations',view.limitations],[ru?'Открытые вопросы':'Open questions',view.questions],[ru?'Границы выводов':'Evidence boundary',view.boundary]]){details.append(node('h4',title),display(value));}
+  if(view.findings.length)details.append(node('h4',ru?'Выводы реестра утверждений':'Claim ledger findings'),display(view.findings));
+  if(view.assessments.length){details.append(node('h4',ru?'Оценка источников':'Source assessment'));for(const assessment of view.assessments){const entry=node('div');entry.append(node('strong',assessment.source),node('p',assessment.notes));details.append(entry);}}
+  details.append(node('h4',ru?'Источники':'Sources'));
+  if(!view.sources.length)details.append(node('p',ru?'Источники не приложены. Выводы требуют проверки.':'No sources attached. Conclusions need verification.'));
+  else{const list=node('ul',undefined,'research-source-list');for(const source of view.sources)list.append(sourceRow(source));details.append(list);}
+  if(view.excludedSources.length){
+    details.append(node('h4',ru?'Исключённые источники':'Excluded sources'));
+    const list=node('ul',undefined,'research-source-list');
+    for(const source of view.excludedSources)list.append(sourceRow(source));
+    details.append(list);
+  }
+  box.append(details);
   const readable=button(ru?'Скачать отчёт':'Download report',()=>{
     const list=value=>Array.isArray(value)?value:value?[value]:[];
     const text=value=>typeof value==='object'&&value!==null ? Object.entries(value).filter(([k])=>!hiddenKeys.has(k)).map(([k,v])=>(labels[k]||k.replaceAll('_',' '))+': '+(typeof v==='object'?JSON.stringify(v):String(v))).join('; ') : String(value);
-    const lines=['# '+(view.goal || 'VELIA Research'), '', '## '+(ru?'Вывод':'Conclusion'), view.summary,
+    const lines=['# '+(view.goal || 'VELIA Research'), '', '## '+(ru?'Вывод':'Conclusion'), (view.staleRetraction?caution:view.summary),
       '', '## '+(ru?'Ограничения':'Limitations'), ...list(view.limitations).map(v=>'- '+text(v)),
       '', '## '+(ru?'Открытые вопросы':'Open questions'), ...list(view.questions).map(v=>'- '+text(v)),
       '', view.boundary, '', '## '+(ru?'Подробные выводы':'Detailed findings'), ...view.findings.map(v=>'- '+text(v)),
       '', '## '+(ru?'Оценка источников':'Source assessments'), ...view.assessments.map(v=>'- '+v.source+': '+(v.notes||'')),
+      '', '## '+(ru?'На чём основано':'What the findings are based on'),
+      ...view.checkable.flatMap(c=>['- '+c.statement,...c.refs.map(r=>'  - '+r.source.title+(r.source.url?' — '+r.source.url:'')+(r.quote?' · '+(ru?'Аннотация: ':'Abstract: ')+r.quote:''))]),
       '', '## '+(ru?'Источники':'Sources'),
-      ...view.sources.map(v=>'- '+v.title+(v.year?' ('+v.year+')':'')+(v.url?' — '+v.url:''))];
+      ...[...view.sources,...view.excludedSources].map(v=>'- '+v.title+(v.year?' ('+v.year+')':'')+(v.retraction==='retracted'?(ru?' [отозвана]':' [retracted]'):'')+(v.url?' — '+v.url:''))];
     const url=URL.createObjectURL(new Blob([lines.join('\n')],{type:'text/markdown;charset=utf-8'}));
     const link=node('a');link.href=url;link.download='VELIA-research-report.md';box.append(link);link.click();link.remove();setTimeout(()=>URL.revokeObjectURL(url),1000);
   });box.append(readable);
   const download=button(ru?'Скачать отчёт · JSON':'Download report · JSON',()=>{const url=URL.createObjectURL(new Blob([researchReportJSON(item)],{type:'application/json;charset=utf-8'}));const link=node('a');link.href=url;link.download='VELIA-research-report.json';box.append(link);link.click();link.remove();setTimeout(()=>URL.revokeObjectURL(url),1000);});box.append(download);
-  box.append(node('h4',ru?'Источники':'Sources'));
-  if(!view.sources.length)box.append(node('p',ru?'Источники не приложены. Выводы требуют проверки.':'No sources attached. Conclusions need verification.'));
-  for(const source of view.sources){const row=node('p');row.append(node('span',source.title+(source.year?' · '+source.year:'')));if(source.url){const link=node('a',ru?' Открыть источник':' Open source');link.href=source.url;link.target='_blank';link.rel='noopener noreferrer';row.append(link);}box.append(row);}
-  box.append(node('small',ru?'Список источников сам по себе не подтверждает каждый вывод.':'A source list alone does not verify every conclusion.'));
   return box;
+}
+export function researchArticlePanel(isCurrent=()=>true) {
+  const ru=(document.documentElement.lang||navigator.language||'').startsWith('ru');
+  const panel=node('details',undefined,'research-details feature-card');
+  const picker=node('input');picker.type='file';picker.accept='.html,.htm,text/html';picker.setAttribute('aria-label',ru?'Локальная HTML-страница':'Local HTML page');
+  const status=node('p',undefined,'field-hint');status.setAttribute('role','status');
+  const output=node('textarea');output.rows=8;output.readOnly=true;output.hidden=true;
+  output.setAttribute('aria-label',ru?'Извлечённый текст':'Extracted text');
+  const clear=button(ru?'Очистить':'Clear',()=>{revision++;picker.value='';output.value='';output.hidden=true;clear.hidden=true;status.textContent='';});clear.hidden=true;
+  let revision=0;
+  picker.onchange=async()=>{
+    const file=picker.files?.[0], current=++revision;
+    output.hidden=true;output.value='';clear.hidden=!file;status.textContent='';
+    if(!file)return;
+    try{
+      if(!/\.html?$/iu.test(file.name)||!file.size||file.size>512*1024)throw Error('invalid-file');
+      const {extractResearchArticle}=await import('./research-article.mjs');
+      const article=extractResearchArticle(await file.text(),document);
+      if(current!==revision||!isCurrent()||!panel.isConnected)return;
+      if(!article){status.textContent=ru?'Основной текст не найден.':'No article text found.';return;}
+      output.value=article.text;output.hidden=false;
+      status.textContent=article.truncated?(ru?'Показаны первые 16 000 символов.':'Showing the first 16,000 characters.'):'';
+    }catch{
+      if(current===revision&&isCurrent()&&panel.isConnected)status.textContent=ru?'Не удалось извлечь текст. Выбери HTML-файл до 512 КБ без сложного оформления.':'Could not extract text. Choose a simpler HTML file up to 512 KB.';
+    }
+  };
+  panel.append(node('summary',ru?'Извлечь текст статьи':'Extract article text'),
+    node('p',ru?'Открой сохранённую HTML-страницу. Текст остаётся в этой вкладке, файл никуда не отправляется.':'Open a saved HTML page. The text stays in this tab; the file is not uploaded.','field-hint'),picker,status,output,clear);
+  return panel;
 }
 const node = (tag, text, cls) => {const n = document.createElement(tag); if (text !== undefined) n.textContent = text; if (cls) n.className = cls; return n;};
 const button = (text, action) => {const b = node('button', text); b.type = 'button'; b.onclick = action; return b;};
@@ -721,6 +827,7 @@ export function setupFeatures({editSiteLanguage=()=>{},notebook,pulse,webPush,op
     const list=node('div',undefined,'research-list');
     const archive=node('div');
     const intro=node('section',undefined,'feature-card ux-intro');intro.append(node('h3',name==='research'?'Начать исследование':'Задать вопрос о здоровье'),node('p',name==='research'?'Опиши вопрос в общем чате. Здесь будут сохранённые исследования.':'Опиши вопрос или прикрепи медицинский документ в общем чате. ИИ может ошибаться и не заменяет врача.'));const go=button('Перейти в чат',close);go.classList.add('feature-primary');intro.append(go);body.replaceChildren(intro,node('h2','Мои материалы'),list,archive);
+    if(name==='research')body.append(researchArticlePanel(()=>ticket===epoch));
     const linked=new Set();
     async function page(offset=0) {
       const data=await call(`chat-topics?kind=${name}&offset=${offset}`);

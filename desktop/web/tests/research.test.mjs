@@ -26,3 +26,25 @@ test('specialist routing distinguishes an action, attached evidence and a normal
   assert.equal(chatSpecialty('Сравни два лабораторных показателя'), 'lab');
   assert.equal(chatSpecialty('А теперь объясни проще'), null);
 });
+
+test('report shows only explicitly linked findings and flags retracted sources',()=>{
+ const item={report:{conclusion:{stale_retraction:true},evidence:{
+  citations:[{source_id:'a',title:'A',retraction_status:'no_indexed_retraction'},
+   {source_id:'b',title:'B',possible_duplicate:true,retraction_status:'retracted'}],
+  excluded_sources:[{source_id:'c',title:'C',retraction_status:'retracted'}],
+  assessments:[{source_id:'a',stance:'challenges'}],
+  claim_evidence:[
+   {statement:'Retained',verdict:'conflicting',source_ids:['a','a'],spans:[{source_id:'a',quote:'A short verified excerpt.'},{source_id:'invented',quote:'An invented quote.'}]},
+   {statement:'Invalid',source_ids:['a','missing']},
+   {statement:'Withdrawn',source_ids:['a','b']},
+  ],
+ }}};
+ const view=researchReportView(item);
+ assert.equal(view.staleRetraction,true);
+ assert.equal(view.checkable.length,1);
+ assert.equal(view.checkable[0].refs.length,1);
+ assert.equal(view.checkable[0].refs[0].quote,'A short verified excerpt.');
+ assert.equal(view.checkable[0].refs[0].stance,'challenges');
+ assert.equal(view.sources[1].possibleDuplicate,true);
+ assert.deepEqual(view.excludedSources.map(x=>x.id),['c']);
+});

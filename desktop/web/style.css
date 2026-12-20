@@ -1623,6 +1623,15 @@ dialog::backdrop {
 .research-run progress{width:100%;height:8px;accent-color:var(--text)}
 .research-report h4{margin:24px 0 10px;font-size:14px}
 .research-report a{display:inline-block;padding:8px 0;overflow-wrap:anywhere}
+.research-evidence summary,.research-claim summary{overflow-wrap:anywhere}
+.research-claim{padding:0 0 0 12px;border-inline-start:2px solid var(--border);margin-block:8px}
+.research-claim[open]{padding-block-end:8px}
+.research-verdict{font-weight:650}
+.research-source-list{padding-inline-start:18px;margin-block:8px}
+.research-source-row{padding-block:8px;overflow-wrap:anywhere}
+.research-source-row + .research-source-row{border-top:1px solid var(--border)}
+.research-source-row p{margin:3px 0}
+.research-source-row blockquote{margin:7px 0;padding-inline-start:10px;border-inline-start:2px solid var(--border)}
 .research-report small{display:block;color:var(--muted);line-height:1.6;margin-top:20px}
 .research-body button:focus-visible,.research-details summary:focus-visible{outline:2px solid var(--text);outline-offset:4px}
 @media(max-width:640px){.research-body .feature-actions{display:grid;grid-template-columns:1fr}.research-body button{min-height:44px}.research-intro{border-radius:16px}.research-body .feature-card{overflow-wrap:anywhere}}
