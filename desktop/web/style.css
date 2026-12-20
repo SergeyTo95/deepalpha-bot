@@ -2631,3 +2631,5 @@ dialog::backdrop {
 .medical-body .feature-card label.medical-journal-entry { display:grid; grid-template-columns:1.2rem minmax(0,1fr); align-items:start; gap:.25rem .65rem; overflow-wrap:anywhere; }
 .medical-body .feature-card label.medical-journal-entry input { width:auto; margin:.2rem 0; }
 .medical-body .feature-card label.medical-journal-entry small { grid-column:2; }
+
+.diet-photo-preview:not([hidden]) { display: block; width: auto; max-width: 100%; height: auto; max-height: 12rem; object-fit: contain; border-radius: .75rem; margin-block: .75rem; }

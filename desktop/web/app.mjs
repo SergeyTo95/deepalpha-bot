@@ -501,7 +501,14 @@ secretaryModel:(messages,signal)=>{
   toast('Черновик проекта открыт. Проверь и отправь его Велии.');
 },taskState:()=>profile?.background_tasks?background:null,
   prepareTask:()=>{const selected=['velia-quantum','velia-pro'].includes(model)?model:profile?.models?.find(id=>['velia-quantum','velia-pro'].includes(id));if(!selected){toast('Фоновые поручения сейчас недоступны.');return;}features.close();setAgentMode(false,true);setModel(selected);background.prepare(selected);$('prompt').focus();toast('Напиши задачу — результат появится в этом диалоге и в разделе «Задачи».');},
-  onUnauthorized:()=>{lockHistory();profile=null;guest=null;notifyAuthChange('lock');render();openAuth();},signedIn:()=>!!profile,openAuth,toast,isBusy:()=>busy,voiceSettings:voice.settings,openImage:fileTools.openImage,openNutritionCenter,prepareMedicalChat:async prompt=>{if(busy)throw new Error('Дождись завершения ответа.');if(!profile?.models?.includes(model))throw new Error('Выбранная модель сейчас недоступна.');if(selectedFiles.length||$('prompt').value.trim())throw new Error('Сначала сохрани или отправь текущий черновик в чате.');newChat();setAgentMode(false,true);medicalDraftMode=true;$('prompt').value=prompt;resizePrompt();$('prompt').focus();toast('Проверь черновик. Ничего не отправлено.');},openTopic,openConversation:async c=>{await syncHistory();const chat=chats.find(x=>x.id===c.id);if(chat)await openChat(chat);}});
+  onUnauthorized:()=>{lockHistory();profile=null;guest=null;notifyAuthChange('lock');render();openAuth();},signedIn:()=>!!profile,openAuth,toast,isBusy:()=>busy,voiceSettings:voice.settings,openImage:fileTools.openImage,openNutritionCenter,prepareMedicalChat:async (prompt,photo)=>{if(busy)throw new Error('Дождись завершения ответа.');if(!profile?.models?.includes(model))throw new Error('Выбранная модель сейчас недоступна.');if(selectedFiles.length||$('prompt').value.trim())throw new Error('Сначала сохрани или отправь текущий черновик в чате.');
+    if(photo&&((model!=='velia-pro'&&!profile.selected_model_inputs)||(model==='velia-quantum'&&!profile.quantum_attachments)))throw new Error('Выбери модель Велии, которая принимает фото.');
+    const file=photo?prepareFile(photo):null;
+    newChat();setAgentMode(false,true);medicalDraftMode=file?'diet-photo':true;
+    $('prompt').value=prompt;
+    // Do not use speculative upload for medical photos. Only Send uploads.
+    if(file){selectedFiles=[{file,key:crypto.randomUUID(),dietPhoto:true}];filePreview();}
+    resizePrompt();$('prompt').focus();toast('Проверь черновик. Ничего не отправлено.');},openTopic,openConversation:async c=>{await syncHistory();const chat=chats.find(x=>x.id===c.id);if(chat)await openChat(chat);}});
 function refreshSiteLocale(locale,device=false,remember=false){
   applyLocale(locale,{device,remember});
   featureMenu.localize();
@@ -2273,6 +2280,7 @@ async function generate(retry = false, voiceTurn = false) {
   if (busy || !ready) return;
   const nutritionTurn=current()?.nutritionCenter===true;
   const medicalGuided=medicalDraftMode||current()?.medicalNoSearch===true;
+  if(!retry&&medicalDraftMode==='diet-photo'&&(selectedFiles.length!==1||!selectedFiles[0]?.dietPhoto)){toast('Для разбора вернись в «Здоровье → Диета» и выбери одно фото еды.');return;}
   if(medicalGuided&&(!profile||model===EXTERNAL_MODEL||agentMode)){toast('Для медицинского диалога выбери обычную модель Велии.');return;}
   const requestedText=retry?(current()?.messages?.filter(m=>m.role==='user').at(-1)?.content||''):$('prompt').value;
   companyChatLink=siteChatLink=null;
@@ -2551,15 +2559,15 @@ async function generate(retry = false, voiceTurn = false) {
       return;
     }
     if(specialty==='medical_document')chat.medicalNoSearch=true;
-    medicalDraftMode=false;
     const attachments = [], filesForTurn = selectedFiles.slice();
     if (filesForTurn.length&&!mapTurn) {
       if (!profile || agentMode || !chat.remote) {toast("Для файлов открой обычный диалог после входа.");return;}
       abort = new AbortController();
       setBusy(true);
-      try {for(const item of filesForTurn){$("generation-status").textContent=(item.file.type.startsWith("image/")?"Анализирую фото «":"Читаю файл «")+shortFileName(item.file.name,22)+"»…";const analysis=item.file.type.startsWith("image/")?imageAnalysisMode(text):"auto";const r=await preparedOrUpload(item,chat,analysis,abort.signal);attachments.push(r.attachment.id);fileTools.remember(r.attachment.id,item.file);}}
+      try {for(const item of filesForTurn){$("generation-status").textContent=(item.file.type.startsWith("image/")?"Анализирую фото «":"Читаю файл «")+shortFileName(item.file.name,22)+"»…";const analysis=item.dietPhoto?"detail":item.file.type.startsWith("image/")?imageAnalysisMode(text):"auto";const r=await preparedOrUpload(item,chat,analysis,abort.signal);attachments.push(r.attachment.id);fileTools.remember(r.attachment.id,item.file);}}
       catch(error){toast(error.name==="AbortError"?"Отправка остановлена.":error.message);return;}finally{abort=null;setBusy(false);$("generation-status").textContent="";}
     }
+    medicalDraftMode=false;
     chat.messages.push({ role: "user", content: text, attachmentIds:attachments, fileNames:filesForTurn.map(x=>x.file.name), requestId: crypto.randomUUID(),
       internet: !nutritionTurn && !localNoteDraft && !agentMode && internetAvailable && !chat.medicalNoSearch && !chat.miniAppPrivate && !chat.missionPrivate, agent: agentMode, sentAt:Date.now(), specialty });
     if(!mapTurn)for(const item of filesForTurn)item.consumed=true;
