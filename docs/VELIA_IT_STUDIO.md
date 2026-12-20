@@ -33,3 +33,11 @@ status and recent workspace runs. It shows workspaces containing the selected
 repository and at most five recent runs for the chosen workspace, displaying
 only runs containing tasks for the current repository. Dates use device time.
 The screen does not create jobs, enable execution flags, publish, or poll.
+
+**Preview** opens a local HTML file (up to 256 KiB) or pasted markup and shows
+the static layout at 390, 768 or 1280 px. It retains standard markup and inline
+CSS, plus embedded raster images. It is not a live app test: source scripts,
+external resources, links and form submissions do not run. The input crosses
+only a browser message channel to a first-party sandbox; the server serves the
+fixed renderer and never receives the HTML. Changing projects clears the file
+and the preview. No browser agent or paid service is required.

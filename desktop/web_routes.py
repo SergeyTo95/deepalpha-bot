@@ -653,6 +653,28 @@ def setup_web_routes(app, *, origin, upstream, authenticate, allowed, valid_sess
         response.content_type = mime
         return response
 
+    async def it_preview_frame(_request):
+        # This document only runs the first-party renderer. It cannot fetch network resources.
+        import base64
+        import hashlib
+
+        script = (STATIC / "it-preview-frame.js").read_text(encoding="utf-8")
+        digest = base64.b64encode(hashlib.sha256(script.encode("utf-8")).digest()).decode("ascii")
+        policy = (
+            f"default-src 'none'; script-src 'sha256-{digest}'; style-src 'unsafe-inline'; "
+            "img-src data:; frame-ancestors 'self'; base-uri 'none'; form-action 'none'; "
+            "sandbox allow-scripts"
+        )
+        html = '<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">' \
+            '<title>VELIA layout preview</title><body><script>' + script + '</script></body>'
+        return web.Response(text=html, content_type="text/html", headers={
+            "Content-Security-Policy": policy,
+            "Cache-Control": "no-store",
+            "Referrer-Policy": "no-referrer",
+            "X-Content-Type-Options": "nosniff",
+            "X-Robots-Tag": "noindex, nofollow",
+        })
+
     async def asset(request):
         name = {"/privacy":"privacy.html", "/terms":"terms.html", "/pricing":"pricing.html", "/content-policy":"content-policy.html", "/thanks":"thanks.html", "/check":"check.html"}.get(
             request.path, request.match_info.get("name", "index.html"))
@@ -738,6 +760,7 @@ def setup_web_routes(app, *, origin, upstream, authenticate, allowed, valid_sess
     app.router.add_get("/thanks", asset)
     app.router.add_get("/check", asset)
     app.router.add_get("/web/vis/{asset:.+}", company_visual_asset)
+    app.router.add_get("/web/it-preview-frame.html", it_preview_frame)
     app.router.add_get("/web/{name}", asset)
     app.router.add_get(r"/{name:velia-sw\.js|manifest\.webmanifest}", asset)
     app.router.add_get("/web-api/v1/session", current)

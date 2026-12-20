@@ -1,3 +1,4 @@
+import {mountStudioPreview} from './it-studio-preview.mjs';
 import {mountStudioTeam} from './it-studio-team.mjs';
 import {mountDiffCompare} from './it-diff-compare.mjs';
 /** Studio composes existing repository tools. No new runner, credentials, or background jobs. */
@@ -5,7 +6,7 @@ const text = {
  ru: {pick:'Репозиторий', empty:'Добавь репозиторий, которому ты разрешил доступ в GitHub.', choose:'Выбери репозиторий',
    loading:'Загружаю…', reload:'Обновить репозитории', flow:'Задачи → тесты → ревью → решение о слиянии.',
    permissions:'Открытие студии не меняет код, не запускает агентов и не публикует изменения.',
-   branch:'Ветка', noBranch:'Ветка не выбрана', work:'Задачи', team:'ИИ-команда', tests:'Тесты', review:'Ревью PR', compare:'Сравнение изменений', shell:'Cloud Shell',
+   branch:'Ветка', noBranch:'Ветка не выбрана', work:'Задачи', team:'ИИ-команда', preview:'Предпросмотр', tests:'Тесты', review:'Ревью PR', compare:'Сравнение изменений', shell:'Cloud Shell',
    loadError:'Не удалось загрузить раздел. Проверь подключение и повтори.', retry:'Повторить',
    roleHelp:'Это шаблоны задач для текущего агента. Они не запускают отдельные модели.',
    roleTitle:'Подготовить задачу по роли', role:'Роль', goal:'Что должно измениться', criteria:'Как проверить результат',
@@ -15,7 +16,7 @@ const text = {
  en: {pick:'Repository',empty:'Add a repository you have authorized in GitHub.',choose:'Select a repository',
    loading:'Loading…',reload:'Refresh repositories',flow:'Tasks → tests → review → merge decision.',
    permissions:'Opening the studio does not change code, start agents, or publish updates.',
-   branch:'Branch',noBranch:'No branch selected',work:'Tasks',team:'AI team',tests:'Tests',review:'PR review',compare:'Compare changes',shell:'Cloud Shell',
+   branch:'Branch',noBranch:'No branch selected',work:'Tasks',team:'AI team',preview:'Preview',tests:'Tests',review:'PR review',compare:'Compare changes',shell:'Cloud Shell',
    loadError:'Could not load this section. Check the connection and retry.',retry:'Retry',
    roleHelp:'These are task templates for the current agent. They do not start separate models.',
    roleTitle:'Draft a task by role',role:'Role',goal:'What should change',criteria:'How to verify the result',
@@ -53,7 +54,7 @@ export function visibleStudioTools(p,reviewEnabled){
  if(!/^[a-zA-Z0-9_.-]+\/[a-zA-Z0-9_.-]+$/u.test(p?.repository_full_name||''))return result;
  result.push('tests');
  if(reviewEnabled===true)result.push('review');
- result.push('compare','team');
+ result.push('compare','team','preview');
  if(p.private===false)result.push('shell');
  return result;
 }
@@ -145,6 +146,7 @@ export async function mountItStudio(root,{element,button,signal,request,mountGit
    entry.region.replaceChildren(element('p',t.loading,'feature-help'));
    try{
     if(entry.key==='compare')mountDiffCompare(entry.region,{element,button,locale});
+    else if(entry.key==='preview')mountStudioPreview(entry.region,{element,button,locale,signal:privateSignal});
     else if(entry.key==='team')mountStudioTeam(entry.region,{element,button,locale,request,signal:privateSignal,projectId:id});
     else await handlers[entry.key](entry.region,p,privateSignal);
    }
