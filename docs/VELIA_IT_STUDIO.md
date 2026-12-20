@@ -26,3 +26,10 @@ cost and showing that the ordinary single-run path works reliably.
 
 [NovaCode](https://github.com/neuralforgeone/Nova-Code) informed the product layout.
 No NovaCode source, desktop binary, or dependencies are included.
+
+The AI Team tab observes the existing Software Factory rather than running a
+second agent system. It uses authenticated GET routes for role catalog, rollout
+status and recent workspace runs. It shows workspaces containing the selected
+repository and at most five recent runs for the chosen workspace, displaying
+only runs containing tasks for the current repository. Dates use device time.
+The screen does not create jobs, enable execution flags, publish, or poll.

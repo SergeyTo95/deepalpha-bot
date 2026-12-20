@@ -15,9 +15,9 @@ test('private or unknown repositories never get Cloud Shell',()=>{
  const good={id:7,repository_full_name:'me/repo'};
  assert.equal(repositoryKey(good),'7');
  assert.equal(repositoryKey({id:'repo/../../x'}),'');
- assert.deepEqual(visibleStudioTools(good,true),['work','tests','review','compare']);
- assert.deepEqual(visibleStudioTools({...good,private:true},false),['work','tests','compare']);
- assert.deepEqual(visibleStudioTools({...good,private:false},false),['work','tests','compare','shell']);
+ assert.deepEqual(visibleStudioTools(good,true),['work','tests','review','compare','team']);
+ assert.deepEqual(visibleStudioTools({...good,private:true},false),['work','tests','compare','team']);
+ assert.deepEqual(visibleStudioTools({...good,private:false},false),['work','tests','compare','team','shell']);
  assert.deepEqual(visibleStudioTools({...good,repository_full_name:'https://evil.invalid/me/repo',private:false},true),['work']);
 });
 test('roles are editable briefs, not execution; require success criteria',()=>{
