@@ -68,6 +68,17 @@ export function companyGettingStarted(template,role,state={}){
   {id:'shifts',title:'Настроить рабочие часы',hint:'Диспетчер сможет подбирать окно по графику команды, а не только по броням.'});
  return steps;
 }
+// Choose one existing destination for the first screen; no new work is started.
+export function companyTodayAction({manages=false,workday=false,next=null,decisions=0,late=0,today=0,priority=0}={}){
+ if(manages){
+  if(decisions>0)return 'decisions';
+  if(late>0)return 'late';
+  if(today>0)return 'today';
+  return next?'setup':'assign';
+ }
+ if(workday&&(!next||priority>0))return 'workday';
+ return next?'setup':'overview';
+}
 const zoneOf=()=>Intl.DateTimeFormat().resolvedOptions().timeZone||'UTC';
 const accountCode=/^[a-f0-9]{24}$/u;
 const pathId=id=>encodeURIComponent(String(id));
@@ -2619,37 +2630,60 @@ export function mountCompanyWorkspace(root,{account,currentAccount,signal,isCurr
    hasInvites:Array.isArray(packet.invites)&&packet.invites.length>0,
    hasSchedules:Object.values(schedules).some(x=>x?.days&&Object.keys(x.days).length>0)});
   const next=steps.find(step=>({record:mainForm,invite:inviteForm,invitePending:pendingInvites,shifts}[step.id]));
-  const firstActions=card('Сегодня');firstActions.classList.add('company-today');
+  const firstActions=card(manages?'Компания сегодня':myDay?'Мой день':'Компания сегодня');
+  firstActions.classList.add('company-today');
   const actionRows=el('div',undefined,'company-today-rows');
   const extra=folds(manages?'Подробная сводка':'Общие дела на сегодня');
   const summaryRow=(label,count,target)=>{
    const row=btn('',()=>typeof target==='function'?target():jump(target));row.className='company-today-row';
    row.append(el('span',label),el('strong',String(count)));actionRows.append(row);
   };
+  const late=manages?records.filter(r=>r.kind==='task'&&r.status!=='done'&&Date.parse(r.due_at||'')<Date.now()):[];
+  const own=myDay?companyWorkday(records,packet.member_id,zone):null;
+  const priority=own?.priority.length||0;
+  const showToday=()=>{
+   briefResults('Сегодня',brief.today,'На сегодня ничего не запланировано.');jump(briefCard);
+  };
+  const showLate=()=>{
+   briefResults('Просроченные задачи',late,'Просроченных задач нет.');jump(briefCard);
+  };
+  const setup=next?{title:next.title,hint:next.hint,run:()=>jump({record:mainForm,invite:inviteForm,invitePending:pendingInvites,shifts}[next.id])}:null;
+  const options={
+   decisions:{title:'Открыть вопросы',metric:'Ждут решения: '+need.length,hint:'Запросы о помощи, переносы сроков и результаты на проверке.',run:()=>jump(center)},
+   late:{title:'Открыть просроченные задачи',metric:'Просрочено: '+late.length,hint:'Посмотри, что не успели завершить и у кого эти задачи.',run:showLate},
+   today:{title:'Открыть дела на сегодня',metric:'Запланировано на сегодня: '+brief.today.length,hint:'Задачи и другие записи, срок которых приходится на сегодня.',run:showToday},
+   workday:{title:'Открыть мои дела',metric:priority?'Сегодня и просрочено: '+priority:'На сегодня срочных дел нет',
+    hint:'Здесь твои задачи, ответы руководителя и ближайшие сроки.',run:()=>jump(myDay)},
+   setup,
+   assign:{title:'Поставить задачу',hint:'Например, «Подготовить отчёт к пятнице». Укажи ответственного и срок.',run:openAssignment},
+   overview:{title:'Открыть общую сводку',metric:'Запланировано на сегодня: '+brief.today.length,run:showToday},
+  };
+  const mainKey=companyTodayAction({manages,workday:Boolean(myDay),next,decisions:need.length,late:late.length,today:brief.today.length,priority});
+  const main=options[mainKey];
+  const focus=el('div',undefined,'company-today-focus'),focusCopy=el('div',undefined,'company-today-copy');
+  if(main.metric)focusCopy.append(el('p',main.metric,'company-today-metric'));
+  if(main.hint)focusCopy.append(el('p',main.hint,'field-hint'));
+  const primary=btn(main.title,main.run);primary.className='feature-primary company-today-primary';
+  focus.append(focusCopy,primary);firstActions.append(focus);
+
   if(manages){
-   const late=records.filter(r=>r.kind==='task'&&r.status!=='done'&&Date.parse(r.due_at||'')<Date.now());
-   summaryRow('На сегодня',brief.today.length,()=>{
-    briefResults('Сегодня',brief.today,'На сегодня ничего не запланировано.');jump(briefCard);
-   });
-   summaryRow('Просроченные задачи',late.length,()=>{
-    briefResults('Просроченные задачи',late,'Просроченных задач нет.');jump(briefCard);
-   });
    summaryRow('Ждут решения',need.length,center);
+   summaryRow('Просроченные задачи',late.length,showLate);
+   summaryRow('На сегодня',brief.today.length,showToday);
   }else if(myDay){
-   const own=companyWorkday(records,packet.member_id,zone);
-   summaryRow('Дела на сегодня и просроченные',own.priority.length,myDay);
+   summaryRow('Мои дела на сегодня и просроченные',priority,myDay);
    summaryRow('Мои запросы ждут ответа',companyWorkAnswers(records,packet.member_id).waiting.length,answers);
-  }else summaryRow('На сегодня',brief.today.length,extra);
-  firstActions.append(actionRows);
-  if(next){
-   const {title,hint,id}=next,target={record:mainForm,invite:inviteForm,invitePending:pendingInvites,shifts}[id];
-   const button=btn(title,()=>jump(target));button.className='feature-primary';
-   const n=el('div',undefined,'company-next-action');n.append(el('p','Следующий шаг','field-hint'),button,el('p',hint,'field-hint'));firstActions.append(n);
-  }
+  }else summaryRow('На сегодня',brief.today.length,showToday);
+
   extra.classList.add('company-panel','company-brief-details');
+  extra.append(actionRows);
+  const otherActions=el('div',undefined,'feature-actions company-today-shortcuts');
+  if(setup&&mainKey!=='setup')otherActions.append(btn(setup.title,setup.run));
+  if(industryPanel)otherActions.append(btn('Отраслевой процесс',()=>jump(industryPanel)));
+  if(devEnabled&&releasePanel)otherActions.append(btn('Что с релизом?',()=>jump(releasePanel)));
+  if(otherActions.childElementCount)extra.append(otherActions);
   extra.append(briefCard,...[center,helpDesk,deadlineDesk,reviewDesk].filter(Boolean));
-  if(industryPanel)firstActions.append(btn('Отраслевой процесс',()=>jump(industryPanel)));
-  if(devEnabled&&releasePanel)firstActions.append(btn('Что с релизом?',()=>jump(releasePanel)));
+  today.append(firstActions);
   if(transferResult?.company===company.id){
    const imported=card('Задачи из чата');
    for(const id of transferResult.ids){
@@ -2658,7 +2692,7 @@ export function mountCompanyWorkspace(root,{account,currentAccount,signal,isCurr
    }
    today.append(imported);
   }
-  today.append(firstActions,extra);
+  today.append(extra);
 
   for(const node of [center,answers,myDay,dailyDigest,helpDesk,deadlineDesk,reviewDesk,dispatch,board,calendar,shifts,payments,economics,editorial,contracts,visual,plan,aiDraft]){
    if(node?.tagName==='DETAILS')node.classList.add('company-panel');

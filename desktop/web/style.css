@@ -2371,7 +2371,17 @@ dialog::backdrop {
 .company-shell .company-view { min-width: 0; overflow-wrap: anywhere; }
 .company-shell .company-view .feature-card { border-radius: 14px; }
 .company-shell .company-today { margin-bottom: 8px; padding: 14px 16px; }
-.company-today h3 { margin: 0 0 5px; }
+.company-today > h3 { margin: 0 0 12px; font-size: clamp(18px, 4vw, 23px); }
+.company-today-focus { display: flex; flex-wrap: wrap; align-items: center; gap: 12px 20px; }
+.company-today-copy { flex: 1 1 230px; min-width: 0; display: grid; gap: 5px; }
+.company-today-copy > p { margin: 0; }
+.company-today-metric { font-weight: 680; }
+.company-shell button.company-today-primary { min-height: 44px; max-width: 100%; white-space: normal; }
+.company-today-shortcuts { margin-block: 10px; }
+.company-today-shortcuts > button { min-height: 44px; max-width: 100%; white-space: normal; }
+@media (max-width: 540px) {
+  .company-shell button.company-today-primary { width: 100%; }
+}
 .company-today-rows { display: grid; }
 .company-shell button.company-today-row {
   display: grid; grid-template-columns: minmax(0,1fr) auto; align-items: center; gap: 10px;
@@ -2379,9 +2389,6 @@ dialog::backdrop {
   padding: 6px 0; text-align: start; background: transparent; white-space: normal;
 }
 .company-today-row > strong { font-variant-numeric: tabular-nums; padding-inline-end: 2px; }
-.company-next-action { margin-block-start: 13px; display: grid; gap: 7px; justify-items: start; }
-.company-next-action p { margin: 0; }
-.company-next-action > button { margin-block: 2px; }
 .company-shell .company-sections > button.company-nav-new { position: relative; padding-inline-end: 8px; }
 .company-nav-new::after {
   content: ''; position: absolute; inset-block-start: 6px; inset-inline-end: 6px;
