@@ -363,14 +363,14 @@ export function setupFeatures({editSiteLanguage=()=>{},notebook,pulse,webPush,op
     try {
       if(name==='it-studio'){
         const active=controller.signal,account=secretaryAccount();
-        const {mountItStudio,mountRoleDraft}=await import('./it-studio.mjs');
+        const {mountItStudio,mountRoleDraft,mountScreenshotTaskDraft}=await import('./it-studio.mjs');
         active.throwIfAborted();
         if(ticket!==epoch||!signedIn()||secretaryAccount()!==account)return;
         const scoped=(project,signal)=>({project,request:call,signal,element:node,button});
         await mountItStudio(body,{element:node,button,request:call,signal:active,locale:uiLocale(),selectedId:draft.repositoryId,
           mountGithub:(host,opts)=>mountGithubRepositories(host,{...opts,call,toast}),
           handlers:{
-            work:(host,project,signal)=>development(host,project,{signal,mountRoleDraft}),
+            work:(host,project,signal)=>development(host,project,{signal,mountRoleDraft,mountScreenshotTaskDraft}),
             tests:(host,project,signal)=>mountProjectTests(host,scoped(project,signal)),
             review:(host,project,signal)=>mountPullRequestReview(host,{...scoped(project,signal),confirmPublish:message=>confirm(message)}),
             shell:(host,project,signal)=>host.replaceChildren(node('p',uiLocale()==='ru'?'Откроется внешний редактор для публичного репозитория.':'Opens an external editor for the public repository.','feature-help'),
@@ -888,7 +888,7 @@ export function setupFeatures({editSiteLanguage=()=>{},notebook,pulse,webPush,op
     };
     if(resourceId)await detail({id:resourceId},list);
   }
-  async function development(body, project,{signal=controller?.signal,mountRoleDraft=null}={}) {
+  async function development(body, project,{signal=controller?.signal,mountRoleDraft=null,mountScreenshotTaskDraft=null}={}) {
     const ticket=epoch;
     const live=()=>ticket===epoch&&!signal?.aborted&&body.isConnected;
     const request=(path,opts={})=>call(path,{...opts,signal});
@@ -936,6 +936,7 @@ export function setupFeatures({editSiteLanguage=()=>{},notebook,pulse,webPush,op
         });
         if(mountRoleDraft&&mission.status==='paused')mountRoleDraft(taskForm,{element:node,button,locale:uiLocale()});
         card.append(taskForm);
+        if(mountScreenshotTaskDraft&&mission.status==='paused')mountScreenshotTaskDraft(card,taskForm,{element:node,button,locale:uiLocale(),signal});
         const tasks=await request(`developer/autopilot/missions/${id}/tasks`);if(!live())return;
         for(const task of tasks.tasks||[]){
           const row=node('div',undefined,'feature-card');row.append(node('p',task.instruction||task.title||'Задача'),node('small',statuses[task.status]||task.status));

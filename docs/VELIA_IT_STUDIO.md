@@ -41,3 +41,15 @@ external resources, links and form submissions do not run. The input crosses
 only a browser message channel to a first-party sandbox; the server serves the
 fixed renderer and never receives the HTML. Changing projects clears the file
 and the preview. No browser agent or paid service is required.
+
+**Ready to merge?** is a read-only summary of existing evidence, not a GitHub
+merge decision. It compares full PR head SHA with the latest available project
+test run and PR head/base with the last VELIA review. An old or unidentified
+commit cannot be marked as tested. Follow the PR link for required checks,
+approvals, comments and merge requirements. The comparison is loaded on demand.
+
+**Compare before and after** opens two static HTML previews at one shared width.
+**Turn a screenshot into a task** is shown above the task form for a paused
+mission. The screenshot is a local reference only; just the editable observations
+and reproduction steps can be added to the task text, with no model or automatic
+submission.
