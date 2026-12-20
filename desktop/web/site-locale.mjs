@@ -39,7 +39,7 @@ let current='ru';
 const original=new WeakMap();
 export function uiText(name){return copy[current]?.[name]||copy.en[name]||'';}
 export function uiLocale(){return current;}
-const enMore={agentix:'Agentix',autopilot:'Tasks and missions',shared:'Shared workspace',deepalpha:'DeepAlpha',workIncome:'Work and income',notes:'Notes',pulse:'Reminders',map:'Places and routes',memory:'Memory',balance:'Plans and credits',guardian:'Security',plugins:'Connections',voice:'Voice',tutor:'Study',agents:'AI assistants',studio:'Studio',projects:'Projects',nutrition:'Nutrition',workspace:'Workspace',knowledge:'Health and learning',creation:'AI and automation',personalGroup:'Personal',settings:'Settings'};
+const enMore={'it-studio':'IT Studio',agentix:'Agentix',autopilot:'Tasks and missions',shared:'Shared workspace',deepalpha:'DeepAlpha',workIncome:'Work and income',notes:'Notes',pulse:'Reminders',map:'Places and routes',memory:'Memory',balance:'Plans and credits',guardian:'Security',plugins:'Connections',voice:'Voice',tutor:'Study',agents:'AI assistants',studio:'Studio',projects:'Projects',nutrition:'Nutrition',workspace:'Workspace',knowledge:'Health and learning',creation:'AI and automation',personalGroup:'Personal',settings:'Settings'};
 export function sectionLabel(id,original){
   if(current==='ru')return original;
   const name=({medical:'health',workbench:'work',work:'workIncome'})[id]||id;

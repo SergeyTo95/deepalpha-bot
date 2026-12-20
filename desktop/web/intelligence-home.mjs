@@ -9,6 +9,7 @@ const destinations=Object.freeze({
  'питание':'nutrition','nutrition':'nutrition',
  'рабочий центр':'workbench','выполнить работу':'workbench','workbench':'workbench',
  'поручения':'autopilot','задачи':'autopilot','tasks':'autopilot',
+ 'it студия':'it-studio','it-студия':'it-studio','it studio':'it-studio','написание кода':'it-studio',
  'проекты':'projects','projects':'projects','напоминания':'pulse','reminders':'pulse',
  'заметки':'notes','notes':'notes','учёба':'tutor','учеба':'tutor','study':'tutor',
  'создание приложений':'agentix','agentix':'agentix','маркетплейс':'agentix','каталог агентов':'agentix',

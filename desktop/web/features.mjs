@@ -33,7 +33,7 @@ import {mountBalanceOverview} from './balance-overview.mjs';
 import {mountSandboxBilling} from './sandbox-billing.mjs';
 
 export const SECTIONS = Object.freeze([
-  ['studio', 'Studio'], ['projects', 'Проекты'], ['shared','Совместные'], ['company','Компания'], ['tutor','Учёба'], ['research', 'Исследования'],
+  ['studio', 'Studio'], ['projects', 'Проекты'], ['it-studio','IT-студия'], ['shared','Совместные'], ['company','Компания'], ['tutor','Учёба'], ['research', 'Исследования'],
   ['medical', 'Медицинский центр'], ['agents', 'Мои агенты'], ['agentix', 'Agentix'],
   ['work', 'Работа и заработок'], ['finance', 'Финансы'], ['deepalpha', 'DeepAlpha'], ['autopilot', 'Задачи'], ['secretary','Секретарь'], ['pulse','Пульс'], ['notes','Заметки'], ['map','Мои места'], ['profile', 'Персонализация'], ['guardian','Безопасность'],
   ['memory','Память'], ['plugins', 'Подключения и плагины'], ['balance', 'Баланс и использование'], ['voice', 'Голос'],
@@ -230,7 +230,7 @@ const node = (tag, text, cls) => {const n = document.createElement(tag); if (tex
 const button = (text, action) => {const b = node('button', text); b.type = 'button'; b.onclick = action; return b;};
 const labels = {claim:'Утверждение',confidence:'Уверенность',limitations:'Ограничения',open_questions:'Открытые вопросы',source_ids:'Источники',sources:'Источники',recommendations:'Рекомендации',reason:'Причина',message:'Сообщение',results:'Результаты',amount:'Сумма',balance:'Баланс',next_run_at:'Следующий запуск',last_run_at:'Последний запуск',timezone:'Часовой пояс',items:'Результаты',notes:'Описание',completed:'Выполнено',start:'Начало',end:'Окончание',goal:'Цель', title:'Название', name:'Имя', description:'Описание', instructions:'Инструкции', audience:'Аудитория', style:'Стиль', constraints:'Ограничения', status:'Статус', domain:'Направление', content:'Содержание', summary:'Результат', conclusion:'Вывод', text:'Текст', created_at:'Создано', updated_at:'Обновлено', preferred_name:'Как обращаться', about_me:'О себе', credits:'Токены', user_messages:'Сообщения сегодня', user_cost_usd:'Расход сегодня, $', enabled:'Включено', available:'Доступно', revision:'Версия', query:'Поисковый запрос', kind:'Тип', prompt:'Описание', duration_seconds:'Длительность, сек.', error_code:'Ошибка', rationale:'Обоснование',spec_mode_enabled:'Работать по плану',workflow_version:'Версия процесса'};
 const statuses={draft:'Черновик',planned:'Запланировано',paused:'Приостановлено',active:'Активно',completed:'Завершено',failed:'Ошибка',pending:'Ожидает',running:'Выполняется',queued:'В очереди',ready:'Готово',awaiting_approval:'Ожидает подтверждения',cancelled:'Отменено',planning:'Планирую',executing:'Выполняется',claimed:'Готовится к выполнению',blocked:'Нужно уточнение',ready_for_review:'Готово к проверке'};
-const descriptions = {company:'Общие задачи, бронирования, сделки и команда. Личные чаты отдельно.','velia-team':'Один чат. Выбери помощника под свою задачу.',deepalpha:'Разбор событий по новостям и ИИ-прогнозы по Polymarket.',shared:'Обсуждай чаты и проекты с приглашёнными участниками.',secretary:'Разбирай входящие, проверяй обещания и следи за ответами по проектам.',memory:'Факты, решения и связи между проектами и людьми. Ты управляешь тем, что Велия помнит.',pulse:'Напоминания, следующие шаги и план дня.',notes:'Идеи, списки, избранное и сохранённые места.',map:'Места, адреса и маршруты для работы и поездок.',work:'Команда агентов, задания и управление рабочим бюджетом.',finance:'Личный бюджет, портфель, расчёты бизнеса и финансовые помощники.',studio:'Создавай изображения по описанию.',projects:'Собирай идеи, материалы и разработку вокруг своих проектов.',research:'История исследований из твоих диалогов.',medical:'История медицинских диалогов и сохранённых исследований.',agents:'Настраивай помощников под свои задачи.',agentix:'ИИ-помощники, команды и собственные приложения в одном месте.',autopilot:'Следи за выполнением поручений, открывай результаты и настраивай расписания.',profile:'Помоги Велии лучше понимать тебя.',guardian:'Подтверждённые входы, устройства и предупреждения о безопасности аккаунта. Переписки не анализируются.',plugins:'Выбирай инструменты, которые нужны в работе.',balance:'Следи за доступными токенами и использованием.',voice:'Настрой язык и голос для разговора с Велией.'};
+const descriptions = {'it-studio':'Репозитории, задачи, тесты и ревью кода в одном месте.',company:'Общие задачи, бронирования, сделки и команда. Личные чаты отдельно.','velia-team':'Один чат. Выбери помощника под свою задачу.',deepalpha:'Разбор событий по новостям и ИИ-прогнозы по Polymarket.',shared:'Обсуждай чаты и проекты с приглашёнными участниками.',secretary:'Разбирай входящие, проверяй обещания и следи за ответами по проектам.',memory:'Факты, решения и связи между проектами и людьми. Ты управляешь тем, что Велия помнит.',pulse:'Напоминания, следующие шаги и план дня.',notes:'Идеи, списки, избранное и сохранённые места.',map:'Места, адреса и маршруты для работы и поездок.',work:'Команда агентов, задания и управление рабочим бюджетом.',finance:'Личный бюджет, портфель, расчёты бизнеса и финансовые помощники.',studio:'Создавай изображения по описанию.',projects:'Собирай идеи, материалы и разработку вокруг своих проектов.',research:'История исследований из твоих диалогов.',medical:'История медицинских диалогов и сохранённых исследований.',agents:'Настраивай помощников под свои задачи.',agentix:'ИИ-помощники, команды и собственные приложения в одном месте.',autopilot:'Следи за выполнением поручений, открывай результаты и настраивай расписания.',profile:'Помоги Велии лучше понимать тебя.',guardian:'Подтверждённые входы, устройства и предупреждения о безопасности аккаунта. Переписки не анализируются.',plugins:'Выбирай инструменты, которые нужны в работе.',balance:'Следи за доступными токенами и использованием.',voice:'Настрой язык и голос для разговора с Велией.'};
 const hiddenKeys = new Set(['id','user_id','project_id','session_id','generation_id','client_request_id','signature','provider','model','input_sha256','worker_status','workflow_version']);
 function display(value, depth = 0) {
   const box = node('div', undefined, 'feature-detail');
@@ -346,7 +346,7 @@ export function setupFeatures({editSiteLanguage=()=>{},notebook,pulse,webPush,op
     if(!study)heading.append(node('span',name==='agentix'?'VELIA / AGENTIX':'VELIA','feature-eyebrow'));
     const friendlyTitles={'velia-team':teamTitle,today:'Мой день',workbench:'Выполнить работу',shared:'Совместная работа',autopilot:'Задачи и поручения',medical:'Здоровье',agents:'ИИ-помощники',agentix:'Создание приложений',pulse:'Напоминания',map:'Места и маршруты',profile:'Мой профиль',plugins:'Подключения',balance:'Тариф и токены'};
     heading.append(node('h1',study?.title||(name==='deepalpha'&&draft.portfolio?'Анализ портфеля по CSV':sectionLabel(name,friendlyTitles[name]||SECTIONS.find(s=>s[0]===name)?.[1])||'VELIA')),
-      node('p',study?.description||(name==='today'?'Дела, сроки и решения в одном месте.':name==='workbench'?'Документы, презентации, таблицы и отчёты.':name==='deepalpha'&&draft.portfolio?'Сравнение активов, стресс-тест и риск портфеля.':descriptions[name])));
+      node('p',study?.description||(name==='it-studio'&&uiLocale()!=='ru'?'Repositories, tasks, tests and code review.':name==='today'?'Дела, сроки и решения в одном месте.':name==='workbench'?'Документы, презентации, таблицы и отчёты.':name==='deepalpha'&&draft.portfolio?'Сравнение активов, стресс-тест и риск портфеля.':descriptions[name])));
     head.append(heading,button(study?.back||uiText('back'),close));
     if(study)head.lang=studyLocale;
     const example = name==='deepalpha' && draft.portfolio
@@ -361,6 +361,23 @@ export function setupFeatures({editSiteLanguage=()=>{},notebook,pulse,webPush,op
     const title=heading.querySelector('h1');if(name==='profile')title.dataset.ui='profile';title.tabIndex=-1;root.append(head);title.focus({preventScroll:true});
     const body = node('div',undefined,'feature-body');body.dataset.feature=name;body.classList.add('velia-section'); root.append(body); const loading=node('p','Загрузка…','feature-empty'); loading.setAttribute('role','status'); body.append(loading);
     try {
+      if(name==='it-studio'){
+        const active=controller.signal,account=secretaryAccount();
+        const {mountItStudio,mountRoleDraft}=await import('./it-studio.mjs');
+        active.throwIfAborted();
+        if(ticket!==epoch||!signedIn()||secretaryAccount()!==account)return;
+        const scoped=(project,signal)=>({project,request:call,signal,element:node,button});
+        await mountItStudio(body,{element:node,button,request:call,signal:active,locale:uiLocale(),selectedId:draft.repositoryId,
+          mountGithub:(host,opts)=>mountGithubRepositories(host,{...opts,call,toast}),
+          handlers:{
+            work:(host,project,signal)=>development(host,project,{signal,mountRoleDraft}),
+            tests:(host,project,signal)=>mountProjectTests(host,scoped(project,signal)),
+            review:(host,project,signal)=>mountPullRequestReview(host,{...scoped(project,signal),confirmPublish:message=>confirm(message)}),
+            shell:(host,project,signal)=>host.replaceChildren(node('p',uiLocale()==='ru'?'Откроется внешний редактор для публичного репозитория.':'Opens an external editor for the public repository.','feature-help'),
+              button(uiLocale()==='ru'?'Открыть редактор Cloud Shell':'Open Cloud Shell editor',()=>openProjectCloudShell(host,scoped(project,signal)))),
+          }});
+        return;
+      }
       if(name==='company'){
         if(!signedIn()){
           const demo=node('section',undefined,'feature-card');
@@ -663,7 +680,7 @@ export function setupFeatures({editSiteLanguage=()=>{},notebook,pulse,webPush,op
             for(const project of data.projects||[]){
               const card=node('article',undefined,'feature-card');
               card.append(node('h3',project.repository_full_name||project.name||'Репозиторий'),node('p',project.selected_branch?'Ветка: '+project.selected_branch:'Выбери проект для разработки.'));
-              const links=[['Открыть разработку',()=>development(card,project)]];
+              const links=[['Открыть в IT-студии',()=>open('it-studio',{repositoryId:project.id})],['Открыть разработку',()=>development(card,project)]];
               const toolPanels=[];
               if(/^[-.a-z0-9_]+\/[-.a-z0-9_]+$/iu.test(project.repository_full_name||'')){
                 const tools={project,request:call,signal:controller.signal,element:node,button};
@@ -871,10 +888,12 @@ export function setupFeatures({editSiteLanguage=()=>{},notebook,pulse,webPush,op
     };
     if(resourceId)await detail({id:resourceId},list);
   }
-  async function development(body, project) {
+  async function development(body, project,{signal=controller?.signal,mountRoleDraft=null}={}) {
     const ticket=epoch;
-    const readiness=await call('developer/autopilot/status');
-    if(ticket!==epoch)return;
+    const live=()=>ticket===epoch&&!signal?.aborted&&body.isConnected;
+    const request=(path,opts={})=>call(path,{...opts,signal});
+    const readiness=await request('developer/autopilot/status');
+    if(!live())return;
     body.replaceChildren(node('h3',project.repository_full_name||project.name||'Разработка проекта'));
     body.append(node('p',readiness.worker_ready
       ? 'Настройки разработки включены. Работы создаются на паузе; запуск выполняется отдельно.'
@@ -882,7 +901,7 @@ export function setupFeatures({editSiteLanguage=()=>{},notebook,pulse,webPush,op
     body.append(node('p','Разработка использует отдельный API-бюджет. Результат — черновик PR для проверки. Автоматической публикации сайта нет.','feature-help'));
     const create=form([['name','Название работы'],['allowed_paths','Где можно менять код','textarea'],['max_steps','Максимум шагов','number'],['max_files','Максимум файлов','number']],
       'Создать работу',async data=>{
-        await call('developer/autopilot/missions',{method:'POST',data:{...data,project_id:project.id,
+        await request('developer/autopilot/missions',{method:'POST',data:{...data,project_id:project.id,
           allowed_paths:data.allowed_paths.split('\n').map(x=>x.trim()).filter(Boolean),blocked_paths:[]}});
         await refresh();
       },{max_steps:5,max_files:5});
@@ -899,7 +918,7 @@ export function setupFeatures({editSiteLanguage=()=>{},notebook,pulse,webPush,op
     actions(body,[['Обновить работы',()=>refresh()]]);
     const list=node('div');body.append(list);
     async function refresh(){
-      const data=await call('developer/autopilot/missions');if(ticket!==epoch)return;
+      const data=await request('developer/autopilot/missions');if(!live())return;
       list.replaceChildren();
       const missions=(data.missions||[]).filter(m=>String(m.project_id)===String(project.id));
       if(!missions.length)list.append(node('p','Работ пока нет. Создай работу, добавь задачу и запусти очередь, когда всё проверишь.','feature-empty'));
@@ -909,20 +928,23 @@ export function setupFeatures({editSiteLanguage=()=>{},notebook,pulse,webPush,op
         const controls=node('div',undefined,'feature-actions');
         const active=mission.status==='active';
         const toggle=button(active?'Приостановить':'Запустить очередь',()=>run(toggle,async()=>{
-          await call(`developer/autopilot/missions/${id}/${active?'pause':'activate'}`,{method:'POST'});await refresh();
+          await request(`developer/autopilot/missions/${id}/${active?'pause':'activate'}`,{method:'POST'});await refresh();
         }));toggle.disabled=!active&&!readiness.worker_ready;controls.append(toggle);card.append(controls);
-        card.append(form([['instruction','Что нужно сделать','textarea']],'Добавить задачу',async data=>{
-          await call(`developer/autopilot/missions/${id}/tasks`,{method:'POST',data:{...data,priority:0,client_request_id:crypto.randomUUID()}});await refresh();
-        }));
-        const tasks=await call(`developer/autopilot/missions/${id}/tasks`);if(ticket!==epoch)return;
+        const taskForm=form([['instruction','Что нужно сделать','textarea']],'Добавить задачу',async data=>{
+          if(!live())return;
+          await request('developer/autopilot/missions/'+encodeURIComponent(id)+'/tasks',{method:'POST',data:{...data,priority:0,client_request_id:crypto.randomUUID()}});await refresh();
+        });
+        if(mountRoleDraft&&mission.status==='paused')mountRoleDraft(taskForm,{element:node,button,locale:uiLocale()});
+        card.append(taskForm);
+        const tasks=await request(`developer/autopilot/missions/${id}/tasks`);if(!live())return;
         for(const task of tasks.tasks||[]){
           const row=node('div',undefined,'feature-card');row.append(node('p',task.instruction||task.title||'Задача'),node('small',statuses[task.status]||task.status));
-          if(['queued','pending','running','claimed'].includes(task.status))actions(row,[['Отменить задачу',async()=>{await call(`developer/autopilot/tasks/${task.task_id||task.id}/cancel`,{method:'POST'});await refresh();}]]);
+          if(['queued','pending','running','claimed'].includes(task.status))actions(row,[['Отменить задачу',async()=>{await request(`developer/autopilot/tasks/${task.task_id||task.id}/cancel`,{method:'POST'});await refresh();}]]);
           card.append(row);
         }
         const runs=node('div');
         actions(card,[['Результаты и проверки',async()=>{
-          const result=await call(`developer/autopilot/missions/${id}/runs`);if(ticket!==epoch)return;
+          const result=await request(`developer/autopilot/missions/${id}/runs`);if(!live())return;
           runs.replaceChildren();if(!result.runs?.length)runs.append(node('p','Запусков пока нет.'));
           for(const attempt of result.runs||[]){
             const runId=attempt.run_id||attempt.id,entry=node('article',undefined,'feature-card');
@@ -933,7 +955,7 @@ export function setupFeatures({editSiteLanguage=()=>{},notebook,pulse,webPush,op
             }}catch{}
             const evidence=node('div');
             actions(entry,['ci','reviews','merge-policy'].map((key,index)=>[['Проверки CI','Ревью','Условия слияния'][index],async()=>{
-              const value=await call(`developer/autopilot/runs/${runId}/${key}`);if(ticket===epoch)evidence.replaceChildren(display(value));
+              const value=await request(`developer/autopilot/runs/${runId}/${key}`);if(live())evidence.replaceChildren(display(value));
             }]));entry.append(evidence);runs.append(entry);
           }
         }]]);card.append(runs);list.append(card);
@@ -1034,7 +1056,7 @@ export function setupFeatures({editSiteLanguage=()=>{},notebook,pulse,webPush,op
     await refresh();
   }
   const symbols=['<path d="m12 3 9 9-9 9-9-9z"/>','<rect x="3" y="5" width="18" height="15" rx="2"/><path d="M3 10h18M8 5V3"/>','<circle cx="10" cy="10" r="6"/><path d="m15 15 6 6"/>','<path d="M12 4v16M4 12h16"/>','<rect x="4" y="7" width="16" height="14" rx="4"/><path d="M12 3v4M8 12h1m6 0h1M8 17h8"/>','<path d="m12 3 8 4v6c0 4-8 8-8 8s-8-4-8-8V7zM9 12l2 2 4-4"/>','<path d="M12 3v3M12 18v3M3 12h3M18 12h3"/><circle cx="12" cy="12" r="6"/><path d="M12 9v3l2 2"/>','<circle cx="12" cy="8" r="4"/><path d="M4 21v-2a8 8 0 0 1 16 0v2"/>','<rect x="4" y="4" width="16" height="16" rx="3"/><path d="M8 12h8m-4-4v8"/>','<circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/>','<rect x="9" y="3" width="6" height="12" rx="3"/><path d="M5 11v1a7 7 0 0 0 14 0v-1M12 19v3"/>'];
-  for (const [index,[key,title]] of SECTIONS.entries()) {if(key==='studio')continue;if(index===1||key==='profile')nav.append(node('span',index===1?'РАБОЧЕЕ ПРОСТРАНСТВО':'НАСТРОЙКИ','feature-nav-heading')); const b=button(key==='tutor'?tutorCopy(tutorLocale()).title:title,()=>open(key)); b.dataset.section=key;const originalIndex=SECTIONS.filter(([id])=>!['notes','map','pulse','memory','guardian','secretary','shared','company','tutor','finance','deepalpha'].includes(id)).findIndex(([id])=>id===key);const icon=node('span',undefined,'feature-nav-icon');icon.innerHTML='<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round">'+(key==='company' ? '<path d="M3 21h18M5 21V6h8v15m0-11h6v11M8 9h2m-2 4h2m-2 4h2m6-3h1m-1 3h1"/>' : key==='deepalpha' ? '<path d="M4 5v14h16M7 14l4-4 3 2 5-6"/>' : key==='finance' ? '<rect x="3" y="5" width="18" height="14" rx="2"/><path d="M3 10h18M15 15h3"/>' : key==='tutor' ? '<path d="M3 5h6a3 3 0 0 1 3 3v13a3 3 0 0 0-3-3H3zM21 5h-6a3 3 0 0 0-3 3v13a3 3 0 0 1 3-3h6z"/>' : key==='shared' ? '<circle cx="9" cy="7" r="3"/><path d="M3 19v-2a4 4 0 0 1 4-4h4a4 4 0 0 1 4 4v2M17 4a3 3 0 0 1 0 6m1 3a4 4 0 0 1 3 4v2"/>' : key==='secretary' ? '<rect x="3" y="5" width="18" height="15" rx="2"/><path d="M8 3v4M16 3v4M8 12h8M8 16h5"/>' : key==='memory' ? '<circle cx="6" cy="6" r="3"/><circle cx="18" cy="6" r="3"/><circle cx="12" cy="18" r="3"/><path d="M9 6h6M7 9l4 6m6-6-4 6"/>' : key==='pulse' ? '<path d="M18 8a6 6 0 0 0-12 0c0 7-3 7-3 9h18c0-2-3-2-3-9M10 21h4"/>' : key==='notes' ? '<rect x="5" y="3" width="14" height="18" rx="2"/><path d="M9 8h6M9 12h6M9 16h4"/>' : key==='map' ? '<path d="m3 5 6-2 6 2 6-2v16l-6 2-6-2-6 2zM9 3v16M15 5v16"/>' : key==='guardian' ? '<path d="M12 2l9 4v6c0 6-4 9-9 11-5-2-9-5-9-11V6zM8 12l3 3 5-6"/>' : key==='agentix' ? '<rect x="3" y="3" width="7" height="7" rx="1"/><rect x="14" y="3" width="7" height="7" rx="1"/><rect x="3" y="14" width="7" height="7" rx="1"/><rect x="14" y="14" width="7" height="7" rx="1"/>' : symbols[originalIndex>5?originalIndex-1:originalIndex] || '<path d="M9 3h6v10a3 3 0 0 1-6 0zM5 11v2a7 7 0 0 0 14 0M12 20v2"/>')+'</svg>';icon.setAttribute('aria-hidden','true');b.prepend(icon);nav.append(b);}
+  for (const [index,[key,title]] of SECTIONS.entries()) {if(key==='studio')continue;if(index===1||key==='profile')nav.append(node('span',index===1?'РАБОЧЕЕ ПРОСТРАНСТВО':'НАСТРОЙКИ','feature-nav-heading')); const b=button(key==='tutor'?tutorCopy(tutorLocale()).title:title,()=>open(key)); b.dataset.section=key;const originalIndex=SECTIONS.filter(([id])=>!['notes','map','pulse','memory','guardian','secretary','shared','company','tutor','finance','deepalpha','it-studio'].includes(id)).findIndex(([id])=>id===key);const icon=node('span',undefined,'feature-nav-icon');icon.innerHTML='<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round">'+(key==='it-studio' ? '<path d="m8 6-5 6 5 6m8-12 5 6-5 6M14 4l-4 16"/>' : key==='company' ? '<path d="M3 21h18M5 21V6h8v15m0-11h6v11M8 9h2m-2 4h2m-2 4h2m6-3h1m-1 3h1"/>' : key==='deepalpha' ? '<path d="M4 5v14h16M7 14l4-4 3 2 5-6"/>' : key==='finance' ? '<rect x="3" y="5" width="18" height="14" rx="2"/><path d="M3 10h18M15 15h3"/>' : key==='tutor' ? '<path d="M3 5h6a3 3 0 0 1 3 3v13a3 3 0 0 0-3-3H3zM21 5h-6a3 3 0 0 0-3 3v13a3 3 0 0 1 3-3h6z"/>' : key==='shared' ? '<circle cx="9" cy="7" r="3"/><path d="M3 19v-2a4 4 0 0 1 4-4h4a4 4 0 0 1 4 4v2M17 4a3 3 0 0 1 0 6m1 3a4 4 0 0 1 3 4v2"/>' : key==='secretary' ? '<rect x="3" y="5" width="18" height="15" rx="2"/><path d="M8 3v4M16 3v4M8 12h8M8 16h5"/>' : key==='memory' ? '<circle cx="6" cy="6" r="3"/><circle cx="18" cy="6" r="3"/><circle cx="12" cy="18" r="3"/><path d="M9 6h6M7 9l4 6m6-6-4 6"/>' : key==='pulse' ? '<path d="M18 8a6 6 0 0 0-12 0c0 7-3 7-3 9h18c0-2-3-2-3-9M10 21h4"/>' : key==='notes' ? '<rect x="5" y="3" width="14" height="18" rx="2"/><path d="M9 8h6M9 12h6M9 16h4"/>' : key==='map' ? '<path d="m3 5 6-2 6 2 6-2v16l-6 2-6-2-6 2zM9 3v16M15 5v16"/>' : key==='guardian' ? '<path d="M12 2l9 4v6c0 6-4 9-9 11-5-2-9-5-9-11V6zM8 12l3 3 5-6"/>' : key==='agentix' ? '<rect x="3" y="3" width="7" height="7" rx="1"/><rect x="14" y="3" width="7" height="7" rx="1"/><rect x="3" y="14" width="7" height="7" rx="1"/><rect x="14" y="14" width="7" height="7" rx="1"/>' : symbols[originalIndex>5?originalIndex-1:originalIndex] || '<path d="M9 3h6v10a3 3 0 0 1-6 0zM5 11v2a7 7 0 0 0 14 0M12 20v2"/>')+'</svg>';icon.setAttribute('aria-hidden','true');b.prepend(icon);nav.append(b);}
   const clearMedicalData=()=>{symptomEntries=[];for(const key of Object.keys(visitNotes))visitNotes[key]='';};
   return {mountTopic,close,open,clearMedicalData};
 }
