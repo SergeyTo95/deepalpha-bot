@@ -11,11 +11,12 @@ from __future__ import annotations
 import hashlib
 import json
 import re
+from difflib import SequenceMatcher
 from typing import Any, Dict, List, Tuple
 
 from services import llm_service
 
-QUALITY_VERSION = "v4"
+QUALITY_VERSION = "v5"
 MAX_CANONICAL_QUERY_CHARS = 320
 MAX_QUERY_TERMS = 24
 
@@ -323,23 +324,54 @@ def rank_relevant(
         ranked.append((score, -provider_rank, citations, row))
 
     ranked.sort(key=lambda item: (item[0], item[1], item[2]), reverse=True)
+    return dedupe_scholarly_rows(
+        [dict(row, _relevance_score=score) for score, _, _, row in ranked], limit
+    )
+
+
+def dedupe_scholarly_rows(rows: List[Dict[str, Any]], limit: int) -> List[Dict[str, Any]]:
+    """Collapse IDs or exact cross-source metadata; only suggest title similarities."""
+    def normalized(row, key):
+        return " ".join(str(row.get(key) or "").casefold().split())
+
+    def same_record(a, b):
+        if not a.get("provider") or a.get("provider") == b.get("provider"):
+            return False
+        for key in ("doi", "pmid", "published_year"):
+            if a.get(key) and b.get(key) and normalized(a, key) != normalized(b, key):
+                return False
+        return all(
+            len(normalized(a, key)) >= minimum and normalized(a, key) == normalized(b, key)
+            for key, minimum in (("title", 18), ("excerpt", 30), ("venue", 2))
+        )
+
     output: List[Dict[str, Any]] = []
-    seen_dois = set()
-    seen_titles = set()
-    for score, _, _, row in ranked:
+    for incoming in rows:
+        row = dict(incoming)
         doi = str(row.get("doi") or "").strip().casefold()
-        title_key = re.sub(r"\W+", "", str(row.get("title") or "").casefold())
-        if (doi and doi in seen_dois) or (title_key and title_key in seen_titles):
+        pmid = str(row.get("pmid") or "")
+        match = next((candidate for candidate in output if (
+            doi and doi == str(candidate.get("doi") or "").strip().casefold()
+            or pmid and pmid == str(candidate.get("pmid") or "") and
+            (not doi or not candidate.get("doi") or doi == str(candidate["doi"]).strip().casefold())
+            or same_record(row, candidate)
+        )), None)
+        if match is not None:
+            for key in ("doi", "pmid"):
+                if not match.get(key) and row.get(key):
+                    match[key] = row[key]
+            if row.get("retraction_status") == "retracted":
+                match["retraction_status"] = "retracted"
             continue
-        if not doi and not title_key:
+        output.append(row)
+    title_keys = [" ".join(re.findall(r"\w+", str(row.get("title") or "")[:160].casefold())) for row in output]
+    # Fuzzy comparison is only for the small ranked discovery batch, never the full archive.
+    cap = min(len(output), 32)
+    for index, key in enumerate(title_keys[:cap]):
+        if len(key) < 18:
             continue
-        if doi:
-            seen_dois.add(doi)
-        if title_key:
-            seen_titles.add(title_key)
-        clean = dict(row)
-        clean["_relevance_score"] = score
-        output.append(clean)
-        if len(output) >= limit:
-            break
-    return output
+        for other in range(index + 1, cap):
+            second = title_keys[other]
+            if len(second) >= 18 and (key == second or SequenceMatcher(None, key, second).ratio() >= .92):
+                output[index]["possible_duplicate"] = output[other]["possible_duplicate"] = True
+    return output[:limit]

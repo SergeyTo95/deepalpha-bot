@@ -12,6 +12,9 @@ import html
 import json
 import os
 import re
+from collections import OrderedDict
+from threading import Lock
+from time import monotonic
 from datetime import datetime, timezone
 from typing import Any, Dict, List
 from urllib.parse import quote
@@ -31,6 +34,9 @@ ALLOWED_ENDPOINTS = {CROSSREF_URL, EUROPE_PMC_URL}
 MAX_HTTP_BYTES = 1024 * 1024
 MAX_RESULTS = 20
 MAX_SEARCHES_PER_MISSION = 50
+MAX_RETRACTION_LOOKUPS = 4
+_RETRACTION_CACHE = OrderedDict()
+_RETRACTION_LOCK = Lock()
 MAX_SOURCES_PER_MISSION = 500
 STALE_RUNNING_SECONDS = 600
 MAX_QUERY_INPUT_CHARS = 6000
@@ -177,7 +183,7 @@ def _evidence_hint(title: str, types: List[str]) -> str:
     return "unknown"
 
 
-def _fetch_json(url: str, *, params: Dict[str, Any]) -> Dict[str, Any]:
+def _fetch_json(url: str, *, params: Dict[str, Any], timeout=(4, 12)) -> Dict[str, Any]:
     if url not in ALLOWED_ENDPOINTS:
         raise ValueError("research_literature_endpoint_not_allowed")
     headers = {
@@ -188,7 +194,7 @@ def _fetch_json(url: str, *, params: Dict[str, Any]) -> Dict[str, Any]:
         url,
         params=params,
         headers=headers,
-        timeout=(4, 12),
+        timeout=timeout,
         allow_redirects=False,
         stream=True,
     ) as response:
@@ -335,6 +341,10 @@ def _europe_pmc(query: str, limit: int) -> List[Dict[str, Any]]:
             "authors": authors,
             "published_year": year,
             "venue": _clean(raw.get("journalTitle"), 240),
+            "pmid": str(raw.get("pmid") or (record_id if source == "MED" else "")) if
+                re.fullmatch(r"[1-9][0-9]{0,11}", str(raw.get("pmid") or (record_id if source == "MED" else ""))) else "",
+            "retraction_status": "retracted" if any(str(v).strip().casefold() in
+                {"retracted publication", "retraction of publication"} for v in types) else "unknown",
             "source_type": _clean(types[0] if types else "publication", 100),
             "evidence_hint": _evidence_hint(title, [_clean(x, 100) for x in types]),
             "url": page_url,
@@ -345,19 +355,58 @@ def _europe_pmc(query: str, limit: int) -> List[Dict[str, Any]]:
 
 
 def _dedupe(rows: List[Dict[str, Any]], limit: int) -> List[Dict[str, Any]]:
-    seen = set()
-    output: List[Dict[str, Any]] = []
+    return search_quality.dedupe_scholarly_rows(rows, limit)
+
+
+def _crossref_retraction(doi: str) -> str:
+    """Look for reverse notices that name this exact original DOI."""
+    doi = _doi(doi).casefold()
+    if not doi or "," in doi:
+        return "unknown"
+    now = monotonic()
+    with _RETRACTION_LOCK:
+        cached = _RETRACTION_CACHE.get(doi)
+        if cached and cached[0] > now:
+            _RETRACTION_CACHE.move_to_end(doi)
+            return cached[1]
+    status = "unknown"
+    try:
+        packet = _fetch_json(CROSSREF_URL, params={
+            "filter": "updates:" + doi + ",update-type:retraction",
+            "rows": 5, "select": "DOI,update-to",
+        }, timeout=(1, 2))
+        message = packet.get("message")
+        if isinstance(message, dict):
+            items = message.get("items")
+            if isinstance(items, list):
+                if not items and message.get("total-results") == 0:
+                    status = "no_indexed_retraction"
+                for item in items[:5]:
+                    if not isinstance(item, dict) or not isinstance(item.get("update-to"), list):
+                        continue
+                    if any(isinstance(update, dict) and str(update.get("type") or "").casefold() == "retraction"
+                           and _doi(update.get("DOI")).casefold() == doi for update in item["update-to"]):
+                        status = "retracted"
+                        break
+    except (ValueError, requests.RequestException):
+        pass
+    with _RETRACTION_LOCK:
+        _RETRACTION_CACHE[doi] = (monotonic() + (60 if status == "unknown" else 3600), status)
+        _RETRACTION_CACHE.move_to_end(doi)
+        while len(_RETRACTION_CACHE) > 1024:
+            _RETRACTION_CACHE.popitem(last=False)
+    return status
+
+
+def _annotate_retractions(rows: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
+    looked_up = 0
     for row in rows:
-        doi = str(row.get("doi") or "").casefold()
-        title = re.sub(r"\W+", "", str(row.get("title") or "").casefold())
-        key = ("doi", doi) if doi else ("title", title)
-        if not key[1] or key in seen:
-            continue
-        seen.add(key)
-        output.append(row)
-        if len(output) >= limit:
-            break
-    return output
+        if row.get("retraction_status") != "retracted":
+            row["retraction_status"] = "unknown"
+            if row.get("doi") and looked_up < MAX_RETRACTION_LOOKUPS:
+                looked_up += 1
+                row["retraction_status"] = _crossref_retraction(row["doi"])
+    return rows
 
 
 def live_discover(query: str, max_results: int = 12) -> Dict[str, Any]:
@@ -565,6 +614,9 @@ def ensure_tables() -> None:
                 REFERENCES velia_research_literature_queries(mission_id,user_id,query_hash)
                 ON DELETE CASCADE)""")
         cur.execute("ALTER TABLE velia_research_sources ADD COLUMN IF NOT EXISTS quality_version TEXT NOT NULL DEFAULT 'legacy'")
+        cur.execute("ALTER TABLE velia_research_sources ADD COLUMN IF NOT EXISTS pmid TEXT NOT NULL DEFAULT ''")
+        cur.execute("ALTER TABLE velia_research_sources ADD COLUMN IF NOT EXISTS possible_duplicate BOOLEAN NOT NULL DEFAULT FALSE")
+        cur.execute("ALTER TABLE velia_research_sources ADD COLUMN IF NOT EXISTS retraction_status TEXT NOT NULL DEFAULT 'unknown'")
         cur.execute("CREATE INDEX IF NOT EXISTS idx_velia_research_sources_mission ON velia_research_sources(mission_id,user_id,retrieved_at DESC)")
         cur.execute("CREATE INDEX IF NOT EXISTS idx_velia_research_sources_doi ON velia_research_sources(doi) WHERE doi <> ''")
 
@@ -573,6 +625,9 @@ def _row_source(row: Dict[str, Any]) -> Dict[str, Any]:
     return {
         "id": row["source_id"],
         "provider": row["provider"],
+        "pmid": row.get("pmid") or "",
+        "possible_duplicate": bool(row.get("possible_duplicate")),
+        "retraction_status": row.get("retraction_status") or "unknown",
         "external_id": row["external_id"],
         "doi": row["doi"],
         "title": row["title"],
@@ -755,6 +810,7 @@ def collect(user_id: int, mission_id: str, query: str = "", max_results: int = 1
             _mark_failed(user_id, mission_id, query_hash, code)
             raise projects.ProjectError(code, 502)
 
+        rows = _annotate_retractions(rows)
         now = datetime.now(timezone.utc)
         with projects.transaction(user_id) as cur:
             cur.execute("SELECT status FROM velia_research_missions WHERE mission_id=%s AND user_id=%s FOR UPDATE",
@@ -780,8 +836,8 @@ def collect(user_id: int, mission_id: str, query: str = "", max_results: int = 1
                 cur.execute("""INSERT INTO velia_research_sources(
                     source_id,mission_id,user_id,query_hash,ordinal,provider,external_id,doi,title,
                     authors_json,published_year,venue,source_type,evidence_hint,source_url,excerpt,
-                    citation_count,metadata_hash,quality_version,retrieved_at)
-                    VALUES(%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s)
+                    citation_count,metadata_hash,quality_version,retrieved_at,pmid,possible_duplicate,retraction_status)
+                    VALUES(%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s)
                     ON CONFLICT(mission_id,user_id,query_hash,provider,external_id) DO NOTHING""",
                     (
                         source_id, str(mission_id), int(user_id), query_hash, ordinal,
@@ -789,6 +845,7 @@ def collect(user_id: int, mission_id: str, query: str = "", max_results: int = 1
                         _json(row["authors"]), row["published_year"], row["venue"], row["source_type"],
                         row["evidence_hint"], row["url"], row["excerpt"], row["citation_count"],
                         metadata_hash, search_quality.QUALITY_VERSION, now,
+                        row.get("pmid") or "", bool(row.get("possible_duplicate")), row.get("retraction_status") or "unknown",
                     ))
             cur.execute("""UPDATE velia_research_literature_queries
                 SET status='completed',providers_json=%s,result_count=%s,error_code=NULL,updated_at=NOW()

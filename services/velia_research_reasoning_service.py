@@ -125,9 +125,16 @@ def _source_packet(user_id: int, mission_id: str, max_sources: int) -> tuple[Lis
             params.append(search_quality.QUALITY_VERSION)
         params.append(int(max_sources) * 4)
         cur.execute(f"""SELECT source_id,provider,doi,title,authors_json,published_year,venue,
-                   source_type,evidence_hint,source_url,excerpt,citation_count,metadata_hash,retrieved_at
-            FROM velia_research_sources
+                   source_type,evidence_hint,source_url,excerpt,citation_count,metadata_hash,retrieved_at,pmid
+            FROM velia_research_sources AS candidate
             WHERE mission_id=%s AND user_id=%s{quality_clause}
+            AND retraction_status <> 'retracted'
+            AND NOT EXISTS (SELECT 1 FROM velia_research_sources AS excluded
+                WHERE excluded.mission_id=candidate.mission_id AND excluded.user_id=candidate.user_id
+                  AND excluded.retraction_status='retracted'
+                  AND ((candidate.doi <> '' AND lower(candidate.doi)=lower(excluded.doi))
+                    OR (candidate.pmid <> '' AND candidate.pmid=excluded.pmid
+                        AND (candidate.doi='' OR excluded.doi='' OR lower(candidate.doi)=lower(excluded.doi)))))
             ORDER BY
               CASE evidence_hint
                 WHEN 'meta_analysis' THEN 0
@@ -148,14 +155,7 @@ def _source_packet(user_id: int, mission_id: str, max_sources: int) -> tuple[Lis
 
     packet: List[Dict[str, Any]] = []
     hashes: List[str] = []
-    seen = set()
-    for row in rows:
-        doi_key = str(row["doi"] or "").casefold()
-        title_key = re.sub(r"\W+", "", str(row["title"] or "").casefold())
-        dedupe_key = ("doi", doi_key) if doi_key else ("title", title_key)
-        if not dedupe_key[1] or dedupe_key in seen:
-            continue
-        seen.add(dedupe_key)
+    for row in search_quality.dedupe_scholarly_rows(rows, max_sources):
         hashes.append(row["metadata_hash"])
         packet.append({
             "source_id": row["source_id"],
@@ -245,6 +245,7 @@ def _prompt(mission: Dict[str, Any], sources: List[Dict[str, Any]], *, user_id: 
         "Evidence hints are retrieval heuristics, not final quality grades. Reassess quality conservatively.",
         "If a source has excerpt_same_as, its excerpt is byte-identical after whitespace normalization to the named source's excerpt.",
         "Separate observations from hypotheses. Identify contradictions and limitations.",
+        "For each evidence claim add an optional short verbatim span copied from a cited excerpt, when it directly bears on the claim. Never rewrite a quote. Omit spans if none fits. Use no more than 20 words per source across the response.",
         "Return strict JSON only; no markdown.",
         "Do not provide operational instructions for drugs, poisons, weapons, harmful pathogens, offensive cyber activity or self-harm.",
     ]
@@ -269,6 +270,7 @@ def _prompt(mission: Dict[str, Any], sources: List[Dict[str, Any]], *, user_id: 
             "confidence": "high|moderate|low|uncertain",
             "source_ids": ["one or more supplied source ids"],
             "rationale": "brief explanation of why the cited evidence supports this verdict",
+            "spans": [{"source_id": "cited source id", "quote": "optional verbatim excerpt, max 20 words"}],
         }],
         "contradictions": ["material conflicts in evidence"],
         "limitations": ["coverage and methodology limitations"],
@@ -291,7 +293,9 @@ def _prompt(mission: Dict[str, Any], sources: List[Dict[str, Any]], *, user_id: 
     return prompt[:MAX_PROMPT_CHARS]
 
 
-def _validate_result(raw: Dict[str, Any], source_ids: set[str]) -> Dict[str, Any]:
+def _validate_result(
+    raw: Dict[str, Any], source_ids: set[str], excerpts: Dict[str, str] | None = None,
+) -> Dict[str, Any]:
     summary = _text(raw.get("summary"), 5000)
     if not summary:
         raise projects.ProjectError("research_reasoning_invalid_response", 502)
@@ -331,6 +335,7 @@ def _validate_result(raw: Dict[str, Any], source_ids: set[str]) -> Dict[str, Any
         return output
 
     evidence_claims: List[Dict[str, Any]] = []
+    used_spans: Dict[str, str] = {}
     claim_values = raw.get("evidence_claims")
     if isinstance(claim_values, list):
         for value in claim_values:
@@ -351,12 +356,32 @@ def _validate_result(raw: Dict[str, Any], source_ids: set[str]) -> Dict[str, Any
                         break
             if not statement or verdict not in EVIDENCE_CLAIM_VERDICTS or not valid_source_ids:
                 continue
+            spans: List[Dict[str, str]] = []
+            seen_spans = set()
+            raw_spans = value.get("spans")
+            for span in raw_spans[:12] if isinstance(raw_spans, list) else []:
+                if not isinstance(span, dict):
+                    continue
+                source_id = _text(span.get("source_id"), 80)
+                quote = _text(span.get("quote"), 241)
+                excerpt = _text((excerpts or {}).get(source_id), 900)
+                if (
+                    source_id not in valid_source_ids or source_id in seen_spans
+                    or not (12 <= len(quote) <= 240 and 3 <= len(quote.split()) <= 20)
+                    or not re.search(r"(?<!\w)" + re.escape(quote) + r"(?!\w)", excerpt)
+                    or used_spans.get(source_id, quote) != quote
+                ):
+                    continue
+                seen_spans.add(source_id)
+                used_spans[source_id] = quote
+                spans.append({"source_id": source_id, "quote": quote})
             evidence_claims.append({
                 "statement": statement,
                 "verdict": verdict,
                 "confidence": claim_confidence if claim_confidence in CONFIDENCE else "uncertain",
                 "source_ids": valid_source_ids,
                 "rationale": rationale,
+                "spans": spans,
             })
             if len(evidence_claims) >= 12:
                 break
@@ -429,7 +454,10 @@ def synthesize(user_id: int, mission_id: str, max_sources: int = 12) -> Dict[str
         raise projects.ProjectError("research_reasoning_unavailable", 502)
 
     try:
-        result = _validate_result(_extract_json(raw_text), set(source_ids))
+        result = _validate_result(
+            _extract_json(raw_text), set(source_ids),
+            {row["source_id"]: row.get("excerpt", "") for row in sources},
+        )
     except projects.ProjectError as exc:
         _fail(user_id, mission_id, evidence_hash, exc.code)
         raise
