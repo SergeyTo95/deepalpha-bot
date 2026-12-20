@@ -53,3 +53,23 @@ approvals, comments and merge requirements. The comparison is loaded on demand.
 mission. The screenshot is a local reference only; just the editable observations
 and reproduction steps can be added to the task text, with no model or automatic
 submission.
+
+## Local tests without CI
+
+In IT Studio, open **Local tests · JUnit** above the repository selector (no
+GitHub connection needed for import). Open a JUnit XML report up to 1 MiB and
+paste the full SHA of the revision to check. Use a root attribute `commit_sha`
+or a suite property such as `velia.commit_sha` recorded by the test runner.
+The report stays in this tab. Imported files never change the PR's merge
+status: a matching SHA is a metadata comparison, not a signature or trusted CI.
+
+For this repository, in a clean checkout with Node 24 and Python 3.12:
+
+```sh
+python3 desktop/scripts/local-studio-junit.py /tmp/velia-junit.xml
+git rev-parse HEAD
+```
+
+Other languages can import their native JUnit XML. A file with no test-run
+revision still shows counts, but does not confirm the revision. Keep the
+original runner's test result, even when it exits non-zero.

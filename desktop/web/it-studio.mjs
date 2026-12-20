@@ -1,3 +1,4 @@
+import {mountLocalJunit} from './it-local-junit.mjs';
 import {mountMergeReadiness} from './it-merge-readiness.mjs';
 import {mountScreenshotDraft} from './it-screenshot-draft.mjs';
 import {mountStudioPreview} from './it-studio-preview.mjs';
@@ -111,6 +112,10 @@ export async function mountItStudio(root,{element,button,signal,request,mountGit
  const intro=element('section',undefined,'feature-card'), chooser=element('section',undefined,'feature-card');
  const status=element('p',undefined,'feature-help');status.setAttribute('role','status');
  pick.setAttribute('aria-label',t.pick);label.append(element('span',t.pick),pick);intro.append(element('p',t.flow),element('p',t.permissions,'feature-help'));
+ const junit=element('details',undefined,'feature-advanced'),junitBody=element('div');
+ junit.append(element('summary',locale==='ru'?'Локальные тесты · JUnit':'Local tests · JUnit'),junitBody);
+ mountLocalJunit(junitBody,{element,button,locale,signal});
+ intro.append(junit);
  chooser.append(label,status,button(t.reload,()=>load()));
  root.replaceChildren(intro,chooser,tools);
  let projects=[],review=false,activeId='',wantId=String(selectedId??''),activeController=null,loadStamp=0;
