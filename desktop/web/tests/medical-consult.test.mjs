@@ -31,3 +31,17 @@ test('consultation is a draft with clinician verification and selected rows only
  for(const bit of ['Не ставь диагноз','не назначай','местной экстренной','обязательно нужно проверить','Стр. 2','Референс из бланка: <7'])assert.ok(prompt.includes(bit),bit);
  assert.ok(Object.values(MEDICAL_SOURCES).every(url=>!new URL(url).search));
 });
+
+test('only selected public review excerpts are appended, with a reconstructed PubMed link',async()=>{
+ const {medicalEvidenceSelection}=await import('../medical-consult.mjs');
+ const records=[{pmid:'123456',kind:'systematic review',title:'Synthetic review',excerpt:'Synthetic excerpt',url:'https://not-trusted.invalid/foo'},
+ {pmid:'https://wrong.example',kind:'meta-analysis',title:'Invalid',excerpt:'not included'},
+ {pmid:'234567',kind:'RCT',title:'Not selected',excerpt:'not included'}];
+ const filtered=medicalEvidenceSelection(records);
+ assert.equal(filtered.length,1);
+ assert.equal(filtered[0].url,'https://pubmed.ncbi.nlm.nih.gov/123456/');
+ const draft=draftMedicalConsult('Что обсудить?',[],records);
+ assert.match(draft,/только указанные PMID/u);
+ assert.match(draft,/https:\/\/pubmed\.ncbi\.nlm\.nih\.gov\/123456\//);
+ assert.doesNotMatch(draft,/not-trusted|Invalid|Not selected/);
+});

@@ -4,7 +4,9 @@ import json
 import hashlib
 import re
 import threading
-from aiohttp import web
+import time
+from html import unescape
+from aiohttp import ClientError, ClientSession, ClientTimeout, web
 from velia_desktop_routes import AuthenticationUnavailable
 
 ROUTES = [["GET","projects"],["GET","projects/{projectId}"],["POST","projects"],["PATCH","projects/{projectId}"],["GET","project-resources"],["POST","project-resources"],["PATCH","project-resources/{resourceId}"],["GET","medical/status"],["GET","medical/cases"],["POST","medical/cases"],["GET","medical/cases/{caseId}"],["POST","medical/cases/{caseId}/study/begin"],["POST","medical/cases/{caseId}/study/complete"],["POST","medical/cases/{caseId}/research"],["GET","research/status"],["GET","research/missions"],["POST","research/missions"],["GET","research/missions/{missionId}"],["GET","research/missions/{missionId}/sources"],["GET","research/missions/{missionId}/evidence-claims"],["GET","research/missions/{missionId}/claims"],["GET","research/missions/{missionId}/reports"],["GET","research/missions/{missionId}/scientific-alerts"],["GET","research/claims/{claimId}/timeline"],["POST","research/missions/{missionId}/literature"],["POST","research/missions/{missionId}/synthesize"],["POST","research/missions/{missionId}/reports"],["POST","research/missions/{missionId}/runs"],["POST","research/scientific-alerts/{alertId}/acknowledge"],["GET","profile"],["PATCH","profile"],["GET","plugins"],["PATCH","plugins"],["GET","studio/status"],["GET","studio/sessions"],["POST","studio/sessions"],["GET","studio/sessions/{sessionId}"],["GET","studio/sessions/{sessionId}/messages"],["POST","studio/sessions/{sessionId}/assets"],["POST","studio/sessions/{sessionId}/generate"],["GET","usage"],["GET","agent/status"],["GET","agent/tools"],["POST","agent/jobs"],["GET","agent/jobs/{jobId}"],["POST","agent/jobs/{jobId}/actions/{actionId}/approve"],["POST","agent/jobs/{jobId}/actions/{actionId}/reject"],["POST","agent/jobs/{jobId}/run"],["GET","agent/connectors/google-calendar/status"],["GET","agent/connectors/google-calendar/connect"],["DELETE","agent/connectors/google-calendar"],["GET","agents/status"],["GET","agents/capabilities"],["GET","agents"],["POST","agents"],["DELETE","agents/{agentId}"],["GET","agents/{agentId}/conversations"],["POST","agents/{agentId}/conversations"],["GET","developer/projects"],["GET","developer/factory/status"],["GET","developer/autopilot/status"],["GET","developer/autopilot/ci/status"],["GET","developer/autopilot/review/status"],["GET","developer/autopilot/merge-policy/status"],["GET","developer/autopilot/missions"],["POST","developer/autopilot/missions"],["POST","developer/autopilot/missions/{missionId}/activate"],["POST","developer/autopilot/missions/{missionId}/pause"],["GET","developer/autopilot/missions/{missionId}/tasks"],["POST","developer/autopilot/missions/{missionId}/tasks"],["POST","developer/autopilot/tasks/{taskId}/cancel"],["GET","developer/autopilot/missions/{missionId}/runs"],["GET","developer/autopilot/runs/{runId}/ci"],["GET","developer/autopilot/runs/{runId}/reviews"],["GET","developer/autopilot/runs/{runId}/merge-policy"]]
@@ -47,6 +49,7 @@ ROUTES += [("GET","economy/usdt/catalog"),("GET","economy/usdt/history"),
            ("GET","agentix/developer/dashboard"),("GET","agentix/developer/earnings"),
            ("GET","agentix/developer/payout-history")]
 ROUTES += [("POST", "deepalpha/csv/analyze")]
+ROUTES += [("POST", "medical/evidence")]
 _DEEPALPHA_CAPACITY = threading.BoundedSemaphore(2)
 PATTERNS = [(method, re.compile(re.sub(r"\{[^}]+\}", "[A-Za-z0-9_-]{1,128}", path) + r"\Z"))
             for method, path in ROUTES]
@@ -73,6 +76,85 @@ PULSE_SECRETARY_REF = re.compile(r'secretary:([a-f0-9-]{36}:[a-f0-9-]{36})\Z')
 PULSE_READ = re.compile(r'pulse/notifications/([a-f0-9-]{36})/read\Z')
 PULSE_TUTOR_REF = re.compile(r'tutor:([a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12})\Z')
 PULSE_MISSION_REF = re.compile(r'mission:([a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12})\Z')
+
+
+# The provider only ever receives one deployment-defined topic, never health
+# records, chat messages, attachment text, a user identifier or arbitrary input.
+MEDICAL_PUBLIC_TOPICS = {
+    "iron": '(TITLE_ABS:"iron deficiency" AND TITLE_ABS:ferritin)',
+    "headache": '(TITLE_ABS:migraine OR TITLE_ABS:headache)',
+    "back": '(TITLE_ABS:"low back pain")',
+    "sleep": '(TITLE_ABS:insomnia)',
+    "blood_pressure": '(TITLE_ABS:hypertension AND TITLE_ABS:measurement)',
+    "digestion": '(TITLE_ABS:"irritable bowel syndrome")',
+    "thyroid": '(TITLE_ABS:hypothyroidism AND TITLE_ABS:testing)',
+    "glucose": '(TITLE_ABS:HbA1c AND TITLE_ABS:diagnosis)',
+}
+_EPMC_URL = "https://www.ebi.ac.uk/europepmc/webservices/rest/search"
+_MEDICAL_EVIDENCE_CACHE = {}
+_MEDICAL_EVIDENCE_LOCK = asyncio.Lock()
+
+
+def medical_public_evidence_rows(data):
+    values = data.get("resultList", {}).get("result", []) if isinstance(data, dict) else []
+    if not isinstance(values, list):
+        return []
+    rows, seen = [], set()
+    for item in values[:8]:
+        if not isinstance(item, dict) or item.get("source") != "MED":
+            continue
+        pmid = str(item.get("pmid") or item.get("id") or "")
+        types = item.get("pubTypeList")
+        raw = types.get("pubType", []) if isinstance(types, dict) else []
+        types = {str(x).casefold() for x in raw[:30]} if isinstance(raw, list) else set()
+        label = next((t for t in ("practice guideline", "systematic review", "meta-analysis") if t in types), None)
+        if not label or any("retract" in t or "expression of concern" in t for t in types):
+            continue
+        if not re.fullmatch(r"[1-9][0-9]{0,8}", pmid) or pmid in seen or item.get("isOpenAccess") != "Y":
+            continue
+        text = lambda value: " ".join(unescape(re.sub(r"<[^>]{0,500}>", " ", str(value or "")[:32000])).split())
+        title, excerpt = text(item.get("title"))[:240], " ".join(text(item.get("abstractText")).split()[:22])[:320]
+        if not title or not excerpt:
+            continue
+        seen.add(pmid)
+        year = str(item.get("pubYear") or "")
+        rows.append({"pmid": pmid, "title": title, "year": year if re.fullmatch(r"[0-9]{4}", year) else "",
+                     "kind": label, "excerpt": excerpt, "url": "https://pubmed.ncbi.nlm.nih.gov/" + pmid + "/"})
+        if len(rows) >= 4:
+            break
+    return rows
+
+
+async def medical_public_evidence(topic):
+    if topic not in MEDICAL_PUBLIC_TOPICS:
+        raise ValueError("unknown_topic")
+    async with _MEDICAL_EVIDENCE_LOCK:
+        cached = _MEDICAL_EVIDENCE_CACHE.get(topic)
+        if cached and cached[0] > time.monotonic():
+            if cached[1] is None:
+                raise TimeoutError("source_unavailable")
+            return cached[1]
+        params = {
+            "query": 'SRC:MED AND OPEN_ACCESS:Y AND (PUB_TYPE:"practice guideline" OR PUB_TYPE:"systematic review" OR PUB_TYPE:"meta-analysis") NOT PUB_TYPE:"retracted publication" AND ' + MEDICAL_PUBLIC_TOPICS[topic],
+            "format": "json", "resultType": "core", "pageSize": "8",
+        }
+        try:
+            async with ClientSession(timeout=ClientTimeout(total=6, connect=2)) as client:
+                async with client.get(_EPMC_URL, params=params, allow_redirects=False,
+                                      headers={"Accept": "application/json"}) as response:
+                    if response.status != 200 or response.content_type != "application/json":
+                        raise ValueError("source_unavailable")
+                    body = bytearray()
+                    async for chunk in response.content.iter_chunked(16384):
+                        body.extend(chunk)
+                        if len(body) > 650000:
+                            raise ValueError("source_response_too_large")
+                    result = medical_public_evidence_rows(json.loads(body))
+        except (ClientError, TimeoutError, ValueError, TypeError, AttributeError):
+            _MEDICAL_EVIDENCE_CACHE[topic] = (time.monotonic() + 60, None)
+            raise TimeoutError("source_unavailable") from None
+        _MEDICAL_EVIDENCE_CACHE[topic] = (time.monotonic() + 1800, result)
+        return result
 
 
 def pulse_mission_resource(entry):
@@ -159,6 +241,18 @@ def setup_feature_routes(app, *, session_for, same_origin, upstream, json_respon
             session = await session_for(request)
             if not session:
                 return error("unauthorized", 401)
+            if path == "medical/evidence":
+                if request.query_string or request.content_length is None or request.content_length > 150:
+                    return error("invalid_request", 400)
+                body = await request.json()
+                if (not isinstance(body, dict) or set(body) != {"topic"} or not isinstance(body["topic"], str)
+                        or body["topic"] not in MEDICAL_PUBLIC_TOPICS):
+                    return error("invalid_request", 400)
+                try:
+                    rows = await asyncio.wait_for(medical_public_evidence(body["topic"]), 7)
+                except TimeoutError:
+                    return error("medical_evidence_unavailable", 503)
+                return json_response({"ok": True, "sources": rows, "limited": True}, 200)
             target = "/mobile-api/v1/" + path
             if path.startswith("studio-assets/"):
                 target = "/api/mobile/studio/assets/" + path.split("/")[1] + "/content"
