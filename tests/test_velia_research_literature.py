@@ -447,7 +447,7 @@ def test_medical_anchor_matches_pancreas_morphology():
 def test_quality_v4_query_hash_invalidates_v3_cache():
     query = "Pancreatic cancer early detection"
     old_hash = hashlib.sha256(("v3|" + query.casefold()).encode("utf-8")).hexdigest()
-    assert search_quality.QUALITY_VERSION == "v4"
+    assert search_quality.QUALITY_VERSION == "v5"
     assert literature._hash_query(query) != old_hash
 
 
@@ -481,3 +481,37 @@ def test_cross_provider_duplicate_title_is_kept_once_even_when_doi_metadata_diff
     )
     assert len(result) == 1
     assert result[0]["title"].startswith("Comparative analysis of circulating tumour cells")
+
+
+def test_reverse_crossref_notices_verify_only_the_exact_original(monkeypatch):
+    literature._RETRACTION_CACHE.clear()
+    calls = []
+
+    def fetch(url, params, timeout):
+        calls.append((url, params, timeout))
+        return {"message": {"total-results": 1, "items": [{"DOI": "10.1000/notice",
+            "update-to": [{"type": "retraction", "DOI": "10.1000/ORIGINAL"}]}]}}
+
+    monkeypatch.setattr(literature, "_fetch_json", fetch)
+    assert literature._crossref_retraction("10.1000/original") == "retracted"
+    assert literature._crossref_retraction("10.1000/ORIGINAL") == "retracted"
+    assert len(calls) == 1
+    assert calls[0][1]["filter"] == "updates:10.1000/original,update-type:retraction"
+    assert literature._crossref_retraction("10.1000/other") == "unknown"
+    assert literature._crossref_retraction("10.1000/x,rows:100") == "unknown"
+    literature._RETRACTION_CACHE.clear()
+
+
+def test_dedup_keeps_conflicting_ids_and_flags_similar_unverified_titles():
+    title = "A very long study of solar panel efficiency"
+    rows = [
+        {"doi": "10.1000/A", "pmid": "123", "title": title},
+        {"doi": "10.1000/a", "title": title, "retraction_status": "retracted"},
+        {"pmid": "123", "title": title},
+        {"doi": "10.1000/b", "pmid": "123", "title": title},
+        {"title": title + " II"},
+    ]
+    result = literature._dedupe(rows, 10)
+    assert [row.get("doi") for row in result] == ["10.1000/A", "10.1000/b", None]
+    assert result[0]["retraction_status"] == "retracted"
+    assert all(row["possible_duplicate"] for row in result)

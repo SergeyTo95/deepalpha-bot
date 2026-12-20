@@ -90,18 +90,41 @@ def _latest_synthesis(cur, user_id: int, mission_id: str) -> Dict[str, Any]:
     return row
 
 
-def _source_rows(cur, user_id: int, mission_id: str, source_ids: List[str]) -> List[Dict[str, Any]]:
-    if not source_ids:
-        return []
-    cur.execute("""SELECT source_id,provider,external_id,doi,title,authors_json,
+def _source_rows(
+    cur, user_id: int, mission_id: str, source_ids: List[str],
+) -> tuple[List[Dict[str, Any]], List[Dict[str, Any]]]:
+    cur.execute("""SELECT source_id,provider,external_id,doi,pmid,title,authors_json,
                published_year,venue,source_type,evidence_hint,source_url,
-               citation_count,retrieved_at
+               citation_count,retrieved_at,retraction_status,possible_duplicate
         FROM velia_research_sources
         WHERE mission_id=%s AND user_id=%s
         ORDER BY retrieved_at DESC,ordinal ASC,source_id ASC""",
         (str(mission_id), int(user_id)))
-    by_id = {row["source_id"]: row for row in cur.fetchall()}
-    return [by_id[source_id] for source_id in source_ids if source_id in by_id]
+    rows = [dict(row) for row in cur.fetchall()]
+    by_id = {row["source_id"]: row for row in rows}
+    excluded: List[Dict[str, Any]] = []
+    retracted_dois = set()
+    retracted_pmids: Dict[str, set[str]] = {}
+    seen = set()
+    for row in rows:
+        if row["retraction_status"] != "retracted":
+            continue
+        doi, pmid = (str(row.get("doi") or "").casefold(), str(row.get("pmid") or ""))
+        if doi:
+            retracted_dois.add(doi)
+        if pmid:
+            retracted_pmids.setdefault(pmid, set()).add(doi)
+        key = ("doi", doi) if doi else ("pmid", pmid) if pmid else ("id", row["source_id"])
+        if key not in seen and len(excluded) < 20:
+            seen.add(key)
+            excluded.append(row)
+    selected = [by_id[source_id] for source_id in source_ids if source_id in by_id]
+    for row in selected:
+        doi, pmid = (str(row.get("doi") or "").casefold(), str(row.get("pmid") or ""))
+        candidates = retracted_pmids.get(pmid, set())
+        if doi in retracted_dois or (candidates and (not doi or doi in candidates or "" in candidates)):
+            row["retraction_status"] = "retracted"
+    return selected, excluded
 
 
 def _computational_evidence(cur, user_id: int, mission_id: str) -> Dict[str, Any]:
@@ -182,6 +205,35 @@ def _computational_evidence(cur, user_id: int, mission_id: str) -> Dict[str, Any
     }
 
 
+def _claim_evidence(result: Dict[str, Any], citations: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
+    """Link only explicitly cited synthesis claims, not experimental ledger snapshots."""
+    sources = {row["source_id"]: row for row in citations}
+    raw = result.get("evidence_claims")
+    items: List[Dict[str, Any]] = []
+    for claim in raw[:12] if isinstance(raw, list) else []:
+        if not isinstance(claim, dict) or not isinstance(claim.get("statement"), str):
+            continue
+        refs = claim.get("source_ids")
+        if not isinstance(refs, list) or not refs or any(
+            not isinstance(ref, str) or ref not in sources or sources[ref].get("retraction_status") == "retracted"
+            for ref in refs
+        ):
+            continue  # Don't silently swap or drop one leg of a claim's original evidence.
+        ids = list(dict.fromkeys(refs[:12]))
+        spans = claim.get("spans")
+        items.append({
+            "statement": claim["statement"],
+            "verdict": claim.get("verdict"),
+            "rationale": claim.get("rationale"),
+            "source_ids": ids,
+            "spans": [span for span in spans[:12]
+                      if isinstance(span, dict) and isinstance(span.get("source_id"), str)
+                      and span["source_id"] in ids and isinstance(span.get("quote"), str)]
+                if isinstance(spans, list) else [],
+        })
+    return items
+
+
 def build_report(user_id: int, mission_id: str) -> Dict[str, Any]:
     if not center.enabled():
         raise projects.ProjectError("research_center_disabled", 503)
@@ -211,15 +263,13 @@ def build_report(user_id: int, mission_id: str) -> Dict[str, Any]:
         if not isinstance(source_ids, list):
             source_ids = []
         source_ids = [str(value) for value in source_ids[:20]]
-        rows = _source_rows(cur, user_id, mission_id, source_ids)
+        rows, excluded_rows = _source_rows(cur, user_id, mission_id, source_ids)
         computational = _computational_evidence(cur, user_id, mission_id)
 
         profile: Dict[str, int] = {}
         citations: List[Dict[str, Any]] = []
-        for row in rows:
-            hint = str(row["evidence_hint"] or "unknown")
-            profile[hint] = profile.get(hint, 0) + 1
-            citations.append({
+        def reference(row):
+            return {
                 "source_id": row["source_id"],
                 "provider": row["provider"],
                 "external_id": row["external_id"],
@@ -229,11 +279,20 @@ def build_report(user_id: int, mission_id: str) -> Dict[str, Any]:
                 "published_year": row["published_year"],
                 "venue": row["venue"],
                 "source_type": row["source_type"],
-                "evidence_hint": hint,
+                "evidence_hint": str(row["evidence_hint"] or "unknown"),
+                "retraction_status": row.get("retraction_status") or "unknown",
+                "possible_duplicate": bool(row.get("possible_duplicate")),
                 "url": row["source_url"],
                 "citation_count": row["citation_count"],
                 "retrieved_at": _iso(row["retrieved_at"]),
-            })
+            }
+        for row in rows:
+            if row["retraction_status"] != "retracted":
+                hint = str(row["evidence_hint"] or "unknown")
+                profile[hint] = profile.get(hint, 0) + 1
+            citations.append(reference(row))
+        stale_retraction = any(item["retraction_status"] == "retracted" for item in citations)
+        eligible_ids = {item["source_id"] for item in citations if item["retraction_status"] != "retracted"}
 
         bounded_summary = result.get("summary", "")
         bounded_confidence = result.get("confidence", "uncertain")
@@ -253,6 +312,10 @@ def build_report(user_id: int, mission_id: str) -> Dict[str, Any]:
                 else "claim_ledger_bounded_with_living_reassessment_pending"
             )
 
+        if stale_retraction:
+            bounded_summary = ""
+            bounded_confidence = "uncertain"
+
         report: Dict[str, Any] = {
             "version": 9 if reassessment_evidence is not None else (8 if living_evidence is not None else (7 if systematic_evidence is not None else (6 if meta_evidence is not None else (5 if claim_ledger is not None else 4)))),
             "title": "VELIA Research Report",
@@ -264,9 +327,10 @@ def build_report(user_id: int, mission_id: str) -> Dict[str, Any]:
             },
             "conclusion": {
                 "summary": bounded_summary,
+                "stale_retraction": stale_retraction,
                 "confidence": bounded_confidence,
                 "claim_findings": claim_findings,
-                "literature_synthesis_summary": result.get("summary", ""),
+                "literature_synthesis_summary": "" if stale_retraction else result.get("summary", ""),
                 "literature_synthesis_confidence": result.get("confidence", "uncertain"),
                 "boundary": (
                     "Final scientific claim language is limited by the deterministic Claim Ledger. "
@@ -278,10 +342,13 @@ def build_report(user_id: int, mission_id: str) -> Dict[str, Any]:
                 ),
             },
             "evidence": {
-                "source_count": len(citations),
+                "source_count": len(eligible_ids),
                 "profile": profile,
-                "assessments": result.get("evidence_assessment", []),
+                "assessments": [item for item in result.get("evidence_assessment", [])
+                                if isinstance(item, dict) and str(item.get("source_id")) in eligible_ids],
                 "citations": citations,
+                "excluded_sources": [reference(row) for row in excluded_rows],
+                "claim_evidence": _claim_evidence(result, citations),
             },
             "contradictions": result.get("contradictions", []),
             "limitations": result.get("limitations", []),

@@ -203,3 +203,47 @@ def test_sensitive_research_report_preserves_read_only_safety(postgres, monkeypa
     reasoning.synthesize(55, mission["id"])
     report = reports.build_report(55, mission["id"])
     assert report["report"]["safety"]["mission"]["read_only_only"] is True
+
+
+def test_claim_quote_requires_verbatim_matching_allowed_source():
+    text = "There was no clear signal in the trial. Estimates were imprecise."
+    valid = {"statement": "The result was uncertain", "verdict": "insufficient", "source_ids": ["a"],
+             "spans": [{"source_id": "b", "quote": "There was no clear signal"},
+                       {"source_id": "a", "quote": "There was a clear signal"},
+                       {"source_id": "a", "quote": "no clear signal in the trial"}]}
+    second = {**valid, "spans": [{"source_id": "a", "quote": "Estimates were imprecise"}]}
+    result = reasoning._validate_result({"summary": "Uncertain", "evidence_claims": [valid, second]},
+                                        {"a", "b"}, {"a": text, "b": text})
+    assert result["evidence_claims"][0]["spans"] == [
+        {"source_id": "a", "quote": "no clear signal in the trial"},
+    ]
+    assert result["evidence_claims"][1]["spans"] == []
+    assert reports._claim_evidence(result, [{"source_id": "a", "retraction_status": "retracted"}]) == []
+
+
+def test_retracted_source_does_not_support_new_reports_or_synthesis(postgres, monkeypatch):
+    monkeypatch.setattr(literature, "_crossref_retraction", lambda doi: "no_indexed_retraction")
+    mission = center.create_mission(56, {
+        "goal": "Исследуй клинические данные по терапии рака",
+        "title": "Retraction regression",
+    }, "report-mission-0005")
+    _seed_medical_evidence(monkeypatch, 56, mission["id"])
+    calls = []
+    synthesis = _synthesize(monkeypatch, 56, mission["id"], calls)
+    first = reports.build_report(56, mission["id"])
+    assert first["report"]["evidence"]["source_count"] == 1
+
+    with projects.transaction(56) as cur:
+        cur.execute("""UPDATE velia_research_sources SET retraction_status='retracted'
+                       WHERE user_id=%s AND mission_id=%s""", (56, mission["id"]))
+    with pytest.raises(projects.ProjectError, match="research_evidence_required"):
+        reasoning.synthesize(56, mission["id"])
+    updated = reports.build_report(56, mission["id"])
+    assert updated["id"] != first["id"]
+    assert updated["synthesis_id"] == synthesis["id"]
+    assert updated["report"]["conclusion"]["stale_retraction"]
+    assert updated["report"]["conclusion"]["summary"] == ""
+    assert updated["report"]["evidence"]["source_count"] == 0
+    assert updated["report"]["evidence"]["excluded_sources"][0]["retraction_status"] == "retracted"
+    assert reports.get_report(56, first["id"])["report"] == first["report"]
+    assert calls == ["research_center"]
