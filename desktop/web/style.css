@@ -2626,3 +2626,8 @@ dialog::backdrop {
 .pulse-inbox-tools{align-items:center}
 .pulse-opened-notice{margin-top:12px}
 .pulse-inbox-history{margin-top:12px}
+
+.medical-body .feature-card textarea { box-sizing:border-box; width:100%; min-width:0; }
+.medical-body .feature-card label.medical-journal-entry { display:grid; grid-template-columns:1.2rem minmax(0,1fr); align-items:start; gap:.25rem .65rem; overflow-wrap:anywhere; }
+.medical-body .feature-card label.medical-journal-entry input { width:auto; margin:.2rem 0; }
+.medical-body .feature-card label.medical-journal-entry small { grid-column:2; }

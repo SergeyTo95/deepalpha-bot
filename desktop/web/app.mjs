@@ -501,7 +501,7 @@ secretaryModel:(messages,signal)=>{
   toast('Черновик проекта открыт. Проверь и отправь его Велии.');
 },taskState:()=>profile?.background_tasks?background:null,
   prepareTask:()=>{const selected=['velia-quantum','velia-pro'].includes(model)?model:profile?.models?.find(id=>['velia-quantum','velia-pro'].includes(id));if(!selected){toast('Фоновые поручения сейчас недоступны.');return;}features.close();setAgentMode(false,true);setModel(selected);background.prepare(selected);$('prompt').focus();toast('Напиши задачу — результат появится в этом диалоге и в разделе «Задачи».');},
-  onUnauthorized:()=>{lockHistory();profile=null;guest=null;notifyAuthChange('lock');render();openAuth();},signedIn:()=>!!profile,openAuth,toast,isBusy:()=>busy,voiceSettings:voice.settings,openImage:fileTools.openImage,prepareMedicalChat:async prompt=>{if(busy)throw new Error('Дождись завершения ответа.');if(!profile?.models?.includes(model))throw new Error('Выбранная модель сейчас недоступна.');setAgentMode(false);medicalDraftMode=true;$('prompt').value=prompt;resizePrompt();$('prompt').focus();toast('Прикрепи заключения и проверь текст перед отправкой.');},openTopic,openConversation:async c=>{await syncHistory();const chat=chats.find(x=>x.id===c.id);if(chat)await openChat(chat);}});
+  onUnauthorized:()=>{lockHistory();profile=null;guest=null;notifyAuthChange('lock');render();openAuth();},signedIn:()=>!!profile,openAuth,toast,isBusy:()=>busy,voiceSettings:voice.settings,openImage:fileTools.openImage,prepareMedicalChat:async prompt=>{if(busy)throw new Error('Дождись завершения ответа.');if(!profile?.models?.includes(model))throw new Error('Выбранная модель сейчас недоступна.');if(selectedFiles.length||$('prompt').value.trim())throw new Error('Сначала сохрани или отправь текущий черновик в чате.');newChat();setAgentMode(false,true);medicalDraftMode=true;$('prompt').value=prompt;resizePrompt();$('prompt').focus();toast('Проверь черновик. Ничего не отправлено.');},openTopic,openConversation:async c=>{await syncHistory();const chat=chats.find(x=>x.id===c.id);if(chat)await openChat(chat);}});
 function refreshSiteLocale(locale,device=false,remember=false){
   applyLocale(locale,{device,remember});
   featureMenu.localize();
@@ -2272,9 +2272,11 @@ async function generate(retry = false, voiceTurn = false) {
   if(clientUpdates.stale()&&!voiceTurn){toast('Доступно обновление. Скопируй черновик и обнови страницу кнопкой выше.');return;}
   if (busy || !ready) return;
   const nutritionTurn=current()?.nutritionCenter===true;
+  const medicalGuided=medicalDraftMode||current()?.medicalNoSearch===true;
+  if(medicalGuided&&(!profile||model===EXTERNAL_MODEL||agentMode)){toast('Для медицинского диалога выбери обычную модель Велии.');return;}
   const requestedText=retry?(current()?.messages?.filter(m=>m.role==='user').at(-1)?.content||''):$('prompt').value;
   companyChatLink=siteChatLink=null;
-  const companyLink=!retry&&!nutritionTurn&&!agentMode&&!selectedFiles.length&&model!==EXTERNAL_MODEL&&!current()?.externalModel&&
+  const companyLink=!retry&&!medicalGuided&&!nutritionTurn&&!agentMode&&!selectedFiles.length&&model!==EXTERNAL_MODEL&&!current()?.externalModel&&
     !current()?.connectionProvider&&!current()?.medicalNoSearch&&companyShortcut(requestedText);
   if(companyLink){
     if(!profile){openAuth();return;}
@@ -2283,38 +2285,38 @@ async function generate(retry = false, voiceTurn = false) {
     if(voiceTurn)voice.backgroundAccepted('В чате есть кнопка для перехода в компанию.');
     return;
   }
-  if(!retry&&!nutritionTurn&&!agentMode&&!selectedFiles.length&&model!==EXTERNAL_MODEL&&!current()?.externalModel&&teamIntent(requestedText)){
+  if(!retry&&!medicalGuided&&!nutritionTurn&&!agentMode&&!selectedFiles.length&&model!==EXTERNAL_MODEL&&!current()?.externalModel&&teamIntent(requestedText)){
     const prompt=$('prompt'),original=prompt.value;
     await features.open('velia-team');
     if(prompt.value===original){prompt.value='';resizePrompt();}
     if(voiceTurn)voice.backgroundAccepted('Открыла команду Велии.');
     return;
   }
-  if(!retry&&!nutritionTurn&&!agentMode&&!selectedFiles.length&&model!==EXTERNAL_MODEL&&!current()?.externalModel&&
+  if(!retry&&!medicalGuided&&!nutritionTurn&&!agentMode&&!selectedFiles.length&&model!==EXTERNAL_MODEL&&!current()?.externalModel&&
      (wantsPulse(requestedText)||pulseContinuation(current()?.messages?.at(-1),requestedText))){
     if(!profile){openAuth();return;}
     if(current()?.coordinatorChat)currentId=null;
     await runPulseChat(requestedText.trim(),voiceTurn);return;
   }
-  const coordinator=!retry&&!nutritionTurn&&!agentMode&&!selectedFiles.length&&model!==EXTERNAL_MODEL&&!current()?.externalModel&&coordinatorIntent(requestedText);
+  const coordinator=!retry&&!medicalGuided&&!nutritionTurn&&!agentMode&&!selectedFiles.length&&model!==EXTERNAL_MODEL&&!current()?.externalModel&&coordinatorIntent(requestedText);
   if(coordinator){
     if(!profile){openAuth();return;}
     await runCoordinatorChat(requestedText.trim(),coordinator,voiceTurn);return;
   }
   // The overview is account data, never context for a later model request.
   if(current()?.coordinatorChat){if(retry)return;currentId=null;}
-  if(!retry&&!nutritionTurn&&!agentMode&&!selectedFiles.length&&model!==EXTERNAL_MODEL&&!current()?.externalModel&&!wantsPulse(requestedText)&&wantsSecretaryDraft(requestedText)){
+  if(!retry&&!medicalGuided&&!nutritionTurn&&!agentMode&&!selectedFiles.length&&model!==EXTERNAL_MODEL&&!current()?.externalModel&&!wantsPulse(requestedText)&&wantsSecretaryDraft(requestedText)){
     if(!profile){openAuth();return;}
     if(!profile.models.includes(model)){toast(apiError(profile.pro_locked_reason||'pro_tokens_required'));return;}
     await runSecretaryDraftChat(requestedText.trim(),voiceTurn);return;
   }
-  const research=!retry&&!nutritionTurn&&!agentMode&&!selectedFiles.length&&model!==EXTERNAL_MODEL&&!current()?.externalModel&&researcherIntent(requestedText);
+  const research=!retry&&!medicalGuided&&!nutritionTurn&&!agentMode&&!selectedFiles.length&&model!==EXTERNAL_MODEL&&!current()?.externalModel&&researcherIntent(requestedText);
   if(research){
     if(!profile){openAuth();return;}
     if(!profile.models.includes('velia-flash')){toast('Исследователь пока недоступен для этого аккаунта.');return;}
     await runResearcherChat(requestedText.trim(),research.topic,voiceTurn);return;
   }
-  const resumeStudy=!retry&&!nutritionTurn&&!agentMode&&!selectedFiles.length&&model!==EXTERNAL_MODEL&&!current()?.externalModel&&tutorResumeIntent(requestedText);
+  const resumeStudy=!retry&&!medicalGuided&&!nutritionTurn&&!agentMode&&!selectedFiles.length&&model!==EXTERNAL_MODEL&&!current()?.externalModel&&tutorResumeIntent(requestedText);
   if(resumeStudy){
     if(!profile){openAuth();return;}
     const composer=$('prompt'),original=composer.value,owner=profile.account;
@@ -2324,7 +2326,7 @@ async function generate(retry = false, voiceTurn = false) {
     if(voiceTurn)voice.backgroundAccepted(resumeStudy.language==='ru'?'Открыла раздел обучения.':'Study is open.');
     return;
   }
-  const canNavigate=!retry&&!nutritionTurn&&!agentMode&&!selectedFiles.length&&model!==EXTERNAL_MODEL;
+  const canNavigate=!retry&&!medicalGuided&&!nutritionTurn&&!agentMode&&!selectedFiles.length&&model!==EXTERNAL_MODEL;
   const deepAlphaDraft=canNavigate?deepAlphaIntent(requestedText):null;
   if(deepAlphaDraft){
     if(!profile){openAuth();return;}
@@ -2340,19 +2342,19 @@ async function generate(retry = false, voiceTurn = false) {
     if(voiceTurn)voice.backgroundAccepted('В чате есть кнопка нужного раздела.');
     return;
   }
-  if(unsupportedGoogleKeepIntent(requestedText)){
+  if(!medicalGuided&&unsupportedGoogleKeepIntent(requestedText)){
     toast('Интеграция Google Keep больше не поддерживается. Используй заметки VELIA или открой Google Keep самостоятельно.');
     return;
   }
   if(nutritionTurn){if(!profile){openAuth();return;}setAgentMode(false,true);if(model===EXTERNAL_MODEL){setModel(lastVeliaModel);if(model===EXTERNAL_MODEL)return;}}
-  if(!nutritionTurn&&!retry&&!selectedFiles.length&&wantsProjectCheck($('prompt').value)){
+  if(!medicalGuided&&!nutritionTurn&&!retry&&!selectedFiles.length&&wantsProjectCheck($('prompt').value)){
     if(!profile){openAuth();return;}
     $('prompt').value='';resizePrompt();
     await features.open('projects',{handoff:true});
     if(voiceTurn) voice.backgroundAccepted('Открыла проекты. Выбери, куда сохранить проверку.');
     return;
   }
-  const learn=!nutritionTurn&&!retry&&!selectedFiles.length&&tutorIntent($('prompt').value);
+  const learn=!medicalGuided&&!nutritionTurn&&!retry&&!selectedFiles.length&&tutorIntent($('prompt').value);
   if(learn){
     if(!profile){openAuth();return;}
     const composer=$('prompt'),original=composer.value;
@@ -2361,7 +2363,7 @@ async function generate(retry = false, voiceTurn = false) {
     if(voiceTurn)voice.backgroundAccepted(learn.language==='ru'?'Открыла учёбу. Начнём с короткой диагностики.':'Study is open. We’ll start with a short assessment.');
     return;
   }
-  const secretary=!nutritionTurn&&!retry&&!selectedFiles.length&&secretaryCommand($('prompt').value);
+  const secretary=!medicalGuided&&!nutritionTurn&&!retry&&!selectedFiles.length&&secretaryCommand($('prompt').value);
   if(secretary){
     if(!profile){openAuth();return;}
     const composer=$('prompt'),original=composer.value;
@@ -2370,7 +2372,7 @@ async function generate(retry = false, voiceTurn = false) {
     if(voiceTurn) voice.backgroundAccepted('Открыла секретаря. Выбери проект.');
     return;
   }
-  if(!retry&&!nutritionTurn&&!agentMode&&model!==EXTERNAL_MODEL&&!current()?.externalModel&&
+  if(!retry&&!medicalGuided&&!nutritionTurn&&!agentMode&&model!==EXTERNAL_MODEL&&!current()?.externalModel&&
     wantsFileComparison(requestedText,selectedFiles.map(item=>item.file))){
     if(!profile){openAuth();return;}
     if(!profile.models.includes(model)){toast(apiError(profile.pro_locked_reason||'pro_tokens_required'));return;}
@@ -2414,10 +2416,10 @@ async function generate(retry = false, voiceTurn = false) {
         (/(?:google\s*(?:sheets|drive)|гугл\s*(?:таблиц|диск)|docs\.google\.com\/spreadsheets\/)/iu.test(message.content)||
           chat.connectionProvider==='google'&&/таблиц|spreadsheet/iu.test(message.content)));
     });
-  const cloudIntent=nutritionTurn?null:explicitCloud||(!agentMode&&!selectedFiles.length&&tableAction&&
+  const cloudIntent=medicalGuided||nutritionTurn?null:explicitCloud||(!agentMode&&!selectedFiles.length&&tableAction&&
     (current()?.connectionProvider==="google"||knownGoogleTable)?"google":null);
   let gameParent=null;
-  if(!nutritionTurn&&!retry&&!agentMode&&!selectedFiles.length&&wantsGameRevision(text)){
+  if(!medicalGuided&&!nutritionTurn&&!retry&&!agentMode&&!selectedFiles.length&&wantsGameRevision(text)){
     for(const message of (current()?.messages||[]).slice().reverse()){
       if(!message.missionId)continue;
       const mission=missions.get(message.missionId);
@@ -2425,19 +2427,19 @@ async function generate(retry = false, voiceTurn = false) {
       if(step){gameParent={id:mission.id,step:step.id};break;}
     }
   }
-  if(!nutritionTurn&&!retry&&(gameParent||wantsGame(text))){
+  if(!medicalGuided&&!nutritionTurn&&!retry&&(gameParent||wantsGame(text))){
     if(!profile){toast('Войди, чтобы сохранить свою игру и получить исходники. Демо можно открыть сразу.');openAuth();return;}
     if(selectedFiles.length){toast('Опиши игру текстом; для этой версии достаточно названия, темы и сложности.');return;}
     if(!profile.models.includes(model)){toast(apiError(profile.pro_locked_reason||'pro_tokens_required'));return;}
     await runMissionChat(text,voiceTurn,{game:true,gameParent});return;
   }
-  if(!nutritionTurn&&!retry&&(wantsMiniApp(text)||wantsMiniAppEdit(text,current()?.messages.filter(m=>m.miniApp&&!m.failed).at(-1)?.miniApp)||current()?.miniAppPending&&appClarification(text))){
+  if(!medicalGuided&&!nutritionTurn&&!retry&&(wantsMiniApp(text)||wantsMiniAppEdit(text,current()?.messages.filter(m=>m.miniApp&&!m.failed).at(-1)?.miniApp)||current()?.miniAppPending&&appClarification(text))){
     if(!profile){toast('Войди, чтобы сохранить свой калькулятор. Готовый пример доступен сразу.');openAuth();return;}
     if(selectedFiles.length){toast('Опиши параметры приложения текстом; небольшую таблицу можно вставить прямо в сообщение.');return;}
     if(!profile.models.includes(model)){toast(apiError(profile.pro_locked_reason||'pro_tokens_required'));return;}
     await runMiniAppChat(text,voiceTurn);return;
   }
-  if(!nutritionTurn&&!localNoteDraft&&shouldRouteMission(text,{provider:cloudIntent,retry,templateDraft:missionTemplateDraft,projectDraft:missionProjectDraft,agentMode,hasFiles:selectedFiles.length>0,pending:current()?.missionPending})){
+  if(!medicalGuided&&!nutritionTurn&&!localNoteDraft&&shouldRouteMission(text,{provider:cloudIntent,retry,templateDraft:missionTemplateDraft,projectDraft:missionProjectDraft,agentMode,hasFiles:selectedFiles.length>0,pending:current()?.missionPending})){
     if(!profile){toast('Войди, чтобы сохранить поручение и вернуться к результату.');openAuth();return;}
     if(selectedFiles.length){toast('Для первой версии миссий опиши исходные данные текстом или сохрани их в заметках.');return;}
     if(!profile.models.includes(model)){toast(apiError(profile.pro_locked_reason||'pro_tokens_required'));return;}
@@ -2445,23 +2447,23 @@ async function generate(retry = false, voiceTurn = false) {
   }
   if(current())current().missionPending=null;
   if(current())current().miniAppPending=null;
-  const memory=!nutritionTurn&&!retry&&memoryCommand(text);
+  const memory=!medicalGuided&&!nutritionTurn&&!retry&&memoryCommand(text);
   if(memory){
     if(!profile){openAuth();return;}
     if(selectedFiles.length){toast('Для памяти выдели нужный факт текстом или сохрани ответ кнопкой «В память».');return;}
     if(memory.kind==='recall'&&!profile.models.includes(model)){toast(apiError(profile.pro_locked_reason||'pro_tokens_required'));return;}
     await runMemoryChat(memory,text,voiceTurn);return;
   }
-  const retriedMeeting=!nutritionTurn&&retry&&current()?.messages.filter(m=>m.role==='user').at(-1)?.meetingTurn?current().messages.filter(m=>m.role==='user').at(-1):null;
-  if(!nutritionTurn&&!localNoteDraft&&(retriedMeeting||!retry&&wantsMeeting(text,selectedFiles.map(item=>item.file)))){if(!profile){openAuth();return;}if(!profile.models.includes(model)){toast(apiError(profile.pro_locked_reason||'pro_tokens_required'));return;}await runMeetingChat(retriedMeeting?.content||text,voiceTurn,retriedMeeting);return;}
+  const retriedMeeting=!medicalGuided&&!nutritionTurn&&retry&&current()?.messages.filter(m=>m.role==='user').at(-1)?.meetingTurn?current().messages.filter(m=>m.role==='user').at(-1):null;
+  if(!medicalGuided&&!nutritionTurn&&!localNoteDraft&&(retriedMeeting||!retry&&wantsMeeting(text,selectedFiles.map(item=>item.file)))){if(!profile){openAuth();return;}if(!profile.models.includes(model)){toast(apiError(profile.pro_locked_reason||'pro_tokens_required'));return;}await runMeetingChat(retriedMeeting?.content||text,voiceTurn,retriedMeeting);return;}
   const provider=cloudIntent,crmContinuation=current()?.messages.filter(m=>m.role==='assistant').at(-1)?.crm;
-  if(!nutritionTurn&&!retry&&!wantsFigma(text)&&!wantsMap(text,current()?.messages||[])&&(!provider||provider==='google'&&/встреч|календар|meeting|calendar|импорт|подгрузи|загрузи|import/iu.test(text))&&
+  if(!medicalGuided&&!nutritionTurn&&!retry&&!wantsFigma(text)&&!wantsMap(text,current()?.messages||[])&&(!provider||provider==='google'&&/встреч|календар|meeting|calendar|импорт|подгрузи|загрузи|import/iu.test(text))&&
       (wantsCrm(text)||crmContinuation&&crmFollowup(text)||current()?.crmPending&&!wantsFinance(text)&&!wantsPulse(text)&&!/погод|weather|новост|news/iu.test(text))){
     if(!profile){openAuth();return;}if(!profile.models.includes(model)){toast(apiError(profile.pro_locked_reason||'pro_tokens_required'));return;}
     await runCrmChat(text,voiceTurn);return;
   }
   if(current())current().crmPending=false;
-  if(!nutritionTurn&&!retry&&!selectedFiles.length&&!cloudIntent&&!wantsFigma(text)&&!wantsPulse(text)&&!wantsMap(text,current()?.messages||[])&&
+  if(!medicalGuided&&!nutritionTurn&&!retry&&!selectedFiles.length&&!cloudIntent&&!wantsFigma(text)&&!wantsPulse(text)&&!wantsMap(text,current()?.messages||[])&&
       (wantsFinance(text)||current()?.financePending&&financeFollowup(text)||current()?.finance&&financeRangeFollowup(text))){
     if(!profile){openAuth();return;}
     if(!profile.models.includes(model)){toast(apiError(profile.pro_locked_reason||'pro_tokens_required'));return;}
@@ -2469,8 +2471,8 @@ async function generate(retry = false, voiceTurn = false) {
   }
   if(current())current().financePending=false;
 
-  if(!nutritionTurn&&!retry&&!selectedFiles.length&&(wantsPulse(text)||pulseContinuation(current()?.messages?.at(-1),text))){if(!profile){openAuth();return;}await runPulseChat(text,voiceTurn);return;}
-  const noteCommand=!nutritionTurn&&!retry&&!selectedFiles.length&&!wantsPlaceHistory(text,current()?.messages||[])&&notebookCommand(text);
+  if(!medicalGuided&&!nutritionTurn&&!retry&&!selectedFiles.length&&(wantsPulse(text)||pulseContinuation(current()?.messages?.at(-1),text))){if(!profile){openAuth();return;}await runPulseChat(text,voiceTurn);return;}
+  const noteCommand=!medicalGuided&&!nutritionTurn&&!retry&&!selectedFiles.length&&!wantsPlaceHistory(text,current()?.messages||[])&&notebookCommand(text);
   if(noteCommand&&(noteCommand.kind!=='map'||!noteCommand.query)){if(!profile){openAuth();return;}await runNotebookCommand(noteCommand,text,voiceTurn);return;}
   if (profile && !profile.models.includes(model)) {
     toast(apiError(profile.pro_locked_reason || "pro_tokens_required"));
@@ -2479,10 +2481,10 @@ async function generate(retry = false, voiceTurn = false) {
   // Project specification and code planning must use the normal Velia chat,
   // never a browser-only DSH execution with an isolated Chromium session.
   const candidate = retry ? current()?.messages?.filter(m=>m.role==='user').at(-1)?.content : text;
-  const explicitProvider=cloudIntent,explicitFigma=!nutritionTurn&&wantsFigma(candidate||'');
-  const mapTurn=!nutritionTurn&&!explicitFigma&&(!explicitProvider||explicitProvider==='google'&&/карт|маршрут|адрес|maps|directions/iu.test(candidate||''))&&wantsMap(candidate||'',current()?.messages||[]);
-  const connectionProvider=nutritionTurn||mapTurn?null:explicitProvider || !explicitFigma && !agentMode && current()?.connectionProvider;
-  const figmaTurn = !nutritionTurn&&!mapTurn&&!connectionProvider && (explicitFigma || !agentMode && current()?.figma);
+  const explicitProvider=cloudIntent,explicitFigma=!medicalGuided&&!nutritionTurn&&wantsFigma(candidate||'');
+  const mapTurn=!medicalGuided&&!nutritionTurn&&!explicitFigma&&(!explicitProvider||explicitProvider==='google'&&/карт|маршрут|адрес|maps|directions/iu.test(candidate||''))&&wantsMap(candidate||'',current()?.messages||[]);
+  const connectionProvider=medicalGuided||nutritionTurn||mapTurn?null:explicitProvider || !explicitFigma && !agentMode && current()?.connectionProvider;
+  const figmaTurn = !medicalGuided&&!nutritionTurn&&!mapTurn&&!connectionProvider && (explicitFigma || !agentMode && current()?.figma);
   const connectedTurn=figmaTurn||connectionProvider||mapTurn;
   if(connectedTurn && !profile){openAuth();return;}
   if(connectedTurn && !mapTurn && selectedFiles.length){toast('Для задания подключённому сервису опиши изменения текстом.');return;}
@@ -2509,7 +2511,7 @@ async function generate(retry = false, voiceTurn = false) {
   if (!retry && !text) return;
   let chat = current();
   if((chat?.fileCompareChat||chat?.secretaryDraftChat||chat?.researcherChat)&&!retry&&selectedFiles.length){chat=null;currentId=null;}
-  const foregroundTask=!nutritionTurn&&!agentMode&&!connectedTurn&&!specialty&&missions.list().some(activeMission);
+  const foregroundTask=!medicalGuided&&!nutritionTurn&&!agentMode&&!connectedTurn&&!specialty&&missions.list().some(activeMission);
   if(foregroundTask&&chat?.remote){chat={...chat,id:crypto.randomUUID(),remote:false,title:chat.title,updated:Date.now(),messages:chat.messages.slice(-80),missionPrivate:true};chats.unshift(chat);currentId=chat.id;}
   if(mapTurn&&chat?.remote){chat={...chat,id:crypto.randomUUID(),remote:false,updated:Date.now(),messages:chat.messages.slice(-100),mapChat:true};chats.unshift(chat);currentId=chat.id;}
   if(connectedTurn && chat && (chat.remote || figmaTurn && chat.connectionProvider
@@ -2572,11 +2574,12 @@ async function generate(retry = false, voiceTurn = false) {
     answer = { role: "assistant", content: "", model: selected, pending: true, agent: agentMode, voiceTurn:Boolean(voiceTurn), sentAt:Date.now() };
   const privateTurn=nutritionTurn || chat.medicalNoSearch || chat.miniAppPrivate || chat.missionPrivate || chat.remote && chat.topicHistoryChecked===false;
   if(privateTurn && !agentMode){if(chat.remote)payload.medical_no_search=true;payload.web_search=false;}
+  if(chat.remote&&medicalGuided)payload.medical_consult=true;
   if (voiceTurn && !agentMode) payload.voice_turn=true;
   if (!agentMode && internetAvailable && !privateTurn) payload.web_search = true;
   if(backgroundAgent)payload.agent=true;
   let loopSpec;
-  try{loopSpec=nutritionTurn?null:parseAutoloop(user.content);}catch(error){toast(error.message);return;}
+  try{loopSpec=medicalGuided||nutritionTurn?null:parseAutoloop(user.content);}catch(error){toast(error.message);return;}
   if(loopSpec){
     if(!chat.remote||!profile?.background_tasks||agentMode||user.attachmentIds?.length){
       toast('Для повторяющегося поручения открой обычный диалог после входа, без вложений.');return;
