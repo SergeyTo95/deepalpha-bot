@@ -41,7 +41,7 @@ import {collaborationClient,pendingCollaborationInvite,clearCollaborationInvite}
 import {wantsProjectCheck} from './project-checks.mjs';
 import {setupFeatures, featureRequest, chatSpecialty} from "./features.mjs";
 import {isAgentixBusinessBrief,businessContinuationReminder} from "./agentix-business-builder.mjs";
-import {prepareFile, fileSize, shortFileName, imageAnalysisMode, setupFileTools} from "./files.mjs";
+import {prepareFile, fileSize, shortFileName, imageAnalysisMode, nutritionPhotoRecovery, setupFileTools} from "./files.mjs";
 import {isSpreadsheet, workbookAttachment} from "./table-tools.mjs";
 import {searchHistory} from "./history-search.mjs";
 import {pdfReferences, readablePdfReferences} from "./pdf-preview.mjs";
@@ -168,7 +168,7 @@ function beginImagePreparation(item){
   const chat=current(),owner=profile?.account,mode=model;
   // Only ordinary, already-created remote chats. Never send a chosen image
   // to special/private or external-model workflows speculatively.
-  if(!owner||!chat?.remote||chat.medicalNoSearch||chat.missionPrivate||chat.miniAppPrivate||chat.mapChat||chat.connectionProvider||agentMode||medicalDraftMode||legacyTopic||!item.file.type.startsWith('image/')||!profile.models.includes(mode)||!profile.selected_model_inputs||(mode==='velia-quantum'&&!profile.quantum_attachments))return;
+  if(!owner||!chat?.remote||chat.nutritionCenter||chat.medicalNoSearch||chat.missionPrivate||chat.miniAppPrivate||chat.mapChat||chat.connectionProvider||agentMode||medicalDraftMode||legacyTopic||!item.file.type.startsWith('image/')||!profile.models.includes(mode)||!profile.selected_model_inputs||(mode==='velia-quantum'&&!profile.quantum_attachments))return;
   if(!['velia-flash','velia-quantum','velia-pro'].includes(mode)||chatSpecialty($('prompt').value,[item.file])||wantsMap($('prompt').value,chat.messages||[]))return;
   const analysis=imageAnalysisMode($('prompt').value);
   const prep={owner,chatId:chat.id,mode,analysis,state:'pending',key:'draft-photo-'+crypto.randomUUID()};
@@ -238,6 +238,20 @@ function filePreview(){
     };
     target.append(compare);
   }
+}
+function restoreNutritionPhotoDraft(chat,question,answer){
+  if(busy||!profile||current()!==chat||!nutritionPhotoRecovery(chat,question,answer))return;
+  const prompt=$('prompt');
+  if(selectedFiles.length||prompt.value.trim()){toast('Сначала сохрани текущий черновик.');return;}
+  const ids=question.attachmentIds||[];
+  const originals=ids.map(id=>fileTools.get(id));
+  const intact=originals.length===question.fileNames.length&&originals.every(file=>file?.type?.startsWith('image/'));
+  // Restoring is local. A deliberate Send uses a fresh request and re-uploads
+  // under the selected Velia model; never replay a terminal idempotency key.
+  if(intact)selectedFiles=originals.map(file=>({file,key:crypto.randomUUID()}));
+  prompt.value=question.content;
+  filePreview();resizePrompt();prompt.focus();
+  toast(intact?'Фото и текст возвращены. Можно выбрать другую модель Велии и нажать «Отправить».':'Текст возвращён. Прикрепи исходное фото заново перед отправкой.');
 }
 function addFiles(files) {
   if (busy) return;
@@ -1098,8 +1112,11 @@ function messageNode(message, index) {
         actions.append(resume);
       }
       const retry = document.createElement("button");
-      retry.innerHTML = icon("retry") + (message.missionTurn?'Открыть миссии':'Повторить');
-      retry.onclick = () => message.missionTurn?features.open('autopilot',{tab:'missions',missionId:message.missionId}):generate(true);
+      const chat=current(), question=chat.messages[index-1];
+      const recoverPhoto=nutritionPhotoRecovery(chat,question,message);
+      retry.innerHTML = icon("retry") + (message.missionTurn?'Открыть миссии':recoverPhoto?'Вернуть фото и текст':'Повторить');
+      retry.onclick = () => message.missionTurn?features.open('autopilot',{tab:'missions',missionId:message.missionId}):
+        recoverPhoto?restoreNutritionPhotoDraft(chat,question,message):generate(true);
       actions.append(retry);
     }
     article.append(actions);
@@ -1107,7 +1124,8 @@ function messageNode(message, index) {
   if (message.failed || message.stopped || message.finish === "length") {
     const state = document.createElement("div");
     state.className = "message-state";
-    const failureText=typeof message.failed==="string"?message.failed:message.failed?"Не удалось завершить запрос.":"";
+    const failedNutritionPhoto=nutritionPhotoRecovery(current(),current()?.messages[index-1],message);
+    const failureText=failedNutritionPhoto?'Flash не обработала фото. Верни фото и текст в черновик, чтобы повторить отправку или выбрать другую модель Велии.':typeof message.failed==="string"?message.failed:message.failed?"Не удалось завершить запрос.":"";
     state.textContent =
       (failureText && canContinuePartialAnswer(message)
         ? failureText + " Можно продолжить с места обрыва."
@@ -1628,6 +1646,7 @@ async function openChat(chat, background = false) {
         requestId: previous[i]?.role === m.role && previous[i]?.content === m.content ? previous[i]?.requestId : undefined,
         model: m.chat_mode === "quantum" ? "velia-quantum" : m.chat_mode === "flash" ? "velia-flash" : "velia-pro",
         pending: m.status === "pending",
+        failureCode: m.status === "error" ? m.error_code : undefined,
         failed: m.status === "error" ? (m.error_code ? apiError(m.error_code) : "Не удалось получить ответ. Можно повторить запрос.") : undefined,
         internet: m.web_search === true,
         search: m.role === "assistant" && m.web_search ? safeSearch(m.web_search) : undefined,
@@ -2784,6 +2803,7 @@ async function generate(retry = false, voiceTurn = false) {
       error.status===429||/busy|overloaded/.test(error.code||'')?'busy':error.status>=500||String(error.code).includes('unavailable')?'unavailable':'other');
     if (error.name === "AbortError") answer.stopped = true;
     else {
+      answer.failureCode=error.code;
       answer.failed =
         error.message || "Соединение прервалось. Попробуй ещё раз.";
       if (error.status === 401) {

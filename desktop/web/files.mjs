@@ -29,6 +29,13 @@ export function imageAnalysisMode(prompt) {
   if(/^(?:что (?:на картинке|изображено на картинке|на фото|изображено на фото)|what (?:is|s) in (?:this|the) (?:image|photo))[\s?.!]*$/iu.test(text))return 'visual';
   return 'auto';
 }
+const FLASH_PHOTO_FAILURES=new Set(['flash_provider_error','flash_timeout','flash_invalid_response','flash_unavailable','flash_overloaded','flash_rate_limited','idempotency_mode_mismatch']);
+export function nutritionPhotoRecovery(chat,question,answer){
+  const names=question?.fileNames;
+  return chat?.nutritionCenter===true&&question?.role==='user'&&answer?.role==='assistant'&&
+    !!answer.failed&&answer.model==='velia-flash'&&FLASH_PHOTO_FAILURES.has(answer.failureCode)&&
+    Array.isArray(names)&&names.length>0&&names.length<=4&&names.every(name=>typeof name==='string'&&/\.(?:jpe?g|png|webp)$/iu.test(name));
+}
 export const fileSize = bytes => bytes<1024*1024 ? Math.ceil(bytes/1024)+' КБ' : (bytes/1024/1024).toFixed(1)+' МБ';
 export function setupFileTools({toast}) {
   const dialog=document.createElement('dialog');dialog.className='file-dialog';dialog.setAttribute('aria-labelledby','file-view-title');

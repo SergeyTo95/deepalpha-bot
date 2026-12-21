@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {prepareFile,fileSize,shortFileName,imageAnalysisMode} from '../files.mjs';
+import {prepareFile,fileSize,shortFileName,imageAnalysisMode,nutritionPhotoRecovery} from '../files.mjs';
 test('text formats normalize to the server-supported MIME without changing bytes',async()=>{
   for(const name of ['REPORT.CSV','note.md','data.json','note.txt']){const file=new File(['<script>example</script>'],name,{type:'application/json'}),prepared=prepareFile(file);assert.equal(prepared.type,'text/plain');assert.equal(await prepared.text(),await file.text());assert.equal(prepared.name,name);}
 });
@@ -36,4 +36,15 @@ test('image analysis selects explicit requests and defaults mixed requests safel
   assert.equal(imageAnalysisMode('Подробно опиши изображение и его детали.'),'detail');
   assert.equal(imageAnalysisMode('Извлеки текст и опиши сцену'),'auto');
   assert.equal(imageAnalysisMode(''),'auto');
+});
+
+test('nutrition photo recovery is limited to terminal Flash errors and images',()=>{
+ const chat={nutritionCenter:true},question={role:'user',fileNames:['plate.JPG']};
+ const answer={role:'assistant',failed:'error',model:'velia-flash',failureCode:'flash_provider_error'};
+ assert.equal(nutritionPhotoRecovery(chat,question,answer),true);
+ assert.equal(nutritionPhotoRecovery({},question,answer),false);
+ assert.equal(nutritionPhotoRecovery(chat,{...question,fileNames:['plate.jpg','report.pdf']},answer),false);
+ assert.equal(nutritionPhotoRecovery(chat,question,{...answer,failed:false}),false);
+ assert.equal(nutritionPhotoRecovery(chat,question,{...answer,failureCode:'flash_daily_user_limit_exceeded'}),false);
+ assert.equal(nutritionPhotoRecovery(chat,question,{...answer,model:'velia-quantum'}),false);
 });
