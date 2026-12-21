@@ -13,6 +13,7 @@ from urllib.parse import urlsplit
 import requests
 from velia_request_understanding import understanding_instruction, clarification_result, clarification_reply, interpreted_content
 from services.velia_flash_context_engine import compact_history_level
+from services import velia_flash_luna as luna
 
 MODEL = "velia-flash"
 PROVIDER = "bonsai"
@@ -32,11 +33,11 @@ _VOICE_CONTEXT = threading.local()
 
 
 @contextmanager
-def _request_context(user_id, voice_turn):
+def _request_context(user_id, voice_turn, *, luna_allowed=False):
     """Bind personalization to this request, including nested calls and failures."""
     from services.velia_user_profile_service import account_identity_context, get_user_profile_context
     missing = object()
-    previous = {key: getattr(_VOICE_CONTEXT, key, missing) for key in ("enabled", "user_context")}
+    previous = {key: getattr(_VOICE_CONTEXT, key, missing) for key in ("enabled", "user_context", "luna_allowed")}
     try:
         try:
             # Flash has a small context window; keep personalization separate
@@ -46,6 +47,7 @@ def _request_context(user_id, voice_turn):
             logger.warning("VELIA_FLASH_PROFILE_SKIPPED error=%s", type(exc).__name__)
             context = account_identity_context(int(user_id))
         _VOICE_CONTEXT.enabled = bool(voice_turn)
+        _VOICE_CONTEXT.luna_allowed = bool(luna_allowed)
         _VOICE_CONTEXT.user_context = context
         yield
     finally:
@@ -572,7 +574,22 @@ _RETRIABLE_STREAM_ERRORS = {
 
 
 def generate(messages, *, request_id="", on_delta=None, on_reset=None):
-    """Generate once, with one same-provider recovery after a broken mobile stream."""
+    """Use the opt-in Luna pilot, then preserve the existing free routes."""
+    if getattr(_VOICE_CONTEXT, "luna_allowed", False):
+        emitted_luna = False
+        def luna_delta(piece):
+            nonlocal emitted_luna
+            emitted_luna = True
+            on_delta(piece)
+        last = _latest_user_message(messages)
+        # Let the existing local clarification guard handle ambiguous requests.
+        if clarification_reply(last) is None:
+            paid = luna.complete(messages, voice=_voice_fast_enabled(),
+                                 on_delta=luna_delta if callable(on_delta) else None)
+            if paid:
+                return dict(paid, request_id=request_id)
+            if emitted_luna:
+                return error("flash_invalid_response", request_id)
     key = qwen_voice_key()
     if key:
         emitted = False
@@ -662,7 +679,20 @@ def dispatch_send(sender, user_id, conversation_id, content, *, chat_mode="pro",
         global_lock = bool(_first_value(cursor.fetchone()))
         if not global_lock:
             return {"ok": False, "error": "flash_busy"}
-        with _request_context(user_id, voice_turn):
+        luna_allowed = False
+        if luna.enabled_for(conversation_id, has_attachments=bool(kwargs.get("attachment_ids"))):
+            try:
+                # Count even failed Flash rows across replicas, under the same
+                # admission lock. Existing Flash charges and limits are unchanged.
+                cursor.execute("""SELECT COUNT(*) FROM velia_messages
+                    WHERE role='assistant' AND (provider='bonsai' OR model='velia-flash')
+                    AND created_at>=CURRENT_DATE""")
+                luna_allowed = int(_first_value(cursor.fetchone())) < bounded_int(
+                    "VELIA_FLASH_LUNA_DAILY_MAX", 50, 1, 200)
+            except Exception:
+                conn.rollback()
+                logger.warning("VELIA_FLASH_LUNA budget_check_unavailable")
+        with _request_context(user_id, voice_turn, luna_allowed=luna_allowed):
             return core(user_id, conversation_id, content, chat_mode="flash",
                         on_delta=on_delta, on_reset=on_reset, **kwargs)
     finally:
