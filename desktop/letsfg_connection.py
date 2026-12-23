@@ -171,7 +171,7 @@ def setup(app,*,session_for,same_origin,json_response,origin,dsn,key):
             if bridge and s and len(states)==len(codes)==1 and not request.query.get('error') and request.query.get('iss') in {None,ORIGIN+'/developers/api'}:
                 await bridge.complete(s.user_id,s.id,states[0],codes[0],getattr(s,"owner_console",False));outcome='connected'
         except Exception:pass
-        raise web.HTTPSeeOther('/?letsfg='+outcome,headers={'Cache-Control':'no-store','Referrer-Policy':'no-referrer'})
+        raise web.HTTPSeeOther('/?connection=letsfg&result='+outcome,headers={'Cache-Control':'no-store','Referrer-Policy':'no-referrer'})
     app.router.add_get(API_PREFIX+'/{action:status}',action)
     app.router.add_post(API_PREFIX+'/{action:authorize|disconnect}',action)
     app.router.add_get(PREFIX+'/callback',callback)

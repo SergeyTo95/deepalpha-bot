@@ -29,6 +29,7 @@ import {mountAgentix} from './agentix.mjs';
 import {mountDeveloperCenter} from './agentix-developer-center.mjs';
 import {mountTronCheckout} from './tron-checkout.mjs';
 import {mountFigma} from './figma.mjs';
+import {mountLetsFGPlugin} from './travel-plugin.mjs';
 import {mountConnections,mountGithubRepositories} from './connections.mjs';
 import {mountTokenPurchase} from './token-purchase.mjs';
 import {mountBalanceOverview} from './balance-overview.mjs';
@@ -644,6 +645,7 @@ export function setupFeatures({editSiteLanguage=()=>{},notebook,pulse,webPush,op
         body.append(intro,connections);
         mountConnections(connections,{call,toast,signal:controller.signal});
         mountFigma(connections,{toast,signal:controller.signal});
+        void mountLetsFGPlugin(connections,{client:missionClient,toast,signal:controller.signal});
         const r = await call('plugins'); if (ticket !== epoch) return;
         if(Object.keys(r.plugins || {}).length)body.append(node('h2','Инструменты чата'));
         const names = {weather:'Погода',web_search:'Поиск в интернете',research:'Исследования',image_generation:'Изображения',file_analyst:'Анализ файлов',deepalpha_markets:'DeepAlpha'};

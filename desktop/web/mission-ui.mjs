@@ -33,7 +33,7 @@ const meetingBrief = {
     'Для каждой встречи подготовь короткий брифинг: время, цель по календарю, вопросы для обсуждения и что нужно подготовить. ' +
     'Отдельно отметь, где информации не хватает. Если встреч нет, скажи об этом. Только прочитай календарь и подготовь текст.',
 };
-function flightCard(data,{client,signal,toast}={}){
+function flightCard(data){
   const box=node('section',undefined,'feature-card');
   const lang=(globalThis.document?.documentElement?.lang||globalThis.navigator?.language||'ru').toLowerCase();
   const ru=lang.startsWith('ru'),a=data?.parameters||{};
@@ -45,20 +45,10 @@ function flightCard(data,{client,signal,toast}={}){
       node('p',(a.departure||'')+(a.return_date?' · '+t('Обратно: ','Return: ')+a.return_date:' · '+t('В одну сторону','One way'))),
       node('p',t('Взрослых: ','Adults: ')+a.adults+' · '+t('Детей: ','Children: ')+a.children+' · '+(labels[a.cabin]||'')),
       node('p',(a.direct_only?t('Только прямой рейс','Nonstop only'):t('Пересадки допустимы','Connections allowed'))+' · '+t('Багаж: ','Baggage: ')+(bags[a.baggage]||bags.unknown)));
-  if(data.letsfg_available&&client?.letsfg){
-    const status=node('small',t('LetsFG: отдельный аккаунт, только поиск.','LetsFG: separate account, search only.'));
-    const connect=button(t('Подключить LetsFG','Connect LetsFG'),async()=>{
-      if(signal?.aborted)return;connect.disabled=true;
-      try{const info=await client.letsfg('status',signal);
-        if(!info.available)throw Error(t('Подключение недоступно','Connection unavailable'));
-        if(info.connected){status.textContent=t('LetsFG уже подключён. Новый поиск использует ваш аккаунт.','LetsFG connected. A new search uses your account.');return;}
-        const res=await client.letsfg('authorize',signal);const u=new URL(res.authorization_url);
-        if(u.origin!=='https://letsfg.co'||u.pathname!=='/connect'||u.searchParams.get('scope')!=='flights:search'||signal?.aborted)throw Error(t('Некорректная авторизация','Invalid authorization'));
-        globalThis.location.assign(u.href);
-      }catch(e){if(!signal?.aborted)toast?.(e.message);}finally{connect.disabled=false;}
-    });
-    const disconnect=button(t('Отключить LetsFG','Disconnect LetsFG'),async()=>{if(signal?.aborted)return;disconnect.disabled=true;try{await client.letsfg('disconnect',signal);status.textContent=t('LetsFG отключён от Велии.','LetsFG disconnected from Velia.');}catch(e){toast?.(e.message);}finally{disconnect.disabled=false;}});
-    box.append(status,connect,disconnect);
+  if(data.letsfg_available){
+    const manage=node('a',data.letsfg_connected?t('Управлять LetsFG в плагинах','Manage LetsFG in plugins'):t('Подключить LetsFG в плагинах','Connect LetsFG in plugins'),'mission-file');
+    manage.href='/?connection=letsfg&result=manage';
+    box.append(manage,node('small',t('Необязательное подключение; обычный поиск работает без него.','Optional connection; ordinary search does not require it.')));
   }
   if(a.airline){
     box.append(node('p',(a.airline_only?t('Только авиакомпания: ','Only airline: '):t('Предпочтительный перевозчик: ','Preferred airline: '))+a.airline),
@@ -223,7 +213,7 @@ export function mountMissionCard(parent,{client,id,signal,toast=()=>{},remind,op
       if(step.error)row.append(node('p',missionError(step.error),'feature-notice'));
       if(step.result){
         if(step.tool==='flight.prepare'){
-          row.append(flightCard(step.result.data,{client,signal,toast}));
+          row.append(flightCard(step.result.data));
         }else if(step.result.kind==='game'){
           const url=gamePreviewLink(step.result.data?.url);
           if(url){
