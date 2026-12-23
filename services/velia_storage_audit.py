@@ -33,7 +33,7 @@ REVIEWED = frozenset({
 # model telemetry and allowlisted error categories. No message body or ciphertext
 # is selected, decoded, or modified. Any change requires another explicit review.
 REVIEWED_OWNER_AGGREGATES = {
-    "services/velia_owner_console.py": "adfc5429e2d6d03a3975cb0189d81c86df0ce824e8de1f051ad0a72df39f0086",
+    "services/velia_owner_console.py": "8b5c802c6e1dc257583754a8135d85c2f82a46160a24c0c9b4969bcaab628dcf",
     "services/velia_owner_charts.py": "68f11e12d4dea6401ec3b5c8c64ff3dec8b3370e10a0d07be05d97f7635a9ce0",
     "services/velia_owner_diagnostics.py": "f690d2e84294772101439f50be8e56fb34cb9bd405fad7f36816fbd8b7c3182d",
 }

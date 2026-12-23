@@ -76,3 +76,40 @@ def test_real_mobile_me_advertises_owner_only(monkeypatch):
                     data=await r.json()
                     assert (data["features"].get("owner_console") is True)==expected
     asyncio.run(scenario())
+
+
+
+def test_owner_navigation_and_mobile_user_cards_preserve_access_and_actions(monkeypatch):
+    monkeypatch.setattr(owner.control,"list_users",lambda **kwargs:{
+        "total":111,"items":[{"user_id":7,"username":"Owner","token_balance":150},
+        {"user_id":9007199254740989,"username":"fixture_<script>","token_balance":100,
+         "is_banned":True}]})
+    markup=owner.users("",0,"synthetic-csrf",7)
+    assert "111" in markup and "аккаунтов всего" in markup
+    assert "class='table users-table'" in markup and "data-label='Токены'" in markup
+    assert "fixture_&lt;script&gt;" in markup and "fixture_<script>" not in markup
+    assert "ID 9007199254740989" in markup
+    assert "/admin/owner/users/9007199254740989/ban" in markup
+    assert "/admin/owner/users/7/ban" not in markup
+    assert "synthetic-csrf" in markup and "name='confirmed' value='yes' required" in markup
+    assert "status-pill blocked" in markup and "Далее →" in markup
+    assert "class='disabled'>← Назад" in markup
+    page=owner.page("users",markup)
+    assert "VELIA Control" in page.text and "class='mobile-nav'" in page.text
+    assert "aria-current='page'" in page.text
+    assert ".users-table tr{display:grid;" in page.text
+    for sec in owner.SECTIONS:
+        assert f"href='/admin/owner/{sec}'" in page.text
+    assert page.headers["Cache-Control"]=="private, no-store"
+    assert "default-src 'none'" in page.headers["Content-Security-Policy"]
+    assert "<script" not in page.text
+
+
+def test_owner_empty_search_and_pagination(monkeypatch):
+    monkeypatch.setattr(owner.control,"list_users",lambda **kwargs:{"total":0,"items":[]})
+    result=owner.users("test",0,"csrf",7)
+    assert "аккаунтов найдено" in result and "Нет записей" in result
+    assert "pagination" not in result
+    monkeypatch.setattr(owner.control,"list_users",lambda **kwargs:{"total":26,"items":[{"user_id":8,"token_balance":0}]})
+    last=owner.users("",25,"csrf",7)
+    assert "26–26 из 26" in last and "class='disabled'>Далее" in last
