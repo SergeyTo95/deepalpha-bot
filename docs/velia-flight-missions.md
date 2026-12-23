@@ -38,3 +38,24 @@ mission is exactly one read-only action, not an unconfirmed calendar reservation
 - [OctoTrip flights](https://github.com/octotrip/flights) advertises a free
   public search MCP; no confirmed commercial redistribution/service guarantees.
   Do not connect customer searches or claim its data as bookable inventory.
+
+## Optional airline preference
+
+Any carrier name or two-character IATA airline code is accepted. A named
+carrier defaults to required unless the traveller requests alternatives.
+The selected name is included in the one existing public search and Google
+Flights search text; actual provider filter/operating carrier must be checked.
+When strict, the UI does not silently offer the general KAYAK fallback.
+
+A local 654-carrier directory uses [Wikidata CC0](https://www.wikidata.org/wiki/Wikidata:Licensing),
+snapshot 2026-12-23, direct instance of airline Q46970, official website P856,
+IATA code P229, English/Russian labels. Entries with ambiguous website hosts
+or non-HTTPS URLs were excluded; the directory is not complete or a real-time
+operating-status source. Exact normalized name or two-character code must
+uniquely match, and the domain must be corroborated in the existing public
+search results before handing the user a direct website link. Otherwise the
+card provides a named official-site search link and explicitly says the
+address could not be corroborated. No model-supplied URLs, arbitrary requests,
+reservations or API charges are added. Useful example: Белавиа / Belavia / B2
+maps to https://belavia.by/ in the directory, which was independently confirmed
+in its public GDS policy. Site match does not confirm fare inventory.

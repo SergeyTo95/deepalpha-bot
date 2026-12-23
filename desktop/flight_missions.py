@@ -12,6 +12,7 @@ from zoneinfo import ZoneInfo
 
 FIELDS = {'origin','destination','departure','return_date','adults','children','cabin','direct_only','baggage','budget','currency'}
 CABINS = {'economy','premium_economy','business','first'}
+AIRLINE_FIELDS = {'airline','airline_only'}
 BAGS = {'unknown','personal','carry_on','checked'}
 # Fixed booking-search sites. Search results are never treated as booking URLs.
 PROVIDERS = {'google.com','skyscanner.net','skyscanner.com','kayak.com','expedia.com','trip.com'}
@@ -39,7 +40,10 @@ def validate_flight(a,*,today=None):
     """Strict typed travel parameters; reject names/emails/payment fields."""
     from desktop.mission_schema import require, MissionError
     error='mission_flight_invalid'
-    require(isinstance(a,dict) and set(a)==FIELDS,error)
+    require(isinstance(a,dict) and FIELDS<=set(a)<=FIELDS|AIRLINE_FIELDS,error)
+    from desktop.flight_airlines import valid_airline
+    airline=a.get('airline');only=a.get('airline_only',airline is not None)
+    require((airline is None or valid_airline(airline)) and type(only) is bool and (airline is not None or not only),error)
     require(_city(a['origin']) and _city(a['destination']) and a['origin'].casefold()!=a['destination'].casefold(),error)
     try:
         depart=_date(a['departure'])
@@ -52,7 +56,7 @@ def validate_flight(a,*,today=None):
     require(isinstance(a['cabin'],str) and a['cabin'] in CABINS and type(a['direct_only']) is bool and isinstance(a['baggage'],str) and a['baggage'] in BAGS,error)
     budget,currency=a['budget'],a['currency']
     require((budget is None and currency is None) or (type(budget) is int and 1<=budget<=1000000 and isinstance(currency,str) and len(currency)==3 and currency.isascii() and currency.isupper() and currency.isalpha()),error)
-    return dict(a)
+    return {**a,'airline':airline,'airline_only':only}
 
 
 def _query(a):
@@ -62,6 +66,7 @@ def _query(a):
     if a['children']:q+=f" {a['children']} children"
     q+=f" {a['cabin'].replace('_',' ')}"
     if a['direct_only']:q+=" nonstop"
+    if a.get('airline'):q+=f" airline {a['airline']}"+(" only" if a['airline_only'] else " preferred")
     return q
 
 
@@ -87,14 +92,21 @@ async def prepare_flight(a,zone,search=None,*,today=None):
     params=validate_flight(a,today=today or datetime.now(ZoneInfo(zone)).date())
     q=_query(params)
     result={'parameters':params,'search_url':'https://www.google.com/travel/flights?'+urlencode({'q':q}),
-        'fallback_url':_kayak_link(params),'verified_offers':False,'reserved':False,'paid':False,'leads':[],'search_state':'unavailable'}
+        'fallback_url':None if params['airline_only'] else _kayak_link(params),'verified_offers':False,'reserved':False,'paid':False,'leads':[],'search_state':'unavailable'}
+    if params['airline']:
+        result['airline_site']=None
+        result['airline_search_url']='https://www.google.com/search?'+urlencode({'q':params['airline']+' airline official website'})
     if search is not None and search.available:
         # Exactly one existing public search. No personal context, passport data,
         # budget, or booking/payment information is sent by this service.
         try:
-            raw=await asyncio.wait_for(search.search(q),timeout=25)
+            public_query=(params['airline']+' airline official website booking '+q) if params['airline'] else q
+            raw=await asyncio.wait_for(search.search(public_query),timeout=25)
+            if params['airline']:
+                from desktop.flight_airlines import airline_site
+                result['airline_site']=airline_site(params['airline'],raw.get('results',[]))
             for row in raw.get('results',[])[:8]:
-                if isinstance(row,dict) and _provider_url(row.get('url')) and isinstance(row.get('title'),str):
+                if not params['airline_only'] and isinstance(row,dict) and _provider_url(row.get('url')) and isinstance(row.get('title'),str):
                     result['leads'].append({'title':row['title'][:160],'url':row['url']})
                 if len(result['leads'])>=3:break
             result['search_state']='leads' if result['leads'] else 'empty'

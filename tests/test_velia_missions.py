@@ -424,3 +424,40 @@ def test_flight_tool_does_not_expand_non_travel_model_context():
     travel=planning_prompt({'goal':'Забронируй авиабилет в Рим','time_zone':'UTC'})
     assert 'flight.prepare' not in ordinary
     assert 'flight.prepare' in travel and 'не фактическое бронирование' in travel
+
+
+def test_flight_carrier_preference_exact_directory_and_unmatched_fallback():
+    from datetime import date,timedelta
+    from desktop.flight_missions import prepare_flight,validate_flight
+    from desktop.flight_airlines import directory,match_airline,airline_site
+    now=date.today()
+    a={'origin':'AYT','destination':'IST','departure':(now+timedelta(days=10)).isoformat(),'return_date':None,'adults':1,'children':0,
+       'cabin':'economy','direct_only':True,'baggage':'unknown','budget':None,'currency':None}
+    assert len(directory())>=600
+    for name in ['Belavia','Белавиа','B2']:
+        assert match_airline(name)['website']=='https://belavia.by/'
+    assert match_airline('Turkish Airlines')['website'].startswith('https://www.turkishairlines.com')
+    assert match_airline('Emirates')['website'].startswith('https://www.emirates.com')
+    assert match_airline('Completely Unknown Aviation') is None
+    assert validate_flight(a)['airline'] is None
+    for wrong in [{**a,'airline':'https://evil.test'},{**a,'airline':'joe@example.com'},{**a,'airline':None,'airline_only':True}]:
+        with pytest.raises(MissionError,match='mission_flight_invalid'):validate_flight(wrong)
+    assert airline_site('Belavia',[{'url':'https://belavia.by.evil.test/'}]) is None
+    assert airline_site('Belavia',[{'url':'https://en.belavia.by/flight'}])['website']=='https://belavia.by/'
+    class Search:
+        available=True
+        calls=[]
+        async def search(self,q):
+            self.calls.append(q)
+            return {'results':[{'url':'https://en.belavia.by/','title':'Belavia'},{'url':'https://www.kayak.com/flights','title':'Unfiltered'}]}
+    async def scenario():
+        search=Search()
+        r=await prepare_flight({**a,'airline':'Белавиа'},'UTC',search,today=now)
+        assert r['parameters']['airline_only'] is True and r['fallback_url'] is None and r['leads']==[]
+        assert r['airline_site']['website']=='https://belavia.by/' and len(search.calls)==1 and 'Белавиа' in search.calls[0]
+        assert r['verified_offers'] is r['reserved'] is r['paid'] is False
+        r=await prepare_flight({**a,'airline':'Belavia','airline_only':False},'UTC',search,today=now)
+        assert r['fallback_url'] and r['leads']
+        r=await prepare_flight({**a,'airline':'Unknown Airline'},'UTC',None,today=now)
+        assert r['airline_site'] is None and 'Unknown+Airline' in r['airline_search_url']
+    asyncio.run(scenario())

@@ -45,6 +45,33 @@ function flightCard(data){
       node('p',(a.departure||'')+(a.return_date?' · '+t('Обратно: ','Return: ')+a.return_date:' · '+t('В одну сторону','One way'))),
       node('p',t('Взрослых: ','Adults: ')+a.adults+' · '+t('Детей: ','Children: ')+a.children+' · '+(labels[a.cabin]||'')),
       node('p',(a.direct_only?t('Только прямой рейс','Nonstop only'):t('Пересадки допустимы','Connections allowed'))+' · '+t('Багаж: ','Baggage: ')+(bags[a.baggage]||bags.unknown)));
+  if(a.airline){
+    box.append(node('p',(a.airline_only?t('Только авиакомпания: ','Only airline: '):t('Предпочтительный перевозчик: ','Preferred airline: '))+a.airline),
+      node('small',t('Проверь, что рейс выполняет именно этот перевозчик: поиск не гарантирует наличие мест или фильтр авиакомпании.','Check the operating airline. Search does not guarantee seat availability or enforce an airline filter.')));
+    let linked=false;
+    try{
+      const site=data.airline_site,u=new URL(site.website),source=new URL(site.source);
+      const host=u.hostname.toLowerCase().replace(/^www\./u,'');
+      if(site.basis==='directory_and_search'&&u.protocol==='https:'&&!u.username&&!u.password&&!u.port&&!u.search&&!u.hash
+          &&host===site.domain&&/^[a-z0-9][a-z0-9.-]*\.[a-z]{2,}$/u.test(host)
+          &&source.origin==='https://www.wikidata.org'&&/^\/wiki\/Q[1-9][0-9]*$/u.test(source.pathname)){
+        const link=node('a',t('Сайт авиакомпании: ','Airline website: ')+host,'mission-file');
+        link.href=u.href;link.target='_blank';link.rel='noopener noreferrer';box.append(link);
+        box.append(node('small',t('Домен совпал в каталоге Wikidata и поиске. Проверь адрес и условия у перевозчика.','Domain matched Wikidata and search. Verify address and terms on the airline site.')));
+        linked=true;
+      }
+    }catch{}
+    if(!linked){
+      try{
+        const u=new URL(data.airline_search_url);
+        if(u.origin==='https://www.google.com'&&u.pathname==='/search'&&u.searchParams.has('q')&&!u.username&&!u.password){
+          const link=node('a',t('Найти официальный сайт перевозчика','Find the official airline site'),'mission-file');
+          link.href=u.href;link.target='_blank';link.rel='noopener noreferrer';box.append(link);
+        }
+      }catch{}
+      box.append(node('small',t('Официальный адрес не подтверждён двумя источниками.','Official address could not be corroborated.')));
+    }
+  }
   if(a.budget!=null)box.append(node('p',t('Бюджет на всех: ','Total budget: ')+a.budget+' '+a.currency));
   box.append(node('p',t('Бронь не создана, оплата не выполнялась. Проверь маршрут, число пассажиров, багаж, окончательную цену и правила возврата у продавца.','Nothing has been reserved or paid. Verify itinerary, passengers, baggage, final price and refund terms with the seller.'),'feature-notice'));
   try{
@@ -56,6 +83,7 @@ function flightCard(data){
     }
   }catch{}
   try{
+    if(a.airline_only)throw Error('Strict airline preference');
     const u=new URL(data.fallback_url);
     const route=/^\/flights\/[A-Z]{3}-[A-Z]{3}\/\d{4}-\d{2}-\d{2}(?:\/\d{4}-\d{2}-\d{2})?\/[1-9]adults$/u.test(u.pathname);
     if(u.origin==='https://www.kayak.com'&&!u.username&&!u.password&&!u.hash&&((u.pathname==='/flights'&&!u.search)||(route&&u.search==='?sort=bestflight_a'))){
@@ -63,7 +91,7 @@ function flightCard(data){
       link.href=u.href;link.target='_blank';link.rel='noopener noreferrer';box.append(link);
     }
   }catch{}
-  if(data.leads?.length){
+  if(!a.airline_only&&data.leads?.length){
     const details=node('details');details.append(node('summary',t('Открытые источники (не подтверждённые предложения)','Public leads (not verified offers)')));
     for(const lead of data.leads.slice(0,3)){
       try {
@@ -231,7 +259,7 @@ export function mountMissionCard(parent,{client,id,signal,toast=()=>{},remind,op
 export async function mountMissionList(parent,{client,signal,toast,prepare,selectedId,remind,openProject,openChat,saveArtifact}){
   const list=node('div'),detail=node('div'),templates=node('section');
   parent.append(button('Новое поручение в чате',()=>prepare()),
-    button('Подобрать авиабилеты',()=>prepare(null,'Подбери авиабилеты для меня. Уточни маршрут, даты, количество пассажиров и бюджет, затем подготовь поиск для оформления у продавца.')),
+    button('Подобрать авиабилеты',()=>prepare(null,'Подбери авиабилеты для меня. Уточни маршрут, даты, число пассажиров, бюджет и авиакомпанию, если она важна, затем подготовь поиск для оформления у продавца.')),
     button('Обновить поручения',()=>client.poll().catch(e=>toast(e.message))),templates,detail,list);
   const saved = new Map();
   function drawTemplates() {

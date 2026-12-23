@@ -165,3 +165,14 @@ test('flight card is a safe handoff, never claims reservation or triggers paymen
   const link=nodes(parent).find(n=>n.tag==='a'&&n.href?.startsWith('https://www.google.com/travel/flights'));
   assert.ok(link);assert.equal(link.rel,'noopener noreferrer');assert.equal(calls.length,0);controller.abort();
 }));
+
+test('strict airline card displays corroborated site, no unfiltered seller link',async()=>dom(async()=>{
+  const m=mission();m.status='completed';m.steps=[{id:'s1',title:'Перевозчик',tool:'flight.prepare',role:'travel',status:'completed',result:{kind:'data',data:{parameters:{origin:'AYT',destination:'IST',departure:'2027-01-01',return_date:null,adults:1,children:0,cabin:'economy',direct_only:true,baggage:'unknown',airline:'Belavia',airline_only:true},search_url:'https://www.google.com/travel/flights?q=Belavia',fallback_url:'https://www.kayak.com/flights',airline_site:{website:'https://belavia.by/',domain:'belavia.by',source:'https://www.wikidata.org/wiki/Q815314',basis:'directory_and_search'},airline_search_url:'https://www.google.com/search?q=Belavia',leads:[],reserved:false,paid:false,verified_offers:false}}}];
+  const controller=new AbortController(),parent=new Element('div');
+  mountMissionCard(parent,{client:{get:()=>m,watch:()=>()=>{},subscribe:()=>()=>{},refresh:async()=>m},id,signal:controller.signal});
+  const links=nodes(parent).filter(n=>n.tag==='a');
+  assert.ok(links.some(n=>n.href==='https://belavia.by/'));
+  assert.ok(!links.some(n=>n.href?.includes('kayak.com')));
+  assert.ok(nodes(parent).some(n=>n.textContent?.includes('Belavia')));
+  controller.abort();
+}));
