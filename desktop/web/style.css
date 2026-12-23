@@ -2636,3 +2636,33 @@ dialog::backdrop {
 
 /* Hotel media: one visible image, swipe/keyboard buttons, compact license credit. */
 .hotel-gallery-slot:empty{min-height:1px}.hotel-gallery{margin:10px 0 8px;max-width:100%;min-width:0}.hotel-gallery-frame{position:relative;border-radius:12px;overflow:hidden;background:var(--surface,#20252d);aspect-ratio:16/10;max-height:280px;touch-action:pan-y}.hotel-gallery-frame>img{display:block;width:100%;height:100%;object-fit:contain}.hotel-gallery-frame>button{position:absolute;top:50%;transform:translateY(-50%);border:0;border-radius:999px;width:36px;height:36px;font-size:24px;background:rgba(0,0,0,.64);color:#fff;cursor:pointer;display:grid;place-items:center}.hotel-gallery-frame>button:disabled{opacity:.35;cursor:default}.hotel-gallery-frame>button[hidden],.hotel-gallery-count[hidden]{display:none}.hotel-gallery-prev{left:8px}.hotel-gallery-next{right:8px}.hotel-gallery-count{position:absolute;bottom:8px;right:8px;border-radius:999px;padding:3px 8px;background:rgba(0,0,0,.65);color:#fff;font-size:11px}.hotel-gallery-credit{font-size:11px;line-height:1.4;opacity:.78;overflow-wrap:anywhere;padding:5px 1px}.hotel-gallery-credit a{color:inherit;text-decoration:underline}.mission-steps .mission-text:has(.hotel-gallery){max-height:none;overflow:visible}
+
+/* Travel results: compact, theme-aware cards and a clearer visual hierarchy. */
+.travel-card{padding:clamp(12px,3vw,20px);min-width:0;color:var(--text);background:var(--surface);border-radius:18px;display:grid;gap:9px}
+.travel-card>p,.travel-card>small,.travel-card .travel-option>p,.travel-card .travel-option>small{margin:0;line-height:1.5}
+.travel-card .travel-heading{display:flex;align-items:center;gap:10px;min-width:0}
+.travel-heading>strong{font-size:16px;line-height:1.35;letter-spacing:-.2px;overflow-wrap:anywhere}
+.travel-heading-icon{flex:0 0 34px;height:34px;display:grid;place-items:center;background:var(--hover);border:1px solid var(--border);border-radius:11px;font-size:19px;color:var(--text);line-height:1}
+.travel-card .travel-context{color:var(--soft);font-size:13px}
+.travel-card .travel-route{display:flex;gap:10px;align-items:center;justify-content:space-between;background:var(--rail);border:1px solid var(--border);border-radius:12px;padding:12px;min-width:0}
+.travel-route>strong{min-width:0;flex:1;font-size:clamp(16px,4vw,23px);overflow-wrap:anywhere;line-height:1.25}
+.travel-route>strong:last-child{text-align:end}
+.travel-route-arrow{flex:none;color:var(--soft);font-size:21px}
+.travel-card .travel-option,.travel-card .travel-cost,.travel-card .travel-transfer,.travel-card .travel-day{display:grid;gap:8px;min-width:0;border:1px solid var(--border);border-radius:14px;background:var(--rail);padding:12px;margin:0;white-space:normal;overflow-wrap:anywhere;max-height:none;overflow:visible}
+.travel-card .travel-option-title{font-size:16px;line-height:1.35}
+.travel-card .travel-price{font-size:15px;font-weight:650;color:var(--text);font-variant-numeric:tabular-nums;border-inline-start:2px solid var(--soft);padding-inline-start:9px}
+.travel-card .travel-segment{background:var(--surface);border-radius:8px;padding:8px;font-size:13px}
+.travel-card .travel-day{gap:10px}
+.travel-day>.travel-heading>.travel-heading-icon{width:28px;height:28px;flex-basis:28px;font-size:18px}
+.travel-card .travel-place{background:var(--surface)}
+.travel-place-tag{justify-self:start;font-size:11px;padding:3px 8px;border-radius:999px;background:var(--hover);color:var(--soft);line-height:1.4}
+.travel-card .mission-file{justify-self:start;display:inline-flex;align-items:center;max-width:100%;min-height:36px;padding:7px 11px;margin:0;border:1px solid var(--border);border-radius:9px;background:var(--surface);font-size:13px;line-height:1.4;text-decoration:none;overflow-wrap:anywhere;color:var(--text)}
+.travel-card .mission-file:hover{background:var(--hover)}
+.travel-card .mission-file:focus-visible{outline:2px solid var(--text);outline-offset:2px}
+.travel-card .hotel-gallery{margin:2px 0}
+.travel-card .hotel-gallery-frame>img{margin:0;border-radius:0}
+.travel-card .feature-notice{margin:0}
+.travel-card>details{margin:0}
+.travel-card>details>summary{padding:9px 2px;cursor:pointer}
+.travel-card>details>.travel-card{margin:6px 0 0}
+@media(max-width:420px){.travel-card{gap:8px;border-radius:14px;padding:11px}.travel-card .travel-route{padding:10px;gap:7px}.travel-card .travel-option,.travel-card .travel-day,.travel-card .travel-cost,.travel-card .travel-transfer{padding:10px;gap:7px}.travel-card .mission-file{min-height:44px}}

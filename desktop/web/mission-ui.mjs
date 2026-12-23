@@ -35,18 +35,27 @@ const meetingBrief = {
     'Для каждой встречи подготовь короткий брифинг: время, цель по календарю, вопросы для обсуждения и что нужно подготовить. ' +
     'Отдельно отметь, где информации не хватает. Если встреч нет, скажи об этом. Только прочитай календарь и подготовь текст.',
 };
+function travelHeading(label,icon){
+  const header=node('header',undefined,'travel-heading'),badge=node('span',icon,'travel-heading-icon');
+  badge.setAttribute?.('aria-hidden','true');header.append(badge,node('strong',label));return header;
+}
+function travelRoute(from,to){
+  const route=node('div',undefined,'travel-route');
+  if(from)route.append(node('strong',from));if(from&&to)route.append(node('span','→','travel-route-arrow'));if(to)route.append(node('strong',to));
+  return route;
+}
 export function hotelCard(data){
-  const box=node('section',undefined,'feature-card'),p=data?.parameters||{};
+  const box=node('section',undefined,'feature-card travel-card travel-hotel'),p=data?.parameters||{};
   const ru=(document.documentElement.lang||'ru').startsWith('ru'),t=(r,e)=>ru?r:e;
-  box.append(node('strong',t('Подбор отелей','Hotel search')),node('p',[p.city,p.country_code,p.checkin+' → '+p.checkout].join(' · ')),node('small',p.adults+' '+t('взрослых','adults')+' · '+(p.children_ages?.length||0)+' '+t('детей','children')+' · '+p.rooms+' '+t('комнат','rooms')));
+  box.append(travelHeading(t('Подбор отелей','Hotel search'),'⌂'),node('p',[p.city,p.country_code,p.checkin+' → '+p.checkout].join(' · '),'travel-context'),node('small',p.adults+' '+t('взрослых','adults')+' · '+(p.children_ages?.length||0)+' '+t('детей','children')+' · '+p.rooms+' '+t('комнат','rooms')));
   if(p.budget)box.append(node('p',t('Бюджет за весь срок: ','Total budget: ')+p.budget+' '+p.currency));
   if(data?.recommendation)box.append(node('strong',t('Выбор Велии из найденных вариантов','Velia’s choice among returned offers')));
   const rows=(data?.options?.length?data.options:data?.unpriced||[]).slice(0,3);
   for(const [i,r] of rows.entries()){
-    const card=node('article',undefined,'mission-text');
-    card.append(node('strong',r.name),node('p',[r.address,r.stars?'★ '+r.stars:'',r.rating?t('Оценка гостей: ','Guest rating: ')+r.rating+'/10':''].filter(Boolean).join(' · ')));
+    const card=node('article',undefined,'mission-text travel-option');
+    card.append(node('strong',r.name,'travel-option-title'),node('p',[r.address,r.stars?'★ '+r.stars:'',r.rating?t('Оценка гостей: ','Guest rating: ')+r.rating+'/10':''].filter(Boolean).join(' · '),'travel-context'));
     mountHotelGallery(card,r,document.documentElement.lang||'ru');
-    card.append(node('p',r.total?t('Ориентир за весь срок: ','Indicative stay total: ')+r.total+' '+r.currency:t('Цена на выбранные даты не подтверждена.','No date-specific price confirmed.')));
+    card.append(node('p',r.total?t('Ориентир за весь срок: ','Indicative stay total: ')+r.total+' '+r.currency:t('Цена на выбранные даты не подтверждена.','No date-specific price confirmed.'),r.total?'travel-price':'travel-context'));
     if(r.total&&r.fetched_at)card.append(node('small',t('Цена получена: ','Price observed: ')+new Date(r.fetched_at).toLocaleString()));
     if(r.total&&r.free_cancel)card.append(node('small',t('У источника есть возвратный тариф; срок проверь при бронировании.','A refundable rate was shown; check cancellation deadline.')));
     try{const u=new URL(r.url);if(((u.origin==='https://staylist.world'&&/^\/hotels\/[A-Za-z0-9_-]+$/u.test(u.pathname))||(u.origin==='https://letsfg.co'&&/^\/(?:en\/)?hotels?\/[A-Za-z0-9_./-]+$/u.test(u.pathname)))&&!u.username&&!u.password&&!u.hash){const a=node('a',t('Проверить номер и цену','Check room and price'),'mission-file');a.href=r.url;a.target='_blank';a.rel='noopener noreferrer';card.append(a);}}catch{}
@@ -70,12 +79,12 @@ function travelLink(url,label){
 }
 function travelDetail(title,child,open=false){const d=node('details');d.open=open;d.append(node('summary',title),child);return d;}
 export function flexCard(data){
-  const t=travelText,box=node('section',undefined,'feature-card');box.append(node('strong',t('Гибкие даты и аэропорты','Flexible dates and airports')));
+  const t=travelText,box=node('section',undefined,'feature-card travel-card travel-flex');box.append(travelHeading(t('Гибкие даты и аэропорты','Flexible dates and airports'),'↔'));
   const options=Array.isArray(data?.alternatives)?data.alternatives.slice(0,2):[];
   if(!options.length)box.append(node('p',t('Сопоставимые варианты пока не получены. Исходный поиск остаётся без изменений.','No comparable alternatives returned. The original search is unchanged.')));
   for(const v of options){
     const p=v.parameters||{},r=v.selection?.indicative;
-    const row=node('article',undefined,'mission-text');
+    const row=node('article',undefined,'mission-text travel-option');
     row.append(node('strong',v.kind==='date'?t('Другая дата','Different dates'):t('Другой аэропорт','Alternative airport')),node('p',[p.origin+' → '+p.destination,p.departure,p.return_date].filter(Boolean).join(' · ')));
     row.append(node('p',r?.total?t('Ориентир за перелёт: ','Indicative airfare: ')+r.total+' '+r.currency:t('Цена не подтверждена','Price not confirmed')));
     if(r?.total)row.append(node('small',r.freshness==='live_kiwi'||r.freshness==='live_observed'?t('Наблюдение из живого поиска','Live search observation'):t('Сохранённая или неподтверждённая цена','Cached or unverified price')));
@@ -107,7 +116,7 @@ function attachGuideMap(parent,places,signal){
   });toggle.setAttribute('aria-expanded','false');parent.append(toggle,canvas);signal.addEventListener('abort',()=>map?.remove(),{once:true});
 }
 export function guideCard(data,{signal}={}){
-  const t=travelText,box=node('section',undefined,'feature-card');box.append(node('strong',t('Личный путеводитель','Personal city guide')));
+  const t=travelText,box=node('section',undefined,'feature-card travel-card travel-guide');box.append(travelHeading(t('Личный путеводитель','Personal city guide'),'◎'));
   if(data?.city)box.append(node('p',data.city+' · '+(data.country_code||'')));
   if(data?.anchor_kind==='city_center')box.append(node('small',t('Расстояния от условной точки города по данным Wikidata.','Distances from Wikidata’s representative city coordinate.')));
   if(data?.anchor_kind==='hotel'&&data.hotel_name)box.append(node('small',t('Отправная точка: ','Starting point: ')+data.hotel_name));
@@ -118,10 +127,11 @@ export function guideCard(data,{signal}={}){
   const photoPlaces=new Set(valid.filter(p=>p.category!=='restaurant').slice(0,3));
   for(const day of (data?.days||[]).slice(0,7)){
     if(!Array.isArray(day.place_indices))continue;
-    const d=node('section',undefined,'feature-card');d.append(node('strong',t('День ','Day ')+day.day+' · '+day.date));
+    const d=node('section',undefined,'feature-card travel-day');d.append(travelHeading(t('День ','Day ')+day.day+' · '+day.date,'•'));
     for(const index of day.place_indices.slice(0,4)){
       const p=places[index];if(!valid.includes(p))continue;
-      const line=node('article',p.name+' · '+(labels[p.category]||''),'mission-text');
+      const line=node('article',undefined,'mission-text travel-option travel-place');
+      line.append(node('strong',p.name,'travel-option-title'));if(labels[p.category])line.append(node('span',labels[p.category],'travel-place-tag'));
       if(typeof p.description==='string'&&p.description.length<=180){const desc=node('small',p.description);if(p.description_lang)desc.setAttribute('lang',p.description_lang);line.append(desc);}
       if(Number.isFinite(p.distance_from_hotel_km))line.append(node('small',p.distance_from_hotel_km+' km '+t('по прямой от отеля','straight-line from hotel')));
       else if(Number.isFinite(p.distance_from_city_center_km))line.append(node('small',p.distance_from_city_center_km+' km '+t('по прямой от центра','straight-line from city center')));
@@ -139,11 +149,11 @@ export function guideCard(data,{signal}={}){
   return box;
 }
 export function tripCard(data,{signal}={}){
-  const t=travelText,box=node('section',undefined,'feature-card'),p=data?.parameters||{},b=data?.budget||{},f=data?.flight||{},h=data?.hotel||{};
-  const title=t('Путешествие под ключ','Trip planner');box.append(node('strong',title),node('p',[p.flight?.origin,p.hotel?.city,p.flight?.departure+' → '+p.flight?.return_date].filter(Boolean).join(' · ')));
+  const t=travelText,box=node('section',undefined,'feature-card travel-card travel-trip'),p=data?.parameters||{},b=data?.budget||{},f=data?.flight||{},h=data?.hotel||{};
+  const title=t('Путешествие под ключ','Trip planner');box.append(travelHeading(title,'✦'),node('p',[p.flight?.origin,p.hotel?.city,p.flight?.departure+' → '+p.flight?.return_date].filter(Boolean).join(' · '),'travel-context'));
   const purposes={leisure:t('Отдых и туризм','Leisure and tourism'),business:t('Деловая поездка','Business travel'),mixed:t('Работа и отдых','Business and leisure')};
   if(purposes[p.purpose])box.append(node('small',purposes[p.purpose]));
-  const cost=node('section',undefined,'feature-card');cost.append(node('strong',t('Смета поездки','Trip estimate')));
+  const cost=node('section',undefined,'feature-card travel-cost');cost.append(node('strong',t('Смета поездки','Trip estimate')));
   if(b.budget!=null)cost.append(node('p',t('Бюджет: ','Budget: ')+b.budget+' '+(p.currency||b.currency||'')));
   for(const row of b.rows||[])cost.append(node('p',(row.kind==='flight'?t('Перелёт','Flights'):t('Отель','Hotel'))+' · '+row.amount+' '+row.currency));
   if(b.local_budget!=null)cost.append(node('small',t('Расходы, указанные тобой: ','Your planned local costs: ')+b.local_budget+' '+(p.currency||b.currency||'')));
@@ -155,7 +165,7 @@ export function tripCard(data,{signal}={}){
   box.append(cost);
   if(f.parameters)box.append(travelDetail(t('Перелёт','Flights'),flightCard(f)));
   if(h.parameters)box.append(travelDetail(t('Отель','Hotel'),hotelCard(h)));
-  const transfer=node('section',undefined,'feature-card');transfer.append(node('strong',t('Трансфер','Airport transfer')));
+  const transfer=node('section',undefined,'feature-card travel-transfer');transfer.append(travelHeading(t('Трансфер','Airport transfer'),'↗'));
   for(const item of data?.transfer?.routes||[]){const a=travelLink(item.url,(item.kind==='arrival'?t('Из аэропорта в отель','Airport to hotel'):t('Из отеля в аэропорт','Hotel to airport'))+' · '+item.airport);if(a)transfer.append(a);}
   transfer.append(node('small',t('Цена трансфера не подтверждена. Сверь время прилёта и доступный транспорт.','Transfer price not confirmed. Check arrival time and available transport.')));box.append(transfer);
   if(data?.flex)box.append(travelDetail(t('Альтернативные перелёты','Alternative flights'),flexCard(data.flex)));
@@ -164,15 +174,15 @@ export function tripCard(data,{signal}={}){
   box.append(node('p',t('Это независимые варианты, не пакетный тур и не бронь. Проверь прилёт, заезд, выезд и окончательные цены.','Independent travel options, not a package or reservation. Confirm arrival, check-in, checkout and final prices.'),'feature-notice'));
   return box;
 }
-function flightCard(data){
-  const box=node('section',undefined,'feature-card');
+export function flightCard(data){
+  const box=node('section',undefined,'feature-card travel-card travel-flight');
   const lang=(globalThis.document?.documentElement?.lang||globalThis.navigator?.language||'ru').toLowerCase();
   const ru=lang.startsWith('ru'),a=data?.parameters||{};
   const t=(r,e)=>ru?r:e;
   const labels={economy:t('Эконом','Economy'),premium_economy:t('Премиум-эконом','Premium economy'),business:t('Бизнес','Business'),first:t('Первый класс','First class')};
   const bags={unknown:t('уточнить','check'),personal:t('личная вещь','personal item'),carry_on:t('ручная кладь','carry-on'),checked:t('сдаваемый багаж','checked bag')};
-  box.append(node('strong',t('Подбор авиабилетов','Flight search')),
-      node('p',[a.origin,a.destination].filter(Boolean).join(' → '),'mission-text'),
+  box.append(travelHeading(t('Подбор авиабилетов','Flight search'),'✈'),
+      travelRoute(a.origin,a.destination),
       node('p',(a.departure||'')+(a.return_date?' · '+t('Обратно: ','Return: ')+a.return_date:' · '+t('В одну сторону','One way'))),
       node('p',t('Взрослых: ','Adults: ')+a.adults+' · '+t('Детей: ','Children: ')+a.children+' · '+(labels[a.cabin]||'')),
       node('p',(a.direct_only?t('Только прямой рейс','Nonstop only'):t('Пересадки допустимы','Connections allowed'))+' · '+t('Багаж: ','Baggage: ')+(bags[a.baggage]||bags.unknown)));
@@ -211,10 +221,10 @@ function flightCard(data){
   if(a.destination_country)box.append(node('p',t('Поиск по стране: ','Country search: ')+a.destination_country));
   const selection=data.selection,rec=selection?.recommendation;
   if(selection?.status==='indicative'&&selection.indicative){
-    const r=selection.indicative,best=node('section',undefined,'feature-card');
+    const r=selection.indicative,best=node('section',undefined,'feature-card travel-option travel-flight-offer');
     best.append(node('strong',t('Предложение Велии (ориентировочная цена)','VELIA suggestion (indicative fare)')),
       node('p',[r.carrier,r.carrier_code,(r.route||[]).join(' → '),r.departure,r.return_date||''].filter(Boolean).join(' · ')),
-      node('p',r.total+' '+r.currency+' · '+t('оценка на всех взрослых','estimated total for all adults')),
+      node('p',r.total+' '+r.currency+' · '+t('оценка на всех взрослых','estimated total for all adults'),'travel-price'),
       node('small',t('Источник: WhentoFly. Цена за взрослого: ','Source: WhentoFly. Per-adult fare: ')+r.per_adult+' '+r.currency),
       node('small',r.freshness==='live_kiwi'||r.freshness==='live_observed'?t('Наблюдение из живого поиска; наличие не подтверждено.','Live search observation; availability not confirmed.'):t('Сохранённая или неподтверждённая по свежести цена.','Cached or freshness-unverified price.')));
     if(r.found_at)best.append(node('small',t('Цена найдена: ','Price observed: ')+new Date(r.found_at).toLocaleString()));
@@ -227,11 +237,11 @@ function flightCard(data){
     best.append(node('p',t('Не подтверждённая бронь. Багаж и итоговую цену проверь у продавца.','Not a confirmed booking. Check baggage and the final price with the seller.'),'feature-notice'));
     box.append(best);
   }else if(selection?.status==='recommendation'&&rec&&Array.isArray(rec.segments)){
-    const best=node('section',undefined,'feature-card');
+    const best=node('section',undefined,'feature-card travel-option travel-flight-offer');
     best.append(node('strong',t('Рекомендация Велии','VELIA recommendation')),
-      node('p',t('Цена на всех в поиске: ','Search quote for all: ')+rec.total+' '+rec.currency),
+      node('p',t('Цена на всех в поиске: ','Search quote for all: ')+rec.total+' '+rec.currency,'travel-price'),
       node('small',t('Наименьшая цена среди проверенных подходящих предложений: ','Lowest price among checked matching quotes: ')+selection.compared));
-    for(const slice of rec.segments)for(const seg of slice)best.append(node('p',[seg.carrier,seg.code+seg.flight_number,seg.from+' → '+seg.to,seg.departure+' → '+seg.arrival].join(' · ')));
+    for(const slice of rec.segments)for(const seg of slice)best.append(node('p',[seg.carrier,seg.code+seg.flight_number,seg.from+' → '+seg.to,seg.departure+' → '+seg.arrival].join(' · '),'travel-segment'));
     if(rec.baggage_confirmed)best.append(node('small',t('Указанный багаж включён в предложение.','Requested baggage is included in the quote.')));
     else best.append(node('small',t('Багаж не подтверждён; возможны доплаты.','Baggage is unknown; extra charges may apply.')));
     if(selection.scope==='country_sample'){
