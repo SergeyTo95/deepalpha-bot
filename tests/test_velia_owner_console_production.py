@@ -1,0 +1,78 @@
+import asyncio
+from unittest.mock import MagicMock
+from aiohttp import web, ClientSession
+from aiohttp.test_utils import TestServer
+from services import velia_owner_console as owner
+
+def test_only_configured_owner_can_access_dashboard_and_mutate(monkeypatch):
+    monkeypatch.setenv("ADMIN_ID","7")
+    monkeypatch.setattr(owner,"authenticate_access_token",lambda t:{"user_id":7 if t=="owner" else 8} if t in {"owner","other"} else None)
+    monkeypatch.setattr(owner,"overview",lambda:"private dashboard")
+    monkeypatch.setattr(owner.charts,"render",lambda days:"private charts")
+    balance=MagicMock(return_value=True);monkeypatch.setattr(owner,"set_balance",balance)
+    async def scenario():
+        app=web.Application();owner.setup_owner_console(app)
+        async with TestServer(app) as server, ClientSession() as client:
+            headers={"Authorization":"Bearer owner"}
+            for h in ({},{"Authorization":"Bearer other"},{"X-Owner":"7"}):
+                async with client.get(server.make_url("/admin/owner"),headers=h) as r:
+                    assert r.status==404 and "private dashboard" not in await r.text()
+            async with client.get(server.make_url("/admin/owner"),headers=headers) as r:
+                assert r.status==200 and "private dashboard" in await r.text()
+                assert r.headers["Cache-Control"]=="private, no-store"
+            async with client.get(server.make_url("/admin/owner/charts"),headers=headers) as r:
+                assert r.status==200 and "private charts" in await r.text()
+            async with client.get(server.make_url("/admin/owner/charts"),headers={"Authorization":"Bearer other"}) as r:
+                assert r.status==404
+            form={"_csrf":owner.csrf("owner"),"confirmed":"yes","amount":"120","expected":"100"}
+            for h,f in (({"Authorization":"Bearer other"},form),(headers,{**form,"_csrf":"guess"}),(headers,{**form,"confirmed":"no"})):
+                async with client.post(server.make_url("/admin/owner/users/8/balance"),headers=h,data=f,allow_redirects=False) as r:
+                    assert r.status in (403,404)
+            balance.assert_not_called()
+            async with client.post(server.make_url("/admin/owner/users/8/balance"),headers=headers,data=form,allow_redirects=False) as r:
+                assert r.status==303
+            balance.assert_called_once()
+            async with client.post(server.make_url("/admin/owner/models/luna"),headers=headers,data={"_csrf":owner.csrf("owner"),"confirmed":"yes","enabled":"0"},allow_redirects=False) as r:
+                assert r.status==409
+    asyncio.run(scenario())
+
+def test_balance_cas_and_audit(monkeypatch):
+    monkeypatch.setenv("ADMIN_ID","7")
+    conn=MagicMock();cur=conn.cursor.return_value.__enter__.return_value;cur.fetchone.return_value=(101,)
+    monkeypatch.setattr(owner,"get_connection",lambda:conn)
+    monkeypatch.setattr(owner,"ensure_velia_admin_tables",lambda:None)
+    audit=MagicMock();monkeypatch.setattr(owner,"insert_admin_audit",audit)
+    assert owner.set_balance(7,8,100,120,"r") is False
+    audit.assert_not_called()
+    assert owner.set_balance(7,8,101,120,"r") is True
+    audit.assert_called_once()
+
+def test_model_page_does_not_offer_ineffective_controls(monkeypatch):
+    monkeypatch.setattr(owner.control,"ai_snapshot",lambda:{})
+    monkeypatch.setenv("VELIA_FLASH_LUNA_API_KEY","do-not-render")
+    result=owner.models("csrf")
+    assert "do-not-render" not in result and "не подключены" in result
+    assert "/admin/owner/models/luna" not in result
+
+def test_real_mobile_me_advertises_owner_only(monkeypatch):
+    import velia_mobile_routes as routes
+    monkeypatch.setenv("VELIA_MOBILE_API_ENABLED","true")
+    monkeypatch.setenv("ADMIN_ID","7")
+    monkeypatch.setattr(routes,"authenticate_access_token",lambda t:{"user_id":7 if t=="owner" else 8,"session_id":"test"} if t in {"owner","other"} else None)
+    monkeypatch.setattr(routes,"get_user",lambda uid:{"first_name":"Fixture"})
+    monkeypatch.setattr(routes,"is_subscribed",lambda uid:False)
+    monkeypatch.setattr(routes,"get_subscription_until",lambda uid:None)
+    monkeypatch.setattr(routes,"is_velia_chat_enabled_for_user",lambda uid:True)
+    monkeypatch.setattr(routes,"is_debug_usage_enabled_for_user",lambda uid:False)
+    async def scenario():
+        app=web.Application();routes.setup_velia_mobile_routes(app,lambda request:None)
+        async with TestServer(app) as server, ClientSession() as client:
+            url=server.make_url("/mobile-api/v1/me")
+            async with client.get(url) as r:
+                assert r.status==401
+            for token,expected in [("owner",True),("other",False)]:
+                async with client.get(url,headers={"Authorization":"Bearer "+token}) as r:
+                    assert r.status==200
+                    data=await r.json()
+                    assert (data["features"].get("owner_console") is True)==expected
+    asyncio.run(scenario())

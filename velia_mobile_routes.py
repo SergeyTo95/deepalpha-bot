@@ -10,6 +10,7 @@ from typing import Any, Callable, Dict, Optional
 
 from aiohttp import web
 from services.velia_flash_service import public_capability, dispatch_send
+from services.velia_admin_security_service import is_admin_user
 from services.velia_quantum_service import public_capability as quantum_capability
 from services.velia_background_chat_service import enabled as background_enabled
 from services.velia_background_agent_service import configuration as background_agent_configuration
@@ -275,6 +276,7 @@ def setup_velia_mobile_routes(
                     **({'chat_background_tasks': True} if background_enabled() else {}),
                     **({'chat_background_agent': True} if background_enabled() and background_agent_configuration() else {}),
                     "debug_usage": is_debug_usage_enabled_for_user(user_id),
+                    **({"owner_console": True} if is_admin_user(user_id) else {}),
                 },
             }
         )
