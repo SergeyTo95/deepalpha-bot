@@ -20,7 +20,7 @@ MAX_HISTORY = 48
 
 
 def state_snapshot(m):
-    return m['status'], {s['id']: s['status'] for s in m['steps']}
+    return m['status'], {s['id']: s['status'] for s in m.get('steps', [])}
 
 
 def record_transitions(m, previous, now):
@@ -29,7 +29,7 @@ def record_transitions(m, previous, now):
     events = []
     if old_status != m['status']:
         events.append({'at': now, 'status': m['status']})
-    for step in m['steps']:
+    for step in m.get('steps', []):
         if old_steps.get(step['id']) != step['status']:
             events.append({'at': now, 'step': step['id'], 'status': step['status']})
     if events:
@@ -83,7 +83,7 @@ def inspect_result(mission, step, result):
 
 
 def public_supervision(m):
-    steps = m['steps']
+    steps = m.get('steps', [])
     return {
         'mode': 'sequential',
         'roles': list(dict.fromkeys(ROLES[s['tool']] for s in steps if s['tool'] in ROLES)),

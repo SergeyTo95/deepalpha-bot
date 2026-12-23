@@ -369,3 +369,14 @@ def test_supervision_independent_structure_and_receipt_checks():
     assert inspect_result({}, {'tool':'document.export'}, result)['status']=='checked'
     result['data']['sha256']='0'*64
     assert inspect_result({}, {'tool':'document.export'}, result)['status']=='invalid'
+
+
+def test_supervision_accepts_legacy_mission_without_steps(store):
+    from desktop.mission_supervision import state_snapshot, record_transitions, public_supervision
+    old={'id':'legacy','status':'completed'}
+    assert state_snapshot(old)==('completed',{})
+    record_transitions(old,None,1)
+    assert public_supervision(old)['model_steps']==0
+    assert store.public(old)['steps']==[]
+    record_transitions(old,state_snapshot(old),2)
+    assert len(old['history'])==1

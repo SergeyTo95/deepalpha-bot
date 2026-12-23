@@ -318,7 +318,7 @@ class MissionStore(GuestStore):
         value.pop('history',None)
         if not summary:value['supervision']=public_supervision(m)
         for k in ('lease','lease_until','conversation_id','request_id','request_hash','notices','context','last_answer','original_goal','game_revision','game_shares','revision_text'):value.pop(k,None)
-        for step in value['steps']:
+        for step in value.setdefault('steps', []):
             step.pop('approved',None)
             step.pop('dispatched',None)
             step.pop('dispatch_count',None)
