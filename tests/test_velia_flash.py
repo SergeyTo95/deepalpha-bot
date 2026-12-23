@@ -769,3 +769,42 @@ def test_qwen_partial_stream_never_restarts_voice(monkeypatch):
     emitted=[]
     assert not flash.generate([],on_delta=emitted.append)["ok"]
     assert len(calls)==1 and emitted==["Hello"]
+
+
+def test_postgres_tier_daily_allowance_and_downgrade(enabled, monkeypatch, postgres_chat):
+    from services import velia_flash_tiers as tiers
+    proxy, connect = postgres_chat
+    monkeypatch.setenv("VELIA_FLASH_TIER_ROUTING_ENABLED", "1")
+    monkeypatch.setenv("VELIA_FLASH_TIER_PUBLIC_ENABLED", "1")
+    plans = {77: "free"}
+    monkeypatch.setattr(tiers, "plan_for_user", lambda user: plans[int(user)])
+    calls = []
+    def cloud(plan, messages, **kwargs):
+        calls.append(plan)
+        return {"ok": True, "text": "Flash answer", "provider": "bonsai",
+                "model": "velia-flash:" + ("qwen" if plan == "free" else "luna"),
+                "estimated_cost_usd": 0.0001, "usage": {}}
+    monkeypatch.setattr(tiers, "complete", cloud)
+    monkeypatch.setattr(flash, "clarification_reply", lambda _: None)
+    def paid(*args, **kwargs):
+        pytest.fail("PRO sender reached")
+    proxy._budget_error = paid
+    proxy._build_prompt = paid
+    proxy.generate_velia_chat_result = paid
+    cid = chat.create_conversation(77)["id"]
+    def send(number):
+        return flash.dispatch_send(paid,77,cid,"Hello",chat_mode="flash",
+                ordinary_text=True,idempotency_key=f"tier-daily-{number:03}")
+    for number in range(30):
+        assert send(number)["ok"]
+    assert send(29)["duplicate"]
+    assert send(30)["error"] == "flash_daily_user_limit_exceeded"
+    assert calls == ["free"] * 30
+    plans[77] = "plus"
+    assert send(31)["ok"]
+    assert calls[-1] == "plus"
+    plans[77] = "free"
+    assert send(32)["error"] == "flash_daily_user_limit_exceeded"
+    with connect() as conn, conn.cursor() as cursor:
+        cursor.execute("SELECT provider, model, COUNT(*) FROM velia_messages WHERE role='assistant' GROUP BY provider, model")
+        assert set(cursor.fetchall()) == {("bonsai","velia-flash:qwen",30),("bonsai","velia-flash:luna",1)}

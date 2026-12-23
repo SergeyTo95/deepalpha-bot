@@ -13,7 +13,7 @@ from urllib.parse import urlsplit
 import requests
 from velia_request_understanding import understanding_instruction, clarification_result, clarification_reply, interpreted_content
 from services.velia_flash_context_engine import compact_history_level
-from services import velia_flash_luna as luna
+from services import velia_flash_tiers as tiers
 
 MODEL = "velia-flash"
 PROVIDER = "bonsai"
@@ -33,11 +33,11 @@ _VOICE_CONTEXT = threading.local()
 
 
 @contextmanager
-def _request_context(user_id, voice_turn, *, luna_allowed=False):
+def _request_context(user_id, voice_turn, *, plan=None, worker_cursor=None):
     """Bind personalization to this request, including nested calls and failures."""
     from services.velia_user_profile_service import account_identity_context, get_user_profile_context
     missing = object()
-    previous = {key: getattr(_VOICE_CONTEXT, key, missing) for key in ("enabled", "user_context", "luna_allowed")}
+    previous = {key: getattr(_VOICE_CONTEXT, key, missing) for key in ("enabled", "user_context", "plan", "worker_cursor")}
     try:
         try:
             # Flash has a small context window; keep personalization separate
@@ -47,7 +47,8 @@ def _request_context(user_id, voice_turn, *, luna_allowed=False):
             logger.warning("VELIA_FLASH_PROFILE_SKIPPED error=%s", type(exc).__name__)
             context = account_identity_context(int(user_id))
         _VOICE_CONTEXT.enabled = bool(voice_turn)
-        _VOICE_CONTEXT.luna_allowed = bool(luna_allowed)
+        _VOICE_CONTEXT.plan = plan
+        _VOICE_CONTEXT.worker_cursor = worker_cursor
         _VOICE_CONTEXT.user_context = context
         yield
     finally:
@@ -253,11 +254,24 @@ def error(reason, request_id=""):
 
 
 def budget_error(cursor, user_id):
+    plan = getattr(_VOICE_CONTEXT, "plan", None)
+    if plan is not None:
+        # The same allowance covers Qwen and legacy text. No separate model cap.
+        if plan == "free":
+            cursor.execute("""SELECT COUNT(*) FROM velia_messages
+                WHERE user_id=%s AND role='assistant' AND provider='bonsai'
+                AND created_at>=date_trunc('day', NOW() AT TIME ZONE 'UTC')
+                AND status IN ('completed','pending')""", (int(user_id),))
+            from services.velia_mobile_hardening_service import _first_value
+            if int(_first_value(cursor.fetchone())) >= 30:
+                return "flash_daily_user_limit_exceeded"
+        return None
     # Called with the shared Flash lock held, so global limits include every
     # reserved attempt, including failed calls, across web replicas.
     cursor.execute("""
         SELECT COUNT(*) FILTER (WHERE user_id=%s) AS user_count, COUNT(*) AS total_count
         FROM velia_messages WHERE role='assistant' AND provider='bonsai'
+          AND COALESCE(model,'') NOT IN ('velia-flash:qwen','velia-flash:luna')
           AND created_at>=CURRENT_DATE
     """, (int(user_id),))
     row = cursor.fetchone()
@@ -573,23 +587,8 @@ _RETRIABLE_STREAM_ERRORS = {
 }
 
 
-def generate(messages, *, request_id="", on_delta=None, on_reset=None):
-    """Use the opt-in Luna pilot, then preserve the existing free routes."""
-    if getattr(_VOICE_CONTEXT, "luna_allowed", False):
-        emitted_luna = False
-        def luna_delta(piece):
-            nonlocal emitted_luna
-            emitted_luna = True
-            on_delta(piece)
-        last = _latest_user_message(messages)
-        # Let the existing local clarification guard handle ambiguous requests.
-        if clarification_reply(last) is None:
-            paid = luna.complete(messages, voice=_voice_fast_enabled(),
-                                 on_delta=luna_delta if callable(on_delta) else None)
-            if paid:
-                return dict(paid, request_id=request_id)
-            if emitted_luna:
-                return error("flash_invalid_response", request_id)
+def _generate_legacy(messages, *, request_id="", on_delta=None, on_reset=None):
+    """Generate once, with one same-provider recovery after a broken mobile stream."""
     key = qwen_voice_key()
     if key:
         emitted = False
@@ -635,8 +634,49 @@ def generate(messages, *, request_id="", on_delta=None, on_reset=None):
     return retry
 
 
+def generate(messages, *, request_id="", on_delta=None, on_reset=None):
+    plan = getattr(_VOICE_CONTEXT, "plan", None)
+    if plan is None:
+        return _generate_legacy(messages, request_id=request_id, on_delta=on_delta, on_reset=on_reset)
+    emitted = False
+    def tracked(piece):
+        nonlocal emitted
+        emitted = True
+        on_delta(piece)
+    result = None
+    if clarification_reply(_latest_user_message(messages)) is None:
+        result = tiers.complete(plan, messages,
+            output_limit=bounded_int("VELIA_FLASH_MAX_OUTPUT_TOKENS", 768, 64, 1024),
+            on_delta=tracked if callable(on_delta) else None)
+    if result:
+        return dict(result, request_id=request_id)
+    if emitted:
+        return error("flash_invalid_response", request_id)
+    # Never substitute Luna for a failed Free Qwen call. Legacy worker admission
+    # is required only while actually using that worker, not during cloud inference.
+    cursor = getattr(_VOICE_CONTEXT, "worker_cursor", None)
+    if cursor is None:
+        return error("flash_unavailable", request_id)
+    from services.velia_mobile_hardening_service import _first_value
+    cursor.execute("SELECT pg_try_advisory_lock(hashtextextended('velia:flash:worker', 0))")
+    if not _first_value(cursor.fetchone()):
+        return error("flash_busy", request_id)
+    try:
+        cursor.execute("""SELECT COUNT(*) FROM velia_messages WHERE role='assistant'
+            AND provider='bonsai' AND COALESCE(model,'') NOT IN ('velia-flash:qwen','velia-flash:luna')
+            AND created_at>=CURRENT_DATE""")
+        # The currently reserved assistant row is already included.
+        if int(_first_value(cursor.fetchone())) > bounded_int("VELIA_FLASH_GLOBAL_DAILY_LIMIT", 200, 1, 10000):
+            return error("flash_daily_global_limit_exceeded", request_id)
+        result = _generate_legacy(messages, request_id=request_id, on_delta=on_delta, on_reset=on_reset)
+        result["fallback_used"] = True
+        return result
+    finally:
+        cursor.execute("SELECT pg_advisory_unlock(hashtextextended('velia:flash:worker', 0))")
+
+
 def dispatch_send(sender, user_id, conversation_id, content, *, chat_mode="pro",
-                  voice_turn=False, on_delta=None, on_reset=None, **kwargs):
+                  voice_turn=False, ordinary_text=False, on_delta=None, on_reset=None, **kwargs):
     if chat_mode == "pro":
         return sender(user_id, conversation_id, content, **kwargs)
     if chat_mode == "quantum":
@@ -675,24 +715,15 @@ def dispatch_send(sender, user_id, conversation_id, content, *, chat_mode="pro",
             chat_mode="flash")
         if existing:
             return existing
-        cursor.execute("SELECT pg_try_advisory_lock(hashtextextended('velia:flash:worker', 0))")
-        global_lock = bool(_first_value(cursor.fetchone()))
-        if not global_lock:
-            return {"ok": False, "error": "flash_busy"}
-        luna_allowed = False
-        if luna.enabled_for(conversation_id, has_attachments=bool(kwargs.get("attachment_ids"))):
-            try:
-                # Count even failed Flash rows across replicas, under the same
-                # admission lock. Existing Flash charges and limits are unchanged.
-                cursor.execute("""SELECT COUNT(*) FROM velia_messages
-                    WHERE role='assistant' AND (provider='bonsai' OR model='velia-flash')
-                    AND created_at>=CURRENT_DATE""")
-                luna_allowed = int(_first_value(cursor.fetchone())) < bounded_int(
-                    "VELIA_FLASH_LUNA_DAILY_MAX", 50, 1, 200)
-            except Exception:
-                conn.rollback()
-                logger.warning("VELIA_FLASH_LUNA budget_check_unavailable")
-        with _request_context(user_id, voice_turn, luna_allowed=luna_allowed):
+        plan = None
+        if tiers.enabled_for(conversation_id) and ordinary_text is True and not voice_turn and not kwargs.get("attachment_ids"):
+            plan = tiers.plan_for_user(user_id)
+        if plan is None:
+            cursor.execute("SELECT pg_try_advisory_lock(hashtextextended('velia:flash:worker', 0))")
+            global_lock = bool(_first_value(cursor.fetchone()))
+            if not global_lock:
+                return {"ok": False, "error": "flash_busy"}
+        with _request_context(user_id, voice_turn, plan=plan, worker_cursor=cursor):
             return core(user_id, conversation_id, content, chat_mode="flash",
                         on_delta=on_delta, on_reset=on_reset, **kwargs)
     finally:

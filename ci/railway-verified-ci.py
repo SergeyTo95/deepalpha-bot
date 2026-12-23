@@ -82,6 +82,9 @@ def test_group(group, sha):
     Path(env['HOME']).mkdir(exist_ok=True)
     if group == 'backend':
         run('python -m pytest -q -p no:cacheprovider tests/test_railway_verified_ci.py', env)
+    if group == 'flash':
+        # Fake-provider tier checks must pass without credentials or external calls.
+        run('python -m pytest -q -p no:cacheprovider tests/test_velia_flash_tiers.py tests/test_velia_owner_console.py tests/test_velia_owner_charts.py tests/test_velia_owner_diagnostics.py', env)
     if os.geteuid() == 0:
         raise RuntimeError('PostgreSQL validation must run as an unprivileged build user')
     data = tempfile.mkdtemp(prefix='velia-ci-pg-')

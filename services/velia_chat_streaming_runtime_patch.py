@@ -175,6 +175,7 @@ def run_streaming_send(
     attachment_ids: Any = None,
     chat_mode: str = "pro",
     voice_turn: bool = False,
+    ordinary_text: bool = False,
     on_delta: Callable[[str], None],
     on_reset: Callable[[], None],
 ) -> Dict[str, Any]:
@@ -195,7 +196,7 @@ def run_streaming_send(
         if chat_mode != "pro":
             from services.velia_flash_service import dispatch_send
             return dispatch_send(send_message, int(user_id), str(conversation_id),
-                                 str(content), chat_mode=chat_mode, voice_turn=bool(voice_turn),
+                                 str(content), chat_mode=chat_mode, voice_turn=bool(voice_turn), ordinary_text=ordinary_text,
                                  on_delta=on_delta, on_reset=on_reset, **send_kwargs)
         return send_message(
             int(user_id),
