@@ -122,7 +122,7 @@ def select(raw,p):
     for r in eligible:
         if r['name'] not in names:unique.append(r);names.add(r['name'])
     return unique[:3],unpriced[:3]
-async def prepare_hotel(a,tz,*,user_id=None,owner=False,queue=None,today=None,letsfg=None):
+async def prepare_hotel(a,tz,*,user_id=None,owner=False,queue=None,today=None,letsfg=None,personal_timeout=58):
     p=validate_hotel(a,today or datetime.now(ZoneInfo(tz)).date())
     data={'parameters':p,'provider':'Staylist World','verified_offers':False,'reserved':False,'paid':False,'recommendation':None,'options':[],'unpriced':[],'status':'not_configured',
           'search_url':'https://www.google.com/travel/hotels?'+urlencode({'q':p['city']+' '+p['country_code']+' hotels '+p['checkin']+' '+p['checkout']+' '+str(p['adults'])+' adults'})}
@@ -145,7 +145,7 @@ async def prepare_hotel(a,tz,*,user_id=None,owner=False,queue=None,today=None,le
                 data['letsfg_available']=True
                 data['letsfg_connected']=await asyncio.to_thread(letsfg.store.status,user_id,client_id(),HOTEL_SCOPE)
                 if data['letsfg_connected']:
-                    alternative=await asyncio.wait_for(letsfg_search(letsfg,user_id,p,owner),timeout=58)
+                    alternative=await asyncio.wait_for(letsfg_search(letsfg,user_id,p,owner),timeout=min(58,max(1,personal_timeout)))
                     if alternative:data.update(alternative)
         except Exception:pass
     return data

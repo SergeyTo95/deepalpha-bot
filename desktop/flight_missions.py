@@ -57,7 +57,7 @@ def validate_flight(a,*,today=None):
     require(type(a['adults']) is int and type(a['children']) is int and 1<=a['adults']<=9 and 0<=a['children'] and a['adults']+a['children']<=9,error)
     require(isinstance(a['cabin'],str) and a['cabin'] in CABINS and type(a['direct_only']) is bool and isinstance(a['baggage'],str) and a['baggage'] in BAGS,error)
     budget,currency=a['budget'],a['currency']
-    require((budget is None and currency is None) or (type(budget) is int and 1<=budget<=1000000 and isinstance(currency,str) and len(currency)==3 and currency.isascii() and currency.isupper() and currency.isalpha()),error)
+    require((budget is None or type(budget) is int and 1<=budget<=1000000) and ((currency is None and budget is None) or (isinstance(currency,str) and len(currency)==3 and currency.isascii() and currency.isupper() and currency.isalpha())),error)
     return {**a,'airline':airline,'airline_only':only,'destination_country':country}
 
 
@@ -90,7 +90,7 @@ def _kayak_link(a):
     return f"https://www.kayak.com/flights/{route}/{a['adults']}adults?sort=bestflight_a"
 
 
-async def prepare_flight(a,zone,search=None,*,today=None,user_id=None,letsfg=None,owner=False):
+async def prepare_flight(a,zone,search=None,*,today=None,user_id=None,letsfg=None,owner=False,free_only=False):
     params=validate_flight(a,today=today or datetime.now(ZoneInfo(zone)).date())
     q=_query(params)
     result={'parameters':params,'search_url':'https://www.google.com/travel/flights?'+urlencode({'q':q}),
@@ -110,6 +110,9 @@ async def prepare_flight(a,zone,search=None,*,today=None,user_id=None,letsfg=Non
                     from desktop.flight_letsfg import search as personal_search
                     recommendation=await asyncio.wait_for(personal_search(letsfg,user_id,params,owner),timeout=35)
             except Exception:pass
+    if not recommendation and free_only:
+        from desktop.flight_whentofly import enabled,recommendation as free_recommendation
+        recommendation=await free_recommendation(params,user_id,owner=owner,metro=True) if enabled(user_id,owner) else {'status':'not_configured','recommendation':None}
     if not recommendation:recommendation=await live_recommendation(params,user_id,owner=owner)
     result['selection']=recommendation
     if search is not None and search.available and (params['airline'] or not (recommendation.get('recommendation') or recommendation.get('indicative'))):

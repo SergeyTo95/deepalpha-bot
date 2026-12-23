@@ -3,11 +3,12 @@ import {mountGameExport,gamePreviewLink} from './game-preview.mjs';
 import {financeReport} from './finance.mjs';
 import {openArtifact} from './artifacts.mjs';
 import {mountHotelGallery} from './hotel-gallery.mjs';
+import {loadMapLibrary} from './map.mjs';
 const node=(tag,text,className)=>{const e=document.createElement(tag);if(text!==undefined)e.textContent=text;if(className)e.className=className;return e;};
 const button=(text,action)=>{const e=node('button',text);e.type='button';e.onclick=action;return e;};
 const active=activeMission;
 const roleNames={finance:'Финансы',records:'Память и записи',workspace:'Рабочие сервисы',research:'Исследователь',travel:'Путешествия',writer:'Автор',builder:'Создатель файлов и игр',review:'Согласование'};
-const checkNames={semantic_review:'Смысл и факты нужно проверить.',unknown_source:'В тексте есть ссылка на неизвестный шаг.',missing_source_links:'В тексте не указаны ссылки на полученные результаты.',no_search_results:'Поиск не вернул источников.',flight_search_only:'Цены и наличие мест нужно проверить у продавца.',hotel_search_only:'Цены и наличие номеров нужно проверить у продавца.'};
+const checkNames={semantic_review:'Смысл и факты нужно проверить.',unknown_source:'В тексте есть ссылка на неизвестный шаг.',missing_source_links:'В тексте не указаны ссылки на полученные результаты.',no_search_results:'Поиск не вернул источников.',flight_search_only:'Цены и наличие мест нужно проверить у продавца.',hotel_search_only:'Цены и наличие номеров нужно проверить у продавца.',trip_search_only:'Это план поездки, не единая бронь. Перепроверь цены, даты и условия у каждого продавца.'};
 const stepStates={pending:'Ожидает',running:'Выполняется',completed:'Готово',awaiting_approval:'Нужно подтверждение',failed:'Не выполнен',uncertain:'Результат не подтверждён'};
 function supervisionPanel(m){
   const s=m.supervision;if(!s)return null;
@@ -55,6 +56,105 @@ export function hotelCard(data){
   try{const u=new URL(data.search_url);if(u.origin==='https://www.google.com'&&u.pathname==='/travel/hotels'&&!u.username&&!u.password){const a=node('a',t('Сравнить в Google Hotels','Compare in Google Hotels'),'mission-file');a.href=u.href;a.target='_blank';a.rel='noopener noreferrer';box.append(a);}}catch{}
   if(data.letsfg_available&&!data.letsfg_connected){const a=node('a',t('Подключить поиск LetsFG в плагинах','Connect LetsFG search in plugins'),'mission-file');a.href='/?connection=letsfg&result=manage';box.append(a);}
   box.append(node('small',t('Источник: ','Source: ')+(data.provider==='LetsFG'?'LetsFG':'Staylist World')+'. '+t('Цены ориентировочные; проверь даты, налоги, условия и наличие перед оплатой. Бронь не создана.','Indicative prices; confirm dates, taxes, terms and availability before paying. Nothing booked.')));
+  return box;
+}
+const travelLanguage=()=>String(document.documentElement?.lang||'ru').startsWith('ru');
+const travelText=(r,e)=>travelLanguage()?r:e;
+function travelLink(url,label){
+  try{const u=new URL(url);if(u.username||u.password||u.hash)return null;
+    const maps=u.origin==='https://www.google.com'&&['/maps/dir/','/maps/search/'].includes(u.pathname)&&u.searchParams.get('api')==='1';
+    const wiki=u.origin==='https://www.wikidata.org'&&/^\/wiki\/Q[1-9]\d*$/u.test(u.pathname)&&!u.search;
+    const flight=u.origin==='https://whentofly.io'&&/^\/book\/[A-Za-z0-9_-]{1,500}$/u.test(u.pathname)&&u.search==='?ch=out-velia';
+    if(!maps&&!wiki&&!flight)return null;const a=node('a',label,'mission-file');a.href=u.href;a.target='_blank';a.rel='noopener noreferrer';return a;
+  }catch{return null;}
+}
+function travelDetail(title,child,open=false){const d=node('details');d.open=open;d.append(node('summary',title),child);return d;}
+export function flexCard(data){
+  const t=travelText,box=node('section',undefined,'feature-card');box.append(node('strong',t('Гибкие даты и аэропорты','Flexible dates and airports')));
+  const options=Array.isArray(data?.alternatives)?data.alternatives.slice(0,2):[];
+  if(!options.length)box.append(node('p',t('Сопоставимые варианты пока не получены. Исходный поиск остаётся без изменений.','No comparable alternatives returned. The original search is unchanged.')));
+  for(const v of options){
+    const p=v.parameters||{},r=v.selection?.indicative;
+    const row=node('article',undefined,'mission-text');
+    row.append(node('strong',v.kind==='date'?t('Другая дата','Different dates'):t('Другой аэропорт','Alternative airport')),node('p',[p.origin+' → '+p.destination,p.departure,p.return_date].filter(Boolean).join(' · ')));
+    row.append(node('p',r?.total?t('Ориентир за перелёт: ','Indicative airfare: ')+r.total+' '+r.currency:t('Цена не подтверждена','Price not confirmed')));
+    if(r?.total)row.append(node('small',r.freshness==='live_kiwi'||r.freshness==='live_observed'?t('Наблюдение из живого поиска','Live search observation'):t('Сохранённая или неподтверждённая цена','Cached or unverified price')));
+    for(const c of v.airport_changes||[])row.append(node('small',c.original_airport+' → '+c.airport+' · '+c.straight_line_distance_km+' km '+t('по прямой; трансфер не включён','straight-line; transfer excluded')));
+    const a=travelLink(r?.book_url,t('Проверить рейс','Check flight'));if(a)row.append(a);box.append(row);
+  }
+  const low=data?.lowest_indicative;
+  if(low)box.append(node('p',t('Среди сопоставимых свежих вариантов перелёт дешевле на ','Among comparable recent observations, airfare is lower by ')+low.difference+' '+low.currency));
+  if(data?.partial)box.append(node('small',t('Сравнение неполное из-за лимита или задержки источника.','Partial comparison due to source limits or delay.')));
+  box.append(node('small',t('Проверено не более двух альтернатив. При новых датах отель нужно пересчитать отдельно; экономия относится только к перелёту.','Up to two alternatives checked. Hotel rates must be rechecked for new dates; savings refer to airfare only.')));
+  return box;
+}
+function attachGuideMap(parent,places,signal){
+  if(!signal||!places.length)return;
+  const t=travelText,canvas=node('div',undefined,'velia-map chat-map-preview');canvas.hidden=true;let map=null,loading=false;
+  const toggle=button(t('Показать места на карте','Show places on map'),async()=>{
+    if(signal.aborted||loading)return;
+    if(map){canvas.hidden=!canvas.hidden;toggle.textContent=canvas.hidden?t('Показать места на карте','Show places on map'):t('Скрыть карту','Hide map');if(!canvas.hidden)map.invalidateSize();return;}
+    loading=true;toggle.disabled=true;
+    try{
+      const L=await loadMapLibrary();if(signal.aborted||!canvas.isConnected)return;canvas.hidden=false;
+      map=L.map(canvas,{scrollWheelZoom:false});map.attributionControl.setPrefix(false);
+      L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png',{maxZoom:19,updateWhenIdle:true,keepBuffer:1,referrerPolicy:'strict-origin-when-cross-origin',attribution:'© <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener noreferrer">OpenStreetMap</a> contributors'}).addTo(map);
+      places.forEach((p,i)=>{const marker=L.marker([p.lat,p.lon],{icon:L.divIcon({className:'map-pin map-pin-number',html:'<span>'+(i+1)+'</span>',iconSize:[24,24],iconAnchor:[12,24]})}).addTo(map);marker.bindPopup(node('strong',p.name));});
+      if(places.length===1)map.setView([places[0].lat,places[0].lon],14);else map.fitBounds(places.map(p=>[p.lat,p.lon]),{padding:[24,24],maxZoom:15});
+      toggle.textContent=t('Скрыть карту','Hide map');toggle.setAttribute('aria-expanded','true');
+    }catch{map?.remove();map=null;canvas.hidden=true;toggle.textContent=t('Карта недоступна, открой маршрут','Map unavailable, open route');}
+    finally{loading=false;if(!signal.aborted)toggle.disabled=false;}
+  });toggle.setAttribute('aria-expanded','false');parent.append(toggle,canvas);signal.addEventListener('abort',()=>map?.remove(),{once:true});
+}
+export function guideCard(data,{signal}={}){
+  const t=travelText,box=node('section',undefined,'feature-card');box.append(node('strong',t('Личный путеводитель','Personal city guide')));
+  if(data?.city)box.append(node('p',data.city+' · '+(data.country_code||'')));
+  if(data?.anchor_kind==='city_center')box.append(node('small',t('Расстояния от условной точки города по данным Wikidata.','Distances from Wikidata’s representative city coordinate.')));
+  if(data?.anchor_kind==='hotel'&&data.hotel_name)box.append(node('small',t('Отправная точка: ','Starting point: ')+data.hotel_name));
+  const places=Array.isArray(data?.places)?data.places.slice(0,21):[];
+  const valid=places.filter(p=>p&&typeof p.name==='string'&&Number.isFinite(p.lat)&&Math.abs(p.lat)<=90&&Number.isFinite(p.lon)&&Math.abs(p.lon)<=180);
+  if(!valid.length)box.append(node('p',t('Проверенные места пока не найдены. Можно открыть поиск достопримечательностей и ресторанов на карте.','Verified places not yet returned. Open attractions and restaurant searches on the map.')));
+  const labels={attraction:t('Достопримечательность','Attraction'),museum:t('Музей','Museum'),restaurant:t('Ресторан','Restaurant')};
+  for(const day of (data?.days||[]).slice(0,7)){
+    if(!Array.isArray(day.place_indices))continue;
+    const d=node('section',undefined,'feature-card');d.append(node('strong',t('День ','Day ')+day.day+' · '+day.date));
+    for(const index of day.place_indices.slice(0,4)){
+      const p=places[index];if(!valid.includes(p))continue;
+      const line=node('p',p.name+' · '+(labels[p.category]||''));
+      if(Number.isFinite(p.distance_from_hotel_km))line.append(node('small',p.distance_from_hotel_km+' km '+t('по прямой от отеля','straight-line from hotel')));
+      else if(Number.isFinite(p.distance_from_city_center_km))line.append(node('small',p.distance_from_city_center_km+' km '+t('по прямой от центра','straight-line from city center')));
+      const a=travelLink(p.map_url,t('На карте','On map'));if(a)line.append(a);const source=travelLink(p.source_url,t('Источник','Source'));if(source)line.append(source);d.append(line);
+    }
+    const a=travelLink(day.route_url,t('Открыть маршрут дня','Open daily route'));if(a)d.append(a);box.append(d);
+  }
+  attachGuideMap(box,valid.slice(0,12),signal);
+  for(const row of (data?.handoff||[]).slice(0,4)){const a=travelLink(row.url,t('Найти на карте: ','Find on map: ')+(labels[row.category]||row.category));if(a)box.append(a);}
+  if(data?.source==='Wikidata')box.append(node('small',t('Источник: Wikidata (CC0).','Source: Wikidata (CC0).')));
+  box.append(node('small',t('Маршрут ориентировочный; время в пути, часы работы, цены и доступность проверь перед визитом.','Suggested route; check travel time, opening hours, prices and availability before visiting.')));
+  return box;
+}
+export function tripCard(data,{signal}={}){
+  const t=travelText,box=node('section',undefined,'feature-card'),p=data?.parameters||{},b=data?.budget||{},f=data?.flight||{},h=data?.hotel||{};
+  const title=t('Путешествие под ключ','Trip planner');box.append(node('strong',title),node('p',[p.flight?.origin,p.hotel?.city,p.flight?.departure+' → '+p.flight?.return_date].filter(Boolean).join(' · ')));
+  const cost=node('section',undefined,'feature-card');cost.append(node('strong',t('Смета поездки','Trip estimate')));
+  if(b.budget!=null)cost.append(node('p',t('Бюджет: ','Budget: ')+b.budget+' '+(p.currency||b.currency||'')));
+  for(const row of b.rows||[])cost.append(node('p',(row.kind==='flight'?t('Перелёт','Flights'):t('Отель','Hotel'))+' · '+row.amount+' '+row.currency));
+  if(b.local_budget!=null)cost.append(node('small',t('Расходы, указанные тобой: ','Your planned local costs: ')+b.local_budget+' '+(p.currency||b.currency||'')));
+  if(b.total!=null)cost.append(node('strong',(b.status==='subtotal'?t('Перелёт + отель: ','Flights + hotel: '):t('Суммарная оценка: ','Estimated total: '))+b.total+' '+b.currency));
+  else cost.append(node('p',b.status==='mixed_currencies'?t('Цены в разных валютах; общий итог не рассчитан.','Mixed currencies; no combined total.'):t('Не все цены получены. Общая стоимость пока неизвестна.','Not all prices returned. Total remains unknown.')));
+  if(b.remaining!=null)cost.append(node('p',(b.over_budget?t('Превышение бюджета: ','Over budget: '):t('Остаток бюджета после известных расходов: ','Remaining budget after known costs: '))+String(b.remaining).replace(/^-/,'')+' '+b.currency));
+  if(b.local_daily_allowance!=null)cost.append(node('small',t('Лимит на местные расходы в день для всей группы: ','Available local spending per day for the whole party: ')+b.local_daily_allowance+' '+b.currency));
+  cost.append(node('small',b.local_budget==null?t('Трансфер, питание, досуг и дополнительные сборы не включены.','Transfer, food, activities and extra fees not included.'):t('Локальные расходы указаны пользователем, а не предоставлены поставщиком. Доплаты не подтверждены.','Local costs are user-provided, not provider quotes. Extra fees unconfirmed.')));
+  box.append(cost);
+  if(f.parameters)box.append(travelDetail(t('Перелёт','Flights'),flightCard(f)));
+  if(h.parameters)box.append(travelDetail(t('Отель','Hotel'),hotelCard(h)));
+  const transfer=node('section',undefined,'feature-card');transfer.append(node('strong',t('Трансфер','Airport transfer')));
+  for(const item of data?.transfer?.routes||[]){const a=travelLink(item.url,(item.kind==='arrival'?t('Из аэропорта в отель','Airport to hotel'):t('Из отеля в аэропорт','Hotel to airport'))+' · '+item.airport);if(a)transfer.append(a);}
+  transfer.append(node('small',t('Цена трансфера не подтверждена. Сверь время прилёта и доступный транспорт.','Transfer price not confirmed. Check arrival time and available transport.')));box.append(transfer);
+  if(data?.flex)box.append(travelDetail(t('Альтернативные перелёты','Alternative flights'),flexCard(data.flex)));
+  if(data?.guide)box.append(travelDetail(t('Маршрут и места','Itinerary and places'),guideCard(data.guide,{signal}),true));
+  if(data.stay_alignment==='mismatch')box.append(node('p',t('Внимание: прилёт или обратный вылет не совпадает с датами отеля. Уточни проживание перед покупкой.','Warning: flight arrival or return does not align with hotel dates. Recheck your stay before booking.'),'feature-notice'));
+  box.append(node('p',t('Это независимые варианты, не пакетный тур и не бронь. Проверь прилёт, заезд, выезд и окончательные цены.','Independent travel options, not a package or reservation. Confirm arrival, check-in, checkout and final prices.'),'feature-notice'));
   return box;
 }
 function flightCard(data){
@@ -111,7 +211,7 @@ function flightCard(data){
       node('small',t('Источник: WhentoFly. Цена за взрослого: ','Source: WhentoFly. Per-adult fare: ')+r.per_adult+' '+r.currency),
       node('small',r.freshness==='live_kiwi'||r.freshness==='live_observed'?t('Наблюдение из живого поиска; наличие не подтверждено.','Live search observation; availability not confirmed.'):t('Сохранённая или неподтверждённая по свежести цена.','Cached or freshness-unverified price.')));
     if(r.found_at)best.append(node('small',t('Цена найдена: ','Price observed: ')+new Date(r.found_at).toLocaleString()));
-    if(selection.scope==='country_sample'||selection.partial)best.append(node('small',t('Сравнены только полученные варианты; выборка неполная.','Only returned offers compared; results may be incomplete.')));
+    if(selection.scope==='country_sample'||selection.scope==='metro_sample'||selection.partial)best.append(node('small',t('Сравнены только полученные варианты; выборка неполная.','Only returned offers compared; results may be incomplete.')));
     if(a.airline_only)best.append(node('small',t('Совпадает указанная авиакомпания; фактического оператора нужно проверить.','Reported carrier matches; verify actual operating airline.')));
     try{const u=new URL(r.book_url);if(u.origin==='https://whentofly.io'&&/^\/book\/[A-Za-z0-9_-]{1,500}$/u.test(u.pathname)&&u.search==='?ch=out-velia'&&!u.hash&&!u.username&&!u.password){
       const link=node('a',t('Проверить цену и купить у продавца','Check price and book with seller'),'mission-file');
@@ -195,7 +295,7 @@ function resultText(step){
 }
 const projectFields={goal:'цель',audience:'аудитория',style:'стиль',constraints:'ограничения',decisions:'решения'};
 export function mountMissionCard(parent,{client,id,signal,toast=()=>{},remind,openTask,openProject,openChat,onTemplateSaved,saveArtifact}){
-  const root=node('article',undefined,'mission-card feature-card');parent.append(root);let signature='',working=false;const games=new Map();
+  const root=node('article',undefined,'mission-card feature-card');parent.append(root);let signature='',working=false;const games=new Map();let travelView=new AbortController();signal.addEventListener('abort',()=>travelView.abort(),{once:true});
   const unwatch=client.watch(id);
   async function run(m,name,b){
     if(working||signal.aborted)return;working=true;b.disabled=true;
@@ -205,7 +305,7 @@ export function mountMissionCard(parent,{client,id,signal,toast=()=>{},remind,op
   function draw(){
     if(signal.aborted)return;
     const m=client.get(id);if(!m){root.replaceChildren(node('p',client.loaded?.()&&!client.list().some(m=>m.id===id)?'Миссия удалена или недоступна.':'Загружаю состояние миссии…'));return;}
-    const next=m.revision+':'+(client.status?.()||'');if(next===signature)return;if(root.contains?.(document.activeElement)&&document.activeElement?.tagName==='TEXTAREA')return;signature=next;
+    const next=m.revision+':'+(client.status?.()||'');if(next===signature)return;if(root.contains?.(document.activeElement)&&document.activeElement?.tagName==='TEXTAREA')return;signature=next;travelView.abort();travelView=new AbortController();
     root.replaceChildren(node('h3',m.title),node('p',MISSION_LABELS[m.status]||'Проверяю состояние','mission-state'));
     if(m.due_at)root.append(node('p','Срок · '+new Date(m.due_at*1000).toLocaleString('ru',{dateStyle:'medium',timeStyle:'short'})));
     if(m.project){
@@ -240,6 +340,12 @@ export function mountMissionCard(parent,{client,id,signal,toast=()=>{},remind,op
           row.append(flightCard(step.result.data));
         }else if(step.tool==='hotel.prepare'){
           row.append(hotelCard(step.result.data));
+        }else if(step.tool==='trip.prepare'){
+          row.append(tripCard(step.result.data,{signal:travelView.signal}));
+        }else if(step.tool==='flight.flex'){
+          if(step.result.data.flight?.parameters)row.append(flightCard(step.result.data.flight));row.append(flexCard(step.result.data.flex));
+        }else if(step.tool==='city.guide'){
+          row.append(guideCard(step.result.data,{signal:travelView.signal}));
         }else if(step.result.kind==='game'){
           const url=gamePreviewLink(step.result.data?.url);
           if(url){

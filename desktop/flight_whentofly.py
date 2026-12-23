@@ -116,13 +116,33 @@ def choose(pairs,results,params):
     return {'status':'indicative','recommendation':None,'indicative':rows[0],'compared':len(rows),'provider':'WhentoFly',
             'searched_routes':searched,'requested_routes':[list(r) for r in pairs],'partial':partial}
 
-async def recommendation(params,user_id,*,queue=None,owner=False):
+def metro_routes(params):
+    """Two exact-airport samples within a single unambiguous named city.
+    Never substitutes a nearby town or a different country.
+    """
+    import math,re
+    from desktop.flight_offers import airport_data,_name,_distance
+    rows=airport_data()['airports']
+    def candidates(value):
+        if re.fullmatch('[A-Z]{3}',value):return [r for r in rows if r[0]==value]
+        found=[r for r in rows if _name(r[1])==_name(value)]
+        if not found or len({r[2] for r in found})!=1:return []
+        if any(12742*math.asin(math.sqrt(min(1,_distance(found[0],r))))>85 for r in found):return []
+        return sorted(found,key=lambda r:(not bool(r[3]),r[0]))[:2]
+    origins,destinations=candidates(params['origin']),candidates(params['destination'])
+    pairs=[(o[0],d[0]) for o in origins for d in destinations if o[0]!=d[0]]
+    return pairs[:2]
+
+async def recommendation(params,user_id,*,queue=None,owner=False,metro=False):
     if not enabled(user_id,owner):return {'status':'not_configured','recommendation':None}
     dsn=os.getenv('VELIA_WEB_GUEST_DATABASE_URL')
     if not dsn and queue is None:return {'status':'queue_unavailable','recommendation':None}
     if params['children'] or params['baggage']!='unknown' or params['return_date']==params['departure']:
         return {'status':'provider_constraints','recommendation':None}
     pairs,scope=routes(params,3)
+    if not pairs and metro and not params.get('destination_country'):
+        pairs=metro_routes(params)
+        if pairs:scope='metro_sample'
     if not pairs:return {'status':scope,'recommendation':None}
     queue=queue or shared_queue(dsn)
     results=await asyncio.gather(*(queue.search(make_query(route,params),fetch) for route in pairs))
