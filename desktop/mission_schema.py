@@ -9,6 +9,7 @@ TOOLS={
  'finance.report':('Финансовая сводка','read',{'query':'optional object: preset, period_start, period_end, project, base_currency','reserve_months':'optional integer 1..24'}),
  'crm.search':('Контакты и договорённости','read',{'query':'text to search contacts'}),
  'notebook.search':('Заметки и память','read',{'query':'text to search saved records'}),
+ 'flight.prepare':('Подобрать авиабилеты','read',{'origin':'departure city or IATA code','destination':'arrival city or IATA code','departure':'YYYY-MM-DD','return_date':'YYYY-MM-DD or null for one-way','adults':'integer 1..9','children':'integer 0..8','cabin':'economy|premium_economy|business|first','direct_only':'boolean','baggage':'unknown|personal|carry_on|checked','budget':'integer total or null','currency':'ISO currency code or null'}),
  'web.search':('Поиск открытых источников','read',{'query':'public search text'}),
  'calendar.list':('События календаря','read',{'time_min':'RFC3339 with offset','time_max':'RFC3339 with offset'}),
  'game.build':('Собрать браузерную игру','draft',{}),
@@ -50,6 +51,9 @@ def validate_plan(plan,goal):
             require(type(a.get('reserve_months',6)) is int and 1<=a.get('reserve_months',6)<=24)
         elif name in {'crm.search','notebook.search','web.search'}:
             require(set(a)=={'query'} and text(a['query'],240))
+        elif name=='flight.prepare':
+            from desktop.flight_missions import validate_flight
+            require(len(steps)==1,'mission_flight_invalid');validate_flight(a)
         elif name=='calendar.list':
             require(set(a)=={'time_min','time_max'} and all(text(v,60) for v in a.values()))
             from desktop.workspace_connections import calendar_window

@@ -380,3 +380,47 @@ def test_supervision_accepts_legacy_mission_without_steps(store):
     assert store.public(old)['steps']==[]
     record_transitions(old,state_snapshot(old),2)
     assert len(old['history'])==1
+
+
+def test_flight_prepare_is_bounded_and_never_reserves_or_pays():
+    from datetime import date,timedelta
+    from desktop.flight_missions import prepare_flight
+    today=date.today()
+    a={'origin':'Анталья','destination':'Istanbul','departure':(today+timedelta(days=5)).isoformat(),'return_date':None,
+        'adults':2,'children':1,'cabin':'economy','direct_only':True,'baggage':'checked','budget':300,'currency':'USD'}
+    p=plan(step('flight.prepare',**a));assert validate_plan(p,'Подбери билет')
+    for bad in ({**a,'passport':'1234'},{**a,'origin':'a@example.com'},{**a,'adults':True},{**a,'return_date':today.isoformat()},{**a,'budget':1,'currency':None}):
+        with pytest.raises(MissionError,match='mission_flight_invalid'):validate_plan(plan(step('flight.prepare',**bad)),'Подбери билет')
+    with pytest.raises(MissionError,match='mission_flight_invalid'):validate_plan(plan(step('flight.prepare',**a),step('calendar.create','s2',**CAL)),'Подбери билет')
+    class Search:
+        available=True
+        calls=[]
+        async def search(self,q):
+            self.calls.append(q)
+            return {'results':[{'title':'Provider','url':'https://www.google.com/travel/flights'},{'title':'Untrusted','url':'https://google.com.evil.test/flight'},{'title':'Credentials','url':'https://google.com@evil.test/'}]}
+    async def scenario():
+        search=Search()
+        r=await prepare_flight(a,'UTC',search,today=today)
+        assert len(search.calls)==1 and '300' not in search.calls[0]
+        assert r['search_url'].startswith('https://www.google.com/travel/flights?q=')
+        assert r['reserved'] is r['paid'] is r['verified_offers'] is False
+        assert r['leads']==[{'title':'Provider','url':'https://www.google.com/travel/flights'}]
+        assert (await prepare_flight(a,'UTC',None,today=today))['search_state']=='unavailable'
+        explicit=await prepare_flight({**a,'origin':'AYT','destination':'IST','children':0},'UTC',None,today=today)
+        assert explicit['fallback_url'].startswith('https://www.kayak.com/flights/AYT-IST/')
+        with pytest.raises(MissionError,match='mission_flight_invalid'):
+            await prepare_flight({**a,'departure':(today-timedelta(days=1)).isoformat()},'UTC',search,today=today)
+        assert len(search.calls)==1
+        t=tools(search=search);m={'time_zone':'UTC','steps':p['steps']}
+        execution=await t.execute(SESSION,m,m['steps'][0],noop)
+        assert execution['data']['reserved'] is False
+        assert execution['evidence']['supervision']['warnings']==['flight_search_only']
+    asyncio.run(scenario())
+
+
+def test_flight_tool_does_not_expand_non_travel_model_context():
+    from desktop.mission_delivery import planning_prompt
+    ordinary=planning_prompt({'goal':'Подготовь отчёт о проекте','time_zone':'UTC'})
+    travel=planning_prompt({'goal':'Забронируй авиабилет в Рим','time_zone':'UTC'})
+    assert 'flight.prepare' not in ordinary
+    assert 'flight.prepare' in travel and 'не фактическое бронирование' in travel

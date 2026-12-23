@@ -1,0 +1,40 @@
+# Flight search and booking handoff — VELIA Agent
+
+The account-scoped mission tool `flight.prepare` collects a city or airport
+code, local departure and optional return date, adult/child counts, cabin,
+direct-flight preference, baggage preference and optional total budget/currency.
+It validates typed fields and current dates, runs at most one existing public
+web search for indicative leads and returns a fixed-domain flight search handoff
+with Google Flights plus a KAYAK fallback. Search availability failure still
+returns the handoff. For explicit IATA codes, economy and adult-only itineraries, the KAYAK link includes dates and adult count; the AYT–IST test returned HTTP 200 and the requested route/date. Google Flights returned an unsupported-region redirect from the test machine, so the KAYAK fallback remains visible. No new API key, database, service, polling or model is added.
+Existing search and planning costs still apply.
+
+The user's itinerary is not a live offer. No price, flight times, baggage
+allowance or availability is certified from web snippets. The comparison page
+may not prefill in every region; the card retains all parameters to re-enter there.
+The traveller verifies final dates, passenger requirements, bag charges, refunds
+and price on the seller's site and completes booking there. No order or ticket
+is issued, no passport/identity/card fields are collected, no checkout clicked.
+Search gets only route/dates/counts/class/directness. No background search.
+
+Natural-language action in Agent mode routes to the existing mission planner;
+the user can also open the flight template in Tasks → Missions. A flight
+mission is exactly one read-only action, not an unconfirmed calendar reservation.
+
+## Real inventory / hold orders — not enabled
+
+- [Duffel documentation: search](https://duffel.com/flights/search),
+  [hold and pay later](https://duffel.com/docs/guides/holding-orders-and-paying-later),
+  [pricing](https://duffel.com/pricing): real seats are possible only with an
+  approved provider account, suitable offers and the provider's commercial
+  terms. Quote expiry, accurate total including baggage and payment charges,
+  explicit traveller confirmation and ambiguous-order reconciliation are
+  mandatory. Not every offer supports free holds. No new account or payment
+  integration was made.
+- [Skyscanner referral API](https://developers.skyscanner.net/docs/referrals/overview)
+  and [KAYAK affiliate deep links](https://affiliates.kayak.com/deeplinks)
+  are candidates for a commercial referral path after onboarding. Public
+  web search is not a licensed live inventory API.
+- [OctoTrip flights](https://github.com/octotrip/flights) advertises a free
+  public search MCP; no confirmed commercial redistribution/service guarantees.
+  Do not connect customer searches or claim its data as bookable inventory.

@@ -1,0 +1,104 @@
+"""Read-only preparation for a flight search / booking handoff.
+
+No live inventory claims, reservation, traveller identity, payment or arbitrary
+URL submission. Uses existing public search only for leads, not offer validation.
+"""
+from datetime import date, datetime, timedelta
+import asyncio
+import re
+import unicodedata
+from urllib.parse import urlencode, urlsplit
+from zoneinfo import ZoneInfo
+
+FIELDS = {'origin','destination','departure','return_date','adults','children','cabin','direct_only','baggage','budget','currency'}
+CABINS = {'economy','premium_economy','business','first'}
+BAGS = {'unknown','personal','carry_on','checked'}
+# Fixed booking-search sites. Search results are never treated as booking URLs.
+PROVIDERS = {'google.com','skyscanner.net','skyscanner.com','kayak.com','expedia.com','trip.com'}
+
+
+def wants_flight(goal):
+    return bool(re.search(r"авиабилет|авиа\s*билет|самол[её]т|перел[её]т|\bрейс\w*|\bflights?\b|plane ticket|airfare|uçak|uçuş|flug|vuelo|vols?|voos?|航空券|机票|機票|авіаквит|الطيران",str(goal or ""),re.I))
+
+
+def _city(value):
+    return (isinstance(value,str) and 1 <= len(value) <= 70 and value == value.strip()
+            and any(c.isalpha() for c in value)
+            and all(unicodedata.category(c)[0] in {'L','M'} or c in " -'’.,()" for c in value))
+
+
+def _date(value):
+    if not isinstance(value,str) or len(value)!=10:
+        raise ValueError
+    parsed=date.fromisoformat(value)
+    if parsed.isoformat()!=value:raise ValueError
+    return parsed
+
+
+def validate_flight(a,*,today=None):
+    """Strict typed travel parameters; reject names/emails/payment fields."""
+    from desktop.mission_schema import require, MissionError
+    error='mission_flight_invalid'
+    require(isinstance(a,dict) and set(a)==FIELDS,error)
+    require(_city(a['origin']) and _city(a['destination']) and a['origin'].casefold()!=a['destination'].casefold(),error)
+    try:
+        depart=_date(a['departure'])
+        ret=_date(a['return_date']) if a['return_date'] is not None else None
+    except (TypeError,ValueError):raise MissionError(error) from None
+    require(ret is None or ret>=depart,error)
+    if today is not None:
+        require(today<=depart<=today+timedelta(days=365) and (ret is None or ret<=today+timedelta(days=365)),error)
+    require(type(a['adults']) is int and type(a['children']) is int and 1<=a['adults']<=9 and 0<=a['children'] and a['adults']+a['children']<=9,error)
+    require(isinstance(a['cabin'],str) and a['cabin'] in CABINS and type(a['direct_only']) is bool and isinstance(a['baggage'],str) and a['baggage'] in BAGS,error)
+    budget,currency=a['budget'],a['currency']
+    require((budget is None and currency is None) or (type(budget) is int and 1<=budget<=1000000 and isinstance(currency,str) and len(currency)==3 and currency.isascii() and currency.isupper() and currency.isalpha()),error)
+    return dict(a)
+
+
+def _query(a):
+    q=f"Flights from {a['origin']} to {a['destination']} departing {a['departure']}"
+    q+=f" returning {a['return_date']}" if a['return_date'] else " one way"
+    q+=f" {a['adults']} adults"
+    if a['children']:q+=f" {a['children']} children"
+    q+=f" {a['cabin'].replace('_',' ')}"
+    if a['direct_only']:q+=" nonstop"
+    return q
+
+
+def _provider_url(value):
+    try:
+        u=urlsplit(value)
+        host=(u.hostname or '').lower()
+        return isinstance(value,str) and len(value)<=512 and u.scheme=='https' and not u.username and not u.password and u.port in {None,443} and any(host==d or host.endswith('.'+d) for d in PROVIDERS)
+    except (TypeError,ValueError,AttributeError):return False
+
+
+def _kayak_link(a):
+    # The public route page was smoke-tested for explicit IATA codes. Cities
+    # with multiple airports must not be silently narrowed to one airport.
+    if a['children'] or a['cabin']!='economy' or not all(re.fullmatch(r"[A-Z]{3}",a[k]) for k in ('origin','destination')):
+        return 'https://www.kayak.com/flights'
+    route=f"{a['origin']}-{a['destination']}/{a['departure']}"
+    if a['return_date']:route+='/'+a['return_date']
+    return f"https://www.kayak.com/flights/{route}/{a['adults']}adults?sort=bestflight_a"
+
+
+async def prepare_flight(a,zone,search=None,*,today=None):
+    params=validate_flight(a,today=today or datetime.now(ZoneInfo(zone)).date())
+    q=_query(params)
+    result={'parameters':params,'search_url':'https://www.google.com/travel/flights?'+urlencode({'q':q}),
+        'fallback_url':_kayak_link(params),'verified_offers':False,'reserved':False,'paid':False,'leads':[],'search_state':'unavailable'}
+    if search is not None and search.available:
+        # Exactly one existing public search. No personal context, passport data,
+        # budget, or booking/payment information is sent by this service.
+        try:
+            raw=await asyncio.wait_for(search.search(q),timeout=25)
+            for row in raw.get('results',[])[:8]:
+                if isinstance(row,dict) and _provider_url(row.get('url')) and isinstance(row.get('title'),str):
+                    result['leads'].append({'title':row['title'][:160],'url':row['url']})
+                if len(result['leads'])>=3:break
+            result['search_state']='leads' if result['leads'] else 'empty'
+        except Exception:
+            # Search outage never invents options or blocks the explicit provider handoff.
+            result['search_state']='unavailable'
+    return result

@@ -147,3 +147,21 @@ test('supervision displays bounded real history, roles and non-semantic warnings
   for(const part of ['Команда и ход работы','Автор','Шаги с моделью: 1 из 1','не число API-запросов','неизвестный шаг','Последние события'])assert.ok(text.includes(part),part);
   assert.equal(calls.length,0);controller.abort();
 }));
+
+test('explicit flight search in Agent routes to mission; ordinary explanation remains chat',()=>{
+  assert.equal(shouldRouteMission('Забронируй билет на самолёт из Антальи',{agentMode:true}),true);
+  assert.equal(shouldRouteMission('Подбери авиабилеты до Стамбула',{agentMode:true}),true);
+  assert.equal(shouldRouteMission('Find flights from London to Rome',{agentMode:true}),true);
+  assert.equal(shouldRouteMission('Как устроены авиабилеты?',{agentMode:true}),false);
+  assert.equal(shouldRouteMission('Найди авиабилеты до Рима',{agentMode:false}),false);
+});
+
+test('flight card is a safe handoff, never claims reservation or triggers payment',async()=>dom(async()=>{
+  const m=mission();m.status='completed';m.steps=[{id:'s1',title:'Подбор рейса',tool:'flight.prepare',role:'travel',status:'completed',result:{kind:'data',data:{parameters:{origin:'Antalya',destination:'Istanbul',departure:'2027-01-01',return_date:null,adults:2,children:0,cabin:'economy',direct_only:true,baggage:'checked',budget:100,currency:'USD'},search_url:'https://www.google.com/travel/flights?q=example',leads:[],reserved:false,paid:false,verified_offers:false}}}];
+  const controller=new AbortController(),parent=new Element('div'),calls=[];
+  mountMissionCard(parent,{client:{get:()=>m,watch:()=>()=>{},subscribe:()=>()=>{},action:async(...args)=>calls.push(args),refresh:async()=>m},id,signal:controller.signal});
+  const text=nodes(parent).map(n=>n.textContent).join(' ');
+  assert.ok(text.includes('Бронь не создана')||text.includes('Nothing has been reserved'));
+  const link=nodes(parent).find(n=>n.tag==='a'&&n.href?.startsWith('https://www.google.com/travel/flights'));
+  assert.ok(link);assert.equal(link.rel,'noopener noreferrer');assert.equal(calls.length,0);controller.abort();
+}));

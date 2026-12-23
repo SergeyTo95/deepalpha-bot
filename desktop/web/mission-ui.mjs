@@ -5,8 +5,8 @@ import {openArtifact} from './artifacts.mjs';
 const node=(tag,text,className)=>{const e=document.createElement(tag);if(text!==undefined)e.textContent=text;if(className)e.className=className;return e;};
 const button=(text,action)=>{const e=node('button',text);e.type='button';e.onclick=action;return e;};
 const active=activeMission;
-const roleNames={finance:'Финансы',records:'Память и записи',workspace:'Рабочие сервисы',research:'Исследователь',writer:'Автор',builder:'Создатель файлов и игр',review:'Согласование'};
-const checkNames={semantic_review:'Смысл и факты нужно проверить.',unknown_source:'В тексте есть ссылка на неизвестный шаг.',missing_source_links:'В тексте не указаны ссылки на полученные результаты.',no_search_results:'Поиск не вернул источников.'};
+const roleNames={finance:'Финансы',records:'Память и записи',workspace:'Рабочие сервисы',research:'Исследователь',travel:'Перелёты',writer:'Автор',builder:'Создатель файлов и игр',review:'Согласование'};
+const checkNames={semantic_review:'Смысл и факты нужно проверить.',unknown_source:'В тексте есть ссылка на неизвестный шаг.',missing_source_links:'В тексте не указаны ссылки на полученные результаты.',no_search_results:'Поиск не вернул источников.',flight_search_only:'Цены и наличие мест нужно проверить у продавца.'};
 const stepStates={pending:'Ожидает',running:'Выполняется',completed:'Готово',awaiting_approval:'Нужно подтверждение',failed:'Не выполнен',uncertain:'Результат не подтверждён'};
 function supervisionPanel(m){
   const s=m.supervision;if(!s)return null;
@@ -33,6 +33,54 @@ const meetingBrief = {
     'Для каждой встречи подготовь короткий брифинг: время, цель по календарю, вопросы для обсуждения и что нужно подготовить. ' +
     'Отдельно отметь, где информации не хватает. Если встреч нет, скажи об этом. Только прочитай календарь и подготовь текст.',
 };
+function flightCard(data){
+  const box=node('section',undefined,'feature-card');
+  const lang=(globalThis.document?.documentElement?.lang||globalThis.navigator?.language||'ru').toLowerCase();
+  const ru=lang.startsWith('ru'),a=data?.parameters||{};
+  const t=(r,e)=>ru?r:e;
+  const labels={economy:t('Эконом','Economy'),premium_economy:t('Премиум-эконом','Premium economy'),business:t('Бизнес','Business'),first:t('Первый класс','First class')};
+  const bags={unknown:t('уточнить','check'),personal:t('личная вещь','personal item'),carry_on:t('ручная кладь','carry-on'),checked:t('сдаваемый багаж','checked bag')};
+  box.append(node('strong',t('Подбор авиабилетов','Flight search')),
+      node('p',[a.origin,a.destination].filter(Boolean).join(' → '),'mission-text'),
+      node('p',(a.departure||'')+(a.return_date?' · '+t('Обратно: ','Return: ')+a.return_date:' · '+t('В одну сторону','One way'))),
+      node('p',t('Взрослых: ','Adults: ')+a.adults+' · '+t('Детей: ','Children: ')+a.children+' · '+(labels[a.cabin]||'')),
+      node('p',(a.direct_only?t('Только прямой рейс','Nonstop only'):t('Пересадки допустимы','Connections allowed'))+' · '+t('Багаж: ','Baggage: ')+(bags[a.baggage]||bags.unknown)));
+  if(a.budget!=null)box.append(node('p',t('Бюджет на всех: ','Total budget: ')+a.budget+' '+a.currency));
+  box.append(node('p',t('Бронь не создана, оплата не выполнялась. Проверь маршрут, число пассажиров, багаж, окончательную цену и правила возврата у продавца.','Nothing has been reserved or paid. Verify itinerary, passengers, baggage, final price and refund terms with the seller.'),'feature-notice'));
+  try{
+    const u=new URL(data.search_url);
+    if(u.origin==='https://www.google.com'&&u.pathname==='/travel/flights'&&!u.username&&!u.password){
+      const link=node('a',t('Сравнить рейсы в Google Flights','Compare flights on Google Flights'),'mission-file');
+      link.href=u.href;link.target='_blank';link.rel='noopener noreferrer';box.append(link);
+      box.append(node('small',t('Откроется поиск. Если параметры не перенеслись, введи их по карточке.','Opens flight search. If parameters are not carried over, enter them from this card.')));
+    }
+  }catch{}
+  try{
+    const u=new URL(data.fallback_url);
+    const route=/^\/flights\/[A-Z]{3}-[A-Z]{3}\/\d{4}-\d{2}-\d{2}(?:\/\d{4}-\d{2}-\d{2})?\/[1-9]adults$/u.test(u.pathname);
+    if(u.origin==='https://www.kayak.com'&&!u.username&&!u.password&&!u.hash&&((u.pathname==='/flights'&&!u.search)||(route&&u.search==='?sort=bestflight_a'))){
+      const link=node('a',route?t('Открыть поиск по маршруту на KAYAK','Open route search on KAYAK'):t('Открыть KAYAK','Open KAYAK'),'mission-file');
+      link.href=u.href;link.target='_blank';link.rel='noopener noreferrer';box.append(link);
+    }
+  }catch{}
+  if(data.leads?.length){
+    const details=node('details');details.append(node('summary',t('Открытые источники (не подтверждённые предложения)','Public leads (not verified offers)')));
+    for(const lead of data.leads.slice(0,3)){
+      try {
+        const u=new URL(lead.url);
+        if(u.protocol!=='https:'||u.username||u.password)continue;
+        const host=u.hostname.toLowerCase();
+        const isKayak=(host==='kayak.com'||host==='www.kayak.com')&&u.pathname.startsWith('/flight-routes/');
+        const isSky=(host==='www.skyscanner.net'||host==='skyscanner.net')&&(u.pathname.startsWith('/routes/')||u.pathname.startsWith('/flights/flights-from-'));
+        if((isKayak||isSky)&&!u.search&&!u.hash){
+          const link=node('a',lead.title+' · '+host);link.href=u.href;link.target='_blank';link.rel='noopener noreferrer';details.append(link);
+        }else details.append(node('p',lead.title+' · '+host));
+      }catch{}
+    }
+    box.append(details);
+  }else box.append(node('small',t('Подтверждённых тарифов нет. Актуальные предложения смотри у продавца.','No confirmed fares. View current options from the seller.')));
+  return box;
+}
 function resultText(step){
   const data=step.result?.data;if(!data)return '';
   if(step.result.kind==='draft')return data.text;
@@ -89,7 +137,9 @@ export function mountMissionCard(parent,{client,id,signal,toast=()=>{},remind,op
       else if(check?.status==='review')for(const warning of check.warnings||[])if(checkNames[warning])row.append(node('p',checkNames[warning],'notebook-hint'));
       if(step.error)row.append(node('p',missionError(step.error),'feature-notice'));
       if(step.result){
-        if(step.result.kind==='game'){
+        if(step.tool==='flight.prepare'){
+          row.append(flightCard(step.result.data));
+        }else if(step.result.kind==='game'){
           const url=gamePreviewLink(step.result.data?.url);
           if(url){
             if(!games.has(url))games.set(url,mountGameExport({url,client,id,step:step.id,model:m.model,chatBound:m.source&&!m.source.detached,signal}));
@@ -181,6 +231,7 @@ export function mountMissionCard(parent,{client,id,signal,toast=()=>{},remind,op
 export async function mountMissionList(parent,{client,signal,toast,prepare,selectedId,remind,openProject,openChat,saveArtifact}){
   const list=node('div'),detail=node('div'),templates=node('section');
   parent.append(button('Новое поручение в чате',()=>prepare()),
+    button('Подобрать авиабилеты',()=>prepare(null,'Подбери авиабилеты для меня. Уточни маршрут, даты, количество пассажиров и бюджет, затем подготовь поиск для оформления у продавца.')),
     button('Обновить поручения',()=>client.poll().catch(e=>toast(e.message))),templates,detail,list);
   const saved = new Map();
   function drawTemplates() {
