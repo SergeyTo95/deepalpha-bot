@@ -4,6 +4,7 @@ This report is deliberately a review aid, not a claim of exhaustive SQL
 analysis. Unknown references block activation of chat encrypted writes.
 """
 import ast
+import hashlib
 from pathlib import Path
 import re
 
@@ -28,6 +29,15 @@ REVIEWED = frozenset({
     "services/velia_images_runtime_patch.py", "services/velia_live_plugins_patch.py",
     "services/velia_videos_runtime_patch.py", "services/velia_videos_service.py",
 })
+# Owner dashboard review: only static metadata counts, date-bounded aggregates,
+# model telemetry and allowlisted error categories. No message body or ciphertext
+# is selected, decoded, or modified. Any change requires another explicit review.
+REVIEWED_OWNER_AGGREGATES = {
+    "services/velia_owner_console.py": "adfc5429e2d6d03a3975cb0189d81c86df0ce824e8de1f051ad0a72df39f0086",
+    "services/velia_owner_charts.py": "68f11e12d4dea6401ec3b5c8c64ff3dec8b3370e10a0d07be05d97f7635a9ce0",
+    "services/velia_owner_diagnostics.py": "f690d2e84294772101439f50be8e56fb34cb9bd405fad7f36816fbd8b7c3182d",
+}
+
 TABLE = re.compile(r"\bvelia_messages\b", re.I)
 SQL = re.compile(r"\b(select|insert|update|delete|join|from|alter|create)\b", re.I)
 
@@ -64,13 +74,26 @@ def inventory(root, table_pattern=TABLE):
 
 
 def unreviewed(root):
-    return sorted({path for path, _ in inventory(root) if path not in REVIEWED})
+    root = Path(root)
+    unknown = set()
+    for path, _ in inventory(root):
+        if path in REVIEWED:
+            continue
+        expected = REVIEWED_OWNER_AGGREGATES.get(path)
+        if expected is not None:
+            try:
+                if hashlib.sha256((root / path).read_bytes()).hexdigest() == expected:
+                    continue
+            except OSError:
+                pass
+        unknown.add(path)
+    return sorted(unknown)
 
 
 def main():
     root = Path(__file__).resolve().parents[1]
     findings = inventory(root)
-    unknown = sorted({path for path, _ in findings if path not in REVIEWED})
+    unknown = unreviewed(root)
     print("VELYON_STORAGE_SQL_AUDIT direct_files=%d unknown_files=%d" %
           (len({path for path, _ in findings}), len(unknown)), flush=True)
     for path in unknown:

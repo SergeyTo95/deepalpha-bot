@@ -293,3 +293,21 @@ def test_share_json_ciphertext_requires_owner_and_purpose(crypto):
         crypto.open_json(token, 101, purpose="share_snapshot")
     with pytest.raises(crypto.StorageCryptoError):
         crypto.open_json(token, 100, purpose="background_payload")
+
+
+def test_actual_owner_aggregate_review_is_pinned_and_chat_gate_remains_enabled(crypto, monkeypatch, tmp_path):
+    from pathlib import Path
+    from services import velia_storage_audit as audit
+    root = Path(audit.__file__).resolve().parents[1]
+    assert audit.unreviewed(root) == []
+    monkeypatch.setenv("VELIA_CHAT_STORAGE_ENCRYPTION_ENABLED", "true")
+    crypto.verify_chat_configuration()
+    for rel in audit.REVIEWED_OWNER_AGGREGATES:
+        src = root / rel
+        dest = tmp_path / rel
+        dest.parent.mkdir(parents=True, exist_ok=True)
+        dest.write_bytes(src.read_bytes())
+    assert audit.unreviewed(tmp_path) == []
+    changed = tmp_path / "services/velia_owner_console.py"
+    changed.write_bytes(changed.read_bytes() + b'\nunsafe = "SELECT content FROM velia_messages"\n')
+    assert audit.unreviewed(tmp_path) == ["services/velia_owner_console.py"]
