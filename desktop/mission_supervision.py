@@ -10,7 +10,7 @@ import re
 ROLES = {
     'finance.report': 'finance', 'crm.search': 'records',
     'notebook.search': 'records', 'calendar.list': 'workspace',
-    'web.search': 'research', 'flight.prepare': 'travel', 'hotel.prepare': 'travel', 'trip.prepare':'travel', 'flight.flex':'travel', 'city.guide':'travel', 'text.draft': 'writer', 'game.build': 'builder',
+    'web.search': 'research', 'flight.prepare': 'travel', 'hotel.prepare': 'travel', 'trip.prepare':'travel', 'flight.flex':'travel', 'city.guide':'travel', 'local.places':'travel', 'text.draft': 'writer', 'game.build': 'builder',
     'document.export': 'builder', 'notebook.save': 'records',
     'calendar.create': 'workspace', 'gmail.draft': 'workspace',
     'review': 'review',
@@ -73,7 +73,11 @@ def inspect_result(mission, step, result):
         if data.get('verified_offers') is not False or data.get('reserved') is not False or data.get('paid') is not False:
             return {'status': 'invalid', 'warnings': ['missing_receipt']}
         warnings.append('flight_search_only' if tool in {'flight.prepare','flight.flex'} else 'hotel_search_only' if tool=='hotel.prepare' else 'trip_search_only')
-    elif tool == 'web.search' and not data.get('results'):
+    elif tool == 'local.places':
+        if any(data.get(k) is not False for k in ('reserved','paid','verified_offers','opening_hours_verified','ratings_verified','inventory_verified')):
+            return {'status':'invalid','warnings':['missing_receipt']}
+        if not data.get('places'):warnings.append('no_search_results')
+    elif tool == 'web.search'  and not data.get('results'):
         warnings.append('no_search_results')
     elif tool == 'calendar.create' and not (data.get('created') is True and data.get('event', {}).get('id')):
         return {'status': 'invalid', 'warnings': ['missing_receipt']}
@@ -93,7 +97,7 @@ def public_supervision(m):
         'roles': list(dict.fromkeys(ROLES[s['tool']] for s in steps if s['tool'] in ROLES)),
         'model_steps': sum(s['tool'] in MODEL_TOOLS for s in steps),
         'model_steps_done': sum(s['tool'] in MODEL_TOOLS and s['status'] == 'completed' for s in steps),
-        'search_steps': sum(s['tool'] in {'web.search','flight.prepare','hotel.prepare','trip.prepare','flight.flex','city.guide'} for s in steps),
+        'search_steps': sum(s['tool'] in {'web.search','flight.prepare','hotel.prepare','trip.prepare','flight.flex','city.guide','local.places'} for s in steps),
         'model_step_dispatches': sum(s.get('dispatch_count', 0) for s in steps if s['tool'] in MODEL_TOOLS),
         'dispatches': sum(s.get('dispatch_count', 0) for s in steps),
         'history': list(m.get('history', [])),

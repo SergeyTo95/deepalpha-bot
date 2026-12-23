@@ -225,6 +225,12 @@ class MissionTools:
             elif name=='flight.flex':data=await prepare_flexible(a,m['time_zone'],user_id=session.user_id,owner=getattr(session,'owner_console',False),letsfg=self.letsfg)
             else:data=await prepare_guide(a,m['time_zone'])
             evidence.update(kind='travel_search_handoff',verified_offers=False)
+        elif name=='local.places':
+            from desktop.local_places import prepare_places
+            from desktop.trip_guide import safe_language,LANGUAGES
+            language=str(getattr(session,'language','')).lower().replace('_','-').split('-')[0]
+            if language in LANGUAGES:a={**a,'language':safe_language(language)}
+            data=await prepare_places(a);evidence.update(kind='public_venue_search',verified_offers=False)
         elif name=='calendar.list':
             data=await self.google_call(session,m,step,'calendar_events_list',a);require(isinstance(data.get('events'),list),'mission_tool_unconfirmed',502);evidence.update(kind='calendar_read')
         elif name=='game.build':

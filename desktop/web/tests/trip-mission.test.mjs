@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {shouldRouteMission,tripIntent,guideIntent,flexIntent} from '../missions.mjs';
-import {tripCard,guideCard,flexCard} from '../mission-ui.mjs';
+import {tripCard,guideCard,flexCard,localPlacesCard} from '../mission-ui.mjs';
 
 test('Agent routes whole trips, explicit alternate flights, and city guide only in Agent',()=>{
   for(const text of ['Организуй мне неделю в Риме на 1000 €','Спланируй поездку в Рим','Plan my trip to Rome','Найди авиабилет и отель в Риме','Составь путеводитель по Риму','Сравни авиабилеты с гибкими датами']){
@@ -33,4 +33,26 @@ test('localized sightseeing article and description are visible; wrong language 
   const content={language:'ru',city:'Rome',places:[place],days:[{day:1,date:'2027-01-16',place_indices:[0]}]};
   const russian=JSON.stringify(guideCard(content));assert.match(russian,/исторический музей/);assert.match(russian,/ru.wikipedia.org/);assert.match(russian,/uselang=ru/);
   const english=JSON.stringify(guideCard({...content,language:'en'}));assert.doesNotMatch(english,/ru.wikipedia.org/);
+}));
+
+test('restaurants and stores route only in agent mode without files',()=>{
+  for(const prompt of ['Найди рестораны и магазины в Риме','Find supermarkets in Rome','Подбери кафе рядом с отелем','Restoran bul Antalya']){
+    assert.equal(shouldRouteMission(prompt,{agentMode:true}),true,prompt);
+    assert.equal(shouldRouteMission(prompt,{agentMode:false}),false,prompt);
+    assert.equal(shouldRouteMission(prompt,{agentMode:true,hasFiles:true}),false,prompt);
+  }
+  assert.equal(shouldRouteMission('Создай интернет-магазин',{agentMode:true}),false);
+});
+
+test('local venue cards show sources, map handoff and unverified facts only',()=>withDoc(()=>{
+  const content=localPlacesCard({city:'Rome',country_code:'IT',language:'en',places:[
+    {name:'Fixture cafe',category:'cafe',lat:41.9,lon:12.48,distance_km:1,source_url:'https://www.wikidata.org/wiki/Q42',map_url:'https://www.google.com/maps/search/?api=1&query=41.9%2C12.48'},
+    {name:'Fixture shop',category:'shop',lat:41.9,lon:12.48,source_url:'https://bad.example/'}],
+    handoff:[{category:'shop',url:'https://www.google.com/maps/search/?api=1&query=shops+Rome'}]});
+  const text=JSON.stringify(content);
+  assert.match(text,/Fixture cafe/);assert.match(text,/Fixture shop/);
+  assert.match(text,/Map search: Shop/);assert.match(text,/not verified/);
+  assert.doesNotMatch(text,/bad.example/);
+  const osm=JSON.stringify(localPlacesCard({source:'OpenStreetMap (ODbL)',language:'ru',places:[{name:'Market',category:'supermarket',lat:41.9,lon:12.48,source_url:'https://www.openstreetmap.org/node/42'}]}));
+  assert.match(osm,/openstreetmap.org\/node\/42/);assert.match(osm,/openstreetmap.org\/copyright/);assert.match(osm,/ODbL/);assert.doesNotMatch(osm,/uselang=/);
 }));

@@ -74,7 +74,8 @@ function travelLink(url,label){
     const maps=u.origin==='https://www.google.com'&&['/maps/dir/','/maps/search/'].includes(u.pathname)&&u.searchParams.get('api')==='1';
     const wiki=u.origin==='https://www.wikidata.org'&&/^\/wiki\/Q[1-9]\d*$/u.test(u.pathname)&&!u.search;
     const flight=u.origin==='https://whentofly.io'&&/^\/book\/[A-Za-z0-9_-]{1,500}$/u.test(u.pathname)&&u.search==='?ch=out-velia';
-    if(!maps&&!wiki&&!flight)return null;const a=node('a',label,'mission-file');a.href=u.href;a.target='_blank';a.rel='noopener noreferrer';return a;
+    const osm=u.origin==='https://www.openstreetmap.org'&&(/^\/(?:node|way|relation)\/[1-9]\d*$/u.test(u.pathname)||u.pathname==='/copyright')&&!u.search;
+    if(!maps&&!wiki&&!flight&&!osm)return null;const a=node('a',label,'mission-file');a.href=u.href;a.target='_blank';a.rel='noopener noreferrer';return a;
   }catch{return null;}
 }
 function travelDetail(title,child,open=false){const d=node('details');d.open=open;d.append(node('summary',title),child);return d;}
@@ -114,6 +115,29 @@ function attachGuideMap(parent,places,signal){
     }catch{map?.remove();map=null;canvas.hidden=true;toggle.textContent=t('Карта недоступна, открой маршрут','Map unavailable, open route');}
     finally{loading=false;if(!signal.aborted)toggle.disabled=false;}
   });toggle.setAttribute('aria-expanded','false');parent.append(toggle,canvas);signal.addEventListener('abort',()=>map?.remove(),{once:true});
+}
+export function localPlacesCard(data,{signal}={}){
+  const t=travelText,box=node('section',undefined,'feature-card travel-card travel-guide');
+  box.append(travelHeading(t('Рестораны и магазины','Restaurants and shops'),'⌖'),node('p',[data?.city,data?.country_code].filter(Boolean).join(' · '),'travel-context'));
+  const labels={restaurant:t('Ресторан','Restaurant'),cafe:t('Кафе','Cafe'),shop:t('Магазин','Shop'),supermarket:t('Супермаркет','Supermarket'),mall:t('Торговый центр','Shopping center'),department_store:t('Универмаг','Department store')};
+  const rows=(Array.isArray(data?.places)?data.places:[]).slice(0,12).filter(p=>p&&typeof p.name==='string'&&labels[p.category]&&Number.isFinite(p.lat)&&Math.abs(p.lat)<=90&&Number.isFinite(p.lon)&&Math.abs(p.lon)<=180);
+  for(const p of rows){
+    const row=node('article',undefined,'mission-text travel-option travel-place');
+    row.append(node('strong',p.name,'travel-option-title'),node('span',labels[p.category],'travel-place-tag'));
+    if(typeof p.description==='string')row.append(node('small',p.description.slice(0,180)));
+    if(Number.isFinite(p.distance_km))row.append(node('small',p.distance_km+' km '+t('по прямой от условной точки города','straight-line from representative city point')));
+    const map=travelLink(p.map_url,t('На карте','On map'));if(map)row.append(map);
+    const source=travelLink(p.source_url,t('Источник','Source'));if(source){const lang=String(data.language||'en');if(/^[a-z]{2,3}$/u.test(lang)){const u=new URL(source.href);if(u.origin==='https://www.wikidata.org'){u.searchParams.set('uselang',lang);source.href=u.href;}}row.append(source);}
+    box.append(row);
+  }
+  if(!rows.length)box.append(node('p',t('Подтверждённые записи пока не найдены. Открой поиск на карте по своим условиям.','No matching records returned. Open the map search with your criteria.')));
+  attachGuideMap(box,rows,signal);
+  for(const h of (data?.handoff||[]).slice(0,6)){if(!labels[h.category])continue;const a=travelLink(h.url,t('Поиск на карте: ','Map search: ')+labels[h.category]);if(a)box.append(a);}
+  if(data?.source==='OpenStreetMap (ODbL)'){
+    const attribution=travelLink('https://www.openstreetmap.org/copyright','© OpenStreetMap contributors · ODbL');if(attribution)box.append(attribution);
+  }else if(rows.length)box.append(node('small','Wikidata · CC0'));
+  box.append(node('small',t('Открытые записи мест, не рейтинг. Часы, меню, цены, наличие товаров и бронирование не проверены.','Public venue records, not a ranking. Opening hours, menus, prices, stock and bookings are not verified.')));
+  return box;
 }
 export function guideCard(data,{signal}={}){
   const t=travelText,box=node('section',undefined,'feature-card travel-card travel-guide');box.append(travelHeading(t('Личный путеводитель','Personal city guide'),'◎'));
@@ -361,6 +385,8 @@ export function mountMissionCard(parent,{client,id,signal,toast=()=>{},remind,op
           row.append(tripCard(step.result.data,{signal:travelView.signal}));
         }else if(step.tool==='flight.flex'){
           if(step.result.data.flight?.parameters)row.append(flightCard(step.result.data.flight));row.append(flexCard(step.result.data.flex));
+        }else if(step.tool==='local.places'){
+          row.append(localPlacesCard(step.result.data,{signal:travelView.signal}));
         }else if(step.tool==='city.guide'){
           row.append(guideCard(step.result.data,{signal:travelView.signal}));
         }else if(step.result.kind==='game'){
