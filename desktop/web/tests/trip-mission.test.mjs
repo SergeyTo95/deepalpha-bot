@@ -27,3 +27,10 @@ test('flex alternative label and guide route reject arbitrary URLs',()=>withDoc(
   const g=guideCard({city:'Rome',places:[{name:'Museum',category:'museum',lat:41.9,lon:12.5,distance_from_hotel_km:2,map_url:'https://www.google.com/maps/search/?api=1&query=41.9%2C12.5',source_url:'https://www.wikidata.org/wiki/Q42'}],days:[{day:1,date:'2027-01-16',place_indices:[0],route_url:'https://evil.example/'}],source:'Wikidata'});
   const text=JSON.stringify(g);assert.match(text,/straight-line from hotel/);assert.match(text,/wikidata.org/);assert.doesNotMatch(text,/evil.example/);
 }));
+
+test('localized sightseeing article and description are visible; wrong language is excluded',()=>withDoc(()=>{
+  const place={name:'Museum',category:'museum',lat:41.9,lon:12.5,description:'исторический музей',description_lang:'ru',source_url:'https://www.wikidata.org/wiki/Q42',article_url:'https://ru.wikipedia.org/wiki/Музей',article_language:'ru'};
+  const content={language:'ru',city:'Rome',places:[place],days:[{day:1,date:'2027-01-16',place_indices:[0]}]};
+  const russian=JSON.stringify(guideCard(content));assert.match(russian,/исторический музей/);assert.match(russian,/ru.wikipedia.org/);assert.match(russian,/uselang=ru/);
+  const english=JSON.stringify(guideCard({...content,language:'en'}));assert.doesNotMatch(english,/ru.wikipedia.org/);
+}));

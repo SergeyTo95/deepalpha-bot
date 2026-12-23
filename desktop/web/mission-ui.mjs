@@ -2,7 +2,7 @@ import {MISSION_LABELS,missionError,activeMission} from './missions.mjs';
 import {mountGameExport,gamePreviewLink} from './game-preview.mjs';
 import {financeReport} from './finance.mjs';
 import {openArtifact} from './artifacts.mjs';
-import {mountHotelGallery} from './hotel-gallery.mjs';
+import {mountHotelGallery,mountPlaceGallery} from './hotel-gallery.mjs';
 import {loadMapLibrary} from './map.mjs';
 const node=(tag,text,className)=>{const e=document.createElement(tag);if(text!==undefined)e.textContent=text;if(className)e.className=className;return e;};
 const button=(text,action)=>{const e=node('button',text);e.type='button';e.onclick=action;return e;};
@@ -115,15 +115,20 @@ export function guideCard(data,{signal}={}){
   const valid=places.filter(p=>p&&typeof p.name==='string'&&Number.isFinite(p.lat)&&Math.abs(p.lat)<=90&&Number.isFinite(p.lon)&&Math.abs(p.lon)<=180);
   if(!valid.length)box.append(node('p',t('Проверенные места пока не найдены. Можно открыть поиск достопримечательностей и ресторанов на карте.','Verified places not yet returned. Open attractions and restaurant searches on the map.')));
   const labels={attraction:t('Достопримечательность','Attraction'),museum:t('Музей','Museum'),restaurant:t('Ресторан','Restaurant')};
+  const photoPlaces=new Set(valid.filter(p=>p.category!=='restaurant').slice(0,3));
   for(const day of (data?.days||[]).slice(0,7)){
     if(!Array.isArray(day.place_indices))continue;
     const d=node('section',undefined,'feature-card');d.append(node('strong',t('День ','Day ')+day.day+' · '+day.date));
     for(const index of day.place_indices.slice(0,4)){
       const p=places[index];if(!valid.includes(p))continue;
-      const line=node('p',p.name+' · '+(labels[p.category]||''));
+      const line=node('article',p.name+' · '+(labels[p.category]||''),'mission-text');
+      if(typeof p.description==='string'&&p.description.length<=180){const desc=node('small',p.description);if(p.description_lang)desc.setAttribute('lang',p.description_lang);line.append(desc);}
       if(Number.isFinite(p.distance_from_hotel_km))line.append(node('small',p.distance_from_hotel_km+' km '+t('по прямой от отеля','straight-line from hotel')));
       else if(Number.isFinite(p.distance_from_city_center_km))line.append(node('small',p.distance_from_city_center_km+' km '+t('по прямой от центра','straight-line from city center')));
-      const a=travelLink(p.map_url,t('На карте','On map'));if(a)line.append(a);const source=travelLink(p.source_url,t('Источник','Source'));if(source)line.append(source);d.append(line);
+      const a=travelLink(p.map_url,t('На карте','On map'));if(a)line.append(a);const language=String(data.language||document.documentElement?.lang||'en').toLowerCase().split('-')[0];
+      const source=travelLink(p.source_url,t('Источник','Source'));if(source){if(/^[a-z]{2,3}$/u.test(language)){const u=new URL(source.href);u.searchParams.set('uselang',language);source.href=u.href;}line.append(source);}
+      try{const u=new URL(p.article_url);if(p.article_language===language&&/^[a-z]{2,3}$/u.test(language)&&u.origin==='https://'+language+'.wikipedia.org'&&u.pathname.startsWith('/wiki/')&&!u.username&&!u.password&&!u.hash&&!u.search){const link=node('a',t('Подробнее о месте','Read about this place'),'mission-file');link.href=u.href;link.target='_blank';link.rel='noopener noreferrer';line.append(link);}}catch{}
+      if(photoPlaces.has(p)){mountPlaceGallery(line,p,language);photoPlaces.delete(p);}d.append(line);
     }
     const a=travelLink(day.route_url,t('Открыть маршрут дня','Open daily route'));if(a)d.append(a);box.append(d);
   }
@@ -136,6 +141,8 @@ export function guideCard(data,{signal}={}){
 export function tripCard(data,{signal}={}){
   const t=travelText,box=node('section',undefined,'feature-card'),p=data?.parameters||{},b=data?.budget||{},f=data?.flight||{},h=data?.hotel||{};
   const title=t('Путешествие под ключ','Trip planner');box.append(node('strong',title),node('p',[p.flight?.origin,p.hotel?.city,p.flight?.departure+' → '+p.flight?.return_date].filter(Boolean).join(' · ')));
+  const purposes={leisure:t('Отдых и туризм','Leisure and tourism'),business:t('Деловая поездка','Business travel'),mixed:t('Работа и отдых','Business and leisure')};
+  if(purposes[p.purpose])box.append(node('small',purposes[p.purpose]));
   const cost=node('section',undefined,'feature-card');cost.append(node('strong',t('Смета поездки','Trip estimate')));
   if(b.budget!=null)cost.append(node('p',t('Бюджет: ','Budget: ')+b.budget+' '+(p.currency||b.currency||'')));
   for(const row of b.rows||[])cost.append(node('p',(row.kind==='flight'?t('Перелёт','Flights'):t('Отель','Hotel'))+' · '+row.amount+' '+row.currency));
@@ -152,7 +159,7 @@ export function tripCard(data,{signal}={}){
   for(const item of data?.transfer?.routes||[]){const a=travelLink(item.url,(item.kind==='arrival'?t('Из аэропорта в отель','Airport to hotel'):t('Из отеля в аэропорт','Hotel to airport'))+' · '+item.airport);if(a)transfer.append(a);}
   transfer.append(node('small',t('Цена трансфера не подтверждена. Сверь время прилёта и доступный транспорт.','Transfer price not confirmed. Check arrival time and available transport.')));box.append(transfer);
   if(data?.flex)box.append(travelDetail(t('Альтернативные перелёты','Alternative flights'),flexCard(data.flex)));
-  if(data?.guide)box.append(travelDetail(t('Маршрут и места','Itinerary and places'),guideCard(data.guide,{signal}),true));
+  if(data?.guide)box.append(travelDetail(p.purpose==='mixed'?t('Места на свободное время','Places for free time'):t('Маршрут и места','Itinerary and places'),guideCard(data.guide,{signal}),true));
   if(data.stay_alignment==='mismatch')box.append(node('p',t('Внимание: прилёт или обратный вылет не совпадает с датами отеля. Уточни проживание перед покупкой.','Warning: flight arrival or return does not align with hotel dates. Recheck your stay before booking.'),'feature-notice'));
   box.append(node('p',t('Это независимые варианты, не пакетный тур и не бронь. Проверь прилёт, заезд, выезд и окончательные цены.','Independent travel options, not a package or reservation. Confirm arrival, check-in, checkout and final prices.'),'feature-notice'));
   return box;

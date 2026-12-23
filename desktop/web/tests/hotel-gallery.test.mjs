@@ -46,3 +46,14 @@ test('carousel shows image not URL, controls only on multiples, no referrer',()=
     assert.equal(mountHotelGallery(new El('div'),{name:'No coordinates'},'en'),null);
   }finally{globalThis.document=old;}
 });
+
+test('published sightseeing image uses exact existing entity and matching coordinates',async()=>{
+  const {discoverPlacePhotos}=await import('../hotel-gallery.mjs');
+  const place={source_url:'https://www.wikidata.org/wiki/Q12',name:'Museum',lat:52.5103,lon:13.3753};
+  const calls=[];
+  async function request(url,args){calls.push([url,args]);if(args.action==='wbgetentities')return {entities:{Q12:entity}};return {query:{pages:{a:page('A.jpg')}}};}
+  const pictures=await discoverPlacePhotos(place,request);
+  assert.equal(pictures.length,1);assert.equal(calls[0][1].ids,'Q12');
+  assert.equal((await discoverPlacePhotos({...place,lat:40},request)).length,0);
+  assert.equal((await discoverPlacePhotos({...place,source_url:'https://fake.example/Q12'},request)).length,0);
+});

@@ -149,3 +149,28 @@ def test_city_center_guide_does_not_mislabel_hotel_distance():
     assert 'geof:distance(?center, ?location)' in s and 'LIMIT 80' in s
     with pytest.raises(ValueError):
         city_guide_query('Berlin"}','DE')
+
+def test_guide_public_short_description_in_user_language():
+    row=raw_row('Q100','Example monument',52.515,13.38)
+    row['description']={'value':'исторический памятник','xml:lang':'ru'}
+    row['descriptionEn']={'value':'historic monument','xml:lang':'en'}
+    async def fetch(*args):return mock_response([row])
+    r=asyncio.run(build_city_guide({**PARAMS,'language':'ru'},hotel=HOTEL,search=fetch))
+    assert r['places'][0]['description']=='исторический памятник'
+    assert r['places'][0]['description_lang']=='ru'
+    assert 'lang(?description) = "ru"' in city_guide_query('Berlin','DE','ru')
+
+def test_guide_localized_article_is_verified_to_requested_language():
+    from desktop.trip_guide import article_link
+    row=raw_row('Q100','Example monument',52.515,13.38)
+    row['localLabel']={'value':'Памятник','xml:lang':'ru'}
+    row['description']={'value':'исторический памятник','xml:lang':'ru'}
+    row['article']={'value':'https://ru.wikipedia.org/wiki/Памятник'}
+    async def fetch(*args):return mock_response([row])
+    r=asyncio.run(build_city_guide({**PARAMS,'language':'ru'},hotel=HOTEL,search=fetch))
+    assert r['places'][0]['name']=='Памятник'
+    assert r['places'][0]['article_url']=='https://ru.wikipedia.org/wiki/Памятник'
+    assert article_link('https://en.wikipedia.org/wiki/Example','ru') is None
+    assert article_link('https://ru.wikipedia.org.evil.test/wiki/Example','ru') is None
+    row['descriptionEn']={'value':'former museum in Berlin','xml:lang':'en'}
+    assert _normalize(mock_response([row]),(52.51,13.38),'ru')==[]

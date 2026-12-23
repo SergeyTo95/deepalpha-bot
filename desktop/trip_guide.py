@@ -21,7 +21,7 @@ import os
 import re
 import time
 import uuid
-from urllib.parse import urlencode
+from urllib.parse import urlencode,urlsplit
 
 from aiohttp import ClientSession, ClientTimeout, DummyCookieJar
 from desktop.flight_missions import _city
@@ -29,8 +29,10 @@ from desktop.guest_store import GuestStore
 from desktop.mission_schema import require
 
 ENDPOINT = 'https://query-next.wikidata.org/sparql'
-PREFIXES = 'PREFIX geof: <http://www.opengis.net/def/function/geosparql/>\nPREFIX geo: <http://www.opengis.net/ont/geosparql#>\n'
+PREFIXES = 'PREFIX geof: <http://www.opengis.net/def/function/geosparql/>\nPREFIX geo: <http://www.opengis.net/ont/geosparql#>\nPREFIX schema: <http://schema.org/>\n'
 CATEGORIES = ('attraction', 'museum', 'restaurant')
+LANGUAGES = {'ar','de','en','es','fr','hi','id','it','ja','ko','nl','pl','pt','ru','tr','uk','vi','zh'}
+def safe_language(value):return value if isinstance(value,str) and value in LANGUAGES else 'en'
 ATTRACTION_TYPES = {'Q570116': 'attraction', 'Q33506': 'museum', 'Q11707': 'restaurant'}
 TYPE_PRIORITY = {'museum': 0, 'attraction': 1, 'restaurant': 2}
 RADIUS_KM = 5
@@ -91,15 +93,16 @@ def _distance_km(a, b):
     return 6371.0088 * 2 * math.asin(math.sqrt(min(1., max(0., hav))))
 
 
-def guide_query(center, country_code):
+def guide_query(center, country_code, language='en'):
     """Exact typed and narrow query; user text never enters SPARQL."""
     center = _coordinate_pair(center)
     if center is None or not isinstance(country_code, str) or not re.fullmatch('[A-Z]{2}', country_code):
         raise ValueError('invalid guide query')
     lat, lon = center
+    language=safe_language(language)
     # Exact classes keep the query cheap: no recursive class / hierarchy
     # scans. Require known matching country and omit explicitly ended places.
-    return PREFIXES + f'''SELECT DISTINCT ?place ?placeLabel ?location ?category WHERE {{
+    return PREFIXES + f'''SELECT DISTINCT ?place ?placeLabel ?location ?category ?description ?descriptionEn ?article ?localLabel WHERE {{
   BIND("Point({lon:.2f} {lat:.2f})"^^geo:wktLiteral AS ?center)
   VALUES (?class ?category) {{ (wd:Q570116 "attraction") (wd:Q33506 "museum") (wd:Q11707 "restaurant") }}
   ?place wdt:P31 ?class ; wdt:P17 ?country .
@@ -110,10 +113,14 @@ def guide_query(center, country_code):
   FILTER NOT EXISTS {{ ?place wdt:P576 ?closed }}
   ?place rdfs:label ?placeLabel .
   FILTER(lang(?placeLabel) = "en")
+  OPTIONAL {{ ?place rdfs:label ?localLabel . FILTER(lang(?localLabel) = "{language}") }}
+  OPTIONAL {{ ?place schema:description ?description . FILTER(lang(?description) = "{language}") }}
+  OPTIONAL {{ ?place schema:description ?descriptionEn . FILTER(lang(?descriptionEn) = "en") }}
+  OPTIONAL {{ ?article schema:about ?place ; schema:isPartOf <https://{language}.wikipedia.org/> . }}
 }} LIMIT 80'''
 
 
-def city_guide_query(city, country_code):
+def city_guide_query(city, country_code, language='en'):
     """Resolve one city coordinate by indexed exact labels in one query.
 
     The subquery rejects multiple entities or multiple conflicting coords.
@@ -121,11 +128,12 @@ def city_guide_query(city, country_code):
     """
     if not _city(city) or not isinstance(country_code, str) or not re.fullmatch('[A-Z]{2}', country_code):
         raise ValueError('invalid city anchor')
+    language=safe_language(language)
     # Language-tagged exact literals, never free-form SPARQL. Fast label-index
     # matching avoids broad case-insensitive scans over the Wikidata graph.
     labels = ' '.join(json.dumps(city, ensure_ascii=False) + '@' + lang
                       for lang in ('en','ru','uk','tr','de','fr','es','it','pt','zh','ja','ko','ar','nl','pl','sv','cs','id'))
-    return PREFIXES + f'''SELECT DISTINCT ?place ?placeLabel ?location ?category ?city ?matchedLabel ?center WHERE {{
+    return PREFIXES + f'''SELECT DISTINCT ?place ?placeLabel ?location ?category ?city ?matchedLabel ?center ?description ?descriptionEn ?article ?localLabel WHERE {{
   {{ SELECT (SAMPLE(?candidate) AS ?city) (SAMPLE(?point) AS ?center) (SAMPLE(?label) AS ?matchedLabel) WHERE {{
      VALUES ?label {{ {labels} }}
      VALUES ?cityClass {{ wd:Q515 wd:Q3957 wd:Q5119 wd:Q1549591 wd:Q15284 }}
@@ -142,10 +150,14 @@ def city_guide_query(city, country_code):
   FILTER NOT EXISTS {{ ?place wdt:P576 ?closed }}
   ?place rdfs:label ?placeLabel .
   FILTER(lang(?placeLabel) = "en")
+  OPTIONAL {{ ?place rdfs:label ?localLabel . FILTER(lang(?localLabel) = "{language}") }}
+  OPTIONAL {{ ?place schema:description ?description . FILTER(lang(?description) = "{language}") }}
+  OPTIONAL {{ ?place schema:description ?descriptionEn . FILTER(lang(?descriptionEn) = "en") }}
+  OPTIONAL {{ ?article schema:about ?place ; schema:isPartOf <https://{language}.wikipedia.org/> . }}
 }} LIMIT 80'''
 
 
-def _normalize_city(raw, city):
+def _normalize_city(raw, city, language='en'):
     if not isinstance(raw, dict) or not isinstance(raw.get('results'), dict):
         return None
     bindings = raw['results'].get('bindings')
@@ -169,10 +181,17 @@ def _normalize_city(raw, city):
     if len(anchors) != 1:
         return None
     qid, point = anchors.pop()
-    return {'id': qid, 'coordinates': list(point), 'rows': _normalize(raw, point)}
+    return {'id': qid, 'coordinates': list(point), 'rows': _normalize(raw, point,language)}
 
 
-def _normalize(raw, center):
+def article_link(value,language):
+    try:
+        u=urlsplit(value);lang=safe_language(language)
+        if u.scheme=='https' and u.netloc==lang+'.wikipedia.org' and u.path.startswith('/wiki/') and len(u.path)<=500 and not u.query and not u.fragment:return value
+    except (ValueError,TypeError,AttributeError):pass
+    return None
+
+def _normalize(raw, center,language='en'):
     if not isinstance(raw, dict) or not isinstance(raw.get('results'), dict):
         return []
     bindings = raw['results'].get('bindings')
@@ -192,12 +211,24 @@ def _normalize(raw, center):
             pos = _coordinate_pair([float(match[2]), float(match[1])])
             if pos is None or _distance_km(center, pos) > RADIUS_KM + .1 or category not in CATEGORIES:
                 continue
+            descriptions=[row.get(k,{}).get('value','') for k in ('description','descriptionEn') if isinstance(row.get(k),dict)]
+            if any(isinstance(d,str) and re.search(r'\b(?:former|closed|defunct|demolished)\s+(?:museum|restaurant|tourist attraction)|permanently closed|бывш\w*\s+(?:музе|рестора|достопримечательност)|закрыт\w*\s+(?:музе|рестора)',d,re.I) for d in descriptions):continue
+            local=row.get('localLabel',{});localized=local.get('value') if isinstance(local,dict) and local.get('xml:lang')==safe_language(language) else None
+            if _label(localized) and not re.fullmatch(r'Q[1-9]\d*',localized):title=localized
             ident = qid[1]
             old = rows.get(ident)
             if old and TYPE_PRIORITY[old['category']] <= TYPE_PRIORITY[category]:
                 continue
             rows[ident] = {'id': ident, 'name': title.strip(), 'category': category,
                            'lat': pos[0], 'lon': pos[1]}
+            for key in ('description','descriptionEn'):
+                field=row.get(key,{})
+                if isinstance(field,dict) and _label(field.get('value')) and field.get('xml:lang') in LANGUAGES:
+                    rows[ident]['description']=field['value'].strip();rows[ident]['description_lang']=field['xml:lang'];break
+            field=row.get('article',{})
+            if isinstance(field,dict):
+                article=article_link(field.get('value'),language)
+                if article:rows[ident]['article_url']=article;rows[ident]['article_language']=safe_language(language)
         except (ValueError, TypeError, AttributeError, KeyError, OverflowError):
             continue
     return list(rows.values())
@@ -277,11 +308,11 @@ def _retry_after(response):
         return 300
 
 
-async def _public_fetch(center, country, city=None):
+async def _public_fetch(center, country, city=None,language='en'):
     """Return (raw, cacheable, retry seconds), one HTTPS endpoint only."""
     async with ClientSession(timeout=ClientTimeout(total=LOOKUP_TIMEOUT, connect=3),
                              cookie_jar=DummyCookieJar(), trust_env=False) as client:
-        async with client.get(ENDPOINT, params={'query': city_guide_query(city, country) if city is not None else guide_query(center, country), 'format': 'json', 'timeout': '8s'},
+        async with client.get(ENDPOINT, params={'query': city_guide_query(city, country,language) if city is not None else guide_query(center, country,language), 'format': 'json', 'timeout': '8s'},
                               headers={'User-Agent': 'VELIA/1.0 (+https://velyoncore.ai)',
                                        'Accept': 'application/sparql-results+json'}, allow_redirects=False) as response:
             if response.status in (403, 429, 503):
@@ -301,22 +332,23 @@ async def _public_fetch(center, country, city=None):
             return data, valid, 0
 
 
-async def _lookup(center, country, city=None):
+async def _lookup(center, country, city=None,language='en'):
     dsn = os.getenv('VELIA_WEB_GUEST_DATABASE_URL')
     if not dsn:
         return []
     try:
         # Deduplicate all hotels within ~1 km; exact distance is computed later.
         store = _store(dsn)
-        fingerprint = f'wdqs-city-v1:{city}:{country}' if city is not None else f'wdqs-v1:{center[0]:.2f}:{center[1]:.2f}:{country}'
+        language=safe_language(language)
+        fingerprint = f'wdqs-city-v4:{city}:{country}:{language}' if city is not None else f'wdqs-v4:{center[0]:.2f}:{center[1]:.2f}:{country}:{language}'
         key = hashlib.sha256(fingerprint.encode()).hexdigest()
         state, value = await asyncio.to_thread(store.take, key)
         if state == 'cached':
             return value
         if state != 'run':
             return []
-        raw, valid, retry = await _public_fetch(center, country, city)
-        rows = (_normalize_city(raw, city) if city is not None else _normalize(raw, center)) if valid else None
+        raw, valid, retry = await _public_fetch(center, country, city,language)
+        rows = (_normalize_city(raw, city,language) if city is not None else _normalize(raw, center,language)) if valid else None
         # If finishing cannot persist the gate/cache, fail closed.
         if not await asyncio.to_thread(store.finish, key, value, rows, retry):
             return []
@@ -325,10 +357,20 @@ async def _lookup(center, country, city=None):
         return []
 
 
-def _handoff(city, country):
-    return [{'category': category, 'url': _map_url('search', query=f'{label} in {city}, {country}')}
-            for category, label in (('attraction', 'tourist attractions'), ('museum', 'museums'),
-                                    ('restaurant', 'restaurants'))]
+def _handoff(city, country,language='en'):
+    labels={
+      'ar':('معالم سياحية','متاحف','مطاعم'),'de':('Sehenswürdigkeiten','Museen','Restaurants'),
+      'en':('tourist attractions','museums','restaurants'),'es':('atracciones turísticas','museos','restaurantes'),
+      'fr':('attractions touristiques','musées','restaurants'),'hi':('पर्यटन स्थल','संग्रहालय','रेस्तरां'),
+      'id':('tempat wisata','museum','restoran'),'it':('attrazioni turistiche','musei','ristoranti'),
+      'ja':('観光名所','博物館','レストラン'),'ko':('관광 명소','박물관','식당'),
+      'nl':('bezienswaardigheden','musea','restaurants'),'pl':('atrakcje turystyczne','muzea','restauracje'),
+      'pt':('atrações turísticas','museus','restaurantes'),'ru':('достопримечательности','музеи','рестораны'),
+      'tr':('gezilecek yerler','müzeler','restoranlar'),'uk':('визначні місця','музеї','ресторани'),
+      'vi':('điểm tham quan','bảo tàng','nhà hàng'),'zh':('旅游景点','博物馆','餐厅')}
+    return [{'category': category, 'url': _map_url('search', query=f'{label} {city}, {country}')}
+            for category,label in zip(CATEGORIES,labels[safe_language(language)])]
+
 
 
 def _pack_places(rows, origin, anchor='hotel'):
@@ -351,7 +393,11 @@ def _pack_places(rows, origin, anchor='hotel'):
                            'distance_from_city_center_km': round(distance, 2) if anchor=='city_center' else None,
                            'distance_kind': 'straight_line',
                            'source_url': 'https://www.wikidata.org/wiki/' + p['id'],
-                           'map_url': _map_url('search', query=_coords_text(pos))})
+                           'map_url': _map_url('search', query=_coords_text(pos)),
+                           'description':p.get('description') if _label(p.get('description')) else None,
+                           'description_lang':p.get('description_lang') if p.get('description_lang') in LANGUAGES else None,
+                           'article_url':article_link(p.get('article_url'),p.get('article_language')),
+                           'article_language':p.get('article_language') if p.get('article_language') in LANGUAGES else None})
     candidates.sort(key=lambda p: (p['distance_from_hotel_km'] if anchor=='hotel' else p['distance_from_city_center_km'], p['name'].casefold(), p['source_url']))
     # Give independently verified restaurants a chance even in dense tourist areas.
     attractions = [p for p in candidates if p['category'] != 'restaurant'][:14]
@@ -409,11 +455,12 @@ async def build_city_guide(params, *, hotel=None, search=None):
     """
     checkin, checkout, nights = _days(params)
     city, country = params['city'], params['country_code']
-    handoff = _handoff(city, country)
+    language=safe_language(params.get('language'))
+    handoff = _handoff(city, country,language)
     result = {'status': 'handoff', 'city': city, 'country_code': country, 'nights': nights,
               'places': [], 'days': [], 'handoff': handoff, 'source': None, 'attribution': None,
               'distance_kind': None, 'route_kind': 'external_preview', 'opening_hours_verified': False,
-              'availability_verified': False, 'planned_days': 0}
+              'availability_verified': False, 'planned_days': 0, 'language':language}
     # Only trust selected hotel coordinates from the verified city-scoped hotel
     # adapter, not user-provided/current device location or arbitrary URLs.
     valid_hotel = isinstance(hotel, dict) and isinstance(hotel.get('city'), str) and hotel['city'].casefold() == city.casefold()
@@ -429,15 +476,15 @@ async def build_city_guide(params, *, hotel=None, search=None):
                 return result
             if injected:
                 raw = await asyncio.wait_for(search(center, country), timeout=LOOKUP_TIMEOUT)
-                rows = _normalize(raw, center)
+                rows = _normalize(raw, center,language)
             else:
-                rows = await asyncio.wait_for(_lookup(center, country), timeout=14)
+                rows = await asyncio.wait_for(_lookup(center, country,language=language), timeout=14)
         else:
             if injected:
                 raw = await asyncio.wait_for(search(city, country), timeout=LOOKUP_TIMEOUT)
-                found = _normalize_city(raw, city)
+                found = _normalize_city(raw, city,language)
             else:
-                found = await asyncio.wait_for(_lookup(None, country, city), timeout=14)
+                found = await asyncio.wait_for(_lookup(None, country, city,language), timeout=14)
             if not isinstance(found, dict) or not isinstance(found.get('id'), str) or not re.fullmatch(r'Q[1-9]\d{0,11}', found['id']):
                 return result
             origin = _coordinate_pair(found.get('coordinates'))

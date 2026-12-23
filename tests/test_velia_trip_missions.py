@@ -67,3 +67,21 @@ def test_flexible_goal_and_guide_validation():
     with pytest.raises(MissionError):validate_flexible({'flight':F,'flex_days':2,'nearby_airports':False},goal='Сравни рейсы')
     assert validate_flexible({'flight':F,'flex_days':2,'nearby_airports':False},goal='Сравни рейсы с гибкими датами')['flex_days']==2
     assert validate_guide({k:H[k] for k in ('city','country_code','checkin','checkout')})['city']=='Rome'
+
+def test_purpose_respects_business_and_leisure_without_extra_search():
+    a={**P,'purpose':'leisure','guide':True,'language':'ru'}
+    assert validate_trip(a,goal='Организуй поездку в Рим по работе')['guide'] is False
+    assert validate_trip(a,goal='Организуй поездку в Рим по работе')['purpose']=='business'
+    assert validate_trip({**a,'purpose':'business','guide':False},goal='Организуй поездку в Рим на отдых')['guide'] is True
+    assert validate_trip(a,goal='Организуй командировку в Рим, вечером хочу посмотреть город')['purpose']=='mixed'
+    assert validate_trip(a,goal='Организуй отпуск в Риме без экскурсий')['guide'] is False
+    assert validate_trip({**a,'purpose':'unknown','guide':False},goal='Организуй поездку в Рим')['guide'] is False
+    assert validate_trip(a,goal='Организуй отдых в Риме, не для работы')['purpose']=='leisure'
+
+def test_business_trip_skips_guide_provider_entirely():
+    calls=[]
+    async def ff(*a,**kw):return checked_flight()
+    async def hh(*a,**kw):return checked_hotel()
+    async def gg(*a,**kw):calls.append('guide');return {'status':'ready'}
+    r=asyncio.run(prepare_trip({**P,'guide':True,'purpose':'leisure'},'UTC',today=DAY,goal='Организуй поездку в Рим по работе',flight_fn=ff,hotel_fn=hh,guide_fn=gg))
+    assert r['guide'] is None and calls==[] and r['parameters']['purpose']=='business'

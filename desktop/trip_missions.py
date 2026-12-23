@@ -22,12 +22,25 @@ def wants_trip(goal):
     full=trip and bool(re.search(r'(?:организуй|спланируй|собери|составь|подготовь|plan|organize|arrange|organise).{0,50}(?:путешеств|поездк|отпуск|тур|\btrip\b|\bvacation\b|\bholiday\b|\btravel itinerary\b|seyahat|tatil)',s,re.I))
     return full or both or bool(re.search(r'(?:организуй|спланируй|plan).{0,50}(?:недел|\d+\s*(?:дней|дня)|week|days).{0,20}(?:\bв\b|\bin\b)',s,re.I))
 def wants_guide(goal):
-    return bool(re.search(r'путеводител|достопримечательност|маршрут\s+по\s+город|что\s+посмотреть|\b(?:city guide|sightseeing|things to see|itinerary|walking route)\b|gezilecek|guía|reiseführer|guide touristique|景点',str(goal or ''),re.I))
+    return bool(re.search(r'путеводител|достопримечательност|маршрут\s+по\s+город|что\s+посмотреть|посмотреть\s+город|куда\s+сходить|\b(?:city guide|sightseeing|things to see|itinerary|walking route)\b|gezilecek|guía|reiseführer|guide touristique|景点',str(goal or ''),re.I))
 def flex_authority(goal):
     s=str(goal or '')
     days=bool(re.search(r'гибк\w*\s+дат|друг\w*\s+дат|соседн\w*\s+дат|раньше|позже|плюс.минус|±|\bflexible dates?\b|\bdates? flexible\b|\b(?:earlier|later)\b|cheaper dates?|esnek tarih',s,re.I))
     airports=bool(re.search(r'соседн\w*\s+аэропорт|друг\w*\s+аэропорт|ближайш\w*\s+аэропорт|альтернативн\w*\s+аэропорт|\b(?:nearby|alternative|other) airports?\b|yakın havaliman',s,re.I))
     return days,airports
+PURPOSES={'leisure','business','mixed','unknown'}
+LANGUAGES={'ar','de','en','es','fr','hi','id','it','ja','ko','nl','pl','pt','ru','tr','uk','vi','zh'}
+def travel_purpose(goal,proposed='unknown'):
+    s=str(goal or '').casefold()
+    # Explicit negation is not evidence of a work or leisure purpose.
+    s=re.sub(r'(?:не|not)\s+(?:для\s+|for\s+)?(?:работ\w*|бизнес\w*|делов\w*|командиров\w*|отдых\w*|туризм\w*|work|business|leisure|vacation)', '',s)
+    work=bool(re.search(r'командиров|делов\w*\s+(?:поездк|встреч)|по\s+работ|для\s+работ|бизнес\w*\s+поездк|\bbusiness trip\b|\bfor work\b|\bwork trip\b|iş seyahati|viaje de negocios|geschäftsreise|voyage d.affaires',s))
+    leisure=bool(re.search(r'отдых|отпуск|туризм|турист\w*|достопримечательност|экскурси|что\s+посмотреть|посмотреть\s+город|куда\s+сходить|\bvacation\b|\bholiday\b|\bleisure\b|\btouris[mt]\b|sightseeing|tatil|turismo|urlaub|vacances',s))
+    if work and leisure:return 'mixed'
+    if work:return 'business'
+    if leisure:return 'leisure'
+    return proposed if proposed in PURPOSES else 'unknown'
+
 def _flex_values(a,goal=None):
     days=a.get('flex_days',0);near=a.get('nearby_airports',False)
     require(type(days) is int and 0<=days<=3 and type(near) is bool,ERROR)
@@ -36,9 +49,18 @@ def _flex_values(a,goal=None):
     return days,near
 
 def validate_trip(a,*,today=None,goal=None):
-    require(isinstance(a,dict) and set(a)<={'flight','hotel','budget','currency','local_budget','flex_days','nearby_airports','guide'} and {'flight','hotel','budget','currency'}<=set(a),ERROR)
+    require(isinstance(a,dict) and set(a)<={'flight','hotel','budget','currency','local_budget','flex_days','nearby_airports','guide','purpose','language'} and {'flight','hotel','budget','currency'}<=set(a),ERROR)
     days,near=_flex_values(a,goal)
     require(type(a.get('guide',True)) is bool,ERROR)
+    purpose=a.get('purpose','unknown');language=a.get('language','en')
+    require(isinstance(purpose,str) and purpose in PURPOSES and isinstance(language,str) and language in LANGUAGES,ERROR)
+    purpose=travel_purpose(goal,purpose) if goal is not None else purpose
+    # A specific goal overrides a model's accidental tourism flag. A bare
+    # trip plan from an older pending mission remains backwards compatible.
+    guide=a.get('guide',purpose in {'leisure','mixed'} or 'purpose' not in a)
+    no_guide=bool(goal and re.search(r'без\s+(?:путеводител\w*|экскурси\w*|достопримечательност\w*)|не\s+(?:предлагай|нужн[аоы]?)\s+(?:экскурси\w*|путеводител\w*|достопримечательност\w*)|\bno sightseeing\b|\bno city guide\b',goal,re.I))
+    if no_guide or purpose=='business':guide=False
+    elif purpose in {'leisure','mixed'}:guide=True
     budget=a['budget'];currency=a['currency'];local=a.get('local_budget')
     require((budget is None or type(budget) is int and 1<=budget<=1000000) and ((currency is None and budget is None) or (isinstance(currency,str) and re.fullmatch('[A-Z]{3}',currency))),ERROR)
     require(local is None or (currency is not None and type(local) is int and 0<=local<=1000000),ERROR)
@@ -57,15 +79,16 @@ def validate_trip(a,*,today=None,goal=None):
     else:require(dest.casefold()==city.casefold(),ERROR)
     require(f['departure']<=h['checkin']<=h['checkout']<=f['return_date'] and 0<=(date.fromisoformat(h['checkin'])-date.fromisoformat(f['departure'])).days<=1 and h['checkout']==f['return_date'],ERROR)
     # Return un-normalized hotel arguments: validate_hotel adds 'nights'.
-    return {'flight':f,'hotel':dict(a['hotel']),'budget':budget,'currency':currency,'local_budget':local,'flex_days':days,'nearby_airports':near,'guide':a.get('guide',True)}
+    return {'flight':f,'hotel':dict(a['hotel']),'budget':budget,'currency':currency,'local_budget':local,'flex_days':days,'nearby_airports':near,'guide':guide,'purpose':purpose,'language':language}
 
 def validate_flexible(a,*,today=None,goal=None):
     require(isinstance(a,dict) and set(a)<={'flight','flex_days','nearby_airports'} and 'flight' in a,ERROR)
     days,near=_flex_values(a,goal);require(days or near,ERROR)
     return {'flight':validate_flight(a['flight'],today=today),'flex_days':days,'nearby_airports':near}
 def validate_guide(a,*,today=None):
-    require(isinstance(a,dict) and set(a)=={'city','country_code','checkin','checkout'},ERROR)
-    h=validate_hotel({**a,'adults':1},today);return dict(a)
+    require(isinstance(a,dict) and {'city','country_code','checkin','checkout'}<=set(a)<={'city','country_code','checkin','checkout','language'},ERROR)
+    require(a.get('language','en') in LANGUAGES,ERROR)
+    h=validate_hotel({**{k:v for k,v in a.items() if k!='language'},'adults':1},today);return dict(a)
 
 def _amount(x):
     try:
@@ -135,8 +158,8 @@ async def _bounded(call,timeout,fallback):
     try:return await asyncio.wait_for(call,timeout)
     except Exception:return fallback
 
-async def prepare_trip(a,zone,*,user_id=None,owner=False,letsfg=None,search=None,today=None,flight_fn=prepare_flight,hotel_fn=prepare_hotel,flex_fn=None,guide_fn=None):
-    now=today or datetime.now(ZoneInfo(zone)).date();p=validate_trip(a,today=now)
+async def prepare_trip(a,zone,*,user_id=None,owner=False,letsfg=None,search=None,today=None,goal=None,flight_fn=prepare_flight,hotel_fn=prepare_hotel,flex_fn=None,guide_fn=None):
+    now=today or datetime.now(ZoneInfo(zone)).date();p=validate_trip(a,today=now,goal=goal)
     from desktop.trip_flex import compare_flexible
     from desktop.trip_guide import build_city_guide
     flex_fn=flex_fn or compare_flexible;guide_fn=guide_fn or build_city_guide
@@ -151,7 +174,7 @@ async def prepare_trip(a,zone,*,user_id=None,owner=False,letsfg=None,search=None
     async def empty():return None
     flex,guide=await asyncio.gather(
         _bounded(flex_fn({'flight':flight_params,'flex_days':p['flex_days'],'nearby_airports':p['nearby_airports'],'base':f},zone,user_id=user_id,owner=owner,today=now),32,{'status':'timeout','alternatives':[]}) if p['flex_days'] or p['nearby_airports'] else empty(),
-        _bounded(guide_fn({k:p['hotel'][k] for k in ('city','country_code','checkin','checkout')},hotel=h.get('recommendation'),search=None),16,{'status':'unavailable','places':[],'days':[],'handoff':[]}) if p['guide'] else empty())
+        _bounded(guide_fn({**{k:p['hotel'][k] for k in ('city','country_code','checkin','checkout')},'language':p['language']},hotel=h.get('recommendation'),search=None),16,{'status':'unavailable','places':[],'days':[],'handoff':[]}) if p['guide'] else empty())
     alignment=stay_alignment(f,p['hotel'])
     budget=trip_budget(f,h,p['budget'],p['currency'],p['local_budget'])
     if budget['remaining'] is not None and budget['local_budget'] is None and not budget['over_budget']:

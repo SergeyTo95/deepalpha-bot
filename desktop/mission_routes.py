@@ -118,6 +118,7 @@ def setup_mission_routes(app,*,session_for,same_origin,json_response,upstream,up
             async def authenticated(_):return await session_identity(session) if session_identity else await authenticate(session.access)
             identity=await authenticated(session.access);require(identity and identity['user_id']==user,'unauthorized',401)
             session.owner_console=identity.get('owner_console') is True
+            if isinstance(identity.get('language'),str):session.language=identity['language']
             if m.get('needs_plan'):
                 async def save(cid):await asyncio.to_thread(store.checkpoint,user,id,lease,lambda m:m.update(conversation_id=cid))
                 result=await leased_text_call(store,user,id,lease,tools.plan(session,m,save))

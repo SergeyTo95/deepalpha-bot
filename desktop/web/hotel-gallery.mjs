@@ -88,6 +88,25 @@ export async function discoverHotelPhotos(hotel,request=getWiki){
   const result=await request(COMMONS,{action:'query',prop:'imageinfo',iiprop:'url|mime|extmetadata|dimensions',iiurlwidth:'640',titles:files.map(s=>'File:'+s).join('|')});
   return licensedPhotos(result.query?.pages,files);
 }
+// A guide place already has a verified Wikidata entity and coordinates;
+// revalidate the entity id and exact coordinates before reading P18.
+export async function discoverPlacePhotos(place,request=getWiki){
+  let id;try{const u=new URL(place.source_url);if(u.origin!=='https://www.wikidata.org'||u.search||u.hash||!/^\/wiki\/Q[1-9]\d{0,11}$/u.test(u.pathname))return [];id=u.pathname.split('/').at(-1);}catch{return [];}
+  const coordinates=[place.lat,place.lon];if(!hotelCoordinate(coordinates))return [];
+  const data=await request(WIKI,{action:'wbgetentities',ids:id,props:'claims'});
+  const entity=data.entities?.[id];
+  if(!entity||!vals(entity,'P625').some(v=>v.globe==='http://www.wikidata.org/entity/Q2'&&hotelCoordinate([v.latitude,v.longitude])&&distance(coordinates,[v.latitude,v.longitude])<=250))return [];
+  const files=[...new Set(vals(entity,'P18').filter(s=>typeof s==='string'&&s.length<=250&&/\.(?:jpe?g|png|webp)$/iu.test(s)&&!s.includes('|')))].slice(0,3);
+  if(!files.length)return [];
+  const result=await request(COMMONS,{action:'query',prop:'imageinfo',iiprop:'url|mime|extmetadata|dimensions',iiurlwidth:'640',titles:files.map(s=>'File:'+s).join('|')});
+  return licensedPhotos(result.query?.pages,files);
+}
+function loadPlacePhotos(place){
+  const key=JSON.stringify(['place',place.source_url,place.lat,place.lon]);const old=cache.get(key);
+  if(old&&Date.now()-old.at<600000)return old.promise;if(pending>=6)return Promise.resolve([]);
+  pending++;const promise=tail.then(()=>discoverPlacePhotos(place)).catch(()=>[]).finally(()=>{pending--;});
+  tail=promise.then(()=>undefined);cache.set(key,{at:Date.now(),promise});while(cache.size>64)cache.delete(cache.keys().next().value);return promise;
+}
 export function loadHotelPhotos(hotel){
   const key=JSON.stringify([cleanName(hotel.name),hotel.coordinates]);
   const old=cache.get(key);
@@ -101,12 +120,12 @@ export function loadHotelPhotos(hotel){
 }
 function element(tag,text,cls){const n=document.createElement(tag);if(text!==undefined)n.textContent=text;if(cls)n.className=cls;return n;}
 function link(text,url){const a=element('a',text);a.href=url;a.target='_blank';a.rel='noopener noreferrer';return a;}
-export function photoCarousel(items,{name='',language='ru'}={}){
+export function photoCarousel(items,{name='',language='ru',kind='hotel'}={}){
   const ru=language.startsWith('ru'),t=(r,e)=>ru?r:e;
   const photos=items.filter(x=>safeImage(x.src)&&safeSource(x.source)&&licenses[x.license]===x.licenseUrl).slice(0,6);
   if(!photos.length)return null;
   const gallery=element('figure',undefined,'hotel-gallery');
-  gallery.setAttribute('aria-label',t('Фотографии отеля','Hotel photos'));
+  gallery.setAttribute('aria-label',kind==='place'?t('Фотографии места','Place photos'):t('Фотографии отеля','Hotel photos'));
   const frame=element('div',undefined,'hotel-gallery-frame'),caption=element('figcaption',undefined,'hotel-gallery-credit');
   const previous=element('button','‹','hotel-gallery-prev'),next=element('button','›','hotel-gallery-next'),counter=element('span',undefined,'hotel-gallery-count');
   previous.type=next.type='button';previous.setAttribute('aria-label',t('Предыдущее фото','Previous photo'));next.setAttribute('aria-label',t('Следующее фото','Next photo'));
@@ -120,7 +139,7 @@ export function photoCarousel(items,{name='',language='ru'}={}){
     previous.hidden=next.hidden=counter.hidden=photos.length<2;
     previous.disabled=index===0;next.disabled=index===photos.length-1;counter.textContent=(index+1)+' / '+photos.length;
     frame.replaceChildren(img,previous,next,counter);
-    caption.replaceChildren(element('span',t('Фото объекта, не выбранного номера. ','Property photo, not the selected room. ')),link(p.title,p.source),element('span',' · '+(p.author||'Wikimedia Commons')+' · '),link(p.license,p.licenseUrl));
+    caption.replaceChildren(element('span',kind==='place'?t('Фото места. ','Place photo. '):t('Фото объекта, не выбранного номера. ','Property photo, not the selected room. ')),link(p.title,p.source),element('span',' · '+(p.author||'Wikimedia Commons')+' · '),link(p.license,p.licenseUrl));
     if(p.credit&&!/^(own work|self-photographed)$/iu.test(p.credit))caption.append(element('span',' · '+p.credit));
   }
   previous.onclick=()=>{if(index>0){index--;render();}};next.onclick=()=>{if(index<photos.length-1){index++;render();}};
@@ -137,4 +156,13 @@ export function mountHotelGallery(parent,hotel,language){
     loadHotelPhotos(hotel).then(photos=>{if(!slot.isConnected)return;const gallery=photoCarousel(photos,{name:hotel.name,language});if(gallery)slot.replaceChildren(gallery);else slot.remove();});
   },{rootMargin:'0px'});
   parent.append(slot);observer.observe(slot);return slot;
+}
+
+export function mountPlaceGallery(parent,place,language){
+  if(!hotelCoordinate([place.lat,place.lon])||!globalThis.IntersectionObserver)return null;
+  const slot=element('div',undefined,'hotel-gallery-slot');
+  const observer=new IntersectionObserver(entries=>{
+    if(!entries.some(e=>e.isIntersecting))return;observer.disconnect();
+    loadPlacePhotos(place).then(photos=>{if(!slot.isConnected)return;const gallery=photoCarousel(photos,{name:place.name,language,kind:'place'});if(gallery)slot.replaceChildren(gallery);else slot.remove();});
+  },{rootMargin:'0px'});parent.append(slot);observer.observe(slot);return slot;
 }
