@@ -22,21 +22,27 @@ MAX_PAYLOAD=128*1024
 QUEUE_LOCK=760391027
 
 class FlightQueue(GuestStore):
-    def __init__(self,dsn=None,*,sqlite_path=None,clock=time.time):
+    def __init__(self,dsn=None,*,sqlite_path=None,clock=time.time,provider="octotrip"):
         super().__init__(dsn,sqlite_path=sqlite_path)
+        if provider not in {"octotrip","whentofly"}:raise ValueError("unsupported provider queue")
+        self.provider=provider
+        self.lock_id=QUEUE_LOCK+(1 if provider=="whentofly" else 0)
         self.clock=clock
         self.inflight={}
         self.initialized=False
         self.init_lock=threading.Lock()
 
+    def _sql(self,sql):
+        return sql.replace("velia_flight_queue","velia_whentofly_queue") if self.provider=="whentofly" else sql
+
     def _initialize(self):
         with self.init_lock:
             if self.initialized:return
             with closing(self.connect()) as conn,closing(conn.cursor()) as cur:
-                if self.sqlite_path is None:cur.execute('SELECT pg_advisory_xact_lock(%s)',(QUEUE_LOCK,))
-                cur.execute('CREATE TABLE IF NOT EXISTS velia_flight_queue_gate (id INTEGER PRIMARY KEY, until_at DOUBLE PRECISION NOT NULL, lease TEXT NOT NULL)')
-                cur.execute('CREATE TABLE IF NOT EXISTS velia_flight_queue (key TEXT PRIMARY KEY, created DOUBLE PRECISION NOT NULL, expires DOUBLE PRECISION NOT NULL, state TEXT NOT NULL, lease TEXT NOT NULL, body TEXT NOT NULL)')
-                cur.execute("INSERT INTO velia_flight_queue_gate VALUES (1,0,'') ON CONFLICT(id) DO NOTHING")
+                if self.sqlite_path is None:cur.execute('SELECT pg_advisory_xact_lock(%s)',(self.lock_id,))
+                cur.execute(self._sql('CREATE TABLE IF NOT EXISTS velia_flight_queue_gate (id INTEGER PRIMARY KEY, until_at DOUBLE PRECISION NOT NULL, lease TEXT NOT NULL)'))
+                cur.execute(self._sql('CREATE TABLE IF NOT EXISTS velia_flight_queue (key TEXT PRIMARY KEY, created DOUBLE PRECISION NOT NULL, expires DOUBLE PRECISION NOT NULL, state TEXT NOT NULL, lease TEXT NOT NULL, body TEXT NOT NULL)'))
+                cur.execute(self._sql("INSERT INTO velia_flight_queue_gate VALUES (1,0,'') ON CONFLICT(id) DO NOTHING"))
                 conn.commit()
             self.initialized=True
 
@@ -45,7 +51,7 @@ class FlightQueue(GuestStore):
         with closing(self.connect()) as conn,closing(conn.cursor()) as cur:
             try:
                 if self.sqlite_path is not None:cur.execute('BEGIN IMMEDIATE')
-                else:cur.execute('SELECT pg_advisory_xact_lock(%s)',(QUEUE_LOCK,))
+                else:cur.execute('SELECT pg_advisory_xact_lock(%s)',(self.lock_id,))
                 if self.sqlite_path is None:
                     cur.execute('SELECT EXTRACT(EPOCH FROM clock_timestamp())');now=float(cur.fetchone()[0])
                 else:now=self.clock()
@@ -59,7 +65,7 @@ class FlightQueue(GuestStore):
 
     def take(self,key,*,enqueue=True):
         def action(cur,now):
-            run=lambda sql,args=():self.execute(cur,sql,args)
+            run=lambda sql,args=():self.execute(cur,self._sql(sql),args)
             run('DELETE FROM velia_flight_queue WHERE expires<=?',(now,))
             run('SELECT until_at,lease FROM velia_flight_queue_gate WHERE id=1');until,gate=cur.fetchone()
             run('SELECT state,body FROM velia_flight_queue WHERE key=?',(key,));row=cur.fetchone()
@@ -83,7 +89,7 @@ class FlightQueue(GuestStore):
 
     def finish(self,key,lease,result,*,cooldown=0):
         def action(cur,now):
-            run=lambda sql,args=():self.execute(cur,sql,args)
+            run=lambda sql,args=():self.execute(cur,self._sql(sql),args)
             run('SELECT lease FROM velia_flight_queue_gate WHERE id=1');gate=cur.fetchone()[0]
             if gate!=lease:return False
             body=json.dumps(result,separators=(',',':'),ensure_ascii=False,allow_nan=False)

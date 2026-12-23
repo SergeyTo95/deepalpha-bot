@@ -168,8 +168,12 @@ async def _fetch(token,route,params):
             return json.loads(b''.join(chunks))
 
 
-async def live_recommendation(params,user_id,*,fetch=None):
+async def live_recommendation(params,user_id,*,fetch=None,owner=False):
     """Owner-authorised allowlisted pilot only, no requests when disabled."""
+    from desktop.flight_whentofly import enabled as whentofly_enabled
+    if whentofly_enabled(user_id,owner):
+        from desktop.flight_whentofly import recommendation
+        return await recommendation(params,user_id,owner=owner)
     if os.getenv('VELIA_FLIGHT_OCTOTRIP_ENABLED','')=='1':
         from desktop.flight_octotrip import recommendation
         return await recommendation(params,user_id)

@@ -90,7 +90,7 @@ def _kayak_link(a):
     return f"https://www.kayak.com/flights/{route}/{a['adults']}adults?sort=bestflight_a"
 
 
-async def prepare_flight(a,zone,search=None,*,today=None,user_id=None):
+async def prepare_flight(a,zone,search=None,*,today=None,user_id=None,letsfg=None,owner=False):
     params=validate_flight(a,today=today or datetime.now(ZoneInfo(zone)).date())
     q=_query(params)
     result={'parameters':params,'search_url':'https://www.google.com/travel/flights?'+urlencode({'q':q}),
@@ -99,9 +99,20 @@ async def prepare_flight(a,zone,search=None,*,today=None,user_id=None):
         result['airline_site']=None
         result['airline_search_url']='https://www.google.com/search?'+urlencode({'q':params['airline']+' airline official website'})
     from desktop.flight_offers import live_recommendation
-    recommendation=await live_recommendation(params,user_id)
+    recommendation=None
+    if letsfg:
+        from desktop.letsfg_connection import available,client_id
+        if available(user_id,owner):
+            result['letsfg_available']=True
+            try:
+                result['letsfg_connected']=await asyncio.to_thread(letsfg.store.status,user_id,client_id())
+                if result['letsfg_connected']:
+                    from desktop.flight_letsfg import search as personal_search
+                    recommendation=await asyncio.wait_for(personal_search(letsfg,user_id,params,owner),timeout=35)
+            except Exception:pass
+    if not recommendation:recommendation=await live_recommendation(params,user_id,owner=owner)
     result['selection']=recommendation
-    if search is not None and search.available and (params['airline'] or not recommendation.get('recommendation')):
+    if search is not None and search.available and (params['airline'] or not (recommendation.get('recommendation') or recommendation.get('indicative'))):
         # Exactly one existing public search. No personal context, passport data,
         # budget, or booking/payment information is sent by this service.
         try:

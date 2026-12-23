@@ -33,7 +33,7 @@ const meetingBrief = {
     'Для каждой встречи подготовь короткий брифинг: время, цель по календарю, вопросы для обсуждения и что нужно подготовить. ' +
     'Отдельно отметь, где информации не хватает. Если встреч нет, скажи об этом. Только прочитай календарь и подготовь текст.',
 };
-function flightCard(data){
+function flightCard(data,{client,signal,toast}={}){
   const box=node('section',undefined,'feature-card');
   const lang=(globalThis.document?.documentElement?.lang||globalThis.navigator?.language||'ru').toLowerCase();
   const ru=lang.startsWith('ru'),a=data?.parameters||{};
@@ -45,6 +45,21 @@ function flightCard(data){
       node('p',(a.departure||'')+(a.return_date?' · '+t('Обратно: ','Return: ')+a.return_date:' · '+t('В одну сторону','One way'))),
       node('p',t('Взрослых: ','Adults: ')+a.adults+' · '+t('Детей: ','Children: ')+a.children+' · '+(labels[a.cabin]||'')),
       node('p',(a.direct_only?t('Только прямой рейс','Nonstop only'):t('Пересадки допустимы','Connections allowed'))+' · '+t('Багаж: ','Baggage: ')+(bags[a.baggage]||bags.unknown)));
+  if(data.letsfg_available&&client?.letsfg){
+    const status=node('small',t('LetsFG: отдельный аккаунт, только поиск.','LetsFG: separate account, search only.'));
+    const connect=button(t('Подключить LetsFG','Connect LetsFG'),async()=>{
+      if(signal?.aborted)return;connect.disabled=true;
+      try{const info=await client.letsfg('status',signal);
+        if(!info.available)throw Error(t('Подключение недоступно','Connection unavailable'));
+        if(info.connected){status.textContent=t('LetsFG уже подключён. Новый поиск использует ваш аккаунт.','LetsFG connected. A new search uses your account.');return;}
+        const res=await client.letsfg('authorize',signal);const u=new URL(res.authorization_url);
+        if(u.origin!=='https://letsfg.co'||u.pathname!=='/connect'||u.searchParams.get('scope')!=='flights:search'||signal?.aborted)throw Error(t('Некорректная авторизация','Invalid authorization'));
+        globalThis.location.assign(u.href);
+      }catch(e){if(!signal?.aborted)toast?.(e.message);}finally{connect.disabled=false;}
+    });
+    const disconnect=button(t('Отключить LetsFG','Disconnect LetsFG'),async()=>{if(signal?.aborted)return;disconnect.disabled=true;try{await client.letsfg('disconnect',signal);status.textContent=t('LetsFG отключён от Велии.','LetsFG disconnected from Velia.');}catch(e){toast?.(e.message);}finally{disconnect.disabled=false;}});
+    box.append(status,connect,disconnect);
+  }
   if(a.airline){
     box.append(node('p',(a.airline_only?t('Только авиакомпания: ','Only airline: '):t('Предпочтительный перевозчик: ','Preferred airline: '))+a.airline),
       node('small',t('Проверь, что рейс выполняет именно этот перевозчик: поиск не гарантирует наличие мест или фильтр авиакомпании.','Check the operating airline. Search does not guarantee seat availability or enforce an airline filter.')));
@@ -74,7 +89,23 @@ function flightCard(data){
   }
   if(a.destination_country)box.append(node('p',t('Поиск по стране: ','Country search: ')+a.destination_country));
   const selection=data.selection,rec=selection?.recommendation;
-  if(selection?.status==='recommendation'&&rec&&Array.isArray(rec.segments)){
+  if(selection?.status==='indicative'&&selection.indicative){
+    const r=selection.indicative,best=node('section',undefined,'feature-card');
+    best.append(node('strong',t('Предложение Велии (ориентировочная цена)','VELIA suggestion (indicative fare)')),
+      node('p',[r.carrier,r.carrier_code,(r.route||[]).join(' → '),r.departure,r.return_date||''].filter(Boolean).join(' · ')),
+      node('p',r.total+' '+r.currency+' · '+t('оценка на всех взрослых','estimated total for all adults')),
+      node('small',t('Источник: WhentoFly. Цена за взрослого: ','Source: WhentoFly. Per-adult fare: ')+r.per_adult+' '+r.currency),
+      node('small',r.freshness==='live_kiwi'||r.freshness==='live_observed'?t('Наблюдение из живого поиска; наличие не подтверждено.','Live search observation; availability not confirmed.'):t('Сохранённая или неподтверждённая по свежести цена.','Cached or freshness-unverified price.')));
+    if(r.found_at)best.append(node('small',t('Цена найдена: ','Price observed: ')+new Date(r.found_at).toLocaleString()));
+    if(selection.scope==='country_sample'||selection.partial)best.append(node('small',t('Сравнены только полученные варианты; выборка неполная.','Only returned offers compared; results may be incomplete.')));
+    if(a.airline_only)best.append(node('small',t('Совпадает указанная авиакомпания; фактического оператора нужно проверить.','Reported carrier matches; verify actual operating airline.')));
+    try{const u=new URL(r.book_url);if(u.origin==='https://whentofly.io'&&/^\/book\/[A-Za-z0-9_-]{1,500}$/u.test(u.pathname)&&u.search==='?ch=out-velia'&&!u.hash&&!u.username&&!u.password){
+      const link=node('a',t('Проверить цену и купить у продавца','Check price and book with seller'),'mission-file');
+      link.href=r.book_url;link.target='_blank';link.rel='noopener noreferrer';best.append(link,node('small',t('WhentoFly может получить комиссию от продавца.','WhentoFly may earn a seller referral commission.')));}}
+    catch{}
+    best.append(node('p',t('Не подтверждённая бронь. Багаж и итоговую цену проверь у продавца.','Not a confirmed booking. Check baggage and the final price with the seller.'),'feature-notice'));
+    box.append(best);
+  }else if(selection?.status==='recommendation'&&rec&&Array.isArray(rec.segments)){
     const best=node('section',undefined,'feature-card');
     best.append(node('strong',t('Рекомендация Велии','VELIA recommendation')),
       node('p',t('Цена на всех в поиске: ','Search quote for all: ')+rec.total+' '+rec.currency),
@@ -85,6 +116,10 @@ function flightCard(data){
     if(selection.scope==='country_sample'){
       if((selection.searched_routes||[]).length<(selection.requested_routes||[]).length)best.append(node('small',t('Часть аэропортов не вернула актуальные данные.','Some airport searches returned no live data.')));
       best.append(node('small',t('Сравнены только выбранные аэропорты: ','Only sampled airports compared: ')+(selection.searched_routes||[]).map(r=>r.join(' → ')).join(', ')));
+    }
+    if(selection.provider==='LetsFG'){
+      best.append(node('small',t('Источник: ваш подключённый LetsFG. Бронь ещё не создана.','Source: your connected LetsFG account. No reservation created.')));
+      try{const u=new URL(rec.booking_url);if(u.origin==='https://letsfg.co'&&/^\/(?:en\/)?(?:book|booking)\//u.test(u.pathname)&&!u.username&&!u.password&&!u.hash){const a=node('a',t('Проверить и оформить у LetsFG','Check and book with LetsFG'),'mission-file');a.href=rec.booking_url;a.target='_blank';a.rel='noopener noreferrer';best.append(a);}}catch{}
     }
     if(selection.provider==='OctoTrip')best.append(node('small',t('Источник: OctoTrip, часть предложений. Покупка и итоговая цена проверяются у продавца.','Source: OctoTrip, sampled offers. Confirm checkout price with the seller.')));
     if(rec.expires_at)best.append(node('small',t('Срок действия предложения: ','Quote expires: ')+new Date(rec.expires_at).toLocaleString()));
@@ -188,7 +223,7 @@ export function mountMissionCard(parent,{client,id,signal,toast=()=>{},remind,op
       if(step.error)row.append(node('p',missionError(step.error),'feature-notice'));
       if(step.result){
         if(step.tool==='flight.prepare'){
-          row.append(flightCard(step.result.data));
+          row.append(flightCard(step.result.data,{client,signal,toast}));
         }else if(step.result.kind==='game'){
           const url=gamePreviewLink(step.result.data?.url);
           if(url){

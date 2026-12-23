@@ -28,6 +28,9 @@ def setup_mission_routes(app,*,session_for,same_origin,json_response,upstream,up
         from desktop.crm_store import CrmStore
         tools=MissionTools(upstream=upstream,upstream_stream=upstream_stream,authorize_model=authorize_model,handlers=handlers,google=google,search=web_search,origin=origin,
             finance=FinanceStore(dsn,session_key=key) if dsn and key else None,crm=CrmStore(dsn,session_key=key) if dsn and key else None)
+    from desktop.letsfg_connection import setup as setup_letsfg
+    letsfg=setup_letsfg(app,session_for=session_for,same_origin=same_origin,json_response=json_response,origin=origin,dsn=dsn,key=key)
+    if hasattr(tools,'letsfg'):tools.letsfg=letsfg
     tasks={};slots=asyncio.Semaphore(1);owners={};deliveries={};start_guard=asyncio.Lock()
     delivery=MissionDelivery(store,upstream,origin) if store else None
     def flush(session):
@@ -114,6 +117,7 @@ def setup_mission_routes(app,*,session_for,same_origin,json_response,upstream,up
                     await asyncio.to_thread(store.checkpoint,user,id,lease,lambda m:m.update(lease_until=store.clock()+180))
             async def authenticated(_):return await session_identity(session) if session_identity else await authenticate(session.access)
             identity=await authenticated(session.access);require(identity and identity['user_id']==user,'unauthorized',401)
+            session.owner_console=identity.get('owner_console') is True
             if m.get('needs_plan'):
                 async def save(cid):await asyncio.to_thread(store.checkpoint,user,id,lease,lambda m:m.update(conversation_id=cid))
                 result=await leased_text_call(store,user,id,lease,tools.plan(session,m,save))

@@ -108,6 +108,7 @@ export function setupMissionClient({profile,request=missionRequest,onUnauthorize
     deleteTemplate:(id,signal)=>call('/templates/'+encodeURIComponent(id),{method:'DELETE',data:{},signal}),
     revise:async(m,data,signal)=>{const result=await call('/'+m.id+'/revise',{method:'POST',data,signal});remember(result.mission);return result.mission;},
     answer:async(m,answer,key)=>{const result=await call('/'+m.id+'/answer',{method:'POST',data:{revision:m.revision,answer,request_id:key}});remember(result.mission);return result.mission;},
+    letsfg:(action,signal)=>call('/letsfg/'+action,action==='status'?{signal}:{method:'POST',data:{},signal}),
     status:()=>lastError,loaded:()=>loaded,catalog:()=>call('/catalog'),list:()=>rows,get:id=>details.get(id),subscribe:fn=>{listeners.add(fn);return ()=>listeners.delete(fn);},
     watch:id=>{watched.set(id,(watched.get(id)||0)+1);return ()=>{if(watched.get(id)>1)watched.set(id,watched.get(id)-1);else watched.delete(id);};},refresh,
     reviseGame:async(id,step,data,signal)=>{
