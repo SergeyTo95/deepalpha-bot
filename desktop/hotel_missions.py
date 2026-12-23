@@ -52,6 +52,10 @@ def link(value):
     except ValueError:return None
     if u.scheme=='https' and u.netloc=='staylist.world' and re.fullmatch(r'/hotels/[A-Za-z0-9_-]{1,120}',u.path) and not u.fragment:return value
     return None
+def coordinates(h):
+    lat=h.get('lat',h.get('latitude'));lng=h.get('lng',h.get('longitude'))
+    if type(lat) not in (int,float) or type(lng) not in (int,float) or not -90<=lat<=90 or not -180<=lng<=180 or (lat==0 and lng==0):return None
+    return [lat,lng]
 def money(value):
     try:
         x=Decimal(str(value))
@@ -84,7 +88,7 @@ def normalize(raw,q,now=None):
         # The search response's "refundable" does not prove zero cancellation
         # fee or its deadline. A required free cancellation is not verified here.
         free=False
-        rows.append({'name':h['name'],'city':str(h.get('city',''))[:100],'stars':stars,'rating':rating,'total':str(total) if total else None,'currency':currency,'fetched_at':stamp.isoformat() if total else None,'url':href,'free_cancel':free,'amenities':amenities,'address':str(h.get('address',''))[:180]})
+        rows.append({'name':h['name'],'city':str(h.get('city',''))[:100],'stars':stars,'rating':rating,'total':str(total) if total else None,'currency':currency,'fetched_at':stamp.isoformat() if total else None,'url':href,'free_cancel':free,'amenities':amenities,'address':str(h.get('address',''))[:180],'coordinates':coordinates(h)})
     return {'status':'ok','rows':rows}
 async def fetch(q):
     async with ClientSession(timeout=ClientTimeout(total=17,connect=5),cookie_jar=DummyCookieJar(),trust_env=False) as c:
@@ -189,7 +193,7 @@ def letsfg_rows(raw,p,now=None):
             if type(rating) not in (int,float) or not 0<=rating<=10:rating=None
             if type(stars) is not int or not 1<=stars<=5:stars=None
             rows.append({'name':n,'city':city,'stars':stars,'rating':rating,'total':str(price),'currency':currency,'fetched_at':now.isoformat(),
-                        'url':letsfg_link(h.get('booking_url')),'free_cancel':free,'amenities':amenities,'address':str(h.get('address',''))[:180]})
+                        'url':letsfg_link(h.get('booking_url')),'free_cancel':free,'amenities':amenities,'address':str(h.get('address',''))[:180],'coordinates':coordinates(h)})
     # Keep the cheapest eligible rate per property after filtering.
     return rows
 

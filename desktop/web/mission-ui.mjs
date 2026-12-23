@@ -2,6 +2,7 @@ import {MISSION_LABELS,missionError,activeMission} from './missions.mjs';
 import {mountGameExport,gamePreviewLink} from './game-preview.mjs';
 import {financeReport} from './finance.mjs';
 import {openArtifact} from './artifacts.mjs';
+import {mountHotelGallery} from './hotel-gallery.mjs';
 const node=(tag,text,className)=>{const e=document.createElement(tag);if(text!==undefined)e.textContent=text;if(className)e.className=className;return e;};
 const button=(text,action)=>{const e=node('button',text);e.type='button';e.onclick=action;return e;};
 const active=activeMission;
@@ -43,6 +44,7 @@ export function hotelCard(data){
   for(const [i,r] of rows.entries()){
     const card=node('article',undefined,'mission-text');
     card.append(node('strong',r.name),node('p',[r.address,r.stars?'★ '+r.stars:'',r.rating?t('Оценка гостей: ','Guest rating: ')+r.rating+'/10':''].filter(Boolean).join(' · ')));
+    mountHotelGallery(card,r,document.documentElement.lang||'ru');
     card.append(node('p',r.total?t('Ориентир за весь срок: ','Indicative stay total: ')+r.total+' '+r.currency:t('Цена на выбранные даты не подтверждена.','No date-specific price confirmed.')));
     if(r.total&&r.fetched_at)card.append(node('small',t('Цена получена: ','Price observed: ')+new Date(r.fetched_at).toLocaleString()));
     if(r.total&&r.free_cancel)card.append(node('small',t('У источника есть возвратный тариф; срок проверь при бронировании.','A refundable rate was shown; check cancellation deadline.')));

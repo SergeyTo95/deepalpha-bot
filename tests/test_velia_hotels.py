@@ -72,3 +72,10 @@ def test_letsfg_search_once_and_uses_personal_scope():
     bridge=Bridge()
     r=asyncio.run(letsfg_search(bridge,'owner',P,True))
     assert r['recommendation']['total']=='200' and bridge.calls==['search_hotels']
+
+def test_property_photo_coordinates_are_public_and_bounded():
+    from desktop.hotel_missions import coordinates
+    assert coordinates({'lat':52.51,'lng':13.375})==[52.51,13.375]
+    assert coordinates({'latitude':52.51,'longitude':13.375})==[52.51,13.375]
+    for bad in ({'lat':'52','lng':13},{'lat':91,'lng':13},{'lat':True,'lng':13},{'lat':0,'lng':0},{'lat':float('nan'),'lng':13}):
+        assert coordinates(bad) is None
