@@ -12,7 +12,7 @@ from zoneinfo import ZoneInfo
 
 FIELDS = {'origin','destination','departure','return_date','adults','children','cabin','direct_only','baggage','budget','currency'}
 CABINS = {'economy','premium_economy','business','first'}
-AIRLINE_FIELDS = {'airline','airline_only'}
+AIRLINE_FIELDS = {'airline','airline_only','destination_country'}
 BAGS = {'unknown','personal','carry_on','checked'}
 # Fixed booking-search sites. Search results are never treated as booking URLs.
 PROVIDERS = {'google.com','skyscanner.net','skyscanner.com','kayak.com','expedia.com','trip.com'}
@@ -44,6 +44,8 @@ def validate_flight(a,*,today=None):
     from desktop.flight_airlines import valid_airline
     airline=a.get('airline');only=a.get('airline_only',airline is not None)
     require((airline is None or valid_airline(airline)) and type(only) is bool and (airline is not None or not only),error)
+    country=a.get('destination_country')
+    require(country is None or isinstance(country,str) and re.fullmatch('[A-Z]{2}',country),error)
     require(_city(a['origin']) and _city(a['destination']) and a['origin'].casefold()!=a['destination'].casefold(),error)
     try:
         depart=_date(a['departure'])
@@ -56,7 +58,7 @@ def validate_flight(a,*,today=None):
     require(isinstance(a['cabin'],str) and a['cabin'] in CABINS and type(a['direct_only']) is bool and isinstance(a['baggage'],str) and a['baggage'] in BAGS,error)
     budget,currency=a['budget'],a['currency']
     require((budget is None and currency is None) or (type(budget) is int and 1<=budget<=1000000 and isinstance(currency,str) and len(currency)==3 and currency.isascii() and currency.isupper() and currency.isalpha()),error)
-    return {**a,'airline':airline,'airline_only':only}
+    return {**a,'airline':airline,'airline_only':only,'destination_country':country}
 
 
 def _query(a):
@@ -88,7 +90,7 @@ def _kayak_link(a):
     return f"https://www.kayak.com/flights/{route}/{a['adults']}adults?sort=bestflight_a"
 
 
-async def prepare_flight(a,zone,search=None,*,today=None):
+async def prepare_flight(a,zone,search=None,*,today=None,user_id=None):
     params=validate_flight(a,today=today or datetime.now(ZoneInfo(zone)).date())
     q=_query(params)
     result={'parameters':params,'search_url':'https://www.google.com/travel/flights?'+urlencode({'q':q}),
@@ -96,7 +98,10 @@ async def prepare_flight(a,zone,search=None,*,today=None):
     if params['airline']:
         result['airline_site']=None
         result['airline_search_url']='https://www.google.com/search?'+urlencode({'q':params['airline']+' airline official website'})
-    if search is not None and search.available:
+    from desktop.flight_offers import live_recommendation
+    recommendation=await live_recommendation(params,user_id)
+    result['selection']=recommendation
+    if search is not None and search.available and (params['airline'] or not recommendation.get('recommendation')):
         # Exactly one existing public search. No personal context, passport data,
         # budget, or booking/payment information is sent by this service.
         try:

@@ -59,3 +59,34 @@ address could not be corroborated. No model-supplied URLs, arbitrary requests,
 reservations or API charges are added. Useful example: Белавиа / Belavia / B2
 maps to https://belavia.by/ in the directory, which was independently confirmed
 in its public GDS policy. Site match does not confirm fare inventory.
+
+## Automatic recommendation pilot (disabled)
+
+A deterministic ranker prepares a recommendation from authorized live Duffel
+search quotes only. It rejects expired/test quotes, wrong operating carrier
+when strict, route/date/party/class/stop mismatches, budget currency mismatches
+and unconfirmed required bags. It compares total fare for all travellers in
+one currency, cheapest first, ties by stops and duration. It reflects the
+offer's expiry and the scope of examined quotes, not a guaranteed final price,
+seat hold or ticket. There is no order/payment method in this integration.
+
+The offline airport directory is derived from [OurAirports public-domain
+data](https://ourairports.com/data/) dated 2026-12-23: 3,244 scheduled large/medium
+airport codes, municipalities, countries and coordinates. Exact airport codes
+or uniquely matching cities are supported. For explicit destination country code
+the pilot can compare up to three scheduled large airports closest to the
+departure point (medium if none); it reveals the searched route set and does
+not claim a national optimum. This bounded sample is deliberately not a full
+country sweep.
+
+Activation requires an approved live Duffel key and explicit settings
+`VELIA_FLIGHT_DUFFEL_LIVE_ENABLED=true`,
+`VELIA_FLIGHT_DUFFEL_API_KEY`, and `VELIA_FLIGHT_DUFFEL_QA_USER_IDS`.
+`VELIA_FLIGHT_DUFFEL_MAX_SEARCHES` defaults to 1 and is clamped to 3;
+country comparison requires at least 2. These are pilot-only controls, not a
+production-wide spend budget. No credentials, activation, order, sandbox
+call, or paid provider usage were performed. Mock tests exercise the
+ranking, strict constraints, disabled/allowlisted scope and test-mode refusal.
+Actual provider prices, availability, and legal/seller suitability require a
+real approved connection and controlled QA first. When no live provider is
+connected, Velia explicitly does not select a cheapest flight from web leads.

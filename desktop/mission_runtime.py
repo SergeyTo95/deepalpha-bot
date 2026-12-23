@@ -212,7 +212,7 @@ class MissionTools:
             raw=await self.search.search(a['query']);data={'results':raw.get('results',[])[:5],'retrieved_at':raw.get('retrieved_at')};evidence.update(kind='web_sources')
         elif name=='flight.prepare':
             from desktop.flight_missions import prepare_flight
-            data=await prepare_flight(a,m['time_zone'],self.search);evidence.update(kind='flight_search_handoff',verified_offers=False)
+            data=await prepare_flight(a,m['time_zone'],self.search,user_id=session.user_id);evidence.update(kind='flight_search_handoff',verified_offers=False)
         elif name=='calendar.list':
             data=await self.google_call(session,m,step,'calendar_events_list',a);require(isinstance(data.get('events'),list),'mission_tool_unconfirmed',502);evidence.update(kind='calendar_read')
         elif name=='game.build':

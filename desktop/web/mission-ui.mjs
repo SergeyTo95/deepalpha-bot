@@ -72,6 +72,27 @@ function flightCard(data){
       box.append(node('small',t('Официальный адрес не подтверждён двумя источниками.','Official address could not be corroborated.')));
     }
   }
+  if(a.destination_country)box.append(node('p',t('Поиск по стране: ','Country search: ')+a.destination_country));
+  const selection=data.selection,rec=selection?.recommendation;
+  if(selection?.status==='recommendation'&&rec&&Array.isArray(rec.segments)){
+    const best=node('section',undefined,'feature-card');
+    best.append(node('strong',t('Рекомендация Велии','VELIA recommendation')),
+      node('p',t('Цена на всех в поиске: ','Search quote for all: ')+rec.total+' '+rec.currency),
+      node('small',t('Наименьшая цена среди проверенных подходящих предложений: ','Lowest price among checked matching quotes: ')+selection.compared));
+    for(const slice of rec.segments)for(const seg of slice)best.append(node('p',[seg.carrier,seg.code+seg.flight_number,seg.from+' → '+seg.to,seg.departure+' → '+seg.arrival].join(' · ')));
+    if(rec.baggage_confirmed)best.append(node('small',t('Указанный багаж включён в предложение.','Requested baggage is included in the quote.')));
+    else best.append(node('small',t('Багаж не подтверждён; возможны доплаты.','Baggage is unknown; extra charges may apply.')));
+    if(selection.scope==='country_sample'){
+      if((selection.searched_routes||[]).length<(selection.requested_routes||[]).length)best.append(node('small',t('Часть аэропортов не вернула актуальные данные.','Some airport searches returned no live data.')));
+      best.append(node('small',t('Сравнены только выбранные аэропорты: ','Only sampled airports compared: ')+(selection.searched_routes||[]).map(r=>r.join(' → ')).join(', ')));
+    }
+    if(rec.expires_at)best.append(node('small',t('Срок действия предложения: ','Quote expires: ')+new Date(rec.expires_at).toLocaleString()));
+    best.append(node('p',t('Это цена поставщика на момент поиска, не подтверждённая бронь. Перепроверь цену и наличие перед покупкой.','Provider search quote, not a confirmed booking. Recheck price and availability before purchase.'),'feature-notice'));
+    box.append(best);
+  }else if(selection){
+    const reason={not_configured:t('Нет подключённого источника актуальных тарифов, поэтому лучший рейс не выбираю.','No live fare provider is connected, so no best flight is claimed.'),no_matching_quotes:t('Не найдено проверенных предложений, соответствующих условиям.','No checked quotes meet the conditions.'),mixed_currencies:t('Цены в разных валютах без единого курса нельзя сравнить.','Mixed currencies cannot be ranked without a common rate.'),child_ages_required:t('Для актуального тарифа на детей нужны возрастные условия поставщика.','Child fares require provider-specific ages.'),airport_required:t('Для актуального запроса нужен точный аэропорт или однозначный город.','A live search requires an exact airport or unambiguous city.'),country_pilot_disabled:t('Поиск по нескольким аэропортам страны пока не включён.','Multi-airport country comparison is not enabled.'),provider_unavailable:t('Поставщик не вернул актуальные предложения.','The provider returned no live quotes.')};
+    if(reason[selection.status])box.append(node('p',reason[selection.status],'notebook-hint'));
+  }
   if(a.budget!=null)box.append(node('p',t('Бюджет на всех: ','Total budget: ')+a.budget+' '+a.currency));
   box.append(node('p',t('Бронь не создана, оплата не выполнялась. Проверь маршрут, число пассажиров, багаж, окончательную цену и правила возврата у продавца.','Nothing has been reserved or paid. Verify itinerary, passengers, baggage, final price and refund terms with the seller.'),'feature-notice'));
   try{

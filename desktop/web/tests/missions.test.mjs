@@ -176,3 +176,14 @@ test('strict airline card displays corroborated site, no unfiltered seller link'
   assert.ok(nodes(parent).some(n=>n.textContent?.includes('Belavia')));
   controller.abort();
 }));
+
+test('flight recommendation renders actual quoted candidate and honest price scope',async()=>dom(async()=>{
+  const m=mission();m.status='completed';m.steps=[{id:'s1',title:'Рейс',tool:'flight.prepare',status:'completed',result:{kind:'data',data:{parameters:{origin:'AYT',destination:'IST',departure:'2027-01-15',adults:1,children:0,cabin:'economy',baggage:'checked',direct_only:true},selection:{status:'recommendation',compared:3,recommendation:{total:'180.00',currency:'USD',baggage_confirmed:true,segments:[[{from:'AYT',to:'IST',departure:'2027-01-15T09:00',arrival:'2027-01-15T11:00',carrier:'Fixture Air',code:'XX',flight_number:'12'}]]}},reserved:false,paid:false,verified_offers:false}}}];
+  const c=new AbortController(),parent=new Element('div'),calls=[];
+  mountMissionCard(parent,{client:{get:()=>m,watch:()=>()=>{},subscribe:()=>()=>{},action:async(...args)=>calls.push(args),refresh:async()=>m},id,signal:c.signal});
+  const text=nodes(parent).map(n=>n.textContent).join(' ');
+  assert.ok(text.includes('180.00 USD'));
+  assert.ok(text.includes('Fixture Air'));
+  assert.ok(text.includes('не подтверждённая бронь')||text.includes('not a confirmed booking'));
+  assert.equal(calls.length,0);c.abort();
+}));

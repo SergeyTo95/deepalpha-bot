@@ -461,3 +461,43 @@ def test_flight_carrier_preference_exact_directory_and_unmatched_fallback():
         r=await prepare_flight({**a,'airline':'Unknown Airline'},'UTC',None,today=now)
         assert r['airline_site'] is None and 'Unknown+Airline' in r['airline_search_url']
     asyncio.run(scenario())
+
+
+def test_flight_ranking_selects_cheapest_matching_live_quote_without_booking(monkeypatch):
+    from datetime import datetime,timezone,timedelta
+    from desktop.flight_offers import rank_quotes,routes,live_recommendation
+    now=datetime(2026,12,23,tzinfo=timezone.utc)
+    date_text='2027-01-15'
+    params={'origin':'AYT','destination':'IST','departure':date_text,'return_date':None,'adults':1,'children':0,'cabin':'economy',
+            'direct_only':True,'baggage':'checked','budget':300,'currency':'USD','airline':'Belavia','airline_only':True}
+    def offer(price,carrier='Belavia',code='B2',expiry=None,bag=True,currency='USD',destination='IST',live=True):
+        return {'live_mode':live,'expires_at':(expiry or now+timedelta(hours=1)).isoformat(),'total_amount':str(price),
+          'total_currency':currency,'passengers':[{'id':'pas_1'}],'slices':[{'duration':'PT2H','segments':[{
+          'origin':{'iata_code':'AYT'},'destination':{'iata_code':destination},'departing_at':date_text+'T09:00:00',
+          'arriving_at':date_text+'T11:00:00','operating_carrier':{'name':carrier,'iata_code':code},'operating_carrier_flight_number':'101',
+          'passengers':[{'passenger_id':'pas_1','cabin_class':'economy','baggages':[{'type':'checked','quantity':1}] if bag else []}]}]}]}
+    data={'data':{'live_mode':True,'offers':[offer(250),offer(180),offer(90,carrier='Other',code='ZZ'),offer(130,bag=False),offer(60,expiry=now-timedelta(seconds=1)),offer(80,live=False),offer(50,destination='SAW'),offer(60,currency='EUR')]}}
+    answer=rank_quotes([(('AYT','IST'),data)],params,now)
+    assert answer['recommendation']['total']=='180' and answer['compared']==2
+    assert answer['recommendation']['segments'][0][0]['carrier']=='Belavia'
+    assert rank_quotes([(('AYT','IST'),{'data':{**data['data'],'live_mode':False}})],params,now)['recommendation'] is None
+    assert rank_quotes([(('AYT','IST'),data)],{**params,'budget':100},now)['recommendation'] is None
+    chosen,scope=routes({**params,'destination':'Belarus','destination_country':'BY'},3)
+    assert scope=='country_sample' and 1<=len(chosen)<=3 and all(x[0]=='AYT' and x[1] in {'MSQ','BQT'} for x in chosen)
+    assert routes({**params,'destination_country':'BY'},1)[0]==[]
+    calls=[]
+    async def fetch(key,route,p):
+        calls.append(route);return {'data':{'live_mode':False,'offers':[]}}
+    async def scenario():
+        # Exactly zero calls without both gate and allowed owner.
+        monkeypatch.delenv('VELIA_FLIGHT_DUFFEL_LIVE_ENABLED',raising=False)
+        monkeypatch.setenv('VELIA_FLIGHT_DUFFEL_API_KEY','duffel_live_fixture')
+        monkeypatch.setenv('VELIA_FLIGHT_DUFFEL_QA_USER_IDS','7')
+        assert (await live_recommendation(params,7,fetch=fetch))['status']=='not_configured'
+        assert calls==[]
+        monkeypatch.setenv('VELIA_FLIGHT_DUFFEL_LIVE_ENABLED','true')
+        assert (await live_recommendation(params,8,fetch=fetch))['status']=='not_configured'
+        assert calls==[]
+        assert (await live_recommendation(params,7,fetch=fetch))['status']=='provider_unavailable'
+        assert calls==[('AYT','IST')]
+    asyncio.run(scenario())
