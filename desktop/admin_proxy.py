@@ -67,12 +67,22 @@ def _admin_response_cookie(value: str):
     return cookie.OutputString()
 
 
-def setup_owner_admin_proxy(app: web.Application, *, upstream_origin: str, client_key) -> None:
+def setup_owner_admin_proxy(app: web.Application, *, upstream_origin: str, client_key, owner_session=None, origin=None) -> None:
     upstream_origin = upstream_origin.rstrip("/")
 
     async def proxy(request: web.Request) -> web.StreamResponse:
         if request.method not in _ALLOWED_METHODS:
             raise web.HTTPMethodNotAllowed(request.method, sorted(_ALLOWED_METHODS))
+        session = None
+        if owner_session is not None:
+            try:
+                session = await owner_session(request)
+            except Exception:
+                return web.Response(status=503, text="Authentication unavailable", headers={"Cache-Control": "no-store"})
+            if session is None:
+                return web.Response(status=404, text="Not found", headers={"Cache-Control": "no-store"})
+            if request.method == "POST" and request.headers.get("Origin") != origin:
+                return web.Response(status=403, text="Forbidden", headers={"Cache-Control": "no-store"})
         body = bytearray()
         if request.can_read_body:
             async for chunk in request.content.iter_chunked(8192):
@@ -80,10 +90,15 @@ def setup_owner_admin_proxy(app: web.Application, *, upstream_origin: str, clien
                 if len(body) > _MAX_REQUEST_BODY:
                     raise web.HTTPRequestEntityTooLarge(max_size=_MAX_REQUEST_BODY, actual_size=len(body))
         target = upstream_origin + request.rel_url.path_qs
+        headers = _request_headers(request)
+        if session is not None:
+            # Never forward caller-supplied authentication or legacy cookies.
+            headers.pop("Cookie", None)
+            headers["Authorization"] = "Bearer " + session.access
         try:
             async with app[client_key].request(
                 request.method, target, data=bytes(body) if body else None,
-                headers=_request_headers(request), allow_redirects=False,
+                headers=headers, allow_redirects=False,
                 timeout=ClientTimeout(total=45, sock_read=40),
             ) as upstream:
                 headers = {}
@@ -100,13 +115,15 @@ def setup_owner_admin_proxy(app: web.Application, *, upstream_origin: str, clien
                 if upstream.headers.get("Location"):
                     try:
                         headers["Location"] = _redirect_location(upstream.headers["Location"], upstream_origin)
+                        if owner_session is not None and not (headers["Location"].split("?",1)[0] == "/admin/owner" or headers["Location"].startswith("/admin/owner/")):
+                            raise ValueError("invalid_owner_redirect")
                     except ValueError:
                         return web.Response(text="Admin redirect rejected", status=502,
                                             headers={"Cache-Control": "no-store"})
                 response = web.StreamResponse(status=upstream.status, reason=upstream.reason, headers=headers)
                 for cookie in upstream.headers.getall("Set-Cookie", []):
                     safe_cookie = _admin_response_cookie(cookie)
-                    if safe_cookie:
+                    if safe_cookie and owner_session is None:
                         response.headers.add("Set-Cookie", safe_cookie)
                 response.headers["Cache-Control"] = "private, no-store"
                 await response.prepare(request)
@@ -119,5 +136,6 @@ def setup_owner_admin_proxy(app: web.Application, *, upstream_origin: str, clien
             return web.Response(text="VELIA Core admin is temporarily unavailable", status=503,
                                 headers={"Cache-Control": "no-store"})
 
-    app.router.add_route("*", "/admin", proxy)
-    app.router.add_route("*", "/admin/{tail:.*}", proxy)
+    prefix = "/admin/owner" if owner_session is not None else "/admin"
+    app.router.add_route("*", prefix, proxy)
+    app.router.add_route("*", prefix + "/{tail:.*}", proxy)

@@ -1722,7 +1722,7 @@ async function applyProfile(value) {
   let restoreAgent = false;
   try { restoreAgent = localStorage.getItem("velia-web-agent") === "1"; } catch {}
   setAgentMode(restoreAgent && !!value.browser_agent);
-  $("research-link").hidden = false;
+  $("research-link").hidden = value.owner_console !== true;
   if ($("voice-lab-link")) $("voice-lab-link").hidden = value.voice_lab !== true;
   storageKey = "velia-web-chats-v1:" + value.account;
   if (changed) {

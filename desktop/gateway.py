@@ -234,6 +234,7 @@ def create_app(config=None, *, check_identity=True, web_origin=None, guest_store
         features = result.get("features") if isinstance(result.get("features"), dict) else {}
         return {"user_id": user["id"], "language": user.get("language", ""), "name": str(user.get("first_name") or "Аккаунт VELIA")[:120],
             "selected_model_inputs": features.get("chat_selected_model_inputs") is True,
+            "owner_console": features.get("owner_console") is True,
             "quantum": features.get("chat_quantum") is True,
             "free_api": features.get("chat_free_api_tiers") is True,
             "background_tasks": features.get("chat_background_tasks") is True,
@@ -565,12 +566,14 @@ def create_app(config=None, *, check_identity=True, web_origin=None, guest_store
         if agent_available:
             from desktop.background_agent import setup_background_agent
             setup_background_agent(app, browser_agent_run)
-        setup_web_routes(app, origin=origin, upstream=upstream, authenticate=authenticate,
+        owner_session = setup_web_routes(app, origin=origin, upstream=upstream, authenticate=authenticate,
             allowed=allowed, valid_session=valid_session, json_response=json_response, handlers=handlers,
             account_balance=account_balance, authorize_model=authorize_model, upstream_stream=upstream_stream,
             web_search=web_search, browser_agent_run=browser_agent_run if agent_available else None,
             browser_takeover=browser_takeover if agent_available else None, binary_upstream=binary_upstream,
             game_client_key=CLIENT)
+        setup_owner_admin_proxy(app, upstream_origin=config.auth_origin, client_key=CLIENT,
+            owner_session=owner_session, origin=origin)
         if os.getenv("VELIA_WEB_GUEST_ENABLED") == "true":
             from desktop.guest_routes import setup_guest_routes
             setup_guest_routes(app, origin=origin, handlers=handlers, json_response=json_response,

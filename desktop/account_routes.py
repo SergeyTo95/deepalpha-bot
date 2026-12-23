@@ -17,6 +17,7 @@ ID = re.compile(r"[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0
 REQUEST_ID = re.compile(r"[A-Za-z0-9:_-]{8,128}\Z")
 ERRORS = {"conversation_not_found", "generation_in_progress", "flash_busy", "flash_unavailable",
     "flash_context_too_long", "flash_timeout", "flash_provider_error", "flash_invalid_response",
+    "flash_daily_user_limit_exceeded", "flash_daily_global_limit_exceeded",
     "velia_chat_disabled", "pro_tokens_required", "token_balance_unavailable",
     "idempotency_mode_mismatch", "user_daily_limit_exceeded", "global_daily_limit_exceeded"}
 ERRORS |= QUANTUM_ERRORS
@@ -26,6 +27,14 @@ ERRORS |= {'background_agent_unavailable','background_agent_context_too_long','b
 ERRORS |= {free_models.error_code(code, mode) for code in QUANTUM_ERRORS for mode in ("flash", "pro")}
 LOG = logging.getLogger(__name__)
 _PREPARATION_HEARTBEAT_SECONDS = 8.0
+
+
+def ordinary_flash_text(data, attachments):
+    # Set at the authenticated gateway, not accepted from browser JSON.
+    # Private/specialist, file and voice turns stay on their existing paths.
+    return (data.get("model") == FLASH_ID and not attachments
+            and not data.get("voice_turn") and not data.get("medical_no_search")
+            and not data.get("medical_consult"))
 
 
 def progress_event(stage):
@@ -320,7 +329,9 @@ def setup_account_routes(app, *, session_for, same_origin, upstream, upstream_st
             await response.write(progress_event("generating"))
             source = upstream_stream("/mobile-api/v1/conversations/" + request.match_info["conversation_id"] + "/messages/stream",
                 token=session.access, data={"content": content, "chat_mode": "quantum" if data["model"] == QUANTUM_ID else "flash" if data["model"] == FLASH_ID else "pro",
-                    "idempotency_key": data["idempotency_key"], **({"web_search": bool(data.get("web_search", web_search and web_search.available)) and not data.get("medical_no_search", False)} if native_quantum else {}), **({"voice_turn": True} if data.get("voice_turn") else {}), **({"attachment_ids": attachments} if "attachment_ids" in data else {})},
+                    "idempotency_key": data["idempotency_key"],
+                    **({"ordinary_text": True} if ordinary_flash_text(data, attachments) else {}),
+                    **({"web_search": bool(data.get("web_search", web_search and web_search.available)) and not data.get("medical_no_search", False)} if native_quantum else {}), **({"voice_turn": True} if data.get("voice_turn") else {}), **({"attachment_ids": attachments} if "attachment_ids" in data else {})},
                 **({"voice_timing":voice_timing} if voice_timing is not None else {}))
             def note_upstream_error(code):
                 nonlocal outcome, failure_code

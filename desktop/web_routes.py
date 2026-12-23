@@ -153,6 +153,7 @@ class Session:
     quantum_attachments: bool = False
     quantum_native_tools: bool = False
     selected_model_inputs: bool = False
+    owner_console: bool = False
     background_jobs: int = 0
     lock: asyncio.Lock = field(default_factory=asyncio.Lock)
 
@@ -266,6 +267,7 @@ def setup_web_routes(app, *, origin, upstream, authenticate, allowed, valid_sess
             session.quantum_attachments = identity.get("quantum_attachments") is True
             session.quantum_native_tools = identity.get("quantum_native_tools") is True
             session.selected_model_inputs = identity.get("selected_model_inputs") is True
+            session.owner_console = identity.get("owner_console") is True
             request[WEB_REFRESH_COOKIE] = cookie_credentials != (session.access, session.refresh)
         request[WEB_SESSION] = session
         return session
@@ -300,6 +302,7 @@ def setup_web_routes(app, *, origin, upstream, authenticate, allowed, valid_sess
             **({"voice_lab": True} if voice_lab_allowed(session.user_id) else {}),
             **({"external_models": True} if external_store is not None else {}),
             "selected_model_inputs": session.selected_model_inputs,
+            **({"owner_console": True} if session.owner_console else {}),
             **({"free_api_tiers": True} if session.free_api else {}),
             **({"background_tasks": True} if session.background_tasks and session.free_api else {}),
             **({"background_agent": True} if session.background_tasks and session.background_agent and session.free_api and browser_agent_run else {}),
@@ -375,6 +378,7 @@ def setup_web_routes(app, *, origin, upstream, authenticate, allowed, valid_sess
         session.quantum_attachments = identity.get("quantum_attachments") is True
         session.quantum_native_tools = identity.get("quantum_native_tools") is True
         session.selected_model_inputs = identity.get("selected_model_inputs") is True
+        session.owner_console = identity.get("owner_console") is True
         previous = decode(request)
         if previous:
             disconnect_connections(previous)
@@ -921,3 +925,9 @@ def setup_web_routes(app, *, origin, upstream, authenticate, allowed, valid_sess
     setup_account_routes(app, session_for=session_for, same_origin=same_origin, upstream=upstream,
         upstream_stream=upstream_stream, authorize_model=authorize_model, handlers=handlers,
         json_response=json_response, web_search=web_search, missions=mission_service)
+
+    # Revalidate the same authenticated web session before every owner-console request.
+    async def owner_session(request):
+        session = await session_for(request)
+        return session if session and session.owner_console else None
+    return owner_session

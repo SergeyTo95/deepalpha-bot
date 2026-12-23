@@ -219,6 +219,10 @@ async def fixture(monkeypatch, **state):
     authority = web.Application()
     authority.router.add_get("/mobile-api/v1/health", health)
     authority.router.add_get("/health", health)
+    async def owner_console(request):
+        state["owner_seen"] = (request.headers.get("Authorization"), request.headers.get("Cookie"))
+        return web.Response(text="owner console")
+    authority.router.add_route("*", "/admin/owner", owner_console)
     authority.router.add_get("/mobile-api/v1/me", me)
     authority.router.add_get("/mobile-api/v1/economy/me", economy)
     authority.router.add_get("/mobile-api/v1/conversations", conversations)
@@ -1268,3 +1272,51 @@ def test_web_interface_locale_persists_without_overwriting_other_account(tmp_pat
     assert db.transaction(1)["missions"] == []
     request.cookies["velia_site_language"] = "pt"
     assert request_locale(request) == "pt"
+
+
+def test_flash_tariff_gate_only_on_ordinary_account_turn(monkeypatch):
+    async def run():
+        cid=str(uuid.uuid4())
+        conversations={cid:{"conversation":{"id":cid,"title":"Chat","user_id":7},"messages":[]}}
+        async with fixture(monkeypatch,conversations=conversations) as (server,client,state):
+            cookie,_,_=await login(server,client)
+            endpoint=server.make_url("/web-api/v1/conversations/"+cid+"/messages/stream")
+            for extra,ordinary in [({},True),({"voice_turn":True},False),
+                                  ({"medical_no_search":True},False),({"medical_consult":True},False)]:
+                async with client.post(endpoint,headers=headers(cookie),json={
+                    "model":"velia-flash","content":"Hello","idempotency_key":str(uuid.uuid4()),**extra}) as response:
+                    assert response.status==200
+                    assert "[DONE]" in await response.text()
+                assert state["account_calls"][-1].get("ordinary_text",False) is ordinary
+            async with client.post(endpoint,headers=headers(cookie),json={
+                "model":"velia-flash","content":"Hello","idempotency_key":str(uuid.uuid4()),"ordinary_text":True}) as response:
+                assert response.status==400
+    asyncio.run(run())
+
+
+def test_flash_tier_excludes_attachments_and_nonflash():
+    from desktop.account_routes import ordinary_flash_text
+    assert not ordinary_flash_text({"model":"velia-flash"},["file"])
+    assert not ordinary_flash_text({"model":"velia-pro"},[])
+
+def test_owner_console_uses_authoritative_identity_and_rejects_cross_site_post(monkeypatch):
+    async def scenario():
+        monkeypatch.setenv("VELIA_PUBLIC_ACCESS_ENABLED","true")
+        async with fixture(monkeypatch,features={"owner_console":False}) as (server,client,state):
+            cookie,profile,_=await login(server,client)
+            assert "owner_console" not in profile
+            async with client.get(server.make_url("/admin/owner"),headers=headers(cookie,Authorization="Bearer forged")) as r:
+                assert r.status==404
+            assert "owner_seen" not in state
+            state["features"]["owner_console"]=True
+            async with client.get(server.make_url("/web-api/v1/session"),headers=headers(cookie)) as r:
+                assert (await r.json())["owner_console"] is True
+            async with client.get(server.make_url("/admin/owner"),headers=headers(cookie,Authorization="Bearer forged")) as r:
+                assert r.status==200 and await r.text()=="owner console"
+            assert state["owner_seen"]==("Bearer "+TOKEN,None)
+            async with client.post(server.make_url("/admin/owner"),headers=headers(cookie,Origin="https://attacker.example"),data={"x":"1"}) as r:
+                assert r.status==403
+            state["features"]["owner_console"]=False
+            async with client.get(server.make_url("/admin/owner"),headers=headers(cookie)) as r:
+                assert r.status==404
+    asyncio.run(scenario())
