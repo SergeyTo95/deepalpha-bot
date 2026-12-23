@@ -2698,3 +2698,6 @@ dialog::backdrop {
  .topbar .icon-button{width:32px;height:36px}
  .agent-mode-choices>button{padding-inline:5px;font-size:11px}
 }
+
+/* Leave breathing room for the mascot and its animated reaction badge. */
+.topbar-left.has-velia-mascot .agent-mode-controls{margin-inline-start:clamp(5px,calc(22vw - 66px),22px)}
