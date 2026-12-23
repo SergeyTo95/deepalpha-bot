@@ -214,6 +214,9 @@ class MissionTools:
         elif name=='flight.prepare':
             from desktop.flight_missions import prepare_flight
             data=await prepare_flight(a,m['time_zone'],self.search,user_id=session.user_id,letsfg=self.letsfg,owner=getattr(session,"owner_console",False));evidence.update(kind='flight_search_handoff',verified_offers=False)
+        elif name=='hotel.prepare':
+            from desktop.hotel_missions import prepare_hotel
+            data=await prepare_hotel(a,m['time_zone'],user_id=session.user_id,owner=getattr(session,'owner_console',False),letsfg=self.letsfg);evidence.update(kind='hotel_search_handoff',verified_offers=False)
         elif name=='calendar.list':
             data=await self.google_call(session,m,step,'calendar_events_list',a);require(isinstance(data.get('events'),list),'mission_tool_unconfirmed',502);evidence.update(kind='calendar_read')
         elif name=='game.build':

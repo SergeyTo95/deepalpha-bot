@@ -5,8 +5,8 @@ import {openArtifact} from './artifacts.mjs';
 const node=(tag,text,className)=>{const e=document.createElement(tag);if(text!==undefined)e.textContent=text;if(className)e.className=className;return e;};
 const button=(text,action)=>{const e=node('button',text);e.type='button';e.onclick=action;return e;};
 const active=activeMission;
-const roleNames={finance:'Финансы',records:'Память и записи',workspace:'Рабочие сервисы',research:'Исследователь',travel:'Перелёты',writer:'Автор',builder:'Создатель файлов и игр',review:'Согласование'};
-const checkNames={semantic_review:'Смысл и факты нужно проверить.',unknown_source:'В тексте есть ссылка на неизвестный шаг.',missing_source_links:'В тексте не указаны ссылки на полученные результаты.',no_search_results:'Поиск не вернул источников.',flight_search_only:'Цены и наличие мест нужно проверить у продавца.'};
+const roleNames={finance:'Финансы',records:'Память и записи',workspace:'Рабочие сервисы',research:'Исследователь',travel:'Путешествия',writer:'Автор',builder:'Создатель файлов и игр',review:'Согласование'};
+const checkNames={semantic_review:'Смысл и факты нужно проверить.',unknown_source:'В тексте есть ссылка на неизвестный шаг.',missing_source_links:'В тексте не указаны ссылки на полученные результаты.',no_search_results:'Поиск не вернул источников.',flight_search_only:'Цены и наличие мест нужно проверить у продавца.',hotel_search_only:'Цены и наличие номеров нужно проверить у продавца.'};
 const stepStates={pending:'Ожидает',running:'Выполняется',completed:'Готово',awaiting_approval:'Нужно подтверждение',failed:'Не выполнен',uncertain:'Результат не подтверждён'};
 function supervisionPanel(m){
   const s=m.supervision;if(!s)return null;
@@ -33,6 +33,28 @@ const meetingBrief = {
     'Для каждой встречи подготовь короткий брифинг: время, цель по календарю, вопросы для обсуждения и что нужно подготовить. ' +
     'Отдельно отметь, где информации не хватает. Если встреч нет, скажи об этом. Только прочитай календарь и подготовь текст.',
 };
+export function hotelCard(data){
+  const box=node('section',undefined,'feature-card'),p=data?.parameters||{};
+  const ru=(document.documentElement.lang||'ru').startsWith('ru'),t=(r,e)=>ru?r:e;
+  box.append(node('strong',t('Подбор отелей','Hotel search')),node('p',[p.city,p.country_code,p.checkin+' → '+p.checkout].join(' · ')),node('small',p.adults+' '+t('взрослых','adults')+' · '+(p.children_ages?.length||0)+' '+t('детей','children')+' · '+p.rooms+' '+t('комнат','rooms')));
+  if(p.budget)box.append(node('p',t('Бюджет за весь срок: ','Total budget: ')+p.budget+' '+p.currency));
+  if(data?.recommendation)box.append(node('strong',t('Выбор Велии из найденных вариантов','Velia’s choice among returned offers')));
+  const rows=(data?.options?.length?data.options:data?.unpriced||[]).slice(0,3);
+  for(const [i,r] of rows.entries()){
+    const card=node('article',undefined,'mission-text');
+    card.append(node('strong',r.name),node('p',[r.address,r.stars?'★ '+r.stars:'',r.rating?t('Оценка гостей: ','Guest rating: ')+r.rating+'/10':''].filter(Boolean).join(' · ')));
+    card.append(node('p',r.total?t('Ориентир за весь срок: ','Indicative stay total: ')+r.total+' '+r.currency:t('Цена на выбранные даты не подтверждена.','No date-specific price confirmed.')));
+    if(r.total&&r.fetched_at)card.append(node('small',t('Цена получена: ','Price observed: ')+new Date(r.fetched_at).toLocaleString()));
+    if(r.total&&r.free_cancel)card.append(node('small',t('У источника есть возвратный тариф; срок проверь при бронировании.','A refundable rate was shown; check cancellation deadline.')));
+    try{const u=new URL(r.url);if(((u.origin==='https://staylist.world'&&/^\/hotels\/[A-Za-z0-9_-]+$/u.test(u.pathname))||(u.origin==='https://letsfg.co'&&/^\/(?:en\/)?hotels?\/[A-Za-z0-9_./-]+$/u.test(u.pathname)))&&!u.username&&!u.password&&!u.hash){const a=node('a',t('Проверить номер и цену','Check room and price'),'mission-file');a.href=r.url;a.target='_blank';a.rel='noopener noreferrer';card.append(a);}}catch{}
+    box.append(card);
+  }
+  if(!rows.length)box.append(node('p',t('Не удалось проверить подходящие цены. Открой поиск у продавца; Велия не будет придумывать стоимость.','No matching price could be checked. Open seller search; Velia won’t invent prices.')));
+  try{const u=new URL(data.search_url);if(u.origin==='https://www.google.com'&&u.pathname==='/travel/hotels'&&!u.username&&!u.password){const a=node('a',t('Сравнить в Google Hotels','Compare in Google Hotels'),'mission-file');a.href=u.href;a.target='_blank';a.rel='noopener noreferrer';box.append(a);}}catch{}
+  if(data.letsfg_available&&!data.letsfg_connected){const a=node('a',t('Подключить поиск LetsFG в плагинах','Connect LetsFG search in plugins'),'mission-file');a.href='/?connection=letsfg&result=manage';box.append(a);}
+  box.append(node('small',t('Источник: ','Source: ')+(data.provider==='LetsFG'?'LetsFG':'Staylist World')+'. '+t('Цены ориентировочные; проверь даты, налоги, условия и наличие перед оплатой. Бронь не создана.','Indicative prices; confirm dates, taxes, terms and availability before paying. Nothing booked.')));
+  return box;
+}
 function flightCard(data){
   const box=node('section',undefined,'feature-card');
   const lang=(globalThis.document?.documentElement?.lang||globalThis.navigator?.language||'ru').toLowerCase();
@@ -214,6 +236,8 @@ export function mountMissionCard(parent,{client,id,signal,toast=()=>{},remind,op
       if(step.result){
         if(step.tool==='flight.prepare'){
           row.append(flightCard(step.result.data));
+        }else if(step.tool==='hotel.prepare'){
+          row.append(hotelCard(step.result.data));
         }else if(step.result.kind==='game'){
           const url=gamePreviewLink(step.result.data?.url);
           if(url){

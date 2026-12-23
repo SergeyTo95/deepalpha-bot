@@ -24,16 +24,16 @@ QUEUE_LOCK=760391027
 class FlightQueue(GuestStore):
     def __init__(self,dsn=None,*,sqlite_path=None,clock=time.time,provider="octotrip"):
         super().__init__(dsn,sqlite_path=sqlite_path)
-        if provider not in {"octotrip","whentofly"}:raise ValueError("unsupported provider queue")
+        if provider not in {"octotrip","whentofly","staylist"}:raise ValueError("unsupported provider queue")
         self.provider=provider
-        self.lock_id=QUEUE_LOCK+(1 if provider=="whentofly" else 0)
+        self.lock_id=QUEUE_LOCK+{"octotrip":0,"whentofly":1,"staylist":2}[provider]
         self.clock=clock
         self.inflight={}
         self.initialized=False
         self.init_lock=threading.Lock()
 
     def _sql(self,sql):
-        return sql.replace("velia_flight_queue","velia_whentofly_queue") if self.provider=="whentofly" else sql
+        return sql.replace("velia_flight_queue","velia_"+self.provider+"_queue") if self.provider!="octotrip" else sql
 
     def _initialize(self):
         with self.init_lock:
@@ -43,6 +43,7 @@ class FlightQueue(GuestStore):
                 cur.execute(self._sql('CREATE TABLE IF NOT EXISTS velia_flight_queue_gate (id INTEGER PRIMARY KEY, until_at DOUBLE PRECISION NOT NULL, lease TEXT NOT NULL)'))
                 cur.execute(self._sql('CREATE TABLE IF NOT EXISTS velia_flight_queue (key TEXT PRIMARY KEY, created DOUBLE PRECISION NOT NULL, expires DOUBLE PRECISION NOT NULL, state TEXT NOT NULL, lease TEXT NOT NULL, body TEXT NOT NULL)'))
                 cur.execute(self._sql("INSERT INTO velia_flight_queue_gate VALUES (1,0,'') ON CONFLICT(id) DO NOTHING"))
+                if self.provider=='staylist':cur.execute('CREATE TABLE IF NOT EXISTS velia_staylist_quota (at DOUBLE PRECISION NOT NULL)')
                 conn.commit()
             self.initialized=True
 
@@ -81,6 +82,13 @@ class FlightQueue(GuestStore):
             run("SELECT key FROM velia_flight_queue WHERE state='pending' ORDER BY created,key LIMIT 1")
             first=cur.fetchone()
             if not first or first[0]!=key:return 'wait',None
+            if self.provider=='staylist':
+                self.execute(cur,'DELETE FROM velia_staylist_quota WHERE at<=?',(now-86400,))
+                self.execute(cur,'SELECT COUNT(*) FROM velia_staylist_quota')
+                if cur.fetchone()[0]>=390:return 'quota',None
+                self.execute(cur,'SELECT COUNT(*) FROM velia_staylist_quota WHERE at>?',(now-60,))
+                if cur.fetchone()[0]>=28:return 'quota',None
+                self.execute(cur,'INSERT INTO velia_staylist_quota VALUES (?)',(now,))
             lease=uuid.uuid4().hex
             run("UPDATE velia_flight_queue SET state='running',expires=?,lease=? WHERE key=?",(now+LEASE_SECONDS,lease,key))
             run('UPDATE velia_flight_queue_gate SET until_at=?,lease=? WHERE id=1',(now+LEASE_SECONDS,lease))
@@ -99,7 +107,7 @@ class FlightQueue(GuestStore):
             if body:
                 run("UPDATE velia_flight_queue SET state='done',body=?,expires=?,lease='' WHERE key=? AND lease=?",(body,now+ttl,key,lease))
             else:run('DELETE FROM velia_flight_queue WHERE key=? AND lease=?',(key,lease))
-            run("UPDATE velia_flight_queue_gate SET until_at=?,lease=? WHERE id=1",(253402300799 if result.get('status')=='provider_blocked' else now+max(SPACING_SECONDS,cooldown),'blocked' if result.get('status')=='provider_blocked' else 'throttled' if cooldown else ''))
+            run("UPDATE velia_flight_queue_gate SET until_at=?,lease=? WHERE id=1",(253402300799 if result.get('status')=='provider_blocked' else now+max(2.2 if self.provider=="staylist" else SPACING_SECONDS,cooldown),'blocked' if result.get('status')=='provider_blocked' else 'throttled' if cooldown else ''))
             run("DELETE FROM velia_flight_queue WHERE key IN (SELECT key FROM velia_flight_queue WHERE state='done' ORDER BY expires DESC,key OFFSET ?)" if self.sqlite_path is None else "DELETE FROM velia_flight_queue WHERE key IN (SELECT key FROM velia_flight_queue WHERE state='done' ORDER BY expires DESC,key LIMIT -1 OFFSET ?)",(MAX_CACHE,))
             return True
         return self._transaction(action)
@@ -122,6 +130,7 @@ class FlightQueue(GuestStore):
             except Exception:return {'status':'queue_unavailable'}
             first=False
             if state=='cached':return {**value,'cached':True}
+            if state=='quota':return {'status':'rate_limited'}
             if state in {'blocked','busy'}:return {'status':'provider_blocked' if state=='blocked' else 'queue_busy'}
             if state=='run':
                 if time.monotonic()-started>5:return {'status':'queue_unavailable'}
