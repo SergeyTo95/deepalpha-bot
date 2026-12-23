@@ -170,6 +170,9 @@ async def _fetch(token,route,params):
 
 async def live_recommendation(params,user_id,*,fetch=None):
     """Owner-authorised allowlisted pilot only, no requests when disabled."""
+    if os.getenv('VELIA_FLIGHT_OCTOTRIP_ENABLED','')=='1':
+        from desktop.flight_octotrip import recommendation
+        return await recommendation(params,user_id)
     token=os.getenv('VELIA_FLIGHT_DUFFEL_API_KEY','').strip()
     allowed={x.strip() for x in os.getenv('VELIA_FLIGHT_DUFFEL_QA_USER_IDS','').split(',') if x.strip()}
     if os.getenv('VELIA_FLIGHT_DUFFEL_LIVE_ENABLED','').lower() not in {'1','true'} or not token or not token.startswith('duffel_live_') or str(user_id) not in allowed:
