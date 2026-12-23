@@ -81,7 +81,7 @@ def test_group(group, sha):
     env = clean_environment()
     Path(env['HOME']).mkdir(exist_ok=True)
     if group == 'backend':
-        run('python -m pytest -q -p no:cacheprovider tests/test_railway_verified_ci.py', env)
+        run('python -m pytest -q -p no:cacheprovider tests/test_railway_verified_ci.py tests/test_velia_developer_fast_path_service.py tests/test_velia_context_efficiency.py tests/test_velia_developer_coding_service.py', env)
     if group == 'flash':
         # Fake-provider tier checks must pass without credentials or external calls.
         run('python -m pytest -q -p no:cacheprovider tests/test_velia_flash_tiers.py tests/test_velia_owner_console.py tests/test_velia_owner_charts.py tests/test_velia_owner_diagnostics.py', env)

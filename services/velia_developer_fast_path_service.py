@@ -301,6 +301,56 @@ def _estimate_cost(prompt: str, completion_tokens: int) -> float:
     return (prompt_tokens * input_rate + completion_tokens * output_rate) / 1_000_000.0
 
 
+def _merge_visible_overlaps(items: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
+    """Merge only overlapping, identical numbered lines from the same blob.
+
+    Operates *after* the existing budget selection, so no additional source
+    lines or permissions are introduced. A conflict or missing SHA means the
+    original windows stay separate. No model or repository/tool call.
+    """
+    merged: List[Dict[str, Any]] = []
+    for original in items:
+        current = dict(original)
+        sha = str(current.get("sha") or "")
+        def numbered(row):
+            start, end = int(row["start_line"]), int(row["end_line"])
+            lines = str(row["content"]).splitlines()
+            if len(lines) != end - start + 1:
+                return None
+            for n, line in enumerate(lines, start):
+                match = _NUMBERED_LINE_RE.match(line)
+                if not match or int(match.group(1)) != n:
+                    return None
+            return dict(zip(range(start, end + 1), lines))
+        if not sha:
+            merged.append(current)
+            continue
+        right = numbered(current)
+        if not right:
+            merged.append(current)
+            continue
+        for idx, previous in enumerate(merged):
+            if previous.get("path") != current.get("path") or str(previous.get("sha") or "") != sha:
+                continue
+            left = numbered(previous)
+            if not left:
+                continue
+            common = left.keys() & right.keys()
+            if not common or any(left[n] != right[n] for n in common):
+                continue
+            combined = {**left, **right}
+            merged[idx] = {
+                **previous,
+                "start_line": min(combined),
+                "end_line": max(combined),
+                "content": "\n".join(combined[n] for n in sorted(combined)),
+            }
+            break
+        else:
+            merged.append(current)
+    return merged
+
+
 def _pack_evidence(
     items: List[Dict[str, Any]],
     limit: int,
@@ -357,12 +407,28 @@ def _pack_evidence(
             break
         item = dict(source)
         item["content"] = content
+        item["start_line"] = start_line
         item["end_line"] = last_number
         visible_items.append(item)
         ranges.setdefault(path, []).append((start_line, last_number))
         chunks.append(chunk)
         used += len(chunk)
-    return "\n".join(chunks), visible_items, ranges
+    original = "\n".join(chunks)
+    merged = _merge_visible_overlaps(visible_items)
+    if len(merged) == len(visible_items):
+        return original, visible_items, ranges
+    compact = "\n".join(
+        f'FILE {item["path"]} [L{item["start_line"]}-L{item["end_line"]}]\n'
+        + item["content"] + "\nEND FILE\n" for item in merged
+    )
+    if len(compact) >= len(original):
+        return original, visible_items, ranges
+    compact_ranges: Dict[str, List[Tuple[int, int]]] = {}
+    for item in merged:
+        compact_ranges.setdefault(item["path"], []).append((int(item["start_line"]), int(item["end_line"])))
+    from services import velia_context_efficiency_service as efficiency
+    efficiency.log_savings("developer_overlap", efficiency.savings(len(original), len(compact)))
+    return compact, merged, compact_ranges
 
 
 def _final_prompt(project: Dict[str, Any], question: str, evidence: str, deep: bool) -> str:

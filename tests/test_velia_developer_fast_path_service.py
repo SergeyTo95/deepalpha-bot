@@ -435,3 +435,16 @@ def test_gateway_uses_compact_completion_cap_for_developer_repair(monkeypatch):
     assert fast.kimi_gateway._initial_completion_limit("velia_developer_fast_repair", 1024) == 1024
     monkeypatch.setenv("VELIA_DEVELOPER_FAST_REPAIR_MAX_COMPLETION_TOKENS", "768")
     assert fast.kimi_gateway._initial_completion_limit("velia_developer_fast_repair", 768) == 768
+
+
+def test_same_blob_overlap_compaction_preserves_each_visible_line():
+    def window(start, end, sha="same", changed=None):
+        return {"path": "a.py", "sha": sha, "start_line": start, "end_line": end,
+                "content": "\n".join(f"{n}: {changed if n == 5 and changed else 'code ' + str(n)}" for n in range(start, end + 1))}
+    evidence, items, ranges = fast._pack_evidence([window(1, 7), window(5, 10)], 3000)
+    assert len(items) == 1 and ranges == {"a.py": [(1, 10)]}
+    assert all(evidence.count(f"{n}: code {n}\n") == 1 for n in range(1, 11))
+    assert fast._validate_citations("claim [a.py:L2-L9]", ranges)[1] == []
+    for other in (window(5, 10, "different"), window(5, 10, changed="conflict"), window(5, 10, "")):
+        _, distinct, _ = fast._pack_evidence([window(1, 7), other], 3000)
+        assert len(distinct) == 2
