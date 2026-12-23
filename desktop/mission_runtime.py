@@ -10,6 +10,7 @@ from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 from desktop.mission_schema import MissionError,require,TOOLS,digest
 from desktop.account_routes import account_events,ERRORS
 from desktop.document_exports import export_document,MIME
+from desktop.mission_supervision import inspect_result
 
 TEXT_STEP_TIMEOUT=360
 HEARTBEAT_SECONDS=30
@@ -301,7 +302,11 @@ class MissionTools:
             data={'approved':True,'text':self.source(m,step)};evidence.update(kind='owner_review',approved_at=step['approved']['at'])
         else:raise MissionError()
         require(len(json.dumps(data,ensure_ascii=False))<=60000,'mission_result_too_large',502)
-        return {'kind':kind,'data':data,'evidence':evidence,**({'file':file} if file else {})}
+        result={'kind':kind,'data':data,'evidence':evidence,**({'file':file} if file else {})}
+        check=inspect_result(m,step,result)
+        require(check['status']!='invalid','mission_result_invalid',502)
+        evidence['supervision']=check
+        return result
 
 async def run_mission(store,user,mission,session,tools,authenticate):
     id,lease=mission['id'],mission['lease'];current=None;dispatched=False

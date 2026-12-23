@@ -137,3 +137,13 @@ test('a long ordinary comparison stays in chat, but an explicit background task 
   assert.equal(shouldRouteMission(query),true,query);
  }
 });
+
+test('supervision displays bounded real history, roles and non-semantic warnings without actions',async()=>dom(async()=>{
+  const m=mission();m.status='completed';m.steps=[{id:'s1',title:'Текст',role:'writer',tool:'text.draft',status:'completed',result:{kind:'draft',data:{text:'Текст [s9]'},evidence:{supervision:{status:'review',warnings:['unknown_source','semantic_review']}}}}];
+  m.supervision={roles:['writer'],model_steps:1,model_steps_done:1,search_steps:0,dispatches:1,history_available:true,history:[{step:'s1',status:'completed',at:1700000000}]};
+  const controller=new AbortController(),parent=new Element('div'),calls=[];
+  mountMissionCard(parent,{client:{get:()=>m,watch:()=>()=>{},subscribe:()=>()=>{},action:async(...args)=>calls.push(args),refresh:async()=>m},id,signal:controller.signal});
+  const text=nodes(parent).map(n=>n.textContent).join(' ');
+  for(const part of ['Команда и ход работы','Автор','Шаги с моделью: 1 из 1','не число API-запросов','неизвестный шаг','Последние события'])assert.ok(text.includes(part),part);
+  assert.equal(calls.length,0);controller.abort();
+}));

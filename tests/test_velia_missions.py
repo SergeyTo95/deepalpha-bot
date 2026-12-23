@@ -326,3 +326,46 @@ def test_draft_source_budget_fits_native_input_limit_and_marks_truncation():
         assert (await t.execute(SESSION,m,draft,noop))['data']['text']=='Сводка'
         assert len(observed[0])<=11500 and '"truncated": true' in observed[0]
     asyncio.run(scenario())
+
+
+def test_supervision_tracks_real_transitions_without_replay_or_payloads(store):
+    async def scenario():
+        m=create(store,plan(step(),step('notebook.save','s2',source_step='s1',title='Приватный текст')))
+        t=FakeTools(fail='s2')
+        failed=await run(store,m,t)
+        snapshot=store.public(failed)['supervision']
+        assert snapshot['roles']==['writer','records']
+        assert snapshot['dispatches']==2 and snapshot['model_step_dispatches']==1
+        assert snapshot['model_steps']==snapshot['model_steps_done']==1
+        assert any(e.get('step')=='s2' and e['status']=='failed' for e in snapshot['history'])
+        assert 'Приватный текст' not in json.dumps(snapshot,ensure_ascii=False)
+        assert store.public(store.detail(7,m['id']))['supervision']==snapshot
+        assert 'supervision' not in store.public(failed,summary=True)
+        t.fail=None
+        done=await run(store,failed,t)
+        assert done['status']=='completed'
+        assert store.public(done)['supervision']['dispatches']==3
+        assert store.public(done)['supervision']['model_step_dispatches']==1
+        assert t.calls==['s1','s2','s2']
+    asyncio.run(scenario())
+
+
+def test_supervision_independent_structure_and_receipt_checks():
+    from desktop.mission_supervision import inspect_result
+    earlier={'id':'s1','status':'completed','result':{'kind':'data'}}
+    current={'id':'s2','tool':'text.draft'}
+    result={'data':{'text':'Вывод [s1], неподтверждённое [s9]'},'evidence':{}}
+    check=inspect_result({'steps':[earlier,current]},current,result)
+    assert check=={'status':'review','warnings':['unknown_source','semantic_review']}
+    result['data']['text']='Без ссылки'
+    assert 'missing_source_links' in inspect_result({'steps':[earlier,current]},current,result)['warnings']
+    result['data']['text']=' '
+    assert inspect_result({'steps':[earlier,current]},current,result)['status']=='invalid'
+    assert inspect_result({}, {'tool':'gmail.draft'}, {'data':{'draft_id':'id','sent':True},'evidence':{}})['status']=='invalid'
+    assert inspect_result({}, {'tool':'web.search'}, {'data':{'results':[]},'evidence':{}})['warnings']==['no_search_results']
+    content=b'%PDF-test'
+    sha=hashlib.sha256(content).hexdigest()
+    result={'file':base64.b64encode(content).decode(),'data':{'format':'pdf','bytes':len(content),'sha256':sha},'evidence':{'sha256':sha}}
+    assert inspect_result({}, {'tool':'document.export'}, result)['status']=='checked'
+    result['data']['sha256']='0'*64
+    assert inspect_result({}, {'tool':'document.export'}, result)['status']=='invalid'

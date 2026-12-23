@@ -12,6 +12,7 @@ import uuid
 from cryptography.fernet import Fernet, InvalidToken
 from desktop.guest_store import GuestStore
 from desktop.mission_schema import MissionError,require,validate_plan,timezone,MODELS,TOOLS,digest,text
+from desktop.mission_supervision import state_snapshot,record_transitions,public_supervision,ROLES
 
 ACTIVE={'queued','planning','running','pausing','cancelling'}
 NOTICE_STATES={'completed','awaiting_approval','waiting_input','failed','interrupted','uncertain'}
@@ -38,6 +39,7 @@ class MissionStore(GuestStore):
                 doc=json.loads(self.cipher.decrypt(cur.fetchone()[0].encode()));require(doc.get('owner')==owner,'mission_storage_unavailable',503)
                 before=json.dumps(doc,ensure_ascii=False)
                 previous={m['id']:m['status'] for m in doc['missions']}
+                previous_steps={m['id']:state_snapshot(m) for m in doc['missions']}
                 for m in doc['missions']:
                     if m['status'] in ACTIVE and m.get('lease_until',0)<self.clock():
                         running=next((s for s in m['steps'] if s['status']=='running'),None)
@@ -49,6 +51,7 @@ class MissionStore(GuestStore):
                         if notice['delivery']=='sending' and notice.get('_sending_at',0)+30<self.clock():notice['delivery']='unknown'
                 result=change(doc) if change else doc
                 for m in doc['missions']:
+                    record_transitions(m,previous_steps.get(m['id']),self.clock())
                     if m['status'] in NOTICE_STATES and previous.get(m['id'])!=m['status']:
                         notices=m.setdefault('notices',[])
                         notices.append({'id':str(uuid.uuid5(uuid.UUID(m['id']),m['status']+':'+str(m['revision']))),'task_status':m['status'],'at':self.clock(),'read':False,'delivery':'pending'})
@@ -282,7 +285,7 @@ class MissionStore(GuestStore):
             step=next(s for s in m['steps'] if s['id']==step_id)
             if m['status']!='running':
                 step['status']='pending';m.update(status='paused' if m['status']=='pausing' else 'cancelled',lease=None,lease_until=0);return False
-            step['dispatched']=True;return True
+            step['dispatched']=True;step['dispatch_count']=step.get('dispatch_count',0)+1;return True
         return self.checkpoint(user,id,lease,change)
     def approve(self,user,id,revision,token,*,refresh=False):
         def change(doc):
@@ -312,10 +315,14 @@ class MissionStore(GuestStore):
     @staticmethod
     def public(m,*,summary=False):
         value=deepcopy(m)
+        value.pop('history',None)
+        if not summary:value['supervision']=public_supervision(m)
         for k in ('lease','lease_until','conversation_id','request_id','request_hash','notices','context','last_answer','original_goal','game_revision','game_shares','revision_text'):value.pop(k,None)
         for step in value['steps']:
             step.pop('approved',None)
             step.pop('dispatched',None)
+            step.pop('dispatch_count',None)
+            if not summary:step['role']=ROLES.get(step['tool'],'review')
             if summary:step.pop('result',None);step.pop('arguments',None);step.pop('approval',None)
             elif step.get('result'):
                 step['result'].pop('file',None)

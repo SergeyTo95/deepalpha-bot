@@ -5,6 +5,28 @@ import {openArtifact} from './artifacts.mjs';
 const node=(tag,text,className)=>{const e=document.createElement(tag);if(text!==undefined)e.textContent=text;if(className)e.className=className;return e;};
 const button=(text,action)=>{const e=node('button',text);e.type='button';e.onclick=action;return e;};
 const active=activeMission;
+const roleNames={finance:'Финансы',records:'Память и записи',workspace:'Рабочие сервисы',research:'Исследователь',writer:'Автор',builder:'Создатель файлов и игр',review:'Согласование'};
+const checkNames={semantic_review:'Смысл и факты нужно проверить.',unknown_source:'В тексте есть ссылка на неизвестный шаг.',missing_source_links:'В тексте не указаны ссылки на полученные результаты.',no_search_results:'Поиск не вернул источников.'};
+const stepStates={pending:'Ожидает',running:'Выполняется',completed:'Готово',awaiting_approval:'Нужно подтверждение',failed:'Не выполнен',uncertain:'Результат не подтверждён'};
+function supervisionPanel(m){
+  const s=m.supervision;if(!s)return null;
+  const box=node('details');box.append(node('summary','Команда и ход работы'));
+  box.append(node('p','Координатор распределяет шаги последовательно. Роли используют существующие инструменты и выбранную модель, без запуска отдельной команды моделей.','notebook-hint'));
+  const roles=(s.roles||[]).map(r=>roleNames[r]).filter(Boolean);
+  if(roles.length)box.append(node('p','Команда · '+roles.join(' · ')));
+  if(!m.needs_plan)box.append(node('p','Шаги с моделью: '+s.model_steps_done+' из '+s.model_steps+' · Поиск: '+s.search_steps));
+  if(s.history_available)box.append(node('small','Запусков шагов: '+s.dispatches+'. Это не число API-запросов и не стоимость. Оплата по действующим правилам модели.'));
+  box.append(node('p','Автопроверка структуры и подтверждений не расходует токены. Она не подтверждает истинность текста.','notebook-hint'));
+  const history=node('ol');
+  for(const e of (s.history||[]).slice(-20).reverse()){
+    const step=e.step&&m.steps.find(x=>x.id===e.step),status=e.step?stepStates[e.status]:MISSION_LABELS[e.status];
+    if(!status||!Number.isFinite(e.at))continue;
+    history.append(node('li',new Date(e.at*1000).toLocaleString()+' · '+(step?step.title+' · ':'')+status));
+  }
+  if(s.history?.length)box.append(node('strong','Последние события'),history);
+  else box.append(node('small','История появится при следующем изменении состояния.'));
+  return box;
+}
 const meetingBrief = {
   title: 'Брифинг к встречам',
   goal: 'Проверь мой Google Календарь на завтра по часовому поясу устройства. ' +
@@ -56,11 +78,15 @@ export function mountMissionCard(parent,{client,id,signal,toast=()=>{},remind,op
       form.onsubmit=async e=>{e.preventDefault();if(working||!input.value.trim())return;working=true;submit.disabled=true;if(previous!==input.value.trim()){key=crypto.randomUUID();previous=input.value.trim();}try{await client.answer(m,input.value.trim(),key);}catch(error){toast(error.message);}finally{working=false;signature='';draw();}};root.append(form);
     }
     const done=m.steps.filter(s=>s.status==='completed').length;root.append(node('p',(m.needs_plan&&!m.steps.length?'План ещё не составлен':done+' из '+m.steps.length+' шагов')+' · '+({'velia-flash':'Flash','velia-quantum':'Quantum','velia-pro':'PRO'}[m.model]||'VELIA'),'notebook-hint'));
+    const supervision=supervisionPanel(m);if(supervision)root.append(supervision);
     if(client.status?.())root.append(node('p','Не удалось обновить состояние. Показан последний полученный результат.','feature-notice'));
     const steps=node('ol',undefined,'mission-steps');
     for(const step of m.steps){
       const row=node('li');const label=step.status==='completed'?(step.result?.kind==='draft'?'Черновик готов':'Готово'):({pending:'Ожидает',running:'Выполняется',awaiting_approval:'Нужно подтверждение',failed:'Не выполнен',uncertain:'Нужно проверить результат'})[step.status]||step.status;
-      row.append(node('strong',step.title),node('small',label));
+      row.append(node('strong',step.title),node('small',label+(roleNames[step.role]?' · '+roleNames[step.role]:'')));
+      const check=step.result?.evidence?.supervision;
+      if(check?.status==='checked')row.append(node('small','Автопроверка структуры пройдена.'));
+      else if(check?.status==='review')for(const warning of check.warnings||[])if(checkNames[warning])row.append(node('p',checkNames[warning],'notebook-hint'));
       if(step.error)row.append(node('p',missionError(step.error),'feature-notice'));
       if(step.result){
         if(step.result.kind==='game'){
