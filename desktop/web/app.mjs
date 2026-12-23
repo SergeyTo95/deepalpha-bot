@@ -526,6 +526,7 @@ secretaryModel:(messages,signal)=>{
 function refreshSiteLocale(locale,device=false,remember=false){
   applyLocale(locale,{device,remember});
   featureMenu.localize();
+  syncAgentModeControls();
   if(!profile)$('account-label').textContent=uiText('signin');
 }
 async function updateSiteLocale(value){
@@ -662,7 +663,25 @@ function syncModelControls() {
   $("home-voice-open").disabled = own;
   $("attach").disabled = busy || own;
   $("attachment-input").disabled = busy || own;
-  $("agent-toggle").disabled = busy || own || !profile?.browser_agent;
+  syncAgentModeControls();
+}
+function syncAgentModeControls(){
+  const chat=current(),available=!!profile?.browser_agent&&!chat?.nutritionCenter&&!chat?.medicalNoSearch;
+  const started=!!(chat?.messages?.length||chat?.topics?.length||legacyTopic||
+    companyChatLink?.chatId===currentId&&currentId||siteChatLink?.chatId===currentId&&currentId);
+  const controls=$('agent-mode-controls'),choices=$('agent-mode-choices'),toggle=$('agent-toggle');
+  const chatLabel=({ar:'دردشة',de:'Chat',en:'Chat',es:'Chat',fr:'Chat',hi:'चैट',id:'Chat',it:'Chat',ja:'チャット',ko:'채팅',nl:'Chat',pl:'Czat',pt:'Chat',ru:'Чат',tr:'Sohbet',uk:'Чат',vi:'Chat',zh:'聊天'})[uiLocale()]||'Chat';
+  const disabled=busy||model===EXTERNAL_MODEL||!available;
+  controls.hidden=!available;choices.hidden=started;toggle.hidden=!started;
+  $('mode-chat').textContent=chatLabel;$('mode-chat').disabled=disabled;
+  $('mode-agent').disabled=disabled;
+  $('mode-chat').setAttribute('aria-pressed',String(!agentMode));
+  $('mode-agent').setAttribute('aria-pressed',String(agentMode));
+  toggle.disabled=disabled;toggle.setAttribute('aria-checked',String(agentMode));
+  toggle.classList.toggle('active',agentMode);
+  $('agent-mode-label').textContent=agentMode?'Agent':chatLabel;
+  const title=uiLocale()==='ru'?'Переключить Чат / Agent':'Switch Chat / Agent';
+  toggle.title=title;controls.setAttribute('aria-label',title);choices.setAttribute('aria-label',title);
 }
 function updateExternalModel(value) {
   externalModel = value || null;
@@ -709,14 +728,7 @@ function setAgentMode(value, preserveChat=false) {
   }
   agentMode = enabled;
   mascot.agent(enabled);
-  const button = $("agent-toggle");
-  button.hidden = !profile?.browser_agent;
-  button.classList.toggle("active", enabled);
-  button.setAttribute("aria-pressed", String(enabled));
-  button.title = enabled
-    ? "Agent включён · выбранная модель ведёт задачу, Agent выполняет действия в браузере"
-    : "VELIA Agent Core · действия на сайтах";
-  button.querySelector("span:last-child").textContent = enabled ? "AGENT ON" : "AGENT";
+  syncAgentModeControls();
   $("model-button").disabled = busy;
   $("flash-description").textContent = enabled ? "Быстрые ответы и действия на сайтах через VELIA Agent Core" : "Быстрые ответы, повседневные вопросы и живой разговор";
   setModel(model);
@@ -1233,6 +1245,7 @@ function render() {
     companyLink = companyChatLink?.account===profile?.account&&companyChatLink?.chatId===currentId?companyChatLink:null,
     siteLink = siteChatLink&&siteChatLink.account===profile?.account&&siteChatLink.chatId===currentId?siteChatLink:null,
     nonempty = !!(chat?.messages.length || topics.length || legacyTopic || companyLink || siteLink);
+  syncAgentModeControls();
   $("nutrition-info").hidden = !chat?.nutritionCenter;
   for(const id of ["chat-share","chat-collaborate","chat-project","chat-reminder","chat-schedule"]){$(id).hidden=!!chat?.nutritionCenter;}
   $("welcome").hidden = nonempty || !!chat?.nutritionCenter;
@@ -1624,6 +1637,8 @@ async function openChat(chat, background = false) {
   currentId = chat.id;
   if(chat.nutritionCenter){setAgentMode(false,true);if(model===EXTERNAL_MODEL)setModel(lastVeliaModel);}
   if (!background) {
+    if(!chat.remote&&chat.agent===true&&!chat.nutritionCenter&&!chat.medicalNoSearch){setModel('velia-flash');setAgentMode(true,true);}
+    else if(agentMode)setAgentMode(false,true);
     if (chat.externalModel && chat.externalModel === externalModel) {
       setAgentMode(false, true);
       setModel(EXTERNAL_MODEL);
@@ -1749,6 +1764,7 @@ async function applyProfile(value) {
       toast('Защищённое хранилище недоступно. Загружаю облачную историю.');
     }
     if (!current()) currentId = null;
+    else {const localAgent=!current().remote&&current().agent===true&&!current().nutritionCenter&&!current().medicalNoSearch;if(localAgent)setModel('velia-flash');setAgentMode(localAgent,true);}
     for (const chat of chats)
       for (const m of chat.messages)
         if (m.pending) {
@@ -1810,7 +1826,7 @@ function applyGuest(value) {
   if(changed)recordProductEvent('visit');
   internetAvailable = !!value.web_search;
   setAgentMode(false);
-  $("agent-toggle").hidden = true;
+  $("agent-mode-controls").hidden = true;
   storageKey = "velia-web-guest-v1:" + value.account;
   if (changed) {
     notebook.lock();localHistory.lock(); chats = []; currentId = null;
@@ -2881,14 +2897,20 @@ $("search").oninput = renderHistory;
 $("menu").onclick = () => sidebar(!$("sidebar").classList.contains("open"));
 $("scrim").onclick = () => sidebar(false);
 $("theme").onclick = () => setTheme(theme === "dark" ? "light" : "dark");
-$("agent-toggle").onclick = () => {
-  if(current()?.nutritionCenter){toast("В нутрициологическом центре используется только личный диалог.");return;}
+function chooseChatMode(enabled){
+  if(busy||model===EXTERNAL_MODEL||enabled===agentMode)return;
+  if(current()?.nutritionCenter||current()?.medicalNoSearch){toast("В этом разделе используется только личный диалог.");return;}
   if (!profile) { openAuth(); return; }
   if (!profile.browser_agent) { toast("Browser Agent пока недоступен."); return; }
-  if(!agentMode&&selectedFiles.length){toast('Сначала отправь или убери прикреплённые файлы.');return;}
-  setAgentMode(!agentMode);
+  if(enabled&&selectedFiles.length){toast('Сначала отправь или убери прикреплённые файлы.');return;}
+  const previous=currentId;
+  setAgentMode(enabled);
+  if(previous&&!currentId&&agentMode===enabled)toast(uiLocale()==='ru'?'Открыт новый диалог; предыдущий сохранён.':'New conversation opened; previous chat is saved.');
   $("prompt").focus();
-};
+}
+$("agent-toggle").onclick = () => chooseChatMode(!agentMode);
+$("mode-chat").onclick = () => chooseChatMode(false);
+$("mode-agent").onclick = () => chooseChatMode(true);
 $("model-button").onclick = () => {
   const open = $("model-menu").hidden;
   $("model-menu").hidden = !open;

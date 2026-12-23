@@ -85,9 +85,18 @@
               aria-expanded="false"
             >
               <span data-icon="menu"></span></button
-            ><span class="space-label"
-              ><span class="status-dot"></span>Личное пространство</span
-            >
+            ><div class="space-label">
+              <span class="workspace-caption"><span class="status-dot"></span><span data-en="Personal workspace">Личное пространство</span></span>
+              <div id="agent-mode-controls" class="agent-mode-controls" hidden aria-label="Режим диалога">
+                <div id="agent-mode-choices" class="agent-mode-choices" role="group" aria-label="Режим нового диалога">
+                  <button id="mode-chat" type="button" aria-pressed="true">Чат</button>
+                  <button id="mode-agent" type="button" aria-pressed="false">Agent</button>
+                </div>
+                <button type="button" class="agent-toggle" id="agent-toggle" role="switch" aria-checked="false" aria-label="Agent" hidden>
+                  <span id="agent-mode-label">Чат</span><span class="agent-mode-track" aria-hidden="true"></span>
+                </button>
+              </div>
+            </div>
           </div>
           <div class="topbar-actions">
             <button id="chat-tools" class="icon-button" aria-label="Действия с диалогом">⋯</button>
@@ -262,16 +271,6 @@
                   </button>
                 </div>
               </div>
-              <button
-                type="button"
-                class="agent-toggle"
-                id="agent-toggle"
-                aria-pressed="false"
-                title="VELIA Agent Core · браузерные действия через Flash"
-                hidden
-              >
-                <span data-icon="browser"></span><span>AGENT</span>
-              </button>
               <span class="input-hint">Shift + Enter — новая строка</span
               ><button
                 type="submit"

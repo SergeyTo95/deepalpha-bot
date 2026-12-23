@@ -2666,3 +2666,35 @@ dialog::backdrop {
 .travel-card>details>summary{padding:9px 2px;cursor:pointer}
 .travel-card>details>.travel-card{margin:6px 0 0}
 @media(max-width:420px){.travel-card{gap:8px;border-radius:14px;padding:11px}.travel-card .travel-route{padding:10px;gap:7px}.travel-card .travel-option,.travel-card .travel-day,.travel-card .travel-cost,.travel-card .travel-transfer{padding:10px;gap:7px}.travel-card .mission-file{min-height:44px}}
+
+/* Conversation mode belongs in the header, not in the input toolbar. */
+.space-label .workspace-caption{display:inline-flex;align-items:center;gap:7px;min-width:0}
+.space-label:has(.agent-mode-controls:not([hidden])) .workspace-caption{display:none}
+.agent-mode-controls,.agent-mode-choices{display:flex;align-items:center;min-width:0;gap:2px}
+.agent-mode-controls[hidden],.agent-mode-choices[hidden],.agent-mode-controls .agent-toggle[hidden]{display:none}
+.agent-mode-choices{padding:3px;border-radius:10px;border:1px solid var(--border);background:var(--surface)}
+.agent-mode-choices>button{min-height:34px;padding:0 9px;border:0;border-radius:7px;font-size:12px;font-weight:600;color:var(--soft);white-space:nowrap}
+.agent-mode-choices>button[aria-pressed="true"]{background:var(--strong);color:var(--on)}
+.agent-mode-choices>button:disabled,.agent-mode-controls .agent-toggle:disabled{opacity:.45;cursor:default}
+.agent-mode-controls .agent-toggle{height:38px;padding:0 9px;border-radius:10px;gap:7px;font-size:12px;letter-spacing:0;color:var(--text);background:var(--surface);border:1px solid var(--border)}
+.agent-mode-controls .agent-toggle.active{background:var(--surface);color:var(--text);border-color:var(--border)}
+.agent-mode-track{width:27px;height:16px;border-radius:999px;position:relative;flex:none;background:var(--hover);border:1px solid var(--border)}
+.agent-mode-track::after{content:"";position:absolute;width:10px;height:10px;border-radius:50%;inset-block-start:2px;inset-inline-start:2px;background:var(--soft)}
+.agent-mode-controls .agent-toggle[aria-checked="true"] .agent-mode-track{background:var(--strong);border-color:var(--strong)}
+.agent-mode-controls .agent-toggle[aria-checked="true"] .agent-mode-track::after{inset-inline-start:13px;background:var(--on)}
+.agent-mode-controls button:focus-visible{outline:2px solid var(--text);outline-offset:2px}
+.main:has(#feature-view:not([hidden])) .agent-mode-controls{display:none}
+.main:has(#feature-view:not([hidden])) .space-label .workspace-caption{display:inline-flex}
+@media(max-width:520px){
+ .topbar-left.has-velia-mascot .space-label:has(.agent-mode-controls:not([hidden])){overflow:visible;white-space:normal}
+ .agent-mode-choices>button{padding-inline:7px;min-height:34px;font-size:11px}
+ .agent-mode-controls .agent-toggle{font-size:11px;padding-inline:7px}
+}
+@media(max-width:360px){
+ .topbar{padding-inline:8px}
+ .topbar-left.has-velia-mascot{gap:4px}
+ .topbar-left.has-velia-mascot .velia-mascot-compact{width:34px;height:34px;flex-basis:34px}
+ .topbar-actions{gap:2px}
+ .topbar .icon-button{width:32px;height:36px}
+ .agent-mode-choices>button{padding-inline:5px;font-size:11px}
+}
