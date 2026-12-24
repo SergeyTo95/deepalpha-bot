@@ -847,8 +847,12 @@ def run_due_once(worker_id: str) -> Optional[Dict[str, Any]]:
     if not watch:
         return None
     try:
+        uid=_watch_owner(watch["id"])
+        from services.velia_plan_policy import denied
+        reason=denied(uid,"research_autonomy")
+        if reason: raise projects.ProjectError(reason,403)
         return scan_review(
-            _watch_owner(watch["id"]),
+            uid,
             watch["review_id"],
             trigger_kind="scheduled",
         )

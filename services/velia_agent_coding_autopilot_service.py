@@ -942,6 +942,11 @@ def _mission_policy(mission: Mapping[str, Any]) -> Dict[str, Any]:
 def _execute_claimed(run: Mapping[str, Any]) -> Dict[str, Any]:
     user_id = int(run.get("user_id") or 0)
     run_id = str(run.get("run_id") or "")
+    from services.velia_plan_policy import denied
+    reason=denied(user_id,"it_autopilot")
+    if reason:
+        _transition(run,"blocked",error_code=reason,finished=True)
+        return {"run_id":run_id,"status":"blocked","error_code":reason}
     task = get_task(user_id, str(run.get("task_id") or ""))
     mission = get_mission(user_id, str(run.get("mission_id") or ""))
     if mission.get("status") != "active":

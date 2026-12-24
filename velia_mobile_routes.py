@@ -252,6 +252,10 @@ def setup_velia_mobile_routes(
             return _json_response({"ok": False, "error": "unauthorized"}, status=401)
         user_id = int(auth["user_id"])
         user = get_user(user_id) or {}
+        from services import velia_plan_policy as plan
+        rights=await asyncio.to_thread(plan.for_user,user_id,display_only=True)
+        premium=rights["actions"]["premium_models"]
+        scheduled=rights["actions"]["scheduled_tasks"]
         return _json_response(
             {
                 "ok": True,
@@ -273,8 +277,10 @@ def setup_velia_mobile_routes(
                     **public_capability(),
                     **quantum_capability(),
                     **(free_models.public_capability() if free_models.enabled() else {}),
-                    **({'chat_background_tasks': True} if background_enabled() else {}),
-                    **({'chat_background_agent': True} if background_enabled() and background_agent_configuration() else {}),
+                    **({} if premium else {"chat_quantum":False,"chat_quantum_attachments":False,"chat_quantum_native_tools":False,"chat_pro_free":False}),
+                    **({'chat_background_tasks': True} if background_enabled() and scheduled else {}),
+                    **({'chat_background_agent': True} if background_enabled() and scheduled and background_agent_configuration() else {}),
+                    **({"plan_access":rights} if rights["enforced"] else {}),
                     "debug_usage": is_debug_usage_enabled_for_user(user_id),
                     **({"owner_console": True} if is_admin_user(user_id) else {}),
                 },
@@ -460,6 +466,8 @@ def setup_velia_mobile_routes(
         handle_messages_send,
     )
     app.router.add_get("/mobile-api/v1/usage", handle_usage)
+    from services.velia_plan_policy import install_middleware
+    install_middleware(app,_require_mobile_auth)
     from services.velia_chat_topic_routes import setup_chat_topic_routes
     setup_chat_topic_routes(app, _require_mobile_auth, _mobile_api_available)
     from services.velia_nutrition_routes import setup_routes as setup_nutrition_routes

@@ -195,6 +195,10 @@ def install(chat_module: Any) -> None:
     ) -> Dict[str, Any]:
         if chat_mode not in {"pro", "flash", "quantum"}:
             return {"ok": False, "error": "invalid_chat_mode"}
+        if chat_mode in {"pro","quantum"}:
+            from services.velia_plan_policy import denied
+            reason=denied(user_id,"premium_models")
+            if reason: return {"ok":False,"error":reason}
         if free_models.enabled() and free_models.configuration(chat_mode, voice=voice_turn) is None:
             return {"ok":False, "error":chat_mode + "_unavailable"}
         if chat_mode == "flash" and not flash.available():

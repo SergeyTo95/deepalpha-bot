@@ -346,6 +346,11 @@ def execute_claimed(run: Dict[str, Any], worker: str) -> Dict[str, Any]:
     }
 
     try:
+        from services.velia_plan_policy import denied
+        reason=denied(user_id,"research_autonomy")
+        if reason:
+            return _finish(run_id,user_id,worker,status="failed",completed_iterations=completed,
+                           stop_reason=reason,summary=summary,error_code=reason)
         mission = center.get_mission(user_id, mission_id)
         if mission["status"] in {"blocked", "cancelled", "completed"}:
             return _finish(

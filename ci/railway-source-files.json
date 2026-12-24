@@ -1023,6 +1023,7 @@
   "tests/test_velia_owner_diagnostics.py",
   "tests/test_velia_payment_foundation.py",
   "tests/test_velia_payment_observability.py",
+  "tests/test_velia_plan_access.py",
   "tests/test_velia_plugin_router_limits.py",
   "tests/test_velia_plugin_service.py",
   "tests/test_velia_privacy_shield.py",

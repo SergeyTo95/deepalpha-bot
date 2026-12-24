@@ -706,6 +706,10 @@ def plan_job(
     goal: str,
     on_progress: Optional[Callable[[str, Dict[str, Any]], None]] = None,
 ) -> Dict[str, Any]:
+    from services.velia_plan_policy import denied
+    reason=denied(user_id,"it_reviews")
+    if reason:
+        raise DeveloperCodingError(reason,status=403 if reason=="plan_upgrade_required" else 503)
     if not coding_enabled():
         raise DeveloperCodingError("developer_coding_disabled", status=403)
     normalized_goal = re.sub(r"\s+", " ", str(goal or "").strip())
@@ -1129,6 +1133,10 @@ def execute_job(
     project: Dict[str, Any],
     on_progress: Optional[Callable[[str, Dict[str, Any]], None]] = None,
 ) -> Dict[str, Any]:
+    from services.velia_plan_policy import denied
+    reason=denied(user_id,"it_reviews")
+    if reason:
+        raise DeveloperCodingError(reason,status=403 if reason=="plan_upgrade_required" else 503)
     if not coding_enabled():
         raise DeveloperCodingError("developer_coding_disabled", status=403)
     job = active_job(user_id, conversation_id)

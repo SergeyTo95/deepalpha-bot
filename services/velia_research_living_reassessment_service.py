@@ -1050,6 +1050,9 @@ def execute_claimed(run: Dict[str, Any], worker_id: str) -> Dict[str, Any]:
     if not row:
         raise projects.ProjectError("research_living_reassessment_lease_lost", 409)
     try:
+        from services.velia_plan_policy import denied
+        reason=denied(user_id,"research_autonomy")
+        if reason: raise projects.ProjectError(reason,403)
         return _execute(user_id, _run_row(row))
     except Exception as exc:
         code = getattr(exc, "code", "research_living_reassessment_internal_error")

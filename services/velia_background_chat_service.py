@@ -26,6 +26,9 @@ def enabled():
 
 
 def allowed(user, mode):
+    from services.velia_plan_policy import denied
+    reason=denied(user,"scheduled_tasks")
+    if reason: raise JobError(reason,403 if reason=="plan_upgrade_required" else 503)
     if not enabled() or not chat.is_velia_chat_enabled_for_user(user) or free.configuration(mode) is None:
         raise JobError('background_tasks_unavailable', 503)
     if mode == 'pro':

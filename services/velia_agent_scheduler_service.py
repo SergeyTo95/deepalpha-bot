@@ -722,6 +722,11 @@ def _execute_claimed(item: Mapping[str, Any]) -> Dict[str, Any]:
         )
     job: Dict[str, Any] = {}
     try:
+        from services.velia_plan_policy import denied
+        reason=denied(user_id,"scheduled_tasks")
+        if reason:
+            _finish_run(run_id,schedule_id,user_id,status="failed",error_code=reason)
+            return {"run_id":run_id,"status":"failed","error_code":reason}
         job = runtime.plan_job(
             user_id,
             str(item.get("instruction") or "Scheduled VELIA task"),

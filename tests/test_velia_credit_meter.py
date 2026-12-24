@@ -260,3 +260,25 @@ def test_treasury_income_native_postgres_matches_only_finalized_sales(database):
     assert income.record_day(7,day,1,(1499,1039,0,100,50,20,40,20),connect=connect)
     updated=income.report("today",connect)
     assert updated["verified_days"]==1 and updated["reconciled_net_cents"]==2308
+
+
+def test_plan_access_uses_verified_native_postgres_entitlements(database,monkeypatch):
+    if not os.getenv("VELIA_METER_TEST_DATABASE_URL"):
+        pytest.skip("Native PostgreSQL entitlement test runs in Railway CI")
+    from services import velia_plan_policy as policy
+    from db import database as database_module
+    conn=database()
+    with conn:
+        with conn.cursor() as cur:
+            cur.execute("""CREATE TABLE velia_user_commercial_state(user_id bigint,plan_code text,subscription_until timestamptz)""")
+            cur.execute("""CREATE TABLE velia_creem_subscriptions(id text,user_id bigint,plan text,status text,period_end bigint)""")
+            cur.execute("""CREATE TABLE velia_creem_charges(subscription_id text,period_end bigint,revoked bigint,credits bigint)""")
+            cur.execute("INSERT INTO velia_user_commercial_state VALUES (101,'plus',NOW()+INTERVAL '1 day'),(102,'max',NOW()-INTERVAL '1 day')")
+            cur.execute("INSERT INTO velia_creem_subscriptions VALUES ('fixture',101,'pro','active',EXTRACT(EPOCH FROM NOW()+INTERVAL '2 days')::bigint),('refunded',102,'max','active',EXTRACT(EPOCH FROM NOW()+INTERVAL '2 days')::bigint)")
+            cur.execute("INSERT INTO velia_creem_charges VALUES ('fixture',EXTRACT(EPOCH FROM NOW()+INTERVAL '2 days')::bigint,0,3000),('refunded',EXTRACT(EPOCH FROM NOW()+INTERVAL '2 days')::bigint,6500,6500)")
+    conn.close()
+    def connect():
+        c=database();c.commit();return c
+    monkeypatch.setattr(database_module,"get_connection",connect)
+    assert policy.verified_plan(101)==("pro",True)
+    assert policy.verified_plan(102)==("free",True)
