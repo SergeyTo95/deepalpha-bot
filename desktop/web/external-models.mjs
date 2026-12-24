@@ -59,7 +59,7 @@ export async function mountExternalModelSettings(parent, {request, update, signa
   catalogLink.rel = "noopener noreferrer";
   actions.append(save, remove);
   form.append(keyLabel, modelLabel, actions, catalogLink,
-    field("p", "Переписка в чате со своей моделью передаётся OpenRouter и поставщику модели. Они списывают расходы на генерацию с твоего API-аккаунта.", "feature-notice"));
+    field("p", "Переписка в чате со своей моделью передаётся OpenRouter и поставщику модели. Они списывают расходы на генерацию с твоего API-аккаунта. Тариф и скидки за сервис Велии смотри в «Баланс и использование» → «Свои модели».", "feature-notice"));
   parent.append(form);
 
   let saved = null, catalogReady = false;

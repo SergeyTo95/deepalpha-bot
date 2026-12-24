@@ -9,3 +9,5 @@
 .deepalpha-journal-counts dd{margin:2px 0 0;font-size:22px;font-weight:700}
 .deepalpha-journal-table{width:100%;border-collapse:collapse;font-size:13px}
 .deepalpha-journal-table :is(th,td){text-align:start;padding:7px 8px;border-bottom:1px solid var(--line);vertical-align:top}
+
+.pricing-model-detail{border:1px solid var(--line);border-radius:14px;padding:0 16px;margin:10px 0}.pricing-model-detail summary{cursor:pointer;padding:13px 0;font-weight:650}.pricing-model-detail[open]{padding-bottom:14px}.pricing-model-detail[open] summary{border-bottom:1px solid var(--line)}.pricing-model-detail summary:focus-visible{outline:2px solid var(--accent);outline-offset:3px}.model-tariff-list{margin:10px 0}

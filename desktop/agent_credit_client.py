@@ -18,6 +18,7 @@ def enabled():
     return os.getenv("VELIA_AGENT_CREDIT_ENABLED","").lower() in {"1","true","yes","on"}
 
 class Admission:
+    PATH="/internal/velia-credit/agent/"
     def __init__(self,owner,source):
         if type(owner) is not int or not 0<owner<2**63 or source not in {"gateway","browser"}:
             raise MeterError("credit_meter_unavailable")
@@ -30,7 +31,7 @@ class Admission:
         data={"owner":self.owner,"ref":self.ref,**data}
         try:
             async with ClientSession(timeout=ClientTimeout(total=8,connect=3),cookie_jar=DummyCookieJar(),trust_env=False) as client:
-                async with client.post(ORIGIN+"/internal/velia-credit/agent/"+operation,json=data,headers={
+                async with client.post(ORIGIN+self.PATH+operation,json=data,headers={
                     "Authorization":"Bearer "+key,"X-Velia-Meter-Source":self.source},allow_redirects=False) as response:
                     raw=await response.content.read(4097)
                     if len(raw)>4096:raise ValueError()
@@ -70,3 +71,37 @@ class Admission:
                 await self.call("finish",{"success":success is True});return
             except MeterError: pass
         LOG.warning("VELIA_AGENT_METER_SETTLEMENT_UNAVAILABLE")
+
+
+class ByokAdmission(Admission):
+    """One gateway-authenticated flat service admission; no provider data."""
+    PATH="/internal/velia-credit/byok/"
+
+    def __init__(self,owner):
+        super().__init__(owner,"gateway")
+
+    async def reserve(self):
+        if self.started or self.finished or self.exempt:
+            raise MeterError("operation_conflict",409)
+        result=await self.call("reserve",{})
+        if result.get("preview") is True or result.get("exempt") is True:
+            self.exempt=True
+            return
+        if result.get("reserved") is not True:
+            raise MeterError("credit_meter_unavailable")
+        self.started=True
+
+    async def finish(self,success):
+        if not self.started or self.finished:return
+        self.finished=True
+        for _ in range(2):
+            try:
+                result=await self.call("finish",{"success":success is True})
+                if result.get("state") in ({"settled","unpriced"} if success else {"released","settled","unpriced"}):
+                    return
+            except MeterError:pass
+        LOG.warning("VELIA_BYOK_METER_SETTLEMENT_UNAVAILABLE")
+        if success:
+            # No [DONE] completion unless the idempotent ledger transition is
+            # confirmed. Never retry the user's external model request.
+            raise MeterError("credit_meter_unavailable")

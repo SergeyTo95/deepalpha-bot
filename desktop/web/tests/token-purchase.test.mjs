@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {tokenPackages,mountTokenPurchase,mountPlanDesign} from '../token-purchase.mjs';
+import {tokenPackages,mountTokenPurchase,mountPlanDesign,ownModelTariff,mountOwnModelTariff} from '../token-purchase.mjs';
 import {CREEM_SUBSCRIPTIONS,paymentDestination} from '../subscription-plans.mjs';
 
 class Element {
@@ -201,4 +201,38 @@ test('active admission matrix clearly distinguishes access from future billing',
   assert.ok(all(root).some(e=>e.textContent.includes('Доступ по тарифам включён')));
   assert.ok(all(root).some(e=>e.textContent.includes('Планируемый Free')));
   assert.equal(all(root).filter(e=>e.tag==='button').length,0);
+}));
+
+const byokTariff = {status:'active',enforced:true,reply_credits:{free:'0.05',plus:'0.03',pro:'0.02',max:'0.02'},
+  discounts:{free:0,plus:30,pro:50,max:50}};
+test('own-model fees are active only with a verified server tariff',()=>{
+  for(const catalog of [null,{}, {ok:true},{ok:false,byok_tariff:byokTariff},
+    {ok:true,byok_tariff:{...byokTariff,enforced:false}},
+    {ok:true,byok_tariff:{...byokTariff,reply_credits:{...byokTariff.reply_credits,plus:'0.04'}}}]) {
+    assert.equal(ownModelTariff(catalog).active,false);
+    assert.equal(ownModelTariff(catalog).verified,false);
+  }
+  assert.equal(ownModelTariff({ok:true,byok_tariff:byokTariff}).active,true);
+  assert.equal(ownModelTariff({ok:true,byok_tariff:{...byokTariff,status:'preview',enforced:false}}).active,false);
+});
+test('two independent default-collapsed disclosures are mounted and do not create payment controls',()=>withUI(()=>{
+  const root=new Element('div');mountTokenPurchase(root,{ok:true,topups:[],byok_tariff:byokTariff});
+  const details=all(root).filter(node=>node.tag==='details');
+  const velia=details.find(node=>node.children[0].textContent==='Модели Велии');
+  const own=details.find(node=>node.children[0].textContent==='Свои модели');
+  assert.ok(velia&&own);
+  assert.ok(!velia.open&&!own.open);
+  assert.deepEqual(all(own).filter(n=>n.tag==='dd').map(n=>n.textContent),['0,05 токена','0,03 токена','0,02 токена','0,02 токена']);
+  assert.deepEqual(all(own).filter(n=>n.className==='own-model-discount').map(n=>n.textContent),['от 30% скидки','от 50% скидки','от 50% скидки']);
+  assert.equal(all(own).some(n=>n.tag==='button'),false);
+  assert.ok(all(own).some(n=>n.textContent.includes('только в текстовом чате')));
+}));
+test('inactive and invalid BYOK tariffs are clearly labeled as planned; non-Russian locale has English copy',()=>withUI(()=>{
+  globalThis.document.documentElement={lang:'en'};
+  const root=new Element('div');
+  mountOwnModelTariff(root,{ok:true,byok_tariff:{...byokTariff,status:'preview',enforced:false}});
+  assert.equal(all(root).find(n=>n.tag==='summary').textContent,'Your own models');
+  assert.match(all(root).find(n=>n.className==='own-model-tariff-status').textContent,/Planned pricing/);
+  assert.ok(all(root).some(n=>n.textContent.includes('OpenRouter directly')));
+  assert.ok(all(root).some(n=>n.textContent.includes('text chat only')));
 }));

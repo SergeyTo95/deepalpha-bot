@@ -710,6 +710,15 @@ function updateExternalModel(value) {
 function updateFlashCreditNote(){
   const note=$('flash-credit-note');if(!note)return;
   const rights=profile?.plan_access;
+  if(model===EXTERNAL_MODEL){
+    const ru=uiLocale()==='ru', price=rights?.authoritative===true&&rights?.byok_meter===true&&
+      ['0.05','0.03','0.02'].includes(rights.byok_reply_credits)?rights.byok_reply_credits:null;
+    note.hidden=false;
+    note.textContent=price
+      ?(ru?' · Своя модель: '+price.replace('.',',')+' токена за ответ + OpenRouter':' · Own model: '+price+' credits per reply + OpenRouter')
+      :(ru?' · Своя модель: OpenRouter оплачивается отдельно':' · Own model: OpenRouter billed separately');
+    return;
+  }
   const active=rights?.flash_text_meter===true&&rights?.authoritative===true&&model==='velia-flash'&&!current()?.nutritionCenter&&!current()?.medicalNoSearch;
   note.hidden=!active;
   if(active){

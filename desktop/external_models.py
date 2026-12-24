@@ -11,6 +11,7 @@ from aiohttp import ClientError, ClientSession, ClientTimeout, DummyCookieJar, w
 from cryptography.fernet import Fernet
 
 from desktop.auth_admission import AuthAdmission
+from desktop import agent_credit_client as billing
 from desktop.guest_store import GuestStore
 from velia_desktop_routes import AuthenticationUnavailable
 
@@ -202,7 +203,7 @@ def setup_external_models(app, *, store, session_for, same_origin, json_response
         except (ValueError, UnicodeError, RecursionError):
             raise ExternalModelError("external_model_invalid_request", 400) from None
 
-    async def stream(request, key, model, messages):
+    async def stream(request, key, model, messages, meter=None):
         async with provider.completion(key, model, [{"role": "system", "content": persona}, *messages]) as source:
             provider.check_status(source.status)
             if source.content_type != "text/event-stream":
@@ -211,13 +212,41 @@ def setup_external_models(app, *, store, session_for, same_origin, json_response
                                                    "X-Accel-Buffering": "no"})
             await response.prepare(request)
             sent = 0
+            # Meter only a trustworthy, nonempty terminal completion from the
+            # existing sanitizer. Never charge a partial/error/aborted stream.
+            active = meter is not None and meter.started
+            has_text = finished = False
             try:
                 async for chunk in stream_frames(request, source.content):
                     sent += len(chunk)
                     if sent > MAX_REPLY_BYTES:
                         raise ValueError("response too large")
+                    if active:
+                        if chunk == b"data: [DONE]\n\n":
+                            if not has_text or not finished:
+                                raise ValueError("incomplete_model_answer")
+                            await meter.finish(True)
+                            await response.write(chunk)
+                            break
+                        # stream_frames emits normalized, individual SSE frames.
+                        parsed=json.loads(chunk.removeprefix(b"data: ").strip())
+                        if parsed.get("error"):
+                            raise ValueError("model_error")
+                        choice=parsed["choices"][0]
+                        content=choice["delta"].get("content")
+                        has_text=has_text or isinstance(content,str) and bool(content.strip())
+                        reason=choice.get("finish_reason")
+                        if reason is not None:
+                            if reason not in {"stop","length"}:
+                                raise ValueError("incomplete_model_answer")
+                            finished=True
                     await response.write(chunk)
-            except (ClientError, TimeoutError, ValueError, AttributeError, TypeError, KeyError):
+                if active and not meter.finished:
+                    raise ValueError("incomplete_model_answer")
+            except billing.MeterError:
+                if request.transport is not None and not request.transport.is_closing():
+                    await response.write(b'data: {"error":{"message":"credit_meter_unavailable"}}\n\n')
+            except (ClientError, TimeoutError, ValueError, AttributeError, TypeError, KeyError, IndexError, ConnectionError):
                 if request.transport is not None and not request.transport.is_closing():
                     await response.write(b'data: {"error":{"message":"external_model_unavailable"}}\n\n')
             await response.write_eof()
@@ -271,7 +300,21 @@ def setup_external_models(app, *, store, session_for, same_origin, json_response
                     credential = await database(store.load, owner)
                     if credential is None or credential[0] != model:
                         return error("external_model_connection_changed", 409)
-                    return await stream(request, credential[1], model, messages)
+                    # Only the saved owner credential can reach this point.
+                    # Gateway calls the authority even in preview mode; the
+                    # authority itself determines the plan, price and enablement.
+                    rights=getattr(session,"plan_access",None) or {}
+                    meter=billing.ByokAdmission(owner) if billing.enabled() or rights.get("byok_tariff_active") is True or rights.get("byok_meter") is True else None
+                    try:
+                        if meter is not None:
+                            await meter.reserve()
+                        return await stream(request, credential[1], model, messages,meter)
+                    except billing.MeterError as exc:
+                        return error(exc.code,exc.status)
+                    finally:
+                        if meter is not None and meter.started and not meter.finished:
+                            # Release on provider error, cancellation or disconnect.
+                            await asyncio.shield(meter.finish(False))
                 finally:
                     owners.discard(owner)
         except ExternalModelError as exc:
