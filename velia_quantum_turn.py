@@ -135,10 +135,12 @@ class Turn:
         self.decoder.finish()
         for key, value in self.decoder.usage.items():
             self.usage[key] = self.usage.get(key, 0) + value
-        if self.config.provider in free_models.CLOUD_FLASH_PROVIDERS:
-            LOG.info("VELIA_FLASH_CLOUD_USAGE route=%s input=%s output=%s cost=%.6f",
-                self.config.provider, self.decoder.usage.get("prompt_tokens"),
-                self.decoder.usage.get("completion_tokens"), free_models.cloud_flash_cost(self.config,self.decoder.usage))
+        inp,out=self.decoder.usage.get("prompt_tokens"),self.decoder.usage.get("completion_tokens")
+        if self.config.provider in free_models.CLOUD_FLASH_PROVIDERS and type(inp) is int and type(out) is int and inp>=0 and out>=0 and inp+out>0:
+            LOG.info("VELIA_FLASH_CLOUD_USAGE route=%s input=%s output=%s cost=%.9f",
+                self.config.provider,inp,out,free_models.cloud_flash_cost(self.config,self.decoder.usage))
+        else:
+            LOG.info("VELIA_GATEWAY_COST unpriced=true")
 
         if self.tool is None:
             if not self.text.strip() or self.decoder.finish_reason != "stop":

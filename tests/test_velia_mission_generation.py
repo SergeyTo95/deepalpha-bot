@@ -308,3 +308,16 @@ def test_text_completion_drains_inflight_heartbeat_transaction(monkeypatch):
         await asyncio.sleep(.025)
         assert writes==[1]
     asyncio.run(scenario())
+
+def test_mission_usage_does_not_expose_reasoning_or_text():
+    from desktop.mission_generation import read_text
+    observed=[]
+    class Content:
+        async def iter_chunked(self,_n):
+            yield wire("fixture answer",done=False)
+            yield b'data: {"choices":[],"usage":{"prompt_tokens":3000,"completion_tokens":100,"total_tokens":3100}}\n\ndata: [DONE]\n\n'
+    class Response:
+        headers={"Content-Type":"text/event-stream"}
+        content=Content()
+    assert asyncio.run(read_text(Response(),on_usage=observed.append))=="fixture answer"
+    assert observed==[{"prompt_tokens":3000,"completion_tokens":100,"total_tokens":3100}]

@@ -20,7 +20,7 @@ MODEL_READ_TIMEOUT_SECONDS=120
 LOG=logging.getLogger(__name__)
 
 
-async def read_text(response):
+async def read_text(response, *, on_usage=None):
     require('text/event-stream' in response.headers.get('Content-Type',''), 'mission_model_unavailable',502)
     decoder=quantum.StreamDecoder();parts=[];size=0
     async for chunk in response.content.iter_chunked(8192):
@@ -36,6 +36,7 @@ async def read_text(response):
     require(decoder.finish_reason=='stop','mission_model_incomplete',502)
     result=''.join(parts).strip()
     require(bool(result),'mission_model_unavailable',502)
+    if on_usage is not None:on_usage(decoder.usage)
     return result
 
 
@@ -68,8 +69,19 @@ async def _generate_text(model,messages,*,max_tokens,agent=False,paid=False):
     async with ClientSession(timeout=ClientTimeout(total=MODEL_TIMEOUT_SECONDS,connect=20,sock_read=MODEL_READ_TIMEOUT_SECONDS),cookie_jar=DummyCookieJar(),trust_env=False) as client:
         if config:
             # Existing spend guard and overload handling; no alternate model/key.
-            async with completion_async(client,config,payload,retry_overload=not cloud,backup=reserve_config if cloud else None) as response:
-                return await read_text(response)
+            selected=config
+            def route(actual):
+                nonlocal selected
+                selected=actual
+            def usage(raw):
+                inp,out=raw.get("prompt_tokens"),raw.get("completion_tokens")
+                if selected.provider in free_models.CLOUD_FLASH_PROVIDERS and type(inp) is int and type(out) is int and inp>=0 and out>=0 and inp+out>0:
+                    LOG.info("VELIA_MISSION_COST route=%s input=%d output=%d cost=%.9f",
+                        selected.provider,inp,out,free_models.cloud_flash_cost(selected,raw))
+                else:
+                    LOG.info("VELIA_MISSION_COST unpriced=true")
+            async with completion_async(client,config,payload,retry_overload=not cloud,backup=reserve_config if cloud else None,on_route=route) as response:
+                return await read_text(response,on_usage=usage)
         is_flash=model==FLASH_ID
         key=os.getenv('VELIA_DESKTOP_FLASH_API_KEY' if is_flash else 'KIMI_API_KEY','').strip()
         require(bool(key),'mission_model_unavailable',503)
