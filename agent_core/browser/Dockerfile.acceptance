@@ -10,13 +10,16 @@ RUN npm run prepare:runtime
 
 FROM python:3.12-slim-bookworm
 RUN apt-get update && apt-get install -y --no-install-recommends chromium ca-certificates fonts-liberation && rm -rf /var/lib/apt/lists/*
-RUN pip install --no-cache-dir aiohttp==3.13.2
+RUN pip install --no-cache-dir aiohttp==3.13.2 pytest==8.4.2
 WORKDIR /app
 COPY --from=build /src/desktop/.runtime/package/harness /opt/velia-agent-core/runtime
 COPY --from=build /src/desktop/.runtime/package/node/node /usr/local/bin/node
 COPY velia_desktop_routes.py /app/velia_desktop_routes.py
 COPY desktop/src/config.mjs desktop/src/proxy.mjs /app/desktop/src/
 COPY agent_core/browser /app/agent_core/browser
+COPY tests/test_velia_cloud_flash_browser.py /app/tests/test_velia_cloud_flash_browser.py
+RUN python -m pytest -q -p no:cacheprovider /app/tests/test_velia_cloud_flash_browser.py
+RUN pip uninstall -y pytest
 RUN node --check /app/agent_core/browser/run_task.mjs \
     && node --check /app/agent_core/browser/handoff.mjs \
     && node --input-type=module -e "import {extractUserAction} from './agent_core/browser/handoff.mjs'; const r=extractUserAction('Нужен код\\nVELIA_USER_ACTION_REQUIRED:otp\\n'); if(r.userActionRequired!=='otp'||r.text!=='Нужен код') process.exit(1)" \

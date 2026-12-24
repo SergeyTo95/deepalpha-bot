@@ -169,7 +169,7 @@ def validate_payload(data):
     return result
 
 
-def setup_velia_desktop_routes(app, authenticate, *, cloud_config=None):
+def setup_velia_desktop_routes(app, authenticate, *, cloud_config=None, credit_admission=None):
     """Mount a disabled-by-default, bounded preview using mobile access tokens."""
     calls = {}
     active = set()
@@ -260,6 +260,13 @@ def setup_velia_desktop_routes(app, authenticate, *, cloud_config=None):
                     cloud = cloud_config()
                     planned = planning_payload(cloud,payload)
                     if planned is not None:
+                        from agent_core.browser.credit_client import MeterError
+                        admission=credit_admission() if credit_admission else None
+                        if admission:
+                            try:await admission.reserve(cloud[0],planned)
+                            except MeterError as exc:
+                                admission.error=exc
+                                return error(exc.code,exc.status)
                         cloud_started=time.monotonic()
                         observed_usage=None
                         async with client.post(cloud[1],json=planned, headers={"Authorization":"Bearer "+cloud[3]},
@@ -279,6 +286,11 @@ def setup_velia_desktop_routes(app, authenticate, *, cloud_config=None):
                                         frame,pending=pending.split(b"\n\n",1)
                                         data=b"\n".join(line[5:].strip() for line in frame.splitlines() if line.startswith(b"data:"))
                                         if data==b"[DONE]":
+                                            if admission:
+                                                try:await admission.observe(observed_usage)
+                                                except MeterError as exc:
+                                                    admission.error=exc
+                                                    raise ValueError("credit_meter_unavailable") from None
                                             print("VELIA_BROWSER_MODEL_COST "+json.dumps({"route":cloud[0],
                                                 "duration_ms":round((time.monotonic()-cloud_started)*1000),
                                                 **usage_receipt(cloud[0],observed_usage)}),flush=True)
@@ -295,6 +307,11 @@ def setup_velia_desktop_routes(app, authenticate, *, cloud_config=None):
                                         safe={"model":FLASH_ID,"choices":[{"index":0,"delta":{k:v for k,v in delta.items() if k in {"role","content","tool_calls"}},"finish_reason":choice.get("finish_reason")}]}
                                         await response.write(("data: "+json.dumps(safe,ensure_ascii=False)+"\n\n").encode())
                                 raise ValueError("incomplete_model_stream")
+                            if admission:
+                                try:await admission.observe(None)
+                                except MeterError as exc:
+                                    admission.error=exc
+                                    return error(exc.code,exc.status)
                             print("VELIA_BROWSER_MODEL_REJECTED "+json.dumps({"route":cloud[0],
                                 "status":upstream.status}),flush=True)
                             if upstream.status not in {401,402,403,404,429}:

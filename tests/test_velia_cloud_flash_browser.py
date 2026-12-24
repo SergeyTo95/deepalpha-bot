@@ -36,3 +36,24 @@ def test_browser_cloud_cost_only_uses_validated_provider_usage():
     assert usage_receipt("flash_luna",{"prompt_tokens":3000,"completion_tokens":100})["estimated_cost_usd"]=="0.00035"
     for v in [None,{},{"prompt_tokens":True,"completion_tokens":5},{"prompt_tokens":-1,"completion_tokens":5}]:
         assert usage_receipt("flash_luna",v)=={"priced":False}
+
+
+def test_browser_credit_transport_sends_metadata_only(monkeypatch):
+    import asyncio
+    from agent_core.browser import credit_client
+    data=[]
+    async def fake(self,op,body):
+        data.append((op,body.copy()))
+        return {"ok":True,"reserved":True}
+    monkeypatch.setattr(credit_client.Admission,"call",fake)
+    async def scenario():
+        a=credit_client.Admission(7,"browser")
+        await a.reserve("flash_luna",{"messages":[{"role":"user","content":"private fixture"}],"max_completion_tokens":200})
+        await a.observe({"prompt_tokens":100,"completion_tokens":30,"extra":"private fixture"})
+        await a.finish(True)
+        await a.finish(True)
+    asyncio.run(scenario())
+    assert [op for op,_ in data]==["reserve","observe","finish"]
+    assert data[0][1]["input_bytes"]>0 and data[0][1]["output_cap"]==200
+    assert data[1][1]["usage"]=={"input":100,"output":30}
+    assert "private fixture" not in str(data)
