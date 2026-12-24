@@ -40,9 +40,9 @@ async def read_text(response, *, on_usage=None):
     return result
 
 
-async def generate_text(model,messages,*,max_tokens=4096,agent=False,paid=False):
+async def generate_text(model,messages,*,max_tokens=4096,agent=False,paid=False,meter_owner=None):
     started=time.monotonic()
-    try:return await _generate_text(model,messages,max_tokens=max_tokens,agent=agent,paid=paid)
+    try:return await _generate_text(model,messages,max_tokens=max_tokens,agent=agent,paid=paid,meter_owner=meter_owner)
     except asyncio.TimeoutError:
         LOG.warning('VELIA_MISSION_MODEL_TIMEOUT model=%s elapsed_ms=%d',model,int((time.monotonic()-started)*1000))
         raise MissionError('mission_model_timeout',504) from None
@@ -52,7 +52,7 @@ async def generate_text(model,messages,*,max_tokens=4096,agent=False,paid=False)
         raise
 
 
-async def _generate_text(model,messages,*,max_tokens,agent=False,paid=False):
+async def _generate_text(model,messages,*,max_tokens,agent=False,paid=False,meter_owner=None):
     if model==FLASH_ID:require(flash_enabled(),'flash_unavailable',503)
     # Use exactly the same payload builder, model IDs, credentials and limits as
     # ordinary gateway chat. In particular, free-tier misconfiguration fails closed.
@@ -80,8 +80,26 @@ async def _generate_text(model,messages,*,max_tokens,agent=False,paid=False):
                         selected.provider,inp,out,free_models.cloud_flash_cost(selected,raw))
                 else:
                     LOG.info("VELIA_MISSION_COST unpriced=true")
-            async with completion_async(client,config,payload,retry_overload=not cloud,backup=reserve_config if cloud else None,on_route=route) as response:
-                return await read_text(response,on_usage=usage)
+            from desktop import agent_credit_client as billing
+            admission=None; observed=None; success=False
+            try:
+                if billing.enabled() and cloud:
+                    if meter_owner is None:
+                        raise billing.MeterError("credit_meter_unavailable")
+                    admission=billing.Admission(meter_owner,"gateway")
+                    await admission.reserve(config.provider,payload)
+                def receive(raw):
+                    nonlocal observed
+                    usage(raw);observed=raw if selected.provider==config.provider else None
+                async with completion_async(client,config,payload,retry_overload=not cloud,backup=reserve_config if cloud else None,on_route=route) as response:
+                    answer=await read_text(response,on_usage=receive)
+                if admission:await admission.observe(observed)
+                success=True
+                return answer
+            except billing.MeterError as exc:
+                raise MissionError(exc.code,exc.status) from None
+            finally:
+                if admission:await admission.finish(success)
         is_flash=model==FLASH_ID
         key=os.getenv('VELIA_DESKTOP_FLASH_API_KEY' if is_flash else 'KIMI_API_KEY','').strip()
         require(bool(key),'mission_model_unavailable',503)

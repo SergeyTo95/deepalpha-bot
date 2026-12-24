@@ -4,7 +4,7 @@ Access requires an authenticated account and either an explicit preview entry or
 the public-access opt-in. Harness executes tools on the user's computer.
 """
 import velia_free_models as free_models
-from desktop import model_health
+from desktop import model_health, agent_credit_client
 import asyncio
 import inspect
 import json
@@ -396,6 +396,7 @@ def setup_velia_desktop_routes(app, authenticate, *, prepare_payload=None, filte
         if failure is not None:
             return failure
         response = None
+        agent_admission=None; agent_success=False
         start_model = time.monotonic()
         def health(status, code=""):
             model_health.observe(data["model"], status=status,
@@ -418,10 +419,18 @@ def setup_velia_desktop_routes(app, authenticate, *, prepare_payload=None, filte
                     from desktop.web_search import SEARCH, source_event
                     response = web.StreamResponse(headers={"Content-Type": "text/event-stream",
                         "Cache-Control": "no-store", "X-Accel-Buffering": "no"})
+                    from desktop import agent_credit_client as agent_billing
+                    if (agent_billing.enabled() and request.path=="/web-api/v1/missions/plan"
+                            and quantum_config.provider in free_models.CLOUD_FLASH_PROVIDERS):
+                        from desktop.web_routes import WEB_SESSION
+                        session=request.get(WEB_SESSION)
+                        if not session:return error("credit_meter_unavailable",503)
+                        agent_admission=agent_billing.Admission(int(session.user_id),"gateway")
                     await response.prepare(request)
                     async for event in stream_turn(client, quantum_config, payload["messages"],
                             search=quantum_search if request.get(SEARCH) else None, max_tokens=payload.get("max_tokens"),
                             voice_turn=bool(request.get(WEB_VOICE)),
+                            **({"credit_admission":agent_admission} if agent_admission is not None else {}),
                             google_plan=bool(is_flash and request.get(WEB_CHAT)
                                 and request.path == "/web-api/v1/connections/google/plan")):
                         if "sources" in event:
@@ -429,6 +438,8 @@ def setup_velia_desktop_routes(app, authenticate, *, prepare_payload=None, filte
                         if "text" in event:
                             wire = {"model": data["model"], "choices": [{"delta": {"content": event["text"]}}]}
                             await response.write(("data: " + json.dumps(wire, ensure_ascii=False) + "\n\n").encode())
+                    agent_success=True
+                    if agent_admission:await agent_admission.finish(True)
                     await response.write(b'data: {"choices":[{"delta":{},"finish_reason":"stop"}]}\n\ndata: [DONE]\n\n')
                     await response.write_eof()
                     health(200)
@@ -470,6 +481,12 @@ def setup_velia_desktop_routes(app, authenticate, *, prepare_payload=None, filte
                     result["model"] = data["model"]
                     health(200)
                     return web.json_response(result, headers={"Cache-Control": "no-store"})
+        except agent_credit_client.MeterError as exc:
+            if response is not None and response.prepared:
+                await response.write(("data: "+json.dumps({"error":{"message":exc.code}})+"\n\n").encode())
+                await response.write_eof()
+                return response
+            return error(exc.code,exc.status)
         except FlashContextTooLong:
             return error("flash_context_too_long", 400)
         except quantum.QuantumError as exc:
@@ -488,6 +505,7 @@ def setup_velia_desktop_routes(app, authenticate, *, prepare_payload=None, filte
                 return response
             return error(code, 502)
         finally:
+            if agent_admission:await agent_admission.finish(agent_success)
             active.discard(user_id)
 
     app.router.add_get("/desktop-api/v1/models", models)

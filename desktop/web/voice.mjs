@@ -205,7 +205,7 @@ export function voiceMascotPhase(phase,{dialogOpen=false,active=false,muted=fals
   return phase==='paused'||phase==='error'?phase:'idle';
 }
 
-export function setupVoice({send, busy, toast, onPresentation=()=>{}, mountPortrait=()=>{}, interrupt = () => {}, modelName = () => 'VELIA FLASH', accountLanguage = () => ''}) {
+export function setupVoice({send, busy, toast, onPresentation=()=>{}, mountPortrait=()=>{}, interrupt = () => {}, modelName = () => 'VELIA FLASH', accountLanguage = () => '', voiceReplyPrice = () => null}) {
   const Recognition = window.SpeechRecognition || window.webkitSpeechRecognition;
   const synth = window.speechSynthesis;
   let recognition = null, active = false, pending = false, epoch = 0, timer = null, speechEpoch = 0, recognitionFailures = 0, micMuted=false;
@@ -267,7 +267,7 @@ export function setupVoice({send, busy, toast, onPresentation=()=>{}, mountPortr
   const dialog = node('dialog', '', 'voice-dialog'); dialog.setAttribute('aria-labelledby','voice-title');
   const title = node('h2', 'Разговор с Велией'); title.id='voice-title';
   const modelLabel = node('p', '', 'voice-model');
-  const show = () => { syncLanguage(); if(effectiveURI()===SIGNATURE_VOICE){preparedPlayer.warm();warmSignature();} unlockSignature(); modelLabel.textContent = modelName(); loadCatalog(); if(!dialog.open){setCallSettings(false);dialog.showModal();}if(!active)begin(); };
+  const show = () => { syncLanguage(); if(effectiveURI()===SIGNATURE_VOICE){preparedPlayer.warm();warmSignature();} unlockSignature(); const fee=voiceReplyPrice();modelLabel.textContent = modelName()+((fee==='0.10'||fee==='0.20')?(document.documentElement.lang.startsWith('ru')?' · '+fee+' токена за ответ':' · '+fee+' credits / reply'):''); loadCatalog(); if(!dialog.open){setCallSettings(false);dialog.showModal();}if(!active)begin(); };
   const state = node('p', 'Подключаю микрофон…', 'voice-status'); state.setAttribute('role','status');
   let cloudNoticeSeen=false;
   try{cloudNoticeSeen=localStorage.getItem('velia-call-cloud-notice')==='1';}catch{}

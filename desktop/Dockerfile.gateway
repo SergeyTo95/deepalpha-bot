@@ -118,6 +118,7 @@ COPY desktop/platform_status.py desktop/gateway.py desktop/admin_proxy.py deskto
 # Guardian is imported by desktop.web_routes and must exist in every verified stage.
 COPY desktop/guardian_routes.py desktop/model_health.py desktop/external_models.py /app/desktop/
 COPY desktop/cloud_flash_privacy.py /app/desktop/cloud_flash_privacy.py
+COPY desktop/agent_credit_client.py /app/desktop/agent_credit_client.py
 COPY desktop/voice_lab_routes.py /app/desktop/voice_lab_routes.py
 COPY desktop/voice_lab_assets /app/desktop/voice_lab_assets
 COPY tests/test_velia_desktop_voice_lab.py /app/tests/test_velia_desktop_voice_lab.py

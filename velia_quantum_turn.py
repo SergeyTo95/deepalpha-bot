@@ -172,7 +172,7 @@ class Turn:
         self.searched, self.sources = True, result
 
 
-async def stream_turn(client, config, messages, *, search=None, max_tokens=None, voice_turn=False, guest_flash=False, google_plan=False):
+async def stream_turn(client, config, messages, *, search=None, max_tokens=None, voice_turn=False, guest_flash=False, google_plan=False, credit_admission=None):
     # Google planning is a text-only, side-effect-free first completion. Use
     # only the existing, explicitly configured free Groq routes. The browser
     # validates the plan and executes Google actions separately, never here.
@@ -189,6 +189,9 @@ async def stream_turn(client, config, messages, *, search=None, max_tokens=None,
     turn = Turn(config, messages, search_enabled=search is not None, max_tokens=max_tokens)
     while True:
         body = turn.body()
+        metered=credit_admission is not None and turn.config.provider in free_models.CLOUD_FLASH_PROVIDERS
+        admitted_route=turn.config.provider
+        if metered:await credit_admission.reserve(admitted_route,body)
         backup = None
         if turn.calls == 1:
             if cloud:
@@ -211,6 +214,7 @@ async def stream_turn(client, config, messages, *, search=None, max_tokens=None,
                 for text in turn.feed(chunk):
                     yield {"text": text}
         args = turn.finish()
+        if metered:await credit_admission.observe(turn.decoder.usage if turn.config.provider==admitted_route else None)
         if args is None:
             break
         try:

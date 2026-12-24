@@ -385,6 +385,9 @@ def create_app(config=None, *, check_identity=True, web_origin=None, guest_store
                         ),
                     }
                 code = str(result.get("error") or "browser_agent_failed")
+                if response.status in {402,403,409,503} and code in {"daily_budget_exhausted","insufficient_credits","plan_upgrade_required","credit_meter_unavailable","operation_conflict"}:
+                    return response.status,{"ok":False,"error":code}
+
                 if response.status == 503 and code in {"browser_storage_capacity", "browser_profile_capacity"}:
                     return 503, {"ok": False, "error": code}
                 if response.status == 429:

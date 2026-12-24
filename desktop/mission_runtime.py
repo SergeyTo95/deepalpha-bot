@@ -67,7 +67,8 @@ class MissionTools:
             paid=bool(status==200 and state.get("ok") is True and (getattr(session,"owner_console",False) or free_models.active_paid_account(state.get("account"))))
         except Exception:
             pass  # unknown entitlement cannot select Luna
-        return await generate(model,messages,max_tokens=max_tokens,agent=True,paid=paid)
+        from desktop import agent_credit_client as billing
+        return await generate(model,messages,max_tokens=max_tokens,agent=True,paid=paid,**({"meter_owner":session.user_id} if billing.enabled() else {}))
     async def notebook(self,session):
         status,value=await self.upstream('GET','/mobile-api/v1/notebook',token=session.access)
         require(status==200 and value.get('ok') is True,'mission_notebook_unavailable',503)

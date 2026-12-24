@@ -15,8 +15,8 @@ function meterView(account){
   if(m.enforced!==true)return null;
   const paid=exact(m.paid_available_credits),remaining=exact(m.daily_remaining_credits),limit=exact(m.daily_limit_credits);
   if(remaining!==null&&limit==='5.00'&&/^\d{4}-\d{2}-\d{2}$/.test(m.day_utc||'')&&Number(remaining)<=5)
-    return {remaining,limit,paid,day:m.day_utc};
-  if(m.paid_enforced===true&&paid!==null)return {paid};
+    return {remaining,limit,paid,day:m.day_utc,voice:exact(m.voice_reply_credits),agent:m.agent_meter===true};
+  if(m.paid_enforced===true&&paid!==null)return {paid,voice:exact(m.voice_reply_credits),agent:m.agent_meter===true};
   return {unavailable:true};
 }
 const format = value => value===null ? '—' : new Intl.NumberFormat('ru-RU').format(value);
@@ -58,10 +58,14 @@ export function mountBalanceOverview(root,{account=null,usage=null,now=Date.now(
     if(m.owner)card.append(node('p','Владелец: бюджет Flash не ограничивает аккаунт.'));
     else if(m.unavailable)card.append(node('p','Не удалось проверить дробный баланс. Обнови раздел.'));
     else if(m.remaining!==undefined)card.append(node('strong',m.remaining+' / '+m.limit+' токенов на сегодня'),
-      node('p','Дневной бюджет текстового Flash обновляется в 00:00 UTC, остаток не переносится. Покупные токены не расходуются из этого бюджета.'));
+      node('p','Дневной бюджет подключенных функций Flash обновляется в 00:00 UTC, остаток не переносится. Покупные токены не расходуются из этого бюджета.'));
     else card.append(node('strong','Дробное списание текстового Flash'),
       node('p','Списание по измеренной стоимости успешного ответа. Неиспользованные покупные токены сохраняются.'));
-    if(!m.owner&&!m.unavailable)card.append(node('p','Другие инструменты пока используют прежние правила.','balance-caption'));
+    if(!m.owner&&!m.unavailable){
+      if(m.voice)card.append(node('p','Голосовой Flash: '+m.voice+' токена за подготовленный успешный ответ; аудиофрагменты отдельно не тарифицируются.','balance-caption'));
+      if(m.agent)card.append(node('p','Agent: учёт измеренных облачных вызовов моделей по общему балансу; неопределённая стоимость локальных операций не списывается.','balance-caption'));
+      card.append(node('p','Остальные инструменты пока используют прежние правила.','balance-caption'));
+    }
     section.append(card);
   }
 

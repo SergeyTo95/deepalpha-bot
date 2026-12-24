@@ -341,6 +341,7 @@ const mascot=mountVeliaMascot({bar:document.querySelector('.topbar-left'),featur
 const voice = setupVoice({
   onPresentation:mascot.voice,mountPortrait:mascot.mountVoice,
   accountLanguage:()=>profile?.language||'', busy:()=>busy, toast, modelName:()=>MODELS[model],
+  voiceReplyPrice:()=>model==='velia-flash'?profile?.plan_access?.voice_reply_credits:null,
   interrupt:()=>{if(interruptibleVoiceRequest===abort)abort?.abort();},
   send:text=>{if(agentMode&&model==='velia-flash')setAgentMode(false);$("prompt").value=text;return generate(false, true);},
 });
@@ -709,11 +710,13 @@ function updateExternalModel(value) {
 function updateFlashCreditNote(){
   const note=$('flash-credit-note');if(!note)return;
   const rights=profile?.plan_access;
-  const active=rights?.flash_text_meter===true&&rights?.authoritative===true&&model==='velia-flash'&&!agentMode&&!current()?.nutritionCenter&&!current()?.medicalNoSearch;
+  const active=rights?.flash_text_meter===true&&rights?.authoritative===true&&model==='velia-flash'&&!current()?.nutritionCenter&&!current()?.medicalNoSearch;
   note.hidden=!active;
   if(active){
     const free=rights.plan_code==='free';
-    note.textContent=uiLocale()==='ru'?(free?' · Flash: дневной бюджет 5 токенов, по расходу':' · Flash: дробное списание по расходу'):(free?' · Flash: 5 daily credits, usage-based':' · Flash: usage-based fractional credits');
+    const agentActive=agentMode&&rights.agent_meter===true;
+    if(agentMode&&!agentActive){note.hidden=true;return;}
+    note.textContent=uiLocale()==='ru'?(agentActive?' · Agent: облачные вызовы по расходу':free?' · Flash: дневной бюджет 5 токенов, по расходу':' · Flash: дробное списание по расходу'):(agentActive?' · Agent: cloud model usage':free?' · Flash: 5 daily credits, usage-based':' · Flash: usage-based fractional credits');
   }
 }
 function setModel(value) {

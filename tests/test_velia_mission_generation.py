@@ -321,3 +321,28 @@ def test_mission_usage_does_not_expose_reasoning_or_text():
         content=Content()
     assert asyncio.run(read_text(Response(),on_usage=observed.append))=="fixture answer"
     assert observed==[{"prompt_tokens":3000,"completion_tokens":100,"total_tokens":3100}]
+
+
+def test_credit_admission_rejects_before_paid_agent_provider(monkeypatch):
+    from desktop import agent_credit_client as billing
+    from desktop import mission_generation as generation
+    from types import SimpleNamespace
+    model=SimpleNamespace(provider="flash_luna",base_url="https://example.invalid",api_key="fixture",max_tokens=4096,model="fixture")
+    monkeypatch.setenv("VELIA_AGENT_CREDIT_ENABLED","true")
+    monkeypatch.setenv("VELIA_FREE_API_TIERS_ENABLED","true")
+    monkeypatch.setenv("VELIA_ZAI_API_KEY","fixture-zai")
+    monkeypatch.setattr(generation,"flash_enabled",lambda:True)
+    monkeypatch.setattr(free_models,"cloud_flash_configuration",lambda **kw:model)
+    monkeypatch.setattr(free_models,"cloud_text_allowed",lambda _:True)
+    monkeypatch.setattr(generation.quantum,"payload",lambda *_args,**_kw:{"messages":[{"role":"user","content":"fixture"}],"max_tokens":10})
+    calls=[]
+    async def reserve(self,route,payload):
+        calls.append((self.owner,self.source,route))
+        raise billing.MeterError("daily_budget_exhausted",402)
+    monkeypatch.setattr(billing.Admission,"reserve",reserve)
+    def forbidden(*args,**kwargs):
+        pytest.fail("provider called after rejected credit admission")
+    monkeypatch.setattr(generation,"completion_async",forbidden)
+    with pytest.raises(MissionError,match="daily_budget_exhausted"):
+        asyncio.run(generation.generate_text("velia-flash",[{"role":"user","content":"fixture"}],agent=True,paid=True,meter_owner=7))
+    assert calls==[(7,"gateway","flash_luna")]
