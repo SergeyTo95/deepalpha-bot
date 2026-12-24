@@ -285,7 +285,15 @@ def build_prompt(chat_module, user_id, conversation_id):
         return _voice_bounded_history(
             _with_live_context(messages, int(user_id))
         )
-    return _with_live_context(messages, int(user_id))
+    enriched = _with_live_context(messages, int(user_id))
+    try:
+        from services.velia_conversation_links_service import branch_context
+        context = branch_context(user_id,conversation_id,budget=1800)
+        if context:
+            enriched.insert(0, {"role":"user","content":context})
+    except Exception:
+        pass  # fail closed without logging private data or failing normal chat
+    return enriched
 
 
 def _generate_once(messages, *, request_id="", on_delta=None):
