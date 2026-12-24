@@ -242,7 +242,7 @@ def require_zero_spend_key(raw):
 
 
 async def verify_zero_spend_async(client, config):
-    if config.provider in {"flash_qwen", "flash_luna"}:
+    if config.provider in {"flash_qwen", "flash_luna", "flash_deepinfra"}:
         from velia_free_models import require_cloud_flash
         require_cloud_flash(config)
         return
@@ -281,7 +281,7 @@ async def verify_zero_spend_async(client, config):
 
 
 def verify_zero_spend(client, config):
-    if config.provider in {"flash_qwen", "flash_luna"}:
+    if config.provider in {"flash_qwen", "flash_luna", "flash_deepinfra"}:
         from velia_free_models import require_cloud_flash
         require_cloud_flash(config)
         return
@@ -353,7 +353,7 @@ def payload(config, messages, *, stream=False, max_tokens=None, tools=None, tool
         raise QuantumError("quantum_context_too_long", 400)
     result = {"model": config.model, "messages": messages, "stream": stream,
         "max_tokens": min(config.max_tokens, max_tokens or config.max_tokens)}
-    if config.provider in {"flash_qwen", "flash_luna"}:
+    if config.provider in {"flash_qwen", "flash_luna", "flash_deepinfra"}:
         from velia_free_models import cloud_flash_body
         result = cloud_flash_body(config, result)
     if config.provider.startswith("voice_"):
@@ -377,6 +377,8 @@ def payload(config, messages, *, stream=False, max_tokens=None, tools=None, tool
             tool_choice = "auto"
     if tools:
         result["tools"] = tools
+        if config.provider == "flash_deepinfra":
+            result["parallel_tool_calls"] = False
     if tool_choice is not None:
         result["tool_choice"] = tool_choice
     if config.provider == "groq":
