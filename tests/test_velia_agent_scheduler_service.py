@@ -126,3 +126,84 @@ def test_scheduler_tick_is_noop_when_disabled(monkeypatch):
         lambda now: (_ for _ in ()).throw(AssertionError("must not claim")),
     )
     assert scheduler.run_due_schedules() == []
+
+
+def test_monthly_skips_missing_dates_and_supports_last_day_and_ordinal():
+    jan31 = datetime(2028, 1, 31, 9)
+    assert scheduler.next_run_at({"kind": "monthly", "time": "09:00", "monthday": 31}, "UTC", after=jan31) == datetime(2028, 3, 31, 9)
+    assert scheduler.next_run_at({"kind": "monthly", "time": "09:00", "monthday": -1}, "UTC", after=jan31) == datetime(2028, 2, 29, 9)
+    assert scheduler.next_run_at({"kind": "monthly", "time": "09:00", "weekday": 0, "ordinal": -1}, "UTC", after=jan31) == datetime(2028, 2, 28, 9)
+    assert scheduler.next_run_at({"kind": "monthly", "time": "09:00", "weekday": 0, "ordinal": 5}, "UTC", after=jan31) == datetime(2028, 5, 29, 9)
+
+
+def test_wallclock_dst_gaps_skipped_and_overlap_not_repeated():
+    daily = {"kind": "daily", "time": "02:30"}
+    # Zurich March 28 2027: 02:30 doesn't exist.
+    assert scheduler.next_run_at(daily, "Europe/Zurich", after=datetime(2027, 3, 27, 2)) == datetime(2027, 3, 29, 0, 30)
+    # October 31 2027: 02:30 occurs twice, at 00:30 and 01:30 UTC.
+    assert scheduler.next_run_at(daily, "Europe/Zurich", after=datetime(2027, 10, 31, 0)) == datetime(2027, 10, 31, 0, 30)
+    assert scheduler.next_run_at(daily, "Europe/Zurich", after=datetime(2027, 10, 31, 0, 30)) == datetime(2027, 11, 1, 1, 30)
+
+
+def test_local_date_exceptions_and_end_inclusive():
+    rule = {"kind":"weekly","weekdays":[0,2,4],"time":"09:00","exclude_dates":["2026-12-28"],"until":"2026-12-30"}
+    assert scheduler.next_run_at(rule, "Pacific/Auckland", after=datetime(2026,12,27)) == datetime(2026,12,29,20)
+    assert scheduler.next_run_at(rule, "Pacific/Auckland", after=datetime(2026,12,29,20)) is None
+
+
+@pytest.mark.parametrize("rule", [
+    {"kind":"weekly","weekdays":[True],"time":"09:00"},
+    {"kind":"monthly","monthday":32,"time":"09:00"},
+    {"kind":"monthly","monthday":1,"ordinal":1,"weekday":1,"time":"09:00"},
+    {"kind":"daily","time":"09:00","until":"2026-02-30"},
+    {"kind":"daily","time":"09:00","exclude_dates":["2027-01-01"]*32},
+    {"kind":"interval_hours","hours":24,"until":"2027-01-01"},
+])
+def test_invalid_dates_and_rules_fail_closed(rule):
+    with pytest.raises(scheduler.AgentScheduleError):
+        scheduler.normalize_schedule(rule)
+
+
+def test_due_claim_disables_after_final_occurrence_and_does_not_replay_overdue(monkeypatch):
+    import json
+    now = datetime(2027,1,31,12)
+    rows = [
+        {"schedule_id": "done", "user_id": 1, "timezone": "UTC", "instruction": "Done",
+         "schedule_json": json.dumps({"kind":"monthly","monthday":31,"time":"09:00","until":"2027-01-31"}),
+         "actions_json": "[]", "next_run_at": datetime(2027,1,31,9)},
+        {"schedule_id": "expired", "user_id": 2, "timezone": "UTC", "instruction": "Expired",
+         "schedule_json": json.dumps({"kind":"daily","time":"09:00","until":"2027-01-30"}),
+         "actions_json": "[]", "next_run_at": datetime(2027,1,28,9)},
+        {"schedule_id": "catchup", "user_id": 3, "timezone": "UTC", "instruction": "Current",
+         "schedule_json": json.dumps({"kind":"daily","time":"09:00"}),
+         "actions_json": "[]", "next_run_at": datetime(2027,1,1,9)},
+    ]
+    statements = []
+    class Cursor:
+        def execute(self, sql, args):
+            statements.append((sql,args))
+        def fetchone(self):
+            return (True,) if "pg_try_advisory_lock" in statements[-1][0] else ("run",)
+        def fetchall(self):
+            return rows
+        def close(self):
+            pass
+    class Connection:
+        def cursor(self):
+            return Cursor()
+        def commit(self):
+            pass
+        def rollback(self):
+            pass
+        def close(self):
+            pass
+    monkeypatch.setattr(scheduler, "ensure_agent_scheduler_tables", lambda:None)
+    monkeypatch.setattr(scheduler, "get_connection", Connection)
+    claims = scheduler._claim_due_runs(now)
+    assert [r["schedule_id"] for r in claims] == ["done", "catchup"]
+    updates = [args for sql,args in statements if "UPDATE velia_agent_schedules" in sql]
+    assert updates == [
+        (None, datetime(2027,1,31,9), now, False, "done"),
+        (now, "expired"),
+        (datetime(2027,2,1,9),datetime(2027,1,1,9),now,True,"catchup"),
+    ]

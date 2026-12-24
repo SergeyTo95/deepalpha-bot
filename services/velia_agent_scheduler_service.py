@@ -1,13 +1,14 @@
 from __future__ import annotations
 
 import asyncio
+import calendar
 import json
 import logging
 import os
 import re
 import threading
 import uuid
-from datetime import datetime, time, timedelta, timezone
+from datetime import date, datetime, time, timedelta, timezone
 from typing import Any, Dict, Iterable, List, Mapping, Optional
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
@@ -166,7 +167,7 @@ def _timezone(value: Any) -> ZoneInfo:
         raise AgentScheduleError("velia_agent_schedule_timezone_invalid")
     try:
         return ZoneInfo(name)
-    except ZoneInfoNotFoundError as exc:
+    except (ZoneInfoNotFoundError, ValueError) as exc:
         raise AgentScheduleError("velia_agent_schedule_timezone_invalid", detail=name) from exc
 
 
@@ -178,25 +179,62 @@ def _clock(value: Any) -> time:
     return time(hour=hour, minute=minute)
 
 
+def _calendar_date(value: Any) -> date:
+    if not isinstance(value, str) or not re.fullmatch(r"\d{4}-\d{2}-\d{2}", value):
+        raise AgentScheduleError("velia_agent_schedule_date_invalid")
+    try:
+        return date.fromisoformat(value)
+    except ValueError as exc:
+        raise AgentScheduleError("velia_agent_schedule_date_invalid") from exc
+
+
+def _schedule_constraints(value: Mapping[str, Any]) -> Dict[str, Any]:
+    constraints = {}
+    until = value.get("until")
+    if until is not None:
+        constraints["until"] = _calendar_date(until).isoformat()
+    exclusions = value.get("exclude_dates")
+    if exclusions is not None:
+        if not isinstance(exclusions, list) or len(exclusions) > 31:
+            raise AgentScheduleError("velia_agent_schedule_exceptions_invalid")
+        dates = sorted({_calendar_date(item).isoformat() for item in exclusions})
+        if dates:
+            constraints["exclude_dates"] = dates
+    return constraints
+
+
 def normalize_schedule(value: Any) -> Dict[str, Any]:
     if not isinstance(value, Mapping):
         raise AgentScheduleError("velia_agent_schedule_invalid")
     kind = str(value.get("kind") or "").strip().lower()
-    if kind == "daily":
-        return {"kind": kind, "time": _clock(value.get("time")).strftime("%H:%M")}
-    if kind == "weekly":
-        weekdays_raw = value.get("weekdays")
-        if not isinstance(weekdays_raw, list):
-            raise AgentScheduleError("velia_agent_schedule_weekdays_invalid")
-        weekdays = sorted({int(item) for item in weekdays_raw if isinstance(item, int)})
-        if not weekdays or any(item < 0 or item > 6 for item in weekdays):
-            raise AgentScheduleError("velia_agent_schedule_weekdays_invalid")
-        return {
-            "kind": kind,
-            "time": _clock(value.get("time")).strftime("%H:%M"),
-            "weekdays": weekdays,
-        }
+    if kind in {"daily", "weekly", "monthly"}:
+        normalized = {"kind": kind, "time": _clock(value.get("time")).strftime("%H:%M")}
+        normalized.update(_schedule_constraints(value))
+        if kind == "weekly":
+            weekdays = value.get("weekdays")
+            if not isinstance(weekdays, list) or not weekdays or len(weekdays) > 7 or any(
+                type(item) is not int or item < 0 or item > 6 for item in weekdays
+            ):
+                raise AgentScheduleError("velia_agent_schedule_weekdays_invalid")
+            normalized["weekdays"] = sorted(set(weekdays))
+        elif kind == "monthly":
+            day = value.get("monthday")
+            ordinal = value.get("ordinal")
+            weekday = value.get("weekday")
+            if ordinal is None and weekday is None and type(day) is int and (
+                1 <= day <= 31 or day == -1
+            ):
+                normalized["monthday"] = day
+            elif day is None and type(ordinal) is int and ordinal in {-1, 1, 2, 3, 4, 5} and (
+                type(weekday) is int and 0 <= weekday <= 6
+            ):
+                normalized.update({"ordinal": ordinal, "weekday": weekday})
+            else:
+                raise AgentScheduleError("velia_agent_schedule_monthly_invalid")
+        return normalized
     if kind == "interval_hours":
+        if value.get("until") is not None or value.get("exclude_dates") is not None:
+            raise AgentScheduleError("velia_agent_schedule_exceptions_invalid")
         try:
             hours = int(value.get("hours") or 0)
         except (TypeError, ValueError) as exc:
@@ -207,12 +245,57 @@ def normalize_schedule(value: Any) -> Dict[str, Any]:
     raise AgentScheduleError("velia_agent_schedule_kind_invalid")
 
 
+def _dates(normalized: Mapping[str, Any], start: date) -> Iterable[date]:
+    """Bounded wall-clock occurrences; missing month dates are skipped, not clamped."""
+    if normalized["kind"] == "monthly":
+        # At most 31 excluded dates. Even sparse fifth weekdays recur within a few months.
+        for offset in range(156):
+            index = (start.year * 12 + start.month - 1) + offset
+            year, month = divmod(index, 12)
+            if year > 9999:
+                return
+            month += 1
+            first_weekday, count = calendar.monthrange(year, month)
+            if "monthday" in normalized:
+                day = normalized["monthday"]
+                if day == -1:
+                    day = count
+            elif normalized["ordinal"] == -1:
+                last_weekday = (first_weekday + count - 1) % 7
+                day = count - (last_weekday - normalized["weekday"]) % 7
+            else:
+                day = 1 + (normalized["weekday"] - first_weekday) % 7 + 7 * (normalized["ordinal"] - 1)
+            if 1 <= day <= count:
+                candidate = date(year, month, day)
+                if candidate >= start:
+                    yield candidate
+        return
+    weekdays = set(normalized.get("weekdays", range(7)))
+    for offset in range(240): # 31 excluded weekly dates plus DST gaps.
+        if (date.max - start).days < offset:
+            return
+        candidate = start + timedelta(days=offset)
+        if candidate.weekday() in weekdays:
+            yield candidate
+
+
+def _wall_clock_utc(day: date, clock: time, zone: ZoneInfo) -> Optional[datetime]:
+    """Ignore nonexistent wall times; use the earlier UTC occurrence on an overlap."""
+    wall = datetime.combine(day, clock)
+    values = []
+    for fold in (0, 1):
+        instant = wall.replace(tzinfo=zone, fold=fold).astimezone(timezone.utc)
+        if instant.astimezone(zone).replace(tzinfo=None) == wall:
+            values.append(instant)
+    return min(values) if values else None
+
+
 def next_run_at(
     schedule: Mapping[str, Any],
     timezone_name: str,
     *,
     after: Optional[datetime] = None,
-) -> datetime:
+) -> Optional[datetime]:
     normalized = normalize_schedule(schedule)
     zone = _timezone(timezone_name)
     after_utc = after or datetime.now(timezone.utc)
@@ -220,26 +303,23 @@ def next_run_at(
         after_utc = after_utc.replace(tzinfo=timezone.utc)
     else:
         after_utc = after_utc.astimezone(timezone.utc)
-    local_after = after_utc.astimezone(zone)
-
     if normalized["kind"] == "interval_hours":
         return _utc_naive(after_utc + timedelta(hours=int(normalized["hours"])))
 
     clock = _clock(normalized["time"])
-    allowed_weekdays = (
-        set(normalized["weekdays"])
-        if normalized["kind"] == "weekly"
-        else set(range(7))
-    )
-    for offset in range(0, 8):
-        candidate_date = local_after.date() + timedelta(days=offset)
-        if candidate_date.weekday() not in allowed_weekdays:
+    until = _calendar_date(normalized["until"]) if normalized.get("until") else None
+    excluded = set(normalized.get("exclude_dates", []))
+    start = after_utc.astimezone(zone).date()
+    for candidate_date in _dates(normalized, start):
+        if until is not None and candidate_date > until:
+            return None
+        if candidate_date.isoformat() in excluded:
             continue
-        candidate = datetime.combine(candidate_date, clock, tzinfo=zone)
-        if candidate > local_after:
-            return _utc_naive(candidate.astimezone(timezone.utc))
-    raise AgentScheduleError("velia_agent_schedule_next_run_failed", status=500)
-
+        candidate = _wall_clock_utc(candidate_date, clock, zone)
+        if candidate is not None and candidate > after_utc:
+            return _utc_naive(candidate)
+    # All valid schedule forms have a bounded maximum gap.
+    return None
 
 def normalize_action_templates(raw_actions: Any) -> List[Dict[str, Any]]:
     runtime.ensure_builtin_tools()
@@ -430,6 +510,8 @@ def set_schedule_enabled(user_id: int, schedule_id: str, enabled: bool) -> Dict[
         if enabled
         else None
     )
+    if enabled and next_run is None:
+        raise AgentScheduleError("velia_agent_schedule_finished", status=409)
     conn = get_connection()
     cursor = conn.cursor()
     try:
@@ -513,11 +595,20 @@ def _claim_due_runs(now: datetime) -> List[Dict[str, Any]]:
             item = _row(raw, columns)
             scheduled_for = item["next_run_at"]
             run_id = str(uuid.uuid4())
-            next_run = next_run_at(
-                _loads(item["schedule_json"], {}),
-                str(item["timezone"]),
-                after=(scheduled_for.replace(tzinfo=timezone.utc) if scheduled_for.tzinfo is None else scheduled_for),
-            )
+            schedule = normalize_schedule(_loads(item["schedule_json"], {}))
+            if schedule.get("until") and now.replace(tzinfo=timezone.utc).astimezone(
+                _timezone(item["timezone"])
+            ).date() > _calendar_date(schedule["until"]):
+                # Explicit expiration takes precedence over a stale due run.
+                cursor.execute(
+                    "UPDATE velia_agent_schedules SET enabled=FALSE,next_run_at=NULL,updated_at=%s WHERE schedule_id=%s",
+                    (now, str(item["schedule_id"])),
+                )
+                continue
+            # When the service resumes, coalesce missed wall-clock occurrences;
+            # do not flood the job queue with every past occurrence.
+            after = max(_utc_naive(scheduled_for), now)
+            next_run = next_run_at(schedule, str(item["timezone"]), after=after)
             cursor.execute(
                 """
                 INSERT INTO velia_agent_schedule_runs (
@@ -539,10 +630,10 @@ def _claim_due_runs(now: datetime) -> List[Dict[str, Any]]:
             cursor.execute(
                 """
                 UPDATE velia_agent_schedules
-                SET next_run_at=%s,last_run_at=%s,updated_at=%s
+                SET next_run_at=%s,last_run_at=%s,updated_at=%s,enabled=%s
                 WHERE schedule_id=%s
                 """,
-                (next_run, scheduled_for, now, str(item["schedule_id"])),
+                (next_run, scheduled_for, now, next_run is not None, str(item["schedule_id"])),
             )
             if inserted:
                 item["run_id"] = str(_value(inserted, "run_id", 0, run_id))

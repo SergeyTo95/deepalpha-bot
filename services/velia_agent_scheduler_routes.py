@@ -71,7 +71,8 @@ def setup_velia_agent_scheduler_routes(app: web.Application, routes_module: Any)
                     1,
                     100,
                 ),
-                "supported_kinds": ["daily", "weekly", "interval_hours"],
+                "supported_kinds": ["daily", "weekly", "interval_hours", "monthly"],
+                "calendar_constraints": True,
                 "writes_require_approval": True,
             }
         )
