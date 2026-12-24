@@ -28,3 +28,11 @@ def test_deepinfra_browser_scope(monkeypatch):
     assert not planning_payload(cfg,{**base,"messages":base["messages"]+[{"role":"tool","content":"private account page"}]})
     monkeypatch.delenv("VELIA_FLASH_DEEPINFRA_API_KEY")
     assert configuration() is None
+
+def test_browser_cloud_cost_only_uses_validated_provider_usage():
+    from agent_core.browser.cloud_flash import usage_receipt
+    assert usage_receipt("flash_deepinfra",{"prompt_tokens":3000,"completion_tokens":100,"secret":"fixture"})=={
+        "priced":True,"input":3000,"output":100,"estimated_cost_usd":"0.0003234"}
+    assert usage_receipt("flash_luna",{"prompt_tokens":3000,"completion_tokens":100})["estimated_cost_usd"]=="0.00035"
+    for v in [None,{},{"prompt_tokens":True,"completion_tokens":5},{"prompt_tokens":-1,"completion_tokens":5}]:
+        assert usage_receipt("flash_luna",v)=={"priced":False}

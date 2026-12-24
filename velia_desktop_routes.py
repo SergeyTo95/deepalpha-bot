@@ -256,10 +256,12 @@ def setup_velia_desktop_routes(app, authenticate, *, cloud_config=None):
                 endpoint = flash_endpoint() if is_flash else os.getenv("KIMI_BASE_URL", "https://api.moonshot.ai/v1").rstrip("/")
                 headers = {"Authorization": "Bearer " + key}
                 if is_flash and cloud_config is not None:
-                    from agent_core.browser.cloud_flash import planning_payload
+                    from agent_core.browser.cloud_flash import planning_payload, usage_receipt
                     cloud = cloud_config()
                     planned = planning_payload(cloud,payload)
                     if planned is not None:
+                        cloud_started=time.monotonic()
+                        observed_usage=None
                         async with client.post(cloud[1],json=planned, headers={"Authorization":"Bearer "+cloud[3]},
                                 allow_redirects=False) as upstream:
                             if upstream.status == 200:
@@ -277,20 +279,28 @@ def setup_velia_desktop_routes(app, authenticate, *, cloud_config=None):
                                         frame,pending=pending.split(b"\n\n",1)
                                         data=b"\n".join(line[5:].strip() for line in frame.splitlines() if line.startswith(b"data:"))
                                         if data==b"[DONE]":
+                                            print("VELIA_BROWSER_MODEL_COST "+json.dumps({"route":cloud[0],
+                                                "duration_ms":round((time.monotonic()-cloud_started)*1000),
+                                                **usage_receipt(cloud[0],observed_usage)}),flush=True)
                                             await response.write(b"data: [DONE]\n\n")
                                             await response.write_eof()
                                             return response
                                         if not data:continue
                                         event=json.loads(data)
                                         if event.get("error"):raise ValueError("invalid_model_stream")
+                                        if isinstance(event.get("usage"),dict):observed_usage=event["usage"]
                                         choices=event.get("choices") or []
                                         if not choices:continue
                                         choice=choices[0]; delta=choice.get("delta") or {}
                                         safe={"model":FLASH_ID,"choices":[{"index":0,"delta":{k:v for k,v in delta.items() if k in {"role","content","tool_calls"}},"finish_reason":choice.get("finish_reason")}]}
                                         await response.write(("data: "+json.dumps(safe,ensure_ascii=False)+"\n\n").encode())
                                 raise ValueError("incomplete_model_stream")
+                            print("VELIA_BROWSER_MODEL_REJECTED "+json.dumps({"route":cloud[0],
+                                "status":upstream.status}),flush=True)
                             if upstream.status not in {401,402,403,404,429}:
                                 return error("model_request_failed",502)
+                    print("VELIA_BROWSER_MODEL_COST "+json.dumps({"route":"local","priced":False,
+                            "reason":"cloud_rejected" if planned is not None else "local_context"}),flush=True)
                 if is_flash:
                     await check_flash_context(client, endpoint, headers, payload)
                 async with client.post(endpoint + ("/v1/chat/completions" if is_flash else "/chat/completions"), json=payload,

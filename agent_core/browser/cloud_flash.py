@@ -56,3 +56,19 @@ def planning_payload(config,payload):
     elif route=="flash_deepinfra":body["reasoning_effort"]="none"
     else:body["enable_thinking"]=False
     return body
+
+
+def usage_receipt(route, usage):
+    """Metadata-only, provider-reported counts. Missing usage is never zero cost."""
+    from decimal import Decimal
+    allowed={"flash_luna":("0.10","0.50"),"flash_deepinfra":("0.098","0.294")}
+    if route not in allowed:
+        return {"priced":False}
+    if not isinstance(usage,dict):
+        return {"priced":False}
+    inp,out=usage.get("prompt_tokens"),usage.get("completion_tokens")
+    if type(inp) is not int or type(out) is not int or min(inp,out)<0 or not 0<inp+out<=100_000_000:
+        return {"priced":False}
+    rates=allowed[route]
+    cost=(inp*Decimal(rates[0])+out*Decimal(rates[1]))/Decimal(1_000_000)
+    return {"priced":True,"input":inp,"output":out,"estimated_cost_usd":str(cost)}
