@@ -962,10 +962,36 @@ dialog::backdrop {
 .pairing-link:hover {
   background: var(--hover);
 }
-.auth-methods > button {
-  width: 100%;
-  margin-bottom: 10px;
+.auth-methods:not([hidden]) {
+  display: grid;
+  gap: 10px;
+  margin: 19px 0 14px;
 }
+.auth-methods > .auth-provider:not([hidden]) {
+  display: grid;
+  grid-template-columns: 24px minmax(0,1fr) 24px;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  min-height: 52px;
+  margin: 0;
+  padding: 13px 15px;
+  border-radius: 14px;
+  font-size: 14px;
+  font-weight: 600;
+  line-height: 1.35;
+  text-align: center;
+  cursor: pointer;
+  transition: background .18s ease, border-color .18s ease, transform .18s ease;
+}
+.auth-provider-icon { width: 22px; height: 22px; justify-self: center; flex: none; }
+.auth-provider > span { min-width: 0; overflow-wrap: anywhere; }
+.auth-methods > .auth-provider-google { background: #fff; color: #202124; border-color: #dedede; }
+.auth-methods > .auth-provider-google:hover:not(:disabled) { background: #f0f3f9; border-color: #bfc7d3; }
+.auth-methods > .auth-provider:focus-visible { outline: 2px solid #7ab7ff; outline-offset: 3px; }
+.auth-methods > .auth-provider:active:not(:disabled) { transform: scale(.985); }
+.auth-methods > .auth-provider:disabled { opacity: .65; cursor: wait; }
+#auth-error:empty { display: none; }
 #auth-email-address {
   text-transform: none;
   letter-spacing: normal;

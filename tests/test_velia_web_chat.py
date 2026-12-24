@@ -272,7 +272,7 @@ async def fixture(monkeypatch, **state):
     authority.router.add_get("/mobile-api/v1/background-tasks/{job_id}",background_tasks)
     authority.router.add_post("/mobile-api/v1/background-tasks/{job_id}/{action}",background_tasks)
     async with TestServer(authority) as source:
-        for key, value in {"VELIA_WEB_ENABLED": "true", "VELIA_WEB_ORIGIN": ORIGIN,
+        for key, value in {"VELIA_WEB_ENABLED": "true", "VELIA_WEB_ORIGIN": state.get("web_origin", ORIGIN),
             "VELIA_WEB_SESSION_KEY": base64.urlsafe_b64encode(b"t" * 32).decode(),
             "VELIA_DESKTOP_API_ENABLED": "true", "VELIA_DESKTOP_PREVIEW_USER_IDS": "7",
             "KIMI_API_KEY": "fixture-provider-key", "KIMI_BASE_URL": str(source.make_url("/v1")),
@@ -336,6 +336,39 @@ def test_public_account_can_pair_and_chat_without_preview_entry(monkeypatch):
                     json={'model':'velia-pro','messages':[{'role':'user','content':'Hello'}]}) as response:
                 assert response.status == 401
             assert len(state['payloads']) == 1
+    asyncio.run(scenario())
+
+
+def test_production_ui_alias_redirects_without_weakening_oauth_origin(monkeypatch):
+    async def scenario():
+        origin = "https://velyoncore.ai"
+        key = "K" * 43
+        monkeypatch.setenv("VELIA_WEB_SIGNIN_KEY", key)
+        async def authority(request):
+            return web.json_response({"ok": True, "email": False, "google": {
+                "client_id": "fixture.apps.googleusercontent.com",
+                "redirect_uri": origin + "/web-api/v1/auth/google/callback"}})
+        async with fixture(monkeypatch, signin_authority=authority, web_origin=origin) as (server, client, _):
+            aliases = ("velia.velyoncore.ai", "velia-desktop-gateway-deepalpha-bot-pr-577.up.railway.app")
+            for host in aliases:
+                async with client.get(server.make_url("/?lang=ru"), headers={"Host": host}, allow_redirects=False) as response:
+                    assert response.status == 302
+                    assert response.headers["Location"] == origin + "/?lang=ru"
+                    assert response.headers["Cache-Control"] == "no-store"
+                async with client.post(server.make_url("/web-api/v1/auth/google/start"),
+                        headers={"Host": host, "Origin": "https://" + host, "X-Velia-Request": "1"},
+                        json={"link": False}, allow_redirects=False) as response:
+                    assert response.status == 403
+                    assert (await response.json())["error"] == "invalid_origin"
+            async with client.get(server.make_url("/"), headers={"Host": "velyoncore.ai"}, allow_redirects=False) as response:
+                assert response.status == 200
+                html = await response.text()
+                assert 'class="pairing-link auth-provider auth-provider-google"' in html
+                assert '<span data-ui="google">' in html and '<span data-ui="telegram">' in html
+            async with client.post(server.make_url("/web-api/v1/auth/google/start"),
+                    headers={"Origin": origin, "X-Velia-Request": "1"}, json={"link": False}) as response:
+                assert response.status == 200
+                assert (await response.json())["url"].startswith("https://accounts.google.com/")
     asyncio.run(scenario())
 
 
