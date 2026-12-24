@@ -2771,3 +2771,22 @@ dialog::backdrop {
 .chat-family-fresh{border:0;border-bottom:1px solid var(--border);border-radius:0;padding-block:5px}
 .family-name-dialog input{width:100%;min-width:0;box-sizing:border-box;border:1px solid var(--border);border-radius:10px;background:var(--bg);color:var(--text);padding:12px;font:inherit;font-size:16px;margin:12px 0}
 @media(max-width:600px){.chat-family{width:calc(100% - 22px);padding:7px 8px}.chat-family-label{flex-basis:0}.chat-family button{min-height:38px;padding-inline:8px}.chat-family .chat-family-icon{width:36px;padding:0}.chat-family .chat-family-overview{min-height:30px}}
+
+.chat-family-team-row{display:flex;justify-content:flex-end;margin-top:3px}
+.chat-family .chat-family-team-button{border:0;min-height:28px;padding:3px 9px;color:var(--soft);font-weight:600}
+.chat-family-fresh .chat-family-team-row{margin-top:0}
+.family-team-dialog{width:min(560px,calc(100% - 24px));max-height:85dvh;overflow:auto;box-sizing:border-box}
+.family-team-heading{display:flex;align-items:center;gap:8px;justify-content:space-between}
+.family-team-heading h2{font-size:18px;overflow-wrap:anywhere;margin:0}
+.family-team-hint{font-size:12px!important;color:var(--muted)}
+.family-team-section{border:1px solid var(--border);padding:12px;border-radius:12px;margin-top:10px;min-width:0}
+.family-team-section summary{font-size:13px;font-weight:600;cursor:pointer;min-height:30px}
+.family-team-section h3{margin:0 0 9px;font-size:14px}
+.family-team-section label{display:grid;gap:5px;font-size:12px;color:var(--soft);margin-block:8px}
+.family-team-section textarea,.family-team-section select{box-sizing:border-box;width:100%;min-width:0;max-width:100%;background:var(--bg);color:var(--text);border:1px solid var(--border);border-radius:8px;padding:9px;font:inherit;font-size:14px;resize:vertical}
+.family-team-section button{border:1px solid var(--border);background:var(--surface);color:var(--text);border-radius:9px;padding:8px 10px;font:inherit;font-size:12px;min-height:36px;cursor:pointer;max-width:100%;overflow-wrap:anywhere}
+.family-team-section button[aria-pressed=true]{background:var(--strong);color:var(--on)}
+.family-team-roster,.family-team-actions{display:flex;flex-wrap:wrap;gap:6px}
+.family-team-note{border-top:1px solid var(--border);padding:9px 0}
+.family-team-note p{white-space:pre-wrap;overflow-wrap:anywhere;margin:5px 0}
+.family-team-heading{position:sticky;top:-1px;background:var(--bg);z-index:1;padding:5px 0;border-bottom:1px solid var(--border)}

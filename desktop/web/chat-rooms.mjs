@@ -1,5 +1,6 @@
 // Personal chat families. No external state, no inference calls.
-export const MAX_CHILDREN=8;
+export const MAX_CHILDREN=8; // Preserve access to existing families.
+export const NEW_CHILD_LIMIT=5;
 export const validRoomId=x=>typeof x==='string'&&/^[A-Za-z0-9_-]{1,128}$/.test(x);
 export const roomMode=c=>Boolean(c?.roomMode||c?.agent===true);
 export function eligibleFamily(c){return !!c&&validRoomId(c.id)&&!c.nutritionCenter&&!c.medicalNoSearch&&!c.externalModel&&!c.connectionProvider&&!c.figma&&!c.coordinatorChat&&!c.fileCompareChat&&!c.researcherChat&&!c.secretaryDraftChat;}

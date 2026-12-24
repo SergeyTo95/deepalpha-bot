@@ -31,7 +31,7 @@ test('in-chat controls available before first message and for both families',asy
  const nodes=new Map(),get=id=>{if(!nodes.has(id))nodes.set(id,el());return nodes.get(id)};
  const root=make('r','Root',{remote:true}),child=make('c','Child',{remote:true,parentId:'r'}),other=make('x','Other',{remote:true,parentId:'r'});
  const calls=[];
- const state={profile:{account:'one'},busy:false,model:'velia-flash',EXTERNAL_MODEL:'external',agentMode:false,companyChatLink:null,siteChatLink:null,legacyTopic:null,cloudBranchesReady:true,chats:[root,child,other],currentId:'c',MAX_CHILDREN:8,eligibleFamily:()=>true,familyRoot,childChats,roomMode,familyText:(ru,en)=>ru,$:get,document:{createElement:el},icon:()=>'',createSubchat:r=>calls.push(['create',r?.id]),openChat:c=>calls.push(['open',c.id]),renameFamily:c=>calls.push(['rename',c.id]),familyDelete:c=>calls.push(['delete',c.id]),familyDraftClear:()=>true};
+ const state={profile:{account:'one'},busy:false,model:'velia-flash',EXTERNAL_MODEL:'external',agentMode:false,companyChatLink:null,siteChatLink:null,legacyTopic:null,cloudBranchesReady:true,chats:[root,child,other],currentId:'c',MAX_CHILDREN:8,NEW_CHILD_LIMIT:5,eligibleFamily:()=>true,familyRoot,childChats,roomMode,familyText:(ru,en)=>ru,$:get,document:{createElement:el},icon:()=>'',createSubchat:r=>calls.push(['create',r?.id]),openChat:c=>calls.push(['open',c.id]),renameFamily:c=>calls.push(['rename',c.id]),familyDelete:c=>calls.push(['delete',c.id]),familyDraftClear:()=>true};
  runInNewContext(source,state);
  const panel=get('chat-family');
  state.renderChatFamily(null);

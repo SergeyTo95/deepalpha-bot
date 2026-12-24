@@ -301,3 +301,10 @@ def test_nutrition_feature_routes_are_explicit():
     assert not route_allowed("GET","nutrition/admin")
     from desktop.account_routes import conversation
     assert conversation({"id":"12345678-1234-4234-8234-123456789abc","nutrition_center":True})["nutrition_center"] is True
+
+def test_family_team_proxy_only_owner_routes():
+    from desktop.feature_routes import route_allowed
+    assert route_allowed("GET","conversations/abc/team")
+    assert route_allowed("PATCH","conversations/abc/team")
+    for method,path in [("POST","conversations/abc/team"),("DELETE","conversations/abc/team"),("GET","conversations/abc/team/other"),("PATCH","conversations/abc/other/team")]:
+        assert not route_allowed(method,path)
