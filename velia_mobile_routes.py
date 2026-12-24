@@ -420,7 +420,9 @@ def setup_velia_mobile_routes(
             status = 409
         elif error.endswith("limit_exceeded"):
             status = 429
-        elif error in {"velia_chat_disabled"}:
+        elif error in {"daily_budget_exhausted","insufficient_credits"}:
+            status = 402
+        elif error in {"velia_chat_disabled","credit_meter_unavailable"}:
             status = 503
         elif error in {
             "timeout", "connection_error", "rate_limit", "server_error",

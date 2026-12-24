@@ -183,3 +183,25 @@ def test_postgres_plan_switching_keeps_one_session_per_plan_during_parallel_clic
     with connect() as conn,conn.cursor() as cur:
         cur.execute('SELECT COUNT(*) FROM velia_creem_orders');assert cur.fetchone()[0]==3
         cur.execute('SELECT COUNT(*) FROM velia_creem_subscriptions');assert cur.fetchone()[0]==0
+
+
+def test_verified_refund_recovers_fraction_before_recording_gap(postgres_billing):
+    from services import velia_credit_meter as meter
+    service,connect=postgres_billing
+    purchase(service)
+    deliver(service,event='evt_fraction_paid')
+    with connect() as conn,conn.cursor() as cur:
+        meter.ensure_tables(cur)
+        cur.execute("UPDATE users SET token_balance=0 WHERE user_id=7")
+        cur.execute("INSERT INTO velia_credit_fractional_wallet(owner_id,remainder_units) VALUES (7,86)")
+    service.api.values[('transactions','tran_example')].update(status='refunded')
+    for i in range(2):
+        deliver(service,kind='refund.created',event='evt_fraction_refund_'+str(i),
+            obj={'subscription':'sub_example','transaction':'tran_example'})
+    with connect() as conn,conn.cursor() as cur:
+        cur.execute("SELECT remainder_units FROM velia_credit_fractional_wallet WHERE owner_id=7")
+        assert cur.fetchone()[0]==0
+        cur.execute("SELECT unrecovered,fractional_recovered_units FROM velia_creem_charges")
+        assert cur.fetchone()==(1200,86)
+        cur.execute("SELECT token_balance FROM users WHERE user_id=8")
+        assert cur.fetchone()[0]==50

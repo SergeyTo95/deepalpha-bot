@@ -192,6 +192,11 @@ class BillingStore:
                     refunded_cents BIGINT NOT NULL CHECK (refunded_cents>=0 AND refunded_cents<=paid_cents),
                     first_seen BIGINT NOT NULL, last_seen BIGINT NOT NULL,
                     amount_conflict BOOLEAN NOT NULL DEFAULT FALSE)""")
+                # Whole-token legacy refund gaps remain compatible; keep an
+                # exact centi-credit correction for fractional clawbacks.
+                if not self.sqlite:
+                    for table in ("velia_creem_charges","velia_creem_upgrades"):
+                        cur.execute("ALTER TABLE "+table+" ADD COLUMN IF NOT EXISTS fractional_recovered_units BIGINT NOT NULL DEFAULT 0")
             self.ready = True
 
     def record_treasury_receipt(self, cur, sub_id, tx, plan):
@@ -405,6 +410,11 @@ class BillingStore:
                     recovered = min(max(0, int(account['token_balance'] or 0)), delta)
                     self.execute(cur, 'UPDATE users SET token_balance=COALESCE(token_balance,0)-?,updated_at=? WHERE user_id=?', (recovered, iso(int(self.clock())), user))
                     self.execute(cur, 'UPDATE velia_creem_charges SET revoked=?,unrecovered=unrecovered+? WHERE id=?', (target, delta-recovered, tx_id))
+                    if not self.sqlite and delta>recovered:
+                        from services.velia_credit_meter import clear_paid_remainder
+                        fractional=clear_paid_remainder(cur,user)
+                        if fractional:
+                            self.execute(cur,"UPDATE velia_creem_charges SET fractional_recovered_units=fractional_recovered_units+? WHERE id=?",(fractional,tx_id))
                 if transaction['status'] == 'paid':
                     self.execute(cur, "UPDATE velia_creem_orders SET state='paid' WHERE id=?", (order['id'],))
                     if transaction.get('_plan')=='pro':
@@ -437,6 +447,11 @@ class BillingStore:
         self.execute(cur, '''UPDATE velia_creem_upgrades SET transaction_id=?,paid_cents=?,revoked=?,
             unrecovered=unrecovered+? WHERE subscription_id=?''',
             (tx['id'],tx['amount_paid'],revoked,delta-recovered,sub_id))
+        if not self.sqlite and delta>recovered:
+            from services.velia_credit_meter import clear_paid_remainder
+            fractional=clear_paid_remainder(cur,user)
+            if fractional:
+                self.execute(cur,"UPDATE velia_creem_upgrades SET fractional_recovered_units=fractional_recovered_units+? WHERE subscription_id=?",(fractional,sub_id))
         if granted or recovered:
             self.execute(cur, 'UPDATE users SET token_balance=COALESCE(token_balance,0)+?,updated_at=? WHERE user_id=?',
                          (granted-recovered,iso(int(self.clock())),user))

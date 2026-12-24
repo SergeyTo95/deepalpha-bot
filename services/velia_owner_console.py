@@ -220,8 +220,13 @@ def set_balance(owner,uid,expected,amount,rid):
                 return False
             if amount!=expected:
                 cur.execute("UPDATE users SET token_balance=%s,updated_at=NOW()::text WHERE user_id=%s",(amount,uid))
+                import psycopg2.extensions
+                fractional_reset=0
+                if isinstance(conn,psycopg2.extensions.connection):
+                    from services.velia_credit_meter import clear_paid_remainder
+                    fractional_reset=clear_paid_remainder(cur,uid)
                 insert_admin_audit(cur,admin_user_id=owner,action="owner.balance",target_type="user",target_id=str(uid),
-                    request_id=rid,before={"credits":expected},after={"credits":amount},source="owner_console")
+                    request_id=rid,before={"credits":expected,"fractional_remainder_units":fractional_reset},after={"credits":amount,"fractional_remainder_units":0},source="owner_console")
         conn.commit()
         return True
     except Exception:

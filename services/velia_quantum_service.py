@@ -291,6 +291,15 @@ def generate(prompt, *, request_id="", on_delta=None, voice_turn=False, web_sear
         with _provider_client(config) as client:
             while True:
                 body = turn.body()
+                if config.provider in free_models.CLOUD_FLASH_PROVIDERS:
+                    from services import velia_credit_chat as chat_meter
+                    from services.velia_credit_meter import MeterError
+                    try:
+                        chat_meter.before_call(config,body)
+                    except MeterError as e:
+                        raise QuantumError(str(e),402 if str(e) in {"daily_budget_exhausted","insufficient_credits"} else 503)
+                    except Exception:
+                        raise QuantumError("credit_meter_unavailable",503)
                 with completion(client, config, body, timeout=(3, 6) if nutrition_extract else (5, 60) if voice_turn else (10, 120),
                         voice_turn=bool((use_reserves or (paid_pro and voice_turn)) and turn.calls == 1),
                         smart_flash=smart_flash and turn.calls==1,
@@ -316,6 +325,8 @@ def generate(prompt, *, request_id="", on_delta=None, voice_turn=False, web_sear
                             if on_delta:
                                 on_delta(text)
                 args = turn.finish(allow_length=bool(nutrition_instruction and not nutrition_extract and not voice_turn)) if nutrition_instruction and not nutrition_extract and not voice_turn else turn.finish()
+                from services import velia_credit_chat as chat_meter
+                chat_meter.after_call(config,turn.decoder.usage)
                 if args is None:
                     break
                 turn.supply(run_web_search(args["query"], scope=args["scope"]))

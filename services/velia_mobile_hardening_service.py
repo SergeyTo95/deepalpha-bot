@@ -67,6 +67,10 @@ def _expire_abandoned_pending(cursor: Any, user_id: int) -> None:
         """,
         (int(user_id), lease_seconds),
     )
+    from services import velia_credit_chat
+    if velia_credit_chat.enabled():
+        velia_credit_chat.release_abandoned(cursor,int(user_id))
+
 
 
 def build_hardened_send_message(

@@ -69,6 +69,17 @@ def setup_velia_mobile_commercial_routes(app: web.Application, mobile_routes_mod
             from services.velia_plan_policy import design
             account["plan_design"] = design(account.get("plan_code"))
             from services import velia_credit_meter as meter
+            from services import velia_credit_chat as chat_meter
+            if chat_meter.enabled():
+                try:
+                    from services.velia_plan_policy import for_user
+                    rights = await asyncio.to_thread(for_user,int(auth["user_id"]))
+                    if not rights.get("authoritative"):
+                        raise meter.MeterError("credit_meter_unavailable")
+                    account["credit_meter"] = await asyncio.to_thread(chat_meter.status,int(auth["user_id"]),
+                        rights["plan_code"],is_owner=rights["owner"])
+                except Exception:
+                    account["credit_meter"] = {"mode":"flash_text_only","status":"unavailable"}
             if account.get("plan_code") == "free" and meter.shadow_enabled():
                 try:
                     account["credit_meter_preview"] = await asyncio.to_thread(meter.shadow_status,int(auth["user_id"]))

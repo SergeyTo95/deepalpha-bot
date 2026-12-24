@@ -263,9 +263,11 @@ def ensure_commercial_runtime_tables() -> None:
             "ON velia_commercial_fulfillment_events(purchase_token_hash)"
         )
         from services import velia_credit_meter as meter
-        if meter.shadow_enabled():
+        from services import velia_credit_chat as chat_meter
+        if meter.shadow_enabled() or chat_meter.enabled():
             cur.execute("SELECT pg_advisory_xact_lock(%s)", (1450731741,))
             meter.ensure_tables(cur)
+            meter.migrate_chat_admissions(cur)
         conn.commit()
     except Exception:
         conn.rollback()

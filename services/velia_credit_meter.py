@@ -104,6 +104,7 @@ def ensure_tables(cursor):
             charged_units INTEGER NOT NULL DEFAULT 0 CHECK (charged_units >= 0),
             observed_units INTEGER,
             estimated_cost_usd NUMERIC(24,12),
+            admission_only BOOLEAN NOT NULL DEFAULT FALSE,
             created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
             updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
             PRIMARY KEY (owner_id,operation_ref,wallet),
@@ -121,6 +122,10 @@ def ensure_tables(cursor):
         CREATE INDEX IF NOT EXISTS idx_velia_credit_meter_day
         ON velia_credit_meter_events(owner_id,wallet,day_utc)
     """)
+
+
+def migrate_chat_admissions(cursor):
+    cursor.execute("ALTER TABLE velia_credit_meter_events ADD COLUMN IF NOT EXISTS admission_only BOOLEAN NOT NULL DEFAULT FALSE")
 
 
 def _lock_day(cursor, owner, day):
@@ -316,6 +321,9 @@ def settle_paid(cursor, owner, ref, action, *, success, cost_usd=None):
         raise MeterError("operation_not_found")
     if previous["state"]!="pending":
         return {"new":False,**previous}
+    cursor.execute("SELECT admission_only FROM velia_credit_meter_events WHERE owner_id=%s AND operation_ref=%s AND wallet='paid'",(owner,ref))
+    if _value(cursor.fetchone(),"admission_only",0):
+        raise MeterError("operation_conflict")
     observed=None if cost_usd is None else units_for_cost(cost_usd)
     state="released" if not success else "unpriced" if observed is None else "settled"
     charged=min(observed,previous["reserved_units"]) if state=="settled" else 0
@@ -343,3 +351,19 @@ def observe_in_transaction(cursor, owner, ref, action, generation, *, success, n
         logging.getLogger(__name__).warning("VELIA_CREDIT_METER_SHADOW_UNAVAILABLE")
     finally:
         cursor.execute("RELEASE SAVEPOINT velia_meter_shadow")
+
+
+def clear_paid_remainder(cursor,owner):
+    """Existing owner-row lock precedes this call. Explicit absolute resets
+    and verified clawbacks that consume the full integral balance also
+    revoke the remainder. No wallet table is created by this operation."""
+    cursor.execute("SELECT to_regclass(%s)",("velia_credit_fractional_wallet",))
+    row=cursor.fetchone()
+    if row is None or not (next(iter(row.values())) if isinstance(row,dict) else row[0]):
+        return 0
+    cursor.execute("SELECT remainder_units FROM velia_credit_fractional_wallet WHERE owner_id=%s FOR UPDATE",(owner,))
+    row=cursor.fetchone()
+    value=int(_value(row,"remainder_units",0)) if row is not None else 0
+    if value:
+        cursor.execute("UPDATE velia_credit_fractional_wallet SET remainder_units=0 WHERE owner_id=%s",(owner,))
+    return value

@@ -56,6 +56,8 @@ class SqliteConn:
     def __enter__(self): self.conn.execute("BEGIN IMMEDIATE");return self
     def __exit__(self,typ,*_): self.conn.rollback() if typ else self.conn.commit()
     def close(self): self.conn.close()
+    def commit(self): self.conn.commit()
+    def rollback(self): self.conn.rollback()
 
 
 @pytest.fixture
@@ -282,3 +284,184 @@ def test_plan_access_uses_verified_native_postgres_entitlements(database,monkeyp
     monkeypatch.setattr(database_module,"get_connection",connect)
     assert policy.verified_plan(101)==("pro",True)
     assert policy.verified_plan(102)==("free",True)
+
+
+def test_chat_meter_multiple_calls_settle_once(database):
+    from services import velia_credit_chat as chat
+    c=database()
+    with c:
+        with c.cursor() as cur:
+            day=meter.utc_day()
+            chat.reserve(cur,101,"chat-two-calls-0001","daily",100,day=day)
+            chat.reserve(cur,101,"chat-two-calls-0001","daily",160,day=day)
+            assert meter.daily_balance(cur,101)["remaining_units"]==340
+            result=chat.settle(cur,101,"chat-two-calls-0001","daily",success=True,cost=Decimal("0.000735"))
+            assert result["charged_units"]==31
+            assert meter.daily_balance(cur,101)["remaining_units"]==469
+            assert not chat.settle(cur,101,"chat-two-calls-0001","daily",success=True,cost=Decimal("0.001"))["new"]
+    c.close()
+
+
+def test_chat_paid_admission_does_not_resurrect_refunded_funds(database):
+    from services import velia_credit_chat as chat
+    c=database()
+    with c:
+        with c.cursor() as cur:
+            chat.reserve(cur,101,"chat-paid-refund-001","paid",120,day=meter.utc_day())
+            assert paid_units(cur,101)==300  # admission only, not escrow
+            cur.execute("UPDATE users SET token_balance=0 WHERE user_id=%s",(101,))
+            result=chat.settle(cur,101,"chat-paid-refund-001","paid",success=True,cost=Decimal("0.000735"))
+            assert result["state"]=="unpriced" and result["charged_units"]==0
+            assert paid_units(cur,101)==0
+            assert not chat.settle(cur,101,"chat-paid-refund-001","paid",success=True,cost=Decimal("0.01"))["new"]
+    c.close()
+
+
+def test_chat_paid_fraction_and_unknown_cost(database):
+    from services import velia_credit_chat as chat
+    c=database()
+    with c:
+        with c.cursor() as cur:
+            chat.reserve(cur,102,"chat-paid-fraction01","paid",120,day=meter.utc_day())
+            assert chat.settle(cur,102,"chat-paid-fraction01","paid",success=True,cost=Decimal("0.0003234"))["charged_units"]==14
+            assert paid_units(cur,102)==486
+            chat.reserve(cur,102,"chat-paid-unknown001","paid",110,day=meter.utc_day())
+            r=chat.settle(cur,102,"chat-paid-unknown001","paid",success=True,cost=None)
+            assert r["state"]=="unpriced" and paid_units(cur,102)==486
+            chat.reserve(cur,102,"chat-paid-failure001","paid",100,day=meter.utc_day())
+            chat.settle(cur,102,"chat-paid-failure001","paid",success=False,cost=Decimal("0.001"))
+            assert paid_units(cur,102)==486
+    c.close()
+
+
+def test_chat_paid_parallel_holds_and_legacy_escrow_are_separate(database):
+    from services import velia_credit_chat as chat
+    c=database()
+    with c:
+        with c.cursor() as cur:
+            chat.reserve(cur,101,"chat-paid-hold00001","paid",200,day=meter.utc_day())
+            with pytest.raises(meter.MeterError,match="insufficient_credits"):
+                chat.reserve(cur,101,"chat-paid-hold00002","paid",101,day=meter.utc_day())
+            with pytest.raises(meter.MeterError,match="operation_conflict"):
+                meter.settle_paid(cur,101,"chat-paid-hold00001","flash",success=False)
+            chat.settle(cur,101,"chat-paid-hold00001","paid",success=False,cost=None)
+            assert paid_units(cur,101)==300
+    c.close()
+
+
+def test_chat_quote_uses_full_utf8_and_provider_usage(monkeypatch):
+    from types import SimpleNamespace
+    from services import velia_credit_chat as chat
+    cfg=SimpleNamespace(provider="flash_deepinfra",max_tokens=2048)
+    body={"messages":[{"role":"user","content":"Привет"*100}],"max_tokens":2048}
+    assert chat.quoted_cost(cfg,body)>chat.provider_cost(cfg,{"prompt_tokens":600,"completion_tokens":100})
+    assert chat.provider_cost(cfg,{"prompt_tokens":3000,"completion_tokens":100})==Decimal("0.0003234")
+    assert chat.provider_cost(cfg,{"prompt_tokens":3000}) is None
+    assert chat.provider_cost(cfg,{"prompt_tokens":True,"completion_tokens":1}) is None
+    # Context is explicit; non-metered callers need no new wallet/database.
+    chat.before_call(cfg,body)
+    assert not chat.enabled()
+    monkeypatch.setenv("VELIA_CREDIT_METER_FLASH_ENABLED","1")
+    assert chat.eligible(mode="flash",voice=False,nutrition=False,attachments=[])
+    assert not chat.eligible(mode="flash",voice=True,nutrition=False,attachments=[])
+    assert not chat.paid_enabled()
+
+
+def test_cloud_provider_guard_blocks_before_network_and_charges_success(database,monkeypatch):
+    from services import velia_credit_chat as chat
+    from services import velia_quantum_service as quantum
+    from test_velia_quantum_chat import Client,Response
+    import json
+    for k,v in {"VELIA_FREE_API_TIERS_ENABLED":"true","VELIA_FLASH_TIER_ROUTING_ENABLED":"1",
+        "VELIA_FLASH_TEXT_PROVIDER":"deepinfra","VELIA_FLASH_DEEPINFRA_API_KEY":"fixture-deepinfra",
+        "VELIA_ZAI_API_KEY":"fixture-zai"}.items():
+        monkeypatch.setenv(k,v)
+    def connect():
+        c=database()
+        if isinstance(c,SqliteConn):
+            c.conn.execute("BEGIN IMMEDIATE")
+        return c
+    wire=b"".join(("data: "+json.dumps(e)+"\n\n").encode() for e in [
+        {"choices":[{"delta":{"content":"Hello!"},"finish_reason":"stop"}]},
+        {"choices":[],"usage":{"prompt_tokens":3000,"completion_tokens":100,"total_tokens":3100}}])+b"data: [DONE]\n\n"
+    client=Client(Response(body=wire))
+    monkeypatch.setattr(quantum.requests,"Session",lambda:client)
+    action=chat.Action(101,"provider-meter-00001","daily",connect=connect)
+    with chat.scope(action):
+        result=quantum.generate("Hello",chat_mode="flash",ordinary_flash=True)
+    assert result["ok"] and len(client.calls)==1 and action.total==Decimal("0.0003234")
+    c=database()
+    with c:
+        with c.cursor() as cur:
+            assert action.finish(cur,success=True)["charged_units"]==14
+            assert meter.daily_balance(cur,101)["remaining_units"]==486
+            meter.reserve_daily(cur,102,"provider-fill-000001","flash",500)
+    c.close()
+    denied=chat.Action(102,"provider-denied-0001","daily",connect=connect)
+    with chat.scope(denied):
+        result=quantum.generate("Hello",chat_mode="flash",ordinary_flash=True)
+    assert not result["ok"] and result["reason"]=="daily_budget_exhausted"
+    assert len(client.calls)==1  # no provider call after failed admission
+
+
+def test_verified_fractional_clawback_never_leaves_revoked_remainder(database):
+    if not os.getenv("VELIA_METER_TEST_DATABASE_URL"):
+        pytest.skip("Native PostgreSQL table-existence check")
+    from services import velia_credit_chat as chat
+    c=database()
+    with c:
+        with c.cursor() as cur:
+            chat.reserve(cur,101,"chat-fraction-revoke","paid",100,day=meter.utc_day())
+            chat.settle(cur,101,"chat-fraction-revoke","paid",success=True,cost=Decimal("0.0003234"))
+            assert paid_units(cur,101)==286
+            cur.execute("UPDATE users SET token_balance=0 WHERE user_id=%s",(101,))
+            assert meter.clear_paid_remainder(cur,101)==86
+            assert meter.clear_paid_remainder(cur,101)==0
+            assert paid_units(cur,101)==0
+    c.close()
+
+
+# Native real persistence + mocked provider test. It runs only in the
+# dedicated isolated Railway CI database, never against production.
+from test_velia_flash import postgres_chat
+
+def test_persisted_flash_credit_wallet_and_idempotency(postgres_chat,monkeypatch):
+    import json
+    from db import database as db
+    from services import velia_credit_chat as cm, velia_chat_service as chat
+    from services import velia_quantum_service as quantum, velia_attachment_service as att
+    from test_velia_quantum_chat import Client,Response
+    proxy,connect=postgres_chat
+    for k,v in {"VELIA_CHAT_ENABLED":"true","VELIA_FREE_API_TIERS_ENABLED":"true",
+        "VELIA_FLASH_TIER_ROUTING_ENABLED":"1","VELIA_FLASH_TEXT_PROVIDER":"deepinfra",
+        "VELIA_FLASH_DEEPINFRA_API_KEY":"fixture-deepinfra","VELIA_ZAI_API_KEY":"fixture-zai",
+        "VELIA_CREDIT_METER_FLASH_ENABLED":"1","VELIA_FLASH_USER_DAILY_LIMIT":"30"}.items():
+        monkeypatch.setenv(k,v)
+    monkeypatch.delenv("VELIA_CHAT_BETA_USER_IDS",raising=False)
+    monkeypatch.setattr(db,"get_connection",connect)
+    monkeypatch.setattr(att,"get_connection",connect)
+    monkeypatch.setattr(cm,"wallet_for_user",lambda user:"daily")
+    att.ensure_velia_attachment_tables()
+    with connect() as c, c.cursor() as cur:
+        meter.ensure_tables(cur)
+    wire=b"".join(("data: "+json.dumps(e)+"\n\n").encode() for e in [
+        {"choices":[{"delta":{"content":"A synthetic answer."},"finish_reason":"stop"}]},
+        {"choices":[],"usage":{"prompt_tokens":3000,"completion_tokens":100,"total_tokens":3100}}])+b"data: [DONE]\n\n"
+    client=Client(Response(body=wire))
+    monkeypatch.setattr(quantum.requests,"Session",lambda:client)
+    cid=chat.create_conversation(77)["id"]
+    first=proxy._attachment_persistence_send(77,cid,"Explain the difference between a list and a tuple.",
+         idempotency_key="meter-real-turn-001",chat_mode="flash")
+    assert first["ok"],first
+    replay=proxy._attachment_persistence_send(77,cid,"Explain the difference between a list and a tuple.",
+         idempotency_key="meter-real-turn-001",chat_mode="flash")
+    assert replay["ok"] and replay["duplicate"] and len(client.calls)==1
+    with connect() as c,c.cursor() as cur:
+        assert meter.daily_balance(cur,77)["remaining_units"]==486
+        cur.execute("SELECT COUNT(*) FROM velia_credit_meter_events WHERE wallet='daily'")
+        assert cur.fetchone()[0]==1
+        meter.reserve_daily(cur,77,"meter-exhaust-0001","flash",486)
+    failed=proxy._attachment_persistence_send(77,cid,"Another distinct question",
+         idempotency_key="meter-real-turn-002",chat_mode="flash")
+    assert not failed["ok"] and failed["error"]=="daily_budget_exhausted"
+    assert len(client.calls)==1

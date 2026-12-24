@@ -1890,6 +1890,8 @@ def set_tokens(user_id: int, amount: int) -> None:
         cursor.execute("""
         UPDATE users SET token_balance = %s, updated_at = %s WHERE user_id = %s
         """, (amount, datetime.utcnow().isoformat(), user_id))
+        from services.velia_credit_meter import clear_paid_remainder
+        clear_paid_remainder(cursor,int(user_id))
         conn.commit()
     except Exception as e:
         print(f"set_tokens error: {e}")

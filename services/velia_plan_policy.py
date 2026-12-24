@@ -24,6 +24,7 @@ FEATURES = {
 def design(plan):
     code = plan if isinstance(plan,str) and plan in RANK else "free"
     rank=RANK[code]
+    from services import velia_credit_chat as chat_meter
     return {
         "version":"2026-12-24.1",
         "status":"active" if enabled() else "preview",
@@ -37,6 +38,8 @@ def design(plan):
         "daily_free_rolls_over":False,
         "company_wallet_separate":True,
         "billing_activation_pending":True,
+        "flash_text_daily_active":chat_meter.enabled(),
+        "flash_text_paid_active":chat_meter.paid_enabled(),
     }
 
 def catalog():
@@ -61,8 +64,10 @@ def enabled():
 def access_for_plan(plan, *, owner=False, authoritative=True, enforced=None):
     rank=RANK.get(plan,0) if isinstance(plan,str) else 0
     active=enabled() if enforced is None else bool(enforced)
+    from services import velia_credit_chat as chat_meter
     return {"enforced":active,"plan_code":plan if isinstance(plan,str) and plan in RANK else "free",
             "owner":owner is True,"authoritative":authoritative is True,
+            "flash_text_meter":bool(chat_meter.enabled() and active and authoritative and not owner and (rank==0 or chat_meter.paid_enabled())),
             "actions":{feature:(not active or owner is True or authoritative is True and rank>=minimum)
                        for feature,minimum in MIN_RANK.items()}}
 

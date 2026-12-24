@@ -9,6 +9,7 @@ from typing import Any, Dict, List, Optional
 from db.database import get_connection
 from services import velia_storage_crypto as storage
 from services import velia_credit_meter as meter
+from services import velia_credit_chat as chat_meter
 from services import velia_flash_service as flash
 from services import velia_quantum_service as quantum
 from services.velia_attachment_service import (
@@ -243,6 +244,7 @@ def install(chat_module: Any) -> None:
         if not chat_module._IDEMPOTENCY_RE.match(str(idempotency_key or "")):
             return {"ok": False, "error": "invalid_idempotency_key"}
 
+        credit_action = None
         now = chat_module._utcnow()
         user_message_id = str(uuid.uuid4())
         assistant_message_id = str(uuid.uuid4())
@@ -288,6 +290,19 @@ def install(chat_module: Any) -> None:
             if existing:
                 conn.rollback()
                 return existing
+
+            # Only a verified owner/plan and a configured cloud text route can
+            # create an admission. Other tools keep their existing billing.
+            if chat_meter.eligible(mode=chat_mode,voice=voice_turn,nutrition=nutrition_center,
+                                   attachments=normalized_attachment_ids) and free_models.cloud_flash_configuration():
+                try:
+                    wallet=chat_meter.wallet_for_user(int(user_id))
+                    if wallet:
+                        credit_action=chat_meter.Action(int(user_id),request_id,wallet,
+                            now=now.replace(tzinfo=timezone.utc) if now.tzinfo is None else now)
+                except Exception:
+                    conn.rollback()
+                    return {"ok":False,"error":"credit_meter_unavailable"}
 
             budget_error = (quantum.free_budget_error(cursor, user_id, chat_mode, **({"voice_turn":True} if voice_turn else {})) if free_models.enabled() else flash.budget_error(cursor, user_id) if chat_mode == "flash"
                             else quantum.budget_error(cursor, user_id) if chat_mode == "quantum"
@@ -496,13 +511,14 @@ def install(chat_module: Any) -> None:
                     task_context = background_context(user_id, str(conversation_id))
                     if task_context:
                         messages.insert(0, {'role':'user','content':task_context})
-                    generation = quantum.generate(prompt, messages=messages, chat_mode=chat_mode,
-                        account_language=quantum.account_language(chat_module, user_id), request_id=request_id,
-                        on_delta=on_delta, voice_turn=voice_turn, web_search=web_search,
-                        ordinary_flash=not normalized_attachment_ids and not image_followup and not any(
-                            mark in str(m.get("content", "")) for m in messages for mark in (
-                                "ATTACHMENT_DATA_UNTRUSTED", "ATTACHMENT DATA — UNTRUSTED", "[BEGIN_ATTACHMENT",
-                                "LOCAL_VISION_UNTRUSTED","NUTRITION_TOOL_DATA","Health information only.")))
+                    with chat_meter.scope(credit_action):
+                        generation = quantum.generate(prompt, messages=messages, chat_mode=chat_mode,
+                            account_language=quantum.account_language(chat_module, user_id), request_id=request_id,
+                            on_delta=on_delta, voice_turn=voice_turn, web_search=web_search,
+                            ordinary_flash=not normalized_attachment_ids and not image_followup and not any(
+                                mark in str(m.get("content", "")) for m in messages for mark in (
+                                    "ATTACHMENT_DATA_UNTRUSTED", "ATTACHMENT DATA — UNTRUSTED", "[BEGIN_ATTACHMENT",
+                                    "LOCAL_VISION_UNTRUSTED","NUTRITION_TOOL_DATA","Health information only.")))
             elif chat_mode == "flash":
                 generation = flash.generate(
                     flash.build_prompt(chat_module, user_id, conversation_id),
@@ -573,6 +589,8 @@ def install(chat_module: Any) -> None:
                     ),
                 )
                 assistant_row = cursor.fetchone()
+                if credit_action is not None:
+                    credit_action.finish(cursor,success=assistant_row is not None and generation.get("ok") is True)
                 if assistant_row is not None and meter.shadow_enabled():
                     meter.observe_in_transaction(cursor,int(user_id),request_id,
                         meter.action_for_chat(chat_mode,voice=voice_turn,nutrition=nutrition_center,
@@ -617,6 +635,8 @@ def install(chat_module: Any) -> None:
                 ),
             )
             assistant_row = cursor.fetchone()
+            if credit_action is not None:
+                credit_action.finish(cursor,success=False)
             if assistant_row is not None and meter.shadow_enabled():
                 meter.observe_in_transaction(cursor,int(user_id),request_id,
                     meter.action_for_chat(chat_mode,voice=voice_turn,nutrition=nutrition_center,

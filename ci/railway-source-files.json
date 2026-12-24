@@ -565,6 +565,7 @@
   "services/velia_conversation_ux_order_service.py",
   "services/velia_conversation_ux_routes.py",
   "services/velia_conversation_ux_service.py",
+  "services/velia_credit_chat.py",
   "services/velia_credit_meter.py",
   "services/velia_creem_billing.py",
   "services/velia_creem_plan_change.py",

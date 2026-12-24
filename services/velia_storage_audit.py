@@ -33,7 +33,9 @@ REVIEWED = frozenset({
 # model telemetry and allowlisted error categories. No message body or ciphertext
 # is selected, decoded, or modified. Any change requires another explicit review.
 REVIEWED_OWNER_AGGREGATES = {
-    "services/velia_owner_console.py": "a4dad13eab706772c8ae5e74077fdcafb1413bab0286bdc4082ff531cd4cc9aa",
+    # Credit admission recovery reads only request IDs and terminal error status.
+    "services/velia_credit_chat.py": "88b734bef1dd853a345675c09c1d7ac363267b47fef3a7703f3addca161b1046",
+    "services/velia_owner_console.py": "025edb5897ab731d7c9faaa4a5649db67ba7dcba623685607c703f6987f0ddea",
     "services/velia_owner_charts.py": "68f11e12d4dea6401ec3b5c8c64ff3dec8b3370e10a0d07be05d97f7635a9ce0",
     "services/velia_owner_diagnostics.py": "e87fb34a6c5d25f9774d384d2b00856d718b721f6aabbd0bb326c0acd3019497",
 }

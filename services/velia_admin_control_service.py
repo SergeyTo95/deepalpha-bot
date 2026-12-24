@@ -203,6 +203,13 @@ def _mutate_user(
             return {"ok": False, "error": "unsupported_action", "request_id": rid}
         if int(cursor.rowcount or 0) != 1:
             raise RuntimeError("user_update_failed")
+        fractional_reset=0
+        if action=="set_tokens":
+            import psycopg2.extensions
+            if isinstance(conn,psycopg2.extensions.connection):
+                from services.velia_credit_meter import clear_paid_remainder
+                fractional_reset=clear_paid_remainder(cursor,int(user_id))
+
         cursor.execute(
             "SELECT user_id, token_balance, is_banned, is_vip FROM users WHERE user_id=%s",
             (int(user_id),),
@@ -214,6 +221,9 @@ def _mutate_user(
             "is_banned": bool(_row_value(after_row, "is_banned", 2, False)),
             "is_vip": bool(_row_value(after_row, "is_vip", 3, False)),
         }
+        if fractional_reset:
+            before["fractional_remainder_units"]=fractional_reset
+            after["fractional_remainder_units"]=0
         insert_admin_audit(
             cursor,
             admin_user_id=int(admin_user_id),

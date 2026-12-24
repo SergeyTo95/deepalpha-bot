@@ -42,8 +42,8 @@ REPORTS = {
         FROM velia_creem_treasury_receipts WHERE first_seen >= EXTRACT(EPOCH FROM NOW()-INTERVAL '30 days')
         GROUP BY plan,kind ORDER BY plan,kind"""),
     "refund_gap": (("velia_creem_charges","velia_creem_upgrades"), """SELECT
-        (SELECT COALESCE(SUM(unrecovered),0) FROM velia_creem_charges),
-        (SELECT COALESCE(SUM(unrecovered),0) FROM velia_creem_upgrades)"""),
+        (SELECT COALESCE(SUM(unrecovered-fractional_recovered_units/100.0),0) FROM velia_creem_charges),
+        (SELECT COALESCE(SUM(unrecovered-fractional_recovered_units/100.0),0) FROM velia_creem_upgrades)"""),
     "subscription_credits": (("velia_creem_charges",), """SELECT COUNT(*),
         COALESCE(SUM(credits),0),COALESCE(SUM(revoked),0)
         FROM velia_creem_charges WHERE period_start >= EXTRACT(EPOCH FROM NOW()-INTERVAL '30 days')"""),
