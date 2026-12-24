@@ -2,7 +2,7 @@
 FROM node:24.19.0-bookworm-slim AS qualification
 # Published CLI and all transitive artifacts are integrity-pinned in the lock.
 # Operator diagnostics retain the CLI without an expired Windows ZIP dependency.
-RUN apt-get update && apt-get install -y --no-install-recommends python3 ca-certificates && rm -rf /var/lib/apt/lists/*
+RUN apt-get update && apt-get install -y --no-install-recommends python3 ca-certificates fonts-dejavu-core && rm -rf /var/lib/apt/lists/*
 COPY desktop/qualification-runtime/package.json desktop/qualification-runtime/package-lock.json /opt/velia-qualification/harness/
 RUN npm ci --prefix /opt/velia-qualification/harness --ignore-scripts --no-audit --no-fund \
     && node /opt/velia-qualification/harness/node_modules/@deepseek-ai/dsh/lib/bin.js --version
@@ -41,6 +41,17 @@ RUN /opt/velia-web-build/node_modules/.bin/esbuild /opt/velia-web/app.mjs \
     && node --check /opt/velia-web/dist/check-page.mjs && node --check /opt/velia-web/dist/app.mjs && node --check /opt/velia-web/dist/velia-sw.js \
     && cp /opt/velia-web/uplot-vendor.mjs /opt/velia-web/dist/uplot-vendor.mjs \
     && gzip -kn9 /opt/velia-web/dist/app.mjs /opt/velia-web/dist/style.css /opt/velia-web/dist/velia-sw.js /opt/velia-web/dist/uplot-vendor.mjs
+
+# Local PDF form filling and OCR, only downloaded when a user opens the tool.
+COPY desktop/document-build/package*.json desktop/document-build/form-engine.mjs desktop/document-build/form-smoke.mjs desktop/document-build/package-assets.sh /opt/velia-document-build/
+COPY desktop/document-build/notices /opt/velia-document-build/notices
+RUN npm ci --prefix /opt/velia-document-build --ignore-scripts --no-audit --no-fund \
+    && /opt/velia-web-build/node_modules/.bin/esbuild /opt/velia-document-build/form-engine.mjs \
+      --bundle --minify --format=esm --legal-comments=eof --outfile=/opt/velia-web/dist/document-form-engine.mjs \
+    && sh /opt/velia-document-build/package-assets.sh /opt/velia-web/dist \
+    && node /opt/velia-document-build/form-smoke.mjs /opt/velia-web/document-pdf-form.mjs \
+    && node --check /opt/velia-web/dist/document-form-engine.mjs \
+    && gzip -kn9 /opt/velia-web/dist/document-form-engine.mjs /opt/velia-web/dist/document-ocr-core.wasm.js
 
 # Version-pinned, lazy same-origin ECharts distribution. Preserve Apache notices.
 RUN mkdir -p /tmp/velia-echarts \
@@ -132,7 +143,7 @@ COPY tests/test_velia_meetings.py /app/tests/test_velia_meetings.py
 COPY tests/test_velia_map_routing.py /app/tests/test_velia_map_routing.py
 COPY tests/test_velia_web_memory.py /app/tests/test_velia_web_memory.py
 COPY tests/test_velia_inline_apps.py /app/tests/test_velia_inline_apps.py
-COPY desktop/shopping_missions.py desktop/game_proxy.py desktop/game_missions.py desktop/mission_chat.py desktop/mission_delivery.py desktop/flight_missions.py desktop/hotel_missions.py desktop/trip_missions.py desktop/trip_flex.py desktop/trip_guide.py desktop/local_places.py desktop/ground_transport.py desktop/flight_airlines.py desktop/flight_offers.py desktop/flight_queue.py desktop/flight_octotrip.py desktop/flight_whentofly.py desktop/flight_letsfg.py desktop/letsfg_connection.py desktop/flight_airports.json desktop/airline_directory.json desktop/mission_schema.py desktop/mission_supervision.py desktop/mission_store.py desktop/mission_runtime.py desktop/mission_routes.py desktop/project_overview.py desktop/mission_generation.py desktop/secretary_store.py desktop/secretary_routes.py desktop/secretary_mail.py /app/desktop/
+COPY desktop/shopping_missions.py desktop/game_proxy.py desktop/game_missions.py desktop/mission_chat.py desktop/mission_delivery.py desktop/flight_missions.py desktop/hotel_missions.py desktop/trip_missions.py desktop/trip_flex.py desktop/trip_guide.py desktop/local_places.py desktop/ground_transport.py desktop/ground_gtfs.py desktop/flight_airlines.py desktop/flight_offers.py desktop/flight_queue.py desktop/flight_octotrip.py desktop/flight_whentofly.py desktop/flight_letsfg.py desktop/letsfg_connection.py desktop/flight_airports.json desktop/airline_directory.json desktop/mission_schema.py desktop/mission_supervision.py desktop/mission_store.py desktop/mission_runtime.py desktop/mission_routes.py desktop/project_overview.py desktop/mission_generation.py desktop/secretary_store.py desktop/secretary_routes.py desktop/secretary_mail.py /app/desktop/
 COPY tests/test_velia_shopping_missions.py tests/test_velia_ground_transport.py tests/test_velia_local_places.py tests/test_velia_trip_missions.py tests/test_velia_trip_flex.py tests/test_velia_trip_guide.py tests/test_velia_hotels.py tests/test_velia_free_flights.py tests/test_velia_flight_queue.py tests/test_velia_game_missions.py tests/test_velia_missions.py tests/test_velia_task_delivery.py tests/test_velia_document_missions.py tests/test_velia_mission_generation.py tests/test_velia_secretary.py tests/test_velia_project_checks.py tests/test_velia_collaboration.py tests/test_velia_company.py tests/test_velia_company_team_chat.py tests/test_velia_tutor.py tests/test_velia_studio_video_pilot.py tests/test_velia_studio_image.py /app/tests/
 COPY desktop/agentix_api_platform.py desktop/agentix_voice_bridge.py desktop/agentix_search_bridge.py /app/desktop/
 COPY services/agentix_voice_contract.py /app/services/agentix_voice_contract.py

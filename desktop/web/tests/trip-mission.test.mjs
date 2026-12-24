@@ -72,3 +72,25 @@ test('local services route in Agent and show honest map cards',()=>withDoc(()=>{
   assert.match(card,/Map search: Clinic/);assert.match(card,/credentials and appointments are not verified/);
   assert.match(card,/openstreetmap.org\/copyright/);
 }));
+
+test('OSM public listed hours are venue-local, not live; dial links are strict',()=>withDoc(()=>{
+  const clinic={name:'Clinic',category:'clinic',lat:41.9,lon:12.48,source_url:'https://www.openstreetmap.org/node/42'};
+  const valid={...clinic,phone:'+390612345678',listed_hours:{kind:'weekly_listed',rules:[
+    {days:[0,1,2,3,4],periods:[{start:'09:00',end:'17:00',next_day:false}]},
+    {days:[5],periods:[{start:'22:00',end:'02:00',next_day:true}]}]}};
+  const complex={...clinic,name:'Complex clinic',listed_hours:{kind:'unsupported'},phone:'javascript:alert(1)'};
+  const always={...clinic,name:'Always clinic',listed_hours:{kind:'always_listed'},phone:'+1 212 555 0100'};
+  const fake={...clinic,name:'Fake',source_url:'https://evil.example/',phone:'+12025550123',listed_hours:{kind:'always_listed'}};
+  const badRules={...clinic,name:'Bad rules',listed_hours:{kind:'weekly_listed',rules:[{days:[8],periods:[]}]}};
+  const data={source:'OpenStreetMap (ODbL)',language:'en',places:[valid,complex,always,fake,badRules],categories:['clinic']};
+  const text=JSON.stringify(localPlacesCard(data));
+  assert.match(text,/tel:\+390612345678/);
+  assert.match(text,/Map-listed hours/);assert.match(text,/Mon, Tue, Wed, Thu, Fri/);
+  assert.match(text,/09:00–17:00/);assert.match(text,/22:00–02:00 \(\+1 day\)/);
+  assert.match(text,/Venue-local time/);assert.match(text,/Holidays and changes are not accounted for/);
+  assert.match(text,/Special or complex schedule/);assert.match(text,/Map lists 24\/7/);
+  assert.match(text,/Number listed on map, not verified/);
+  assert.doesNotMatch(text,/javascript:|tel:\+1 212|tel:\+12025550123|open now/i);
+  const unsupported=JSON.stringify(localPlacesCard({...data,source:'Wikidata (CC0)'}));
+  assert.doesNotMatch(unsupported,/tel:|Map-listed hours|Map lists 24\/7/);
+}));

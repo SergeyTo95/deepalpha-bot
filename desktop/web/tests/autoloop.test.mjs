@@ -71,3 +71,19 @@ test('scheduled plan never fabricates due dates or hides unavailable sources',as
  assert.deepEqual(scheduledReview({actions:[{tool_name:'velia.tasks.list',result:{items:[{title:'open',completed:false},{title:'done',completed:true}]}},{tool_name:'google.calendar.events.list'}]}),{tasks:[{title:'open'}],events:null,missing:['google.calendar.events.list'],limited:[]});
  assert.equal(scheduledReview({actions:[{tool_name:'velia.tasks.create_draft'}]}),null);
 });
+
+test('weekday and monthly requests build drafts without unsupported fallback',async()=>{
+  const {personalAutomationIntent,personalSchedulePayload,calendarScheduleSpec,calendarScheduleLabel}=await import('../autoloop.mjs');
+  const options={taskAvailable:true,calendarAvailable:true,monthly:true,calendarConstraints:true};
+  const weekdays=personalAutomationIntent('По будням в 09:00 собирай мои задачи до 2027-01-31 кроме 2027-01-01','Europe/Berlin');
+  assert.deepEqual(personalSchedulePayload(weekdays,options).schedule,{kind:'weekly',time:'09:00',weekdays:[0,1,2,3,4],until:'2027-01-31',exclude_dates:['2027-01-01']});
+  assert.throws(()=>personalSchedulePayload(weekdays,{...options,calendarConstraints:false}));
+  const monthly=personalAutomationIntent('Каждого 31 числа в 10:00 собирай мои задачи','Australia/Sydney');
+  assert.deepEqual(personalSchedulePayload(monthly,options).schedule,{kind:'monthly',time:'10:00',monthday:31});
+  assert.throws(()=>personalSchedulePayload(monthly,{...options,monthly:false}));
+  const ordinal=personalAutomationIntent('Every last Monday of the month at 08:00 review my tasks','UTC');
+  assert.deepEqual(personalSchedulePayload(ordinal,options).schedule,{kind:'monthly',time:'08:00',ordinal:-1,weekday:0});
+  assert.match(calendarScheduleLabel({kind:'monthly',time:'09:00',monthday:-1}),/Последний день месяца/);
+  assert.throws(()=>calendarScheduleSpec({kind:'daily',time:'09:00',until:'2027-02-30'},options));
+  assert.equal(personalAutomationIntent('Каждого 10 числа отправляй мои задачи','UTC'),null);
+});

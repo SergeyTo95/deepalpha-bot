@@ -1,5 +1,5 @@
 import {crmRequest} from './crm.mjs';
-import {meetingReport,meetingEmail,saveMeetingTask,meetingChecklist} from './meetings.mjs';
+import {meetingReport,meetingEmail,saveMeetingTask,meetingChecklist,meetingTimedIndex} from './meetings.mjs';
 
 const node=(tag,text)=>{const el=document.createElement(tag);if(text!==undefined)el.textContent=text;return el;};
 async function chooseContact({signal,guard}){
@@ -36,7 +36,11 @@ export function meetingControls(meeting,{notebook,openPulse,chatId,guard,toast,p
     if(!window.confirm('Сохранить проверяемый черновик протокола в заметки?\n'+meeting.title))return;
     guard();await notebook.save({id:'meeting:'+meeting.id,kind:'note',title:meeting.title,content,tags:['Встречи']},{ifAbsent:true});guard();toast('Протокол сохранён в заметки.');
   }),button('Скачать расшифровку',async()=>{downloadText(meeting.source,'VELIA-meeting-transcript.txt');}),button('Черновик письма',async()=>{onDraft(meetingEmail(meeting));}));
-  box.append(bar,details);
+  if(meeting.timeline?.length){
+    const timing=node('details'),heading=node('summary','Фрагменты записи по времени');
+    timing.append(heading,node('p','Приблизительные интервалы. Некоторые фразы могут остаться без времени — полная расшифровка выше не сокращалась.'),node('pre',meetingTimedIndex(meeting)));
+    box.append(bar,details,timing);
+  }else box.append(bar,details);
   const selected=new Set(),saveSelected=button('Сохранить выбранные в список',async()=>{
     const entry=meetingChecklist(meeting,[...selected]);
     if(!window.confirm('Сохранить в личный список следующие проверенные поручения?\n'+entry.items.map(item=>'• '+item.text).join('\n')))return;

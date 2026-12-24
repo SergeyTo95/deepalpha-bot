@@ -112,7 +112,7 @@ export async function readPersonalDocuments(files,signal) {
     if(file.type==='application/pdf'){
       if(file.size>8*1024*1024)throw Error('PDF: максимум / max 8 MB.');
       const {readComparePages}=await import('./file-compare.mjs');
-      const [doc]=await readComparePages([file],{signal});
+      const [doc]=await readComparePages([file],{signal,allowNoText:true});
       result.push({name:file.name,sections:doc.pages.map(p=>({ref:'p. '+p.page,text:p.text})),missing:doc.missing});
     }else{
       const text=await localDocumentText(file);signal.throwIfAborted();

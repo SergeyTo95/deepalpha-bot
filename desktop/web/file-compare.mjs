@@ -52,7 +52,7 @@ function extractLine(items,remaining){
  }
  return text;
 }
-export async function readComparePages(files,{signal,load=loadPdfEngine}={}){
+export async function readComparePages(files,{signal,load=loadPdfEngine,allowNoText=false}={}){
  signal?.throwIfAborted();
  const engine=await load();signal?.throwIfAborted();
  engine.GlobalWorkerOptions.workerSrc='/web/pdf-worker.mjs';
@@ -85,7 +85,7 @@ export async function readComparePages(files,{signal,load=loadPdfEngine}={}){
      chars+=text.length; pages.push({page,text});
     }finally{p.cleanup?.();}
    }
-   need(pages.length,'В одном из PDF нет читаемого текстового слоя. Для сканов нужен распознанный текст; OCR в сравнении не запускается.');
+   need(allowNoText||pages.length,'В одном из PDF нет читаемого текстового слоя. Для сканов нужен распознанный текст; OCR в сравнении не запускается.');
    docs.push({id,name,pages,missing,fingerprint});
   }finally{signal?.removeEventListener('abort',onAbort);await close();}
  }

@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {meetingChunks,wantsMeeting,verifyMeetingChunk,prepareMeeting,meetingReport,meetingEmail,saveMeetingTask,transcribeMeeting,meetingChecklist} from '../meetings.mjs';
+import {meetingChunks,wantsMeeting,verifyMeetingChunk,prepareMeeting,meetingReport,meetingEmail,saveMeetingTask,transcribeMeeting,meetingChecklist,meetingTimeline,meetingQuoteTime,meetingTimeRange,meetingTimedIndex,subtitleTimeline} from '../meetings.mjs';
 
 const source='Анна: Я отправлю презентацию 2026-11-20.\nБорис: Решили начать пилот.\nАнна: Сколько будет стоить поддержка?';
 const plan=()=>({highlights:[],decisions:[{text:'Начать пилот',evidence:'Борис: Решили начать пилот.'}],actions:[{text:'Отправить презентацию',evidence:'Анна: Я отправлю презентацию 2026-11-20.',owner:'Анна',due_date:'2026-11-20'}],questions:[{text:'Цена поддержки',evidence:'Анна: Сколько будет стоить поддержка?'}]});
@@ -90,4 +90,39 @@ test('only reviewed selected meeting tasks become personal checklist items',()=>
   assert.equal(list.id,'meeting-actions:m');
   assert.deepEqual(list.items,[{text:'Second',done:false}]);
   assert.match(meetingChecklist(meeting,[0]).items[0].text,/Anna.*2026-12-31/);
+});
+
+test('meeting cites approximate segment intervals without changing transcript or trusting repeated text',async()=>{
+  const segments=[
+    {start:100,end:104.2,text:'Анна: Я отправлю презентацию 2026-11-20.'},
+    {start:106,end:108,text:'Борис: Решили начать пилот.',needs_review:true},
+    {start:109,end:110,text:'this was never in source'},
+    {start:111,end:1201,text:'Анна: Сколько будет стоить поддержка?'}
+  ];
+  const timeline=meetingTimeline(source,segments,120);
+  assert.equal(timeline.length,2);
+  assert.equal(timeline[1].needs_review,true);
+  const result=await prepareMeeting({source,timeline,model:'velia-flash',signal:signal(),id:'timed',request:async()=>stream(plan())});
+  result.audio=true;
+  assert.equal(result.source,source);
+  assert.match(meetingReport(result),/Цитата \[01:40–01:45\]/u);
+  assert.match(meetingReport(result),/01:46–01:48 · проверь речь/u);
+  assert.match(meetingTimedIndex(result),/Анна: Я отправлю презентацию/u);
+  assert.equal(meetingTimeline('Повторился. Повторился.',[{start:0,end:1,text:'Повторился.'}],10).length,0);
+  assert.equal(meetingQuoteTime(source+' '+source,result.actions[0],timeline),null);
+  assert.equal(meetingQuoteTime(source,{...result.actions[0],offset:1},timeline),null);
+  assert.equal(meetingTimeRange({start:61.8,end:62.1}),'01:01–01:03');
+});
+
+test('SRT/VTT cues keep exact offsets; ordinary text, repeated or malformed cues get no invented times',()=>{
+  const srt='1\r\n00:01:02,000 --> 00:01:04,500\r\nНачать пилот.\r\n\r\n2\r\n00:01:06,000 --> 00:01:09,000\r\nПроверить отчёт.\r\n';
+  const timeline=subtitleTimeline(srt);
+  assert.equal(timeline.length,2);
+  assert.equal(srt.slice(timeline[0].offset,timeline[0].offset+timeline[0].length),'Начать пилот.');
+  assert.equal(meetingTimeRange(timeline[1]),'01:06–01:09');
+  const vtt='WEBVTT\n\n00:08.000 --> 00:09.500 align:start\nCheck the report.\n';
+  assert.equal(subtitleTimeline(vtt).length,1);
+  assert.equal(subtitleTimeline('14:00 Send notes').length,0);
+  assert.equal(subtitleTimeline('00:09.000 --> 00:08.000\nWrong interval').length,0);
+  assert.equal(subtitleTimeline('NOTE\n00:08.000 --> 00:09.500\nNot a cue').length,0);
 });

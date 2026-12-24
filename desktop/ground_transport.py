@@ -1,4 +1,4 @@
-"""Read-only transport handoffs. Maps URLs are referrals, not live route data."""
+"""Read-only transport search and reviewed static GTFS schedules; no live claims."""
 import re
 from datetime import date
 from urllib.parse import urlencode
@@ -81,6 +81,11 @@ async def prepare_ground_sources(a,goal,search):
     validate_ground(a,goal=goal)
     result=prepare_ground(a)
     result.update(sources=[],search_state='handoff_only',retrieved_at=None)
+    from desktop.ground_gtfs import published_ground_schedule
+    published=await published_ground_schedule(a,goal)
+    if published:
+        result.update(published_schedule=published,search_state='published_schedule')
+        if not set(a['modes'])-{'bus','transit'}:return result
     if not search or not search.available:return result
     start=_known_city(a['origin'],a['origin_country'])
     end=_known_city(a['destination'],a['destination_country']) if a['destination'] else None
@@ -105,5 +110,5 @@ async def prepare_ground_sources(a,goal,search):
         if not any(word.casefold() in combined for word in (start,end) if word):continue
         if not any(re.search(PATTERNS[mode],combined,re.I) for mode in a['modes']):continue
         seen.add(url);sources.append({'title':title,'snippet':snippet,'url':url})
-    result.update(sources=sources,retrieved_at=raw.get('retrieved_at'),search_state='source_leads' if sources else 'handoff_only')
+    result.update(sources=sources,retrieved_at=raw.get('retrieved_at'),search_state='published_schedule' if published else 'source_leads' if sources else 'handoff_only')
     return result

@@ -1,5 +1,5 @@
 import {mountDietPlanner} from './diet-planner.mjs';
-import {personalSchedulePayload,scheduledReview} from './autoloop.mjs';
+import {personalSchedulePayload,scheduledReview,calendarScheduleSpec,calendarScheduleLabel} from './autoloop.mjs';
 import {mountMedicalConsult,formatMedicalRows} from './medical-consult.mjs';
 import {sectionLabel,uiText,uiLocale} from './site-locale.mjs';
 import {mountVeliaTeam,teamTitle} from './velia-team.mjs';
@@ -1140,6 +1140,33 @@ export function setupFeatures({editSiteLanguage=()=>{},notebook,pulse,webPush,op
     const templates=[['velia.tasks.list','Обзор моих задач'],['velia.tasks.create_draft','Создать черновик задачи']].filter(([key])=>available.has(key));
     if(available.has('google.calendar.events.list')){const calendar=await call('agent/connectors/google-calendar/status');if(calendar.connected)templates.push(['google.calendar.events.list','События календаря на ближайшие 7 дней']);}
     const list=node('div');
+    const monthly=status.supported_kinds?.includes('monthly')===true;
+    const calendarConstraints=status.calendar_constraints===true;
+    const cadenceOptions=[['daily','Ежедневно'],['weekly','Еженедельно'],...(monthly?[['monthly','Ежемесячно']]:[])];
+    const weekdays=['Понедельник','Вторник','Среда','Четверг','Пятница','Суббота','Воскресенье'].map((t,i)=>[String(i),t]);
+    const cadenceFields=(interval=false)=>[
+      ['kind','Повторять','select',[...cadenceOptions,...(interval?[['interval_hours','Через интервал']]:[])]],
+      ['time','Время','time'],
+      ['weekday','День недели','select',weekdays],
+      ...(calendarConstraints?[['weekdays','Другие дни недели (необязательно)','multi',weekdays]]:[]),
+      ...(monthly?[
+        ['monthlyMode','Правило месяца','select',[['date','Число или последний день'],['weekday','День недели по порядку']]],
+        ['monthday','Число месяца','select',[...Array.from({length:31},(_,i)=>[String(i+1),String(i+1)]),['-1','Последний день']]],
+        ['ordinal','Порядковый номер','select',[['1','Первый'],['2','Второй'],['3','Третий'],['4','Четвёртый'],['5','Пятый'],['-1','Последний']]],
+      ]:[]),
+      ...(calendarConstraints?[['until','Повторять до (включительно)','date'],['exclude_dates','Пропустить даты (ГГГГ-ММ-ДД через запятую)','textarea']]:[]),
+      ...(interval?[['hours','Интервал, часов','number']]:[]),
+      ['timezone','Часовой пояс IANA'],
+    ];
+    const setCadenceVisibility=f=>{
+      const kind=f.elements.kind.value, ordinal=f.elements.monthlyMode?.value==='weekday';
+      for(const [key,visible] of [['time',kind!=='interval_hours'],['weekday',kind==='weekly'||(kind==='monthly'&&ordinal)],['weekdays',kind==='weekly'],['monthlyMode',kind==='monthly'],['monthday',kind==='monthly'&&!ordinal],['ordinal',kind==='monthly'&&ordinal],['until',kind!=='interval_hours'],['exclude_dates',kind!=='interval_hours'],['hours',kind==='interval_hours']]){
+        const input=f.elements[key];if(!input)continue;input.closest('label').hidden=!visible;input.disabled=!visible;
+        if(key==='until'||key==='exclude_dates')input.required=false;
+      }
+    };
+    const recurrenceDraft=d=>({...d,weekdays:d.kind==='weekly'&&d.weekdays?.length?[d.weekday,...d.weekdays]:undefined,until:d.kind==='interval_hours'?'':d.until,exclude_dates:d.kind==='interval_hours'?'':d.exclude_dates});
+    if(calendarConstraints)body.append(node('p','Время сохраняется по указанному часовому поясу. При переводе часов отсутствующее время пропускается, повторяющееся выполняется один раз. Если числа или пятого дня в месяце нет, месяц пропускается.','feature-help'));
     const calendarAvailable=templates.some(([key])=>key==='google.calendar.events.list');
     if(draft.automation){
       const a=draft.automation,taskAvailable=templates.some(([key])=>key==='velia.tasks.list');
@@ -1149,16 +1176,18 @@ export function setupFeatures({editSiteLanguage=()=>{},notebook,pulse,webPush,op
       box.append(node('p','Результат содержит черновик плана: события с известным временем и ещё не выполненные задачи отдельно. Велия не назначает сроки самостоятельно.','feature-help'));
       if(a.tasks&&!taskAvailable)box.append(node('p','Список сохранённых черновиков задач сейчас недоступен.','feature-notice'));
       if(a.calendar&&!calendarAvailable)box.append(node('p','Google Календарь не подключён к планировщику.','feature-notice'),button('Открыть подключения',()=>open('plugins')));
-      if(a.tasks&&taskAvailable||a.calendar&&calendarAvailable){
-        const fields=[['instruction','Название'],['kind','Повторять','select',[['daily','Ежедневно'],['weekly','Еженедельно']]],['time','Время','time'],['weekday','День недели','select',['Понедельник','Вторник','Среда','Четверг','Пятница','Суббота','Воскресенье'].map((t,i)=>[String(i),t])],['timezone','Часовой пояс IANA']];
+      if((a.kind==='monthly'&&!monthly)||((a.until||a.exclude_dates?.length||a.weekdays?.length>1)&&!calendarConstraints)){
+        box.append(node('p','Этот вариант расписания пока не поддерживается сервером. Черновик не будет упрощён без твоего согласия.','feature-notice'));
+      }else if(a.tasks&&taskAvailable||a.calendar&&calendarAvailable){
+        const fields=[['instruction','Название'],...cadenceFields()];
         if(taskAvailable)fields.push(['tasks','Сохранённые черновики задач (до 50)','checkbox']);
         if(calendarAvailable)fields.push(['calendar','Календарь на ближайшие 7 дней (до 20)','checkbox']);
         const f=form(fields,'Создать расписание на паузе',async d=>{
-          const data=personalSchedulePayload(d,{taskAvailable,calendarAvailable});
+          const data=personalSchedulePayload(recurrenceDraft(d),{taskAvailable,calendarAvailable,calendarConstraints,monthly});
           await call('agent/schedules',{method:'POST',data});box.remove();await refresh();
-        },{...a,weekday:String(a.weekday),tasks:a.tasks&&taskAvailable,calendar:a.calendar&&calendarAvailable});
-        const update=()=>{f.elements.weekday.closest('label').hidden=f.elements.kind.value!=='weekly';};
-        f.elements.kind.onchange=update;update();box.append(f);
+        },{...a,weekday:String(a.weekdays?.[0]??a.weekday),weekdays:(a.weekdays||[]).slice(1).map(String),monthlyMode:a.ordinal!=null?'weekday':'date',monthday:String(a.monthday??1),ordinal:String(a.ordinal??1),exclude_dates:(a.exclude_dates||[]).join(', '),tasks:a.tasks&&taskAvailable,calendar:a.calendar&&calendarAvailable});
+        const update=()=>setCadenceVisibility(f);
+        f.elements.kind.onchange=update;if(f.elements.monthlyMode)f.elements.monthlyMode.onchange=update;update();box.append(f);
       }else box.append(node('p','Ни один из выбранных источников нельзя использовать автоматически. Расписание не создано.','feature-empty'));
       body.append(box);
     } else if(draft.secretaryCalendar&&!calendarAvailable) {
@@ -1167,19 +1196,19 @@ export function setupFeatures({editSiteLanguage=()=>{},notebook,pulse,webPush,op
     }
     if(draft.automation){ /* reviewed natural-language form above */ }
     else if(templates.length&&(!draft.secretaryCalendar||calendarAvailable)) {
-      const f=form([['instruction','Название задачи'],['template','Что выполнять','select',templates],['notes','Описание черновика','textarea'],['kind','Повторять','select',[['daily','Ежедневно'],['weekly','Еженедельно'],['interval_hours','Через интервал']]],['time','Время','time'],['weekday','День недели','select',['Понедельник','Вторник','Среда','Четверг','Пятница','Суббота','Воскресенье'].map((t,i)=>[String(i),t])],['hours','Интервал, часов','number'],['timezone','Часовой пояс']], 'Создать расписание',async d=>{
-        const schedule=d.kind==='interval_hours'?{kind:d.kind,hours:d.hours}:{kind:d.kind,time:d.time,...(d.kind==='weekly'?{weekdays:[Number(d.weekday)]}:{})};
+      const f=form([['instruction','Название задачи'],['template','Что выполнять','select',templates],['notes','Описание черновика','textarea'],...cadenceFields(true)], 'Создать расписание',async d=>{
+        const schedule=calendarScheduleSpec(recurrenceDraft(d),{calendarConstraints,monthly});
         const argumentsFor=d.template==='velia.tasks.create_draft'?{title:d.instruction,notes:d.notes}:d.template==='velia.tasks.list'?{limit:50}:{max_results:20};
         await call('agent/schedules',{method:'POST',data:{instruction:d.instruction,timezone:d.timezone,schedule,actions:[{tool_name:d.template,arguments:argumentsFor}]}});await refresh();
       },{instruction:draft.secretaryCalendar?'Брифинг к встречам':draft.instruction||'',template:draft.secretaryCalendar?'google.calendar.events.list':draft.instruction?'velia.tasks.create_draft':templates[0][0],time:'09:00',hours:24,timezone:Intl.DateTimeFormat().resolvedOptions().timeZone||'UTC'});
       const kind=f.elements.kind,template=f.elements.template;
-      const update=()=>{for(const [key,visible] of [['time',kind.value!=='interval_hours'],['weekday',kind.value==='weekly'],['hours',kind.value==='interval_hours'],['notes',template.value==='velia.tasks.create_draft']]){const input=f.elements[key];input.closest('label').hidden=!visible;input.disabled=!visible;} };
-      f.elements.hours.min=1;f.elements.hours.max=168;kind.onchange=update;template.onchange=update;update();body.append(f);
+      const update=()=>{setCadenceVisibility(f);f.elements.notes.closest('label').hidden=template.value!=='velia.tasks.create_draft';f.elements.notes.disabled=template.value!=='velia.tasks.create_draft';};
+      f.elements.hours.min=1;f.elements.hours.max=168;kind.onchange=update;template.onchange=update;if(f.elements.monthlyMode)f.elements.monthlyMode.onchange=update;update();body.append(f);
     } else body.append(node('p','Нет доступных действий для расписания.','feature-empty'));
     body.append(list);
-    const when=value=>{if(!value)return '—';const raw=String(value);const date=new Date(/(?:Z|[+-]\d\d:\d\d)$/.test(raw)?raw:raw+'Z');return Number.isNaN(date.valueOf())?'—':date.toLocaleString();};
+    const when=(value,timezone)=>{if(!value)return '—';const raw=String(value);const date=new Date(/(?:Z|[+-]\d\d:\d\d)$/.test(raw)?raw:raw+'Z');if(Number.isNaN(date.valueOf()))return '—';try{return date.toLocaleString(undefined,{timeZone:timezone});}catch{return date.toISOString();}};
     const detail=async(s,card)=>{
-      const r=await call('agent/schedules/'+s.schedule_id),item=r.schedule;card.replaceChildren(node('h3',item.instruction),node('small',item.enabled?'Включено':'На паузе'),node('p',(item.schedule.kind==='interval_hours'?'Каждые '+item.schedule.hours+' ч.':item.schedule.kind==='weekly'?'Еженедельно в '+item.schedule.time:'Ежедневно в '+item.schedule.time)+' · '+item.timezone),node('p','Следующий запуск: '+when(item.next_run_at)),node('p','Последний запуск: '+when(item.last_run_at)));
+      const r=await call('agent/schedules/'+s.schedule_id),item=r.schedule;card.replaceChildren(node('h3',item.instruction),node('small',item.enabled?'Включено':'На паузе'),node('p',calendarScheduleLabel(item.schedule)+' · '+item.timezone),node('p','Следующий запуск: '+when(item.next_run_at,item.timezone)),node('p','Последний запуск: '+when(item.last_run_at,item.timezone)));
       if(item.error_code)card.append(node('p','Последний запуск завершился ошибкой: '+item.error_code,'feature-notice'));
       actions(card,[[item.enabled?'Приостановить':'Включить',async()=>{await call(`agent/schedules/${s.schedule_id}/${item.enabled?'disable':'enable'}`,{method:'POST'});await refresh();}],['Обновить',()=>detail(s,card)],['Удалить расписание',async()=>{if(!confirm('Удалить расписание?'))return;await call('agent/schedules/'+s.schedule_id,{method:'DELETE'});await refresh();}]]);
       if(item.last_job_id){const out=node('div');card.append(out);await jobView(item.last_job_id,out,item.timezone);}

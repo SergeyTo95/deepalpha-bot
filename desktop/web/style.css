@@ -2727,3 +2727,9 @@ dialog::backdrop {
 
 /* Leave breathing room for the mascot and its animated reaction badge. */
 .topbar-left.has-velia-mascot .agent-mode-controls{margin-inline-start:clamp(5px,calc(22vw - 66px),22px)}
+.document-local-tools { margin:12px 0; padding:12px; border:1px solid var(--border); border-radius:12px; overflow-wrap:anywhere; }
+.document-local-tools summary { cursor:pointer; font-weight:600; }
+.document-local-tools section { margin:12px 0; }
+.document-local-tools label { display:block; margin:10px 0; font-size:13px; }
+.document-local-tools input:not([type=checkbox]), .document-local-tools select, .document-local-tools textarea { display:block; width:100%; max-width:100%; min-width:0; box-sizing:border-box; padding:10px; margin-top:5px; font:inherit; color:var(--text); background:var(--bg); border:1px solid var(--border); border-radius:8px; }
+.document-local-tools input[type=checkbox] { margin-right:8px; }

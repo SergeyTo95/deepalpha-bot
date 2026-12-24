@@ -1,6 +1,8 @@
 """Read-only venue discovery. Public Wikidata CC0 data, shared bounded query gate.
-No rating, menu, inventory, business hours or reservation claims. Map links are
-user-click handoffs; no user location, account data, or personal address is sent.
+Public OSM weekly-hours/phone tags are displayed as unverified source data;
+no live open status, rating, menu, inventory or reservation claims. Map/phone
+links are user-click handoffs; no user location, account data or personal address
+is sent.
 """
 import asyncio
 import hashlib
@@ -107,6 +109,111 @@ def osm_query(center,categories):
     return '[out:json][timeout:8][maxsize:10485760];'+''.join(f'nwr(around:{OSM_RADIUS_METERS},{lat:.3f},{lon:.3f}){OSM_TAGS[c]}["name"];out center 20;' for c in categories)
 
 
+# Deliberately dependency-free subset of the documented OSM opening_hours
+# syntax. See https://wiki.openstreetmap.org/wiki/Key:opening_hours.
+# This is a display parser, NOT an "open now" evaluator: holidays, seasonal
+# overrides, multiple rule sets, sunrise and other constructs are not guessed.
+_WEEKDAYS=('Mo','Tu','We','Th','Fr','Sa','Su')
+_WEEKDAY=r'(?:Mo|Tu|We|Th|Fr|Sa|Su)'
+_DAY_SELECTOR=rf'{_WEEKDAY}(?:-{_WEEKDAY})?(?:,\s*{_WEEKDAY}(?:-{_WEEKDAY})?)*'
+_CLOCK=r'(?:[01][0-9]|2[0-3]):[0-5][0-9]'
+_END_CLOCK=rf'(?:{_CLOCK}|24:00)'
+_PERIOD=rf'{_CLOCK}-{_END_CLOCK}'
+_WEEKLY_RULE=re.compile(rf'({_DAY_SELECTOR}) +((?:{_PERIOD})(?:, *{_PERIOD})*|off|closed)',re.ASCII)
+
+def _minutes(clock):
+    hour,minute=map(int,clock.split(':'))
+    return hour*60+minute
+
+
+def parse_weekly_hours(value):
+    """Return bounded source schedule, or None for anything not understood.
+
+    Days/times are venue-local wall-clock labels, never the viewer's timezone.
+    Unsupported holiday/date/override rules fail closed rather than dropping
+    them and accidentally implying the ordinary weekly hours still apply.
+    """
+    if not isinstance(value,str) or not 1<=len(value)<=180:return None
+    value=value.strip()
+    if value=='24/7':return {'kind':'always_listed'}
+    rules=value.split(';')
+    if len(rules)>7:return None
+    days_used=set();result=[];intervals=[[] for _ in range(7)]
+    closed_days=set()
+    for rule in rules:
+        match=_WEEKLY_RULE.fullmatch(rule.strip())
+        if not match:return None
+        selector,times=match.groups()
+        days=[]
+        for part in selector.split(','):
+            start,*end=part.strip().split('-')
+            first=_WEEKDAYS.index(start)
+            last=_WEEKDAYS.index(end[0]) if end else first
+            days.extend((first+i)%7 for i in range((last-first)%7+1))
+        # A later rule can change the semantics of an earlier one. Do not
+        # approximate overriding or duplicated weekday selectors.
+        if len(set(days))!=len(days) or set(days)&days_used:return None
+        days_used.update(days)
+        if times in ('off','closed'):
+            closed_days.update(days)
+            result.append({'days':days,'periods':[]})
+            continue
+        raw_periods=[x.strip().split('-') for x in times.split(',')]
+        if len(raw_periods)>4:return None
+        periods=[]
+        for start,end in raw_periods:
+            start_min,end_min=_minutes(start),_minutes(end)
+            if start_min==end_min:return None  # ambiguous 00:00-00:00, etc.
+            overnight=end_min<start_min
+            for day in days:
+                intervals[day].append((start_min,1440 if overnight else end_min))
+                if overnight and end_min:intervals[(day+1)%7].append((0,end_min))
+            periods.append({'start':start,'end':end,'next_day':overnight})
+        result.append({'days':days,'periods':periods})
+    for day,spans in enumerate(intervals):
+        if day in closed_days and spans:return None
+        ordered=sorted(spans)
+        if any(left[1]>right[0] for left,right in zip(ordered,ordered[1:])):return None
+    return {'kind':'weekly_listed','rules':result}
+
+
+def public_phone(tags):
+    """Prefer only one unambiguous, publicly listed international number.
+
+    No country inference, local-number conversion, extensions, dialing
+    instructions, mobile/home/private tags or emergency codes. Formatting
+    normalization cannot establish that a number still belongs to the venue.
+    See https://wiki.openstreetmap.org/wiki/Key:phone.
+    """
+    found=set()
+    for key in ('contact:phone','phone'):
+        if key not in tags:continue
+        raw=tags[key]
+        if not isinstance(raw,str) or not 1<=len(raw)<=40:return None
+        raw=raw.strip()
+        # Parenthesized trunk prefixes can change the actual number.
+        if not re.fullmatch(r'\+[1-9][0-9]*(?:[ -][0-9]+)*',raw,re.ASCII):return None
+        number=raw.replace(' ','').replace('-','')
+        if not re.fullmatch(r'\+[1-9][0-9]{7,14}',number,re.ASCII):return None
+        found.add(number)
+    return next(iter(found)) if len(found)==1 else None
+
+
+def _same_osm_venue(left,right):
+    # OSM node/way duplicates occasionally carry the same specific Wikidata
+    # identifier, or the same public telephone and full address. A brand-wide
+    # identifier, shared phone, same name or proximity alone is insufficient.
+    if left['id'].split('-')[1]==right['id'].split('-')[1]:return False
+    if left['category']!=right['category'] or left['name'].casefold()!=right['name'].casefold():return False
+    if guide._distance_km((left['lat'],left['lon']),(right['lat'],right['lon']))>.015:return False
+    if left.get('phone') and right.get('phone') and left['phone']!=right['phone']:return False
+    if left.get('listed_hours') and right.get('listed_hours') and left['listed_hours']!=right['listed_hours']:return False
+    if left.get('_address') and right.get('_address') and left['_address']!=right['_address']:return False
+    return bool(left.get('_wikidata') and left['_wikidata']==right.get('_wikidata') or
+                left.get('phone') and left['phone']==right.get('phone') and
+                left.get('_address') and left['_address']==right.get('_address'))
+
+
 def osm_normalize(raw,center,p):
     elements=raw.get('elements') if isinstance(raw,dict) else None
     if not isinstance(elements,list) or raw.get('remark'):return []
@@ -138,9 +245,29 @@ def osm_normalize(raw,center,p):
                 # A commercial brand tag is not proof of authorized repairs.
                 brand=tags.get('brand')
                 if guide._label(brand):out['description']=brand
+            # Source metadata is public and unverified; do not return raw
+            # unsupported values, infer missing schedules or resolve caller TZ.
+            if 'opening_hours' in tags:
+                out['listed_hours']=parse_weekly_hours(tags['opening_hours']) or {'kind':'unsupported'}
+            number=public_phone(tags)
+            if number:out['phone']=number
+            wd=tags.get('wikidata')
+            if isinstance(wd,str) and re.fullmatch(r'Q[1-9][0-9]{0,11}',wd):out['_wikidata']=wd
+            street,house=(tags.get('addr:street'),tags.get('addr:housenumber'))
+            if guide._label(street) and guide._label(house):out['_address']=(street.strip().casefold(),house.strip().casefold())
             candidates.setdefault(out['id'],out)
         except (TypeError,KeyError,AttributeError,ValueError):continue
-    rows=sorted(candidates.values(),key=lambda p:(p['distance_km'],p['name'].casefold(),p['id']))
+    rows=[]
+    # Prefer an entry with useful source metadata; never combine conflicting
+    # or independently supplied contact fields from two records. Keep stable
+    # distance ordering once exact duplicate representations are resolved.
+    richness=lambda x:int(bool(x.get('phone')))+int(x.get('listed_hours',{}).get('kind') in ('always_listed','weekly_listed'))
+    for row in sorted(candidates.values(),key=lambda x:(-richness(x),x['distance_km'],x['id'])):
+        if not any(_same_osm_venue(row,seen) for seen in rows):rows.append(row)
+    for row in rows:
+        row.pop('_address',None)
+        row.pop('_wikidata',None)
+    rows.sort(key=lambda p:(p['distance_km'],p['name'].casefold(),p['id']))
     # Choose one category of source per search; don't combine OSM data with Wikidata.
     return [row for cat in p['categories'] for row in [x for x in rows if x['category']==cat][:5]][:12]
 
@@ -241,7 +368,7 @@ async def _lookup(p):
     dsn=os.getenv('VELIA_WEB_GUEST_DATABASE_URL')
     if not dsn:return []
     # Share existing city's global gate and bounded public metadata cache.
-    key=hashlib.sha256(json.dumps(['local-places-v3',p['city'],p['country_code'],sorted(p['categories']),p['language']],ensure_ascii=False).encode()).hexdigest()
+    key=hashlib.sha256(json.dumps(['local-places-v4',p['city'],p['country_code'],sorted(p['categories']),p['language']],ensure_ascii=False).encode()).hexdigest()
     try:
         store=guide._store(dsn)
         state,lease=await asyncio.to_thread(store.take,key)

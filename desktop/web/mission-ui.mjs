@@ -4,6 +4,7 @@ import {financeReport} from './finance.mjs';
 import {openArtifact} from './artifacts.mjs';
 import {mountHotelGallery,mountPlaceGallery} from './hotel-gallery.mjs';
 import {loadMapLibrary} from './map.mjs';
+import {mountOfferImport,offerAmount} from './shopping-offers.mjs';
 const node=(tag,text,className)=>{const e=document.createElement(tag);if(text!==undefined)e.textContent=text;if(className)e.className=className;return e;};
 const button=(text,action)=>{const e=node('button',text);e.type='button';e.onclick=action;return e;};
 const active=activeMission;
@@ -35,7 +36,7 @@ const meetingBrief = {
     'Для каждой встречи подготовь короткий брифинг: время, цель по календарю, вопросы для обсуждения и что нужно подготовить. ' +
     'Отдельно отметь, где информации не хватает. Если встреч нет, скажи об этом. Только прочитай календарь и подготовь текст.',
 };
-export function shoppingCard(data){
+export function shoppingCard(data,{onPriceReminder}={}){
   const box=node('section',undefined,'feature-card travel-card');
   box.append(travelHeading(travelText('Товары и цены','Products and prices'),'🛒'));
   const p=data.parameters||{};
@@ -81,6 +82,24 @@ export function shoppingCard(data){
       form.append(out);compare.append(form);box.append(compare);
     }
   }
+  box.append(mountOfferImport({node,button,t:travelText}));
+  if(onPriceReminder&&p.product){
+    const target=node('details');
+    target.append(node('summary',travelText('Напомнить проверить целевую цену','Set a target-price check reminder')));
+    const form=node('div',undefined,'feature-form'),amount=node('input'),currency=node('input'),status=node('p','');
+    amount.type='number';amount.min='0.01';amount.step='0.01';amount.placeholder=travelText('Целевая цена','Target price');amount.setAttribute('aria-label',amount.placeholder);
+    currency.placeholder=travelText('Валюта (например EUR)','Currency (e.g. EUR)');currency.maxLength=3;currency.value=p.currency||'';currency.setAttribute('aria-label',currency.placeholder);
+    form.append(amount,currency,button(travelText('Открыть напоминание','Open reminder'),()=>{
+      const value=offerAmount(amount.value),c=currency.value.toUpperCase().trim();
+      if(!value||!['USD','EUR','GBP','TRY','RUB','BYN','PLN','CAD','AUD','JPY','CHF','AED','INR','BRL','MXN','CNY','UAH','SEK','NOK','DKK','CZK','HUF','RON','KRW','SGD','NZD','SAR','ZAR'].includes(c)){
+        status.textContent=travelText('Укажи положительную сумму и валюту.','Enter a positive amount and supported currency.');return;
+      }
+      status.textContent='';
+      onPriceReminder((travelText('Проверить цену до ','Check price under ')+value+' '+c+': '+p.product).slice(0,160));
+    }),status);
+    target.append(node('p',travelText('Ты сам выберешь дату напоминания. Велия не отслеживает изменения цен автоматически.','You choose the reminder date. Velia does not automatically monitor price changes.'),'notebook-hint'),form);
+    box.append(target);
+  }
   box.append(node('small',travelText('Снимок сохранён в задаче. Для сравнения позже повтори поиск; автоматических уведомлений о цене пока нет.','Snapshot saved in the task. Repeat the search later to compare; automatic price alerts are not enabled.'),'notebook-hint'));
   return box;
 }
@@ -98,7 +117,31 @@ export function groundTransportCard(data){
   const box=node('section',undefined,'feature-card travel-card');
   box.append(travelHeading(t('Наземный транспорт','Ground transportation'),'↔'),travelRoute([p.origin,p.origin_country].filter(Boolean).join(', '),[p.destination,p.destination_country].filter(Boolean).join(', ')));
   if(p.departure)box.append(node('p',[p.departure,p.return_date].filter(Boolean).join(' → '),'travel-context'));
-  box.append(node('p',t('Ссылки для самостоятельной проверки. Расписание, цены и наличие не подтверждены. Брони нет.','Links for you to check. Schedules, prices and availability are not verified. Nothing booked.'),'notebook-hint'));
+  const schedule=data?.published_schedule;
+  if(schedule?.kind==='gtfs_static'&&schedule?.live===false&&schedule?.direct_only===true&&schedule?.source_url==='https://www.ccrta.org/knowledge/gtfs-feed'&&schedule?.license_url==='https://creativecommons.org/licenses/by/4.0/'&&schedule?.timezone==='America/Chicago'){
+    const planned=node('article',undefined,'travel-option');
+    planned.append(node('strong',t('Расписание оператора · без пересадок','Operator timetable · direct journeys')),node('p',t('Плановые часы, не в реальном времени. Возможны задержки и отмены. Это не бронь.','Scheduled times, not live. Delays and cancellations are possible. Nothing booked.'),'notebook-hint'));
+    const timeFormat=x=>typeof x==='string'&&/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(?::\d{2})?[+-]\d{2}:\d{2}$/.test(x)?x.slice(0,16).replace('T',' '):null;
+    for(const section of (Array.isArray(schedule.sections)?schedule.sections:[]).slice(0,2)){
+      if(![p.departure,p.return_date].includes(section.date))continue;
+      planned.append(node('strong',(section.direction==='return'?t('Обратно · ','Return · '):t('Туда · ','Outbound · '))+section.date));
+      for(const row of (Array.isArray(section.departures)?section.departures:[]).slice(0,6)){
+        const start=timeFormat(row.departure),end=timeFormat(row.arrival);
+        if(!start||!end||row.departure.slice(0,10)!==section.date||!Number.isInteger(row.duration_minutes)||row.duration_minutes<0||row.duration_minutes>1440)continue;
+        planned.append(node('p',start+' → '+end+' · '+row.duration_minutes+' '+t('мин','min'),'travel-context'),node('small',t('Маршрут ','Route ')+String(row.route||'').slice(0,80)+' · '+String(row.from_stop||'').slice(0,100)+' → '+String(row.to_stop||'').slice(0,100)));
+      }
+    }
+    if(p.return_date&&!schedule.sections?.some?.(x=>x.date===p.return_date&&x.direction==='return'))planned.append(node('small',t('Обратное расписание не найдено. Проверь маршрут у перевозчика.','Return timetable not found. Check with the operator.'),'notebook-hint'));
+    if(!schedule.sections?.some?.(x=>x.date===p.departure&&x.direction==='outbound'))planned.append(node('small',t('Расписание туда не найдено. Проверь маршрут у перевозчика.','Outbound timetable not found. Check with the operator.'),'notebook-hint'));
+    planned.append(node('p','Corpus Christi, Texas, US','travel-context'));
+    planned.append(node('p',t('Часовой пояс расписания: ','Timetable timezone: ')+schedule.timezone,'travel-context'));
+    if(typeof schedule.retrieved_at==='string'&&Number.isFinite(Date.parse(schedule.retrieved_at)))planned.append(node('small',t('Получено (UTC): ','Retrieved (UTC): ')+new Date(schedule.retrieved_at).toISOString().slice(0,16).replace('T',' ')));
+    const source=node('a','CCRTA · GTFS','mission-file');source.href=schedule.source_url;source.target='_blank';source.rel='noopener noreferrer';
+    const license=node('a','CC BY 4.0','mission-file');license.href=schedule.license_url;license.target='_blank';license.rel='noopener noreferrer';
+    planned.append(source,license);box.append(planned);
+  }else{
+    box.append(node('p',t('Ссылки для самостоятельной проверки. Расписание, цены и наличие не подтверждены. Брони нет.','Links for you to check. Schedules, prices and availability are not verified. Nothing booked.'),'notebook-hint'));
+  }
   const names={train:t('Поезд','Train'),bus:t('Автобус','Bus'),rental_car:t('Аренда авто','Car rental'),transit:t('Общественный транспорт','Public transit')};
   const labels={transit_map:t('Проверить маршрут в Google Maps','Check route in Google Maps'),driving_map:t('Открыть автодорогу','Open driving route'),rental_map:t('Найти пункты проката','Find rental offices'),tcdd:'TCDD',flixbus:'FlixBus'};
   const checklist={train:t('Проверь станцию, пересадки, багаж, условия возврата.','Check station, transfers, baggage and refund terms.'),bus:t('Проверь остановку, пересадки, багаж и отмену.','Check stop, transfers, baggage and cancellation.'),rental_car:t('Проверь страхование, депозит, пробег, топливо и условия возврата в другом городе.','Check insurance, deposit, mileage, fuel and one-way return terms.'),transit:t('Проверь отправление, остановки, пересадки и тариф на нужную дату.','Check departure, stops, transfers and fare for your date.')};
@@ -202,6 +245,51 @@ function attachGuideMap(parent,places,signal){
     finally{loading=false;if(!signal.aborted)toggle.disabled=false;}
   });toggle.setAttribute('aria-expanded','false');parent.append(toggle,canvas);signal.addEventListener('abort',()=>map?.remove(),{once:true});
 }
+// Display the published schedule in the venue's own local wall time, not
+// the device's timezone. Never calculate current opening status from a cache.
+function appendListedPlaceDetails(row,p,data){
+  if(data?.source!=='OpenStreetMap (ODbL)')return;
+  try{
+    const source=new URL(p.source_url);
+    if(source.origin!=='https://www.openstreetmap.org'||source.username||source.password||source.search||source.hash||!/^\/(?:node|way|relation)\/[1-9]\d*$/u.test(source.pathname))return;
+  }catch{return;}
+  const t=travelText,hours=p.listed_hours;
+  if(hours?.kind==='always_listed'){
+    row.append(node('small',t('По данным карты: 24/7 (проверь перед визитом)','Map lists 24/7 (check before visiting)')));
+  }else if(hours?.kind==='weekly_listed'&&Array.isArray(hours.rules)&&hours.rules.length>=1&&hours.rules.length<=7){
+    const week=node('details'),days=new Set();
+    week.append(node('summary',t('Часы работы по карте','Map-listed hours')));
+    const locale=String(data.language||'en');
+    let fmt;
+    try{fmt=new Intl.DateTimeFormat(/^[a-z]{2,3}$/u.test(locale)?locale:'en',{weekday:'short',timeZone:'UTC'});}
+    catch{fmt=new Intl.DateTimeFormat('en',{weekday:'short',timeZone:'UTC'});}
+    const valid=hours.rules.every(rule=>{
+      if(!Array.isArray(rule?.days)||!rule.days.length||rule.days.length>7)return false;
+      for(const d of rule.days){
+        if(!Number.isInteger(d)||d<0||d>6||days.has(d))return false;
+        days.add(d);
+      }
+      if(!Array.isArray(rule.periods)||rule.periods.length>4||!rule.periods.every(x=>x&&typeof x.start==='string'&&typeof x.end==='string'&&/^(?:[01][0-9]|2[0-3]):[0-5][0-9]$/u.test(x.start)&&/^(?:(?:[01][0-9]|2[0-3]):[0-5][0-9]|24:00)$/u.test(x.end)&&x.start!==x.end&&x.next_day===(x.end<x.start)))return false;
+      const labels=rule.days.map(d=>fmt.format(new Date(Date.UTC(2020,0,6+d)))).join(', ');
+      const spans=rule.periods.map(x=>x.start+'–'+x.end+(x.next_day?t(' (до следующего дня)',' (+1 day)'):'')).join(', ');
+      week.append(node('p',labels+': '+(spans||t('выходной по карте','listed closed')),'travel-context'));
+      return true;
+    });
+    if(valid){
+      week.append(node('small',t('Местное время заведения. Праздники и изменения не учтены; уточни перед визитом.','Venue-local time. Holidays and changes are not accounted for; check before visiting.')));
+      row.append(week);
+    }
+  }else if(hours?.kind==='unsupported'){
+    row.append(node('small',t('Особое или сложное расписание: уточни в источнике.','Special or complex schedule: check the source.')));
+  }
+  // Strictly one preformatted international public business number. The
+  // user's click opens the device dialer; nothing is called automatically.
+  if(typeof p.phone==='string'&&/^\+[1-9][0-9]{7,14}$/u.test(p.phone)){
+    const call=node('a',t('Позвонить: ','Call: ')+p.phone,'mission-file');
+    call.href='tel:'+p.phone;
+    row.append(call,node('small',t('Номер указан в карте, не проверен.','Number listed on map, not verified.')));
+  }
+}
 export function localPlacesCard(data,{signal}={}){
   const t=travelText,box=node('section',undefined,'feature-card travel-card travel-guide');
   box.append(travelHeading((data?.categories||[]).some(c=>!['restaurant','cafe','shop','supermarket','mall','department_store'].includes(c))?t('Местные услуги и заведения','Local services and places'):t('Рестораны и магазины','Restaurants and shops'),'⌖'),node('p',[data?.city,data?.country_code].filter(Boolean).join(' · '),'travel-context'));
@@ -212,6 +300,7 @@ export function localPlacesCard(data,{signal}={}){
     row.append(node('strong',p.name,'travel-option-title'),node('span',labels[p.category],'travel-place-tag'));
     if(typeof p.description==='string')row.append(node('small',p.description.slice(0,180)));
     if(Number.isFinite(p.distance_km))row.append(node('small',p.distance_km+' km '+t('по прямой от условной точки города','straight-line from representative city point')));
+    appendListedPlaceDetails(row,p,data);
     const map=travelLink(p.map_url,t('На карте','On map'));if(map)row.append(map);
     const source=travelLink(p.source_url,t('Источник','Source'));if(source){const lang=String(data.language||'en');if(/^[a-z]{2,3}$/u.test(lang)){const u=new URL(source.href);if(u.origin==='https://www.wikidata.org'){u.searchParams.set('uselang',lang);source.href=u.href;}}row.append(source);}
     box.append(row);
@@ -476,7 +565,7 @@ export function mountMissionCard(parent,{client,id,signal,toast=()=>{},remind,op
         }else if(step.tool==='ground.transport'){
           row.append(groundTransportCard(step.result.data));
         }else if(step.tool==='shopping.find'){
-          row.append(shoppingCard(step.result.data));
+          row.append(shoppingCard(step.result.data,{onPriceReminder:remind?title=>remind({...m,title}):undefined}));
         }else if(step.tool==='city.guide'){
           row.append(guideCard(step.result.data,{signal:travelView.signal}));
         }else if(step.result.kind==='game'){

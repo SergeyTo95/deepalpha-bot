@@ -1,3 +1,4 @@
+import {mountAdvancedDocuments} from './document-advanced-ui.mjs';
 import {isSpreadsheet,spreadsheetType} from './table-tools.mjs';
 import {mountPDF} from './pdf-preview.mjs';
 import {mountTable} from './file-table-preview.mjs';
@@ -115,6 +116,7 @@ export function setupFileTools({toast}) {
       const {excerpts,fields,missingTopics,ambiguousTopics}=personalDocumentReview(docs);
       const labels={amount:tr('Суммы и платежи','Amounts and payments'),date:tr('Сроки','Dates'),parties:tr('Стороны','Parties'),terms:tr('Условия','Terms'),coverage:tr('Страхование','Insurance'),fields:tr('Поля и реквизиты','Fields and details')};
       const stats=document.createElement('p');stats.textContent=docs.map(d=>d.name+' · '+d.sections.length+' '+tr('фрагментов','sections')+(d.missing?.length?' · '+tr('Без текста: ','No text: ')+d.missing.join(', '):'')).join(' | ');body.append(stats);
+      mountAdvancedDocuments(body,files,docs,signal,ru);
       const h=document.createElement('h3');h.textContent=tr('Найденные фрагменты — сверить с оригиналом','Found excerpts — check the original');body.append(h);
       if(!excerpts.length){const p=document.createElement('p');p.textContent=tr('Совпадений нет. Это не означает, что условий нет в документе.','No matches. This does not mean the terms are absent.');body.append(p);}
       if(missingTopics.length||ambiguousTopics.length){const p=document.createElement('p');p.textContent=(missingTopics.length?tr('Не найдены по ключевым словам: ','Not found by keyword: ')+missingTopics.map(k=>labels[k]).join(', '):'')+(ambiguousTopics.length?' · '+tr('Несколько упоминаний, проверь какое относится к делу: ','Several mentions; confirm which applies: ')+ambiguousTopics.map(k=>labels[k]).join(', '):'');body.append(p);}

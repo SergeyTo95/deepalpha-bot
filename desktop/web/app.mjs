@@ -60,7 +60,7 @@ import {documentExportControl} from "./document-exports.mjs";
 import {openArtifact,closeInvalidArtifact} from "./artifacts.mjs";
 import {wantsFinance,financeFollowup,financeRangeFollowup,runFinanceAgent} from './finance.mjs';
 import {wantsCrm,crmFollowup,runCrmAgent} from './crm.mjs';
-import {wantsMeeting,prepareMeeting,meetingReport,meetingChunks,transcribeMeeting,MEETING_AUDIO_CONSENT} from './meetings.mjs';
+import {wantsMeeting,prepareMeeting,meetingReport,meetingChunks,transcribeMeeting,MEETING_AUDIO_CONSENT,meetingTimeline,subtitleTimeline} from './meetings.mjs';
 import {diarizeRecording,labelSpeakerSegments,wantsSpeakerSplit} from './voice-speakers.mjs';
 import {meetingControls} from './meeting-ui.mjs';
 import {memoryCommand,memorySource,memoryDraft,recallMemoryAnswer} from './memory.mjs';
@@ -2047,7 +2047,7 @@ async function runMeetingChat(text,voiceTurn,retryInput=null){
   setAgentMode(false,true);$('prompt').value='';resizePrompt();setBusy(true);abort=new AbortController();const signal=abort.signal;render();
   const guard=()=>{signal.throwIfAborted();if(profile?.account!==owner)throw new DOMException('Account changed','AbortError');};
   try{
-    await save();guard();let source='',audio=false,title='Итоги встречи';
+    await save();guard();let source='',audio=false,title='Итоги встречи',timeline=[];
     if(files.length){
       if(files.length!==1)throw Error('Для одного протокола прикрепи одну аудиозапись или одну расшифровку TXT, MD, SRT, VTT.');
       const file=files[0];title=file.name;
@@ -2055,32 +2055,32 @@ async function runMeetingChat(text,voiceTurn,retryInput=null){
         const split=wantsSpeakerSplit(text,files);
         if(!window.confirm(MEETING_AUDIO_CONSENT))throw Error('Распознавание не начато. Запись не отправлялась.');
         guard();answer.content='Распознаю запись встречи…';render();
-        const result=await transcribeMeeting(file,{signal,speakers:split,consent:true});guard();source=result.text;audio=true;
+        const result=await transcribeMeeting(file,{signal,speakers:split,consent:true});guard();source=result.text;audio=true;timeline=meetingTimeline(source,result.segments,result.duration_seconds);
         if(split){
           let labeled=null;
-          if(result.segments?.length){
+          if(result.duration_seconds>=2&&result.duration_seconds<=75&&result.segments?.some(row=>!row.needs_review)){
             answer.content='Разделяю голоса на этом устройстве. При первом запуске браузер загружает около 46 МБ.';render();
             try{labeled=labelSpeakerSegments(result,await diarizeRecording(file,result.duration_seconds,signal));}
             catch{guard();}
             guard();
           }
-          Object.assign(user,{meetingSource:source,meetingAudio:audio,meetingTitle:title});clearFiles();
+          Object.assign(user,{meetingSource:source,meetingAudio:audio,meetingTitle:title,meetingTimeline:timeline});clearFiles();
           answer.content=labeled||'Не удалось надёжно разделить говорящих. Разметка работает на отдельных записях от 2 до 75 секунд. Вот расшифровка без меток:\n\n'+source;
           answer.speakerTranscript=true;answer.pending=false;answer.finish='stop';chat.updated=Date.now();await save();guard();render();
           if(voiceTurn)voice.complete(labeled?'Разметка говорящих в чате.':'Расшифровка без меток в чате.');
           return;
         }
       }
-      else{if(!/\.(txt|md|srt|vtt)$/iu.test(file.name)||file.size>120000)throw Error('Прикрепи расшифровку TXT, MD, SRT или VTT до 30 000 символов.');source=await file.text();guard();}
+      else{if(!/\.(txt|md|srt|vtt)$/iu.test(file.name)||file.size>120000)throw Error('Прикрепи расшифровку TXT, MD, SRT или VTT до 30 000 символов.');source=await file.text();guard();if(/\.(srt|vtt)$/iu.test(file.name))timeline=subtitleTimeline(source);}
     }else{
       const marker=text.match(/(?:расшифровка|транскрипт|transcript)\s*[:：]\s*([\s\S]+)/iu);
       const selected=retryInput||previous;
       source=marker?.[1]||selected?.meetingSource||selected?.meeting?.source||'';
-      if(!marker){audio=Boolean(selected?.meetingAudio||selected?.meeting?.audio);title=selected?.meetingTitle||selected?.meeting?.title||title;}
+      if(!marker){audio=Boolean(selected?.meetingAudio||selected?.meeting?.audio);title=selected?.meetingTitle||selected?.meeting?.title||title;timeline=selected?.meetingTimeline||selected?.meeting?.timeline||[];}
     }
     if(!source.trim())throw Error('Прикрепи запись встречи или текстовый файл. Можно вставить текст после строки «Расшифровка:».');
-    meetingChunks(source);Object.assign(user,{meetingSource:source,meetingAudio:audio,meetingTitle:title});clearFiles();await save();guard();
-    const result=await prepareMeeting({source,title,model,request,signal,guard,id:user.requestId,language:profile.language||'ru',progress:value=>{answer.content=value;render();}});guard();
+    meetingChunks(source);Object.assign(user,{meetingSource:source,meetingAudio:audio,meetingTitle:title,meetingTimeline:timeline});clearFiles();await save();guard();
+    const result=await prepareMeeting({source,title,model,request,signal,guard,timeline,id:user.requestId,language:profile.language||'ru',progress:value=>{answer.content=value;render();}});guard();
     result.audio=audio;answer.meeting=result;answer.content=meetingReport(result);answer.pending=false;answer.finish='stop';chat.updated=Date.now();await save();guard();render();
     if(voiceTurn){const spoken='Подготовила черновик протокола. Решений: '+result.decisions.length+', поручений: '+result.actions.length+'. Проверь цитаты в чате.';voice.update(spoken);voice.complete(spoken);}
   }catch(error){if(profile?.account===owner){answer.content=error.name==='AbortError'?'Обработка встречи остановлена.':error.message;answer.failed=true;answer.pending=false;render();save();if(voiceTurn)voice.failure(false,answer.content);}}

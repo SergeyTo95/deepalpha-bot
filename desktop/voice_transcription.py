@@ -49,22 +49,28 @@ def all_segments_non_speech(segments):
     return True
 
 
-def timed_segments(rows, duration_limit=75):
+def timed_segments(rows, duration_limit=75, *, preserve_uncertain=False, max_segments=200):
     if not isinstance(rows, list):
         return []
     result = []
-    for row in rows[:200]:
+    for row in rows[:max_segments]:
         if not isinstance(row, dict):
             continue
         start, end, text = row.get("start"), row.get("end"), row.get("text")
         if (type(start) in (int,float) and type(end) in (int,float)
                 and 0 <= start < end <= duration_limit+1 and isinstance(text,str)
-                and text.strip() and len(text) <= 2000 and not all_segments_non_speech([row])):
-            result.append({"start": start, "end": end, "text": text.strip()})
+                and text.strip() and len(text) <= 2000):
+            uncertain = all_segments_non_speech([row])
+            if uncertain and not preserve_uncertain:
+                continue
+            item = {"start": start, "end": end, "text": text.strip()}
+            if uncertain:
+                item["needs_review"] = True
+            result.append(item)
     return result
 
 
-async def transcribe(data, mime, language, *, timeout=15, max_text=12000, prompt="", filter_noise=False, timestamps=False):
+async def transcribe(data, mime, language, *, timeout=15, max_text=12000, prompt="", filter_noise=False, timestamps=False, timestamp_duration=None):
     form = FormData()
     extension={**TYPES,'audio/mpeg':'mp3','audio/wav':'wav','audio/flac':'flac'}[mime]
     form.add_field("file", data, filename="utterance." + extension, content_type=mime)
@@ -84,7 +90,7 @@ async def transcribe(data, mime, language, *, timeout=15, max_text=12000, prompt
             raw = bytearray()
             async for part in response.content.iter_chunked(8192):
                 raw.extend(part)
-                if len(raw) > max(262144 if filter_noise or timestamps else 65536,max_text*6+1024):
+                if len(raw) > max(2*1024*1024 if timestamp_duration is not None else 262144 if filter_noise or timestamps else 65536,max_text*6+1024):
                     raise RuntimeError("stt_invalid_response")
             try:
                 result = json.loads(raw)
@@ -94,7 +100,10 @@ async def transcribe(data, mime, language, *, timeout=15, max_text=12000, prompt
             if not isinstance(text, str) or len(text) > max_text:
                 raise RuntimeError("stt_invalid_response")
             if timestamps:
-                return {"text": text.strip(), "segments": timed_segments(result.get("segments"))}
+                # Meeting review must never remove words solely on the basis of ASR scores.
+                segments = (timed_segments(result.get("segments"), timestamp_duration, preserve_uncertain=True, max_segments=1000)
+                            if timestamp_duration is not None else timed_segments(result.get("segments")))
+                return {"text": text.strip(), "segments": segments}
             return "" if filter_noise and all_segments_non_speech(result.get("segments")) else text.strip()
 
 def setup_transcription(app, *, session_for, same_origin, json_response):

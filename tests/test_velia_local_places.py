@@ -127,3 +127,69 @@ def test_services_agent_natural_language():
     assert not wants_places('Как отремонтировать холодильник')
     plan={'title':'Сервис','steps':[{'id':'s1','title':'Поиск','tool':'local.places','arguments':args}]}
     assert validate_plan(plan,'Найди сервисный центр в Риме')==plan
+
+
+def test_weekly_hours_simple_without_current_open_claim():
+    from desktop.local_places import parse_weekly_hours
+    assert parse_weekly_hours('24/7')=={'kind':'always_listed'}
+    hours=parse_weekly_hours('Mo-Fr 09:00-12:00,13:00-17:30; Sa 10:00-13:00; Su off')
+    assert hours=={'kind':'weekly_listed','rules':[
+        {'days':[0,1,2,3,4],'periods':[{'start':'09:00','end':'12:00','next_day':False},
+                                       {'start':'13:00','end':'17:30','next_day':False}]},
+        {'days':[5],'periods':[{'start':'10:00','end':'13:00','next_day':False}]},
+        {'days':[6],'periods':[]}]}
+    assert parse_weekly_hours('Fr-Mo 22:00-02:00')['rules'][0]=={
+        'days':[4,5,6,0],'periods':[{'start':'22:00','end':'02:00','next_day':True}]}
+    assert parse_weekly_hours('Mo,We 00:00-24:00')['rules'][0]['days']==[0,2]
+    # Complex overrides or ambiguity must remain unsupported, not silently
+    # displayed as a simpler schedule. No timezone-specific guessing.
+    for src in ('Mo-Fr 09:00-17:00; PH off','SH Mo-Fr 09:00-17:00',
+                'Mo-Fr 09:00-17:00; We 10:00-13:00','Fr 22:00-02:00; Sa off',
+                'Mo-Fr 09:00-19:00,13:00-15:00','Mo 00:00-00:00',
+                '24/7; Dec off','Mo sunrise-sunset','Mo 24:01-25:00',
+                'Mo 09:00-17:00 || "by appointment"','Mo,Mo 09:00-17:00',
+                'Mo 09:00-17:00<script>','Mo 09:00-17:00;','x'*181):
+        assert parse_weekly_hours(src) is None,src
+
+
+def test_public_business_phone_normalization_safe_international_only():
+    from desktop.local_places import public_phone
+    assert public_phone({'phone':'+39 06 1234 5678'})=='+390612345678'
+    assert public_phone({'phone':'+90-242-123-4567','contact:phone':'+90 2421234567'})=='+902421234567'
+    for tags in ({'phone':'0242 1234567'},{'phone':'0039 06 12345678'},
+                 {'phone':'+44 (0)20 12345678'},{'phone':'+44 20 12345678; +44 20 87654321'},
+                 {'phone':'+1 212 555 0100 ext 99'},{'phone':'+44 20 12345678','contact:phone':'+44 20 87654321'},
+                 {'phone':'+112'},{'emergency:phone':'+12025550123'},{'mobile':'+12025550123'},
+                 {'phone':'+12025550123?foo=1'},{'phone':'+12025550123456789'},
+                 {'phone':'+١٢٣٤٥٦٧٨٩'},{'phone':'javascript:alert(1)'}):
+        assert public_phone(tags) is None,tags
+
+
+def test_osm_hours_contact_and_exact_dedup_do_not_merge_branches():
+    from desktop.local_places import osm_normalize
+    args={**BASE,'categories':['clinic']}
+    center=(41.89,12.48)
+    common={'name':'Fixture clinic','amenity':'clinic','wikidata':'Q42'}
+    a={'type':'node','id':1,'lat':41.89,'lon':12.48,'tags':common}
+    b={'type':'way','id':2,'center':{'lat':41.89001,'lon':12.48},
+       'tags':{**common,'contact:phone':'+39 06 12345678','opening_hours':'Mo-Fr 09:00-17:00'}}
+    # A nearby other branch with same brand identity but without specific
+    # entity identity is not deduplicated just on proximity and name.
+    c={'type':'node','id':3,'lat':41.89002,'lon':12.48,
+       'tags':{'name':'Fixture clinic','amenity':'clinic','brand:wikidata':'Q42','opening_hours':'PH off'}}
+    # A conflict is not merged even if the identity matches.
+    d={'type':'relation','id':4,'center':{'lat':41.89003,'lon':12.48},
+       'tags':{**common,'contact:phone':'+39 06 87654321','opening_hours':'24/7'}}
+    rows=osm_normalize({'elements':[a,b,c,d,b]},center,args)
+    assert {x['id'] for x in rows}=={'osm-way-2','osm-node-3','osm-relation-4'}
+    byid={x['id']:x for x in rows}
+    assert byid['osm-way-2']['phone']=='+390612345678'
+    assert byid['osm-way-2']['listed_hours']['kind']=='weekly_listed'
+    assert byid['osm-node-3']['listed_hours']=={'kind':'unsupported'}
+    assert 'phone' not in byid['osm-node-3']
+    assert byid['osm-relation-4']['listed_hours']=={'kind':'always_listed'}
+    assert all('_address' not in x and '_wikidata' not in x for x in rows)
+    async def lookup(p):return {'places':rows,'source':'OpenStreetMap (ODbL)'}
+    result=asyncio.run(prepare_places(args,lookup=lookup))
+    assert result['opening_hours_verified'] is False
+    assert result['ratings_verified'] is False and result['reserved'] is False

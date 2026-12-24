@@ -46,3 +46,15 @@ test('combined planner catalog selects one correct dedicated tool; no accidental
   assert.deepEqual(payload.tools.map(t=>t.name),[expected],text);
  }
 });
+
+test('official static timetable displays direct times, timezone, attribution and no actual availability claim',()=>{
+ const old=globalThis.document;globalThis.document={documentElement:{lang:'en'},createElement:t=>new El(t)};
+ try{
+  const p={departure:'2026-12-28',return_date:'2026-12-29'};
+  const schedule={kind:'gtfs_static',live:false,direct_only:true,source_url:'https://www.ccrta.org/knowledge/gtfs-feed',license_url:'https://creativecommons.org/licenses/by/4.0/',timezone:'America/Chicago',retrieved_at:'2026-12-24T08:00:00+00:00',sections:[{date:p.departure,direction:'outbound',departures:[{route:'27',from_stop:'Alpha',to_stop:'Beta',departure:'2026-12-28T05:12-06:00',arrival:'2026-12-28T05:55-06:00',duration_minutes:43}]}]};
+  const x=JSON.stringify(groundTransportCard({parameters:p,published_schedule:schedule}));
+  for(const needle of ['Scheduled times, not live','2026-12-28 05:12','2026-12-28 05:55','Return timetable not found','America/Chicago','CC BY 4.0','Nothing booked'])assert.ok(x.includes(needle),needle);
+  const bad=JSON.stringify(groundTransportCard({parameters:p,published_schedule:{...schedule,source_url:'https://bad.example/'}}));
+  assert.doesNotMatch(bad,/bad.example/);assert.match(bad,/not verified/);
+ }finally{globalThis.document=old;}
+});

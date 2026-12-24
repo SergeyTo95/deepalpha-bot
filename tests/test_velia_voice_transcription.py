@@ -116,6 +116,9 @@ def test_provider_multipart_fixed_model_url_no_redirects_and_bounded_results(mon
         filtered={field[0]['name']:field[2] for field in seen[-1][1]['data']._fields}
         assert filtered['response_format']=='verbose_json'
         assert await stt.transcribe(b'OggS','audio/ogg','tr',timestamps=True)=={'text':'hello','segments':[]}
+        assert await stt.transcribe(b'OggS','audio/ogg','tr',timestamps=True,timestamp_duration=900)=={'text':'hello','segments':[]}
+        timed={field[0]['name']:field[2] for field in seen[-1][1]['data']._fields}
+        assert timed['response_format']=='verbose_json' and timed['file']==b'OggS'
 
         Response.status=502
         with pytest.raises(RuntimeError):await stt.transcribe(b'OggS','audio/ogg','tr')
@@ -140,3 +143,12 @@ def test_timed_segments_only_include_valid_public_speech_fields():
     noise={"start":1.4,"end":2.0,"text":"invented","no_speech_prob":.95,"avg_logprob":-1.7}
     assert stt.timed_segments([valid, noise, {"start":-1,"end":3,"text":"bad"}])==[
         {"start":0.1,"end":1.3,"text":"первая реплика"}]
+
+def test_long_meeting_segments_preserve_uncertain_text_and_bound_metadata():
+    real={"start":801,"end":805,"text":"confirmed statement","speaker":"not supported"}
+    unclear={"start":806,"end":810,"text":"uncertain words","no_speech_prob":.95,"avg_logprob":-1.7}
+    bad={"start":811,"end":1300,"text":"bad duration"}
+    assert stt.timed_segments([real,unclear,bad],1200,preserve_uncertain=True,max_segments=1000)==[
+        {"start":801,"end":805,"text":"confirmed statement"},
+        {"start":806,"end":810,"text":"uncertain words","needs_review":True}]
+    assert stt.timed_segments([real,unclear,bad])==[]

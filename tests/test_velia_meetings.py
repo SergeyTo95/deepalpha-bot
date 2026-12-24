@@ -32,7 +32,7 @@ def test_audio_auth_origin_size_duration_language_and_provider_budget(monkeypatc
         calls=[]
         async def session(request):return SimpleNamespace(user_id=int(request.headers['X-User'])) if request.headers.get('X-User') else None
         async def duration(data,mime):return 1201 if data.endswith(b'long') else 2
-        async def transcribe(data,mime,language,**kwargs):calls.append((data,mime,language,kwargs));return 'Анна: пришлю отчёт.'
+        async def transcribe(data,mime,language,**kwargs):calls.append((data,mime,language,kwargs));return {'text':'Анна: пришлю отчёт.','segments':[{'start':0.1,'end':1.9,'text':'Анна: пришлю отчёт.'}]}
         monkeypatch.setattr(meetings,'audio_duration',duration);monkeypatch.setattr(meetings.stt,'transcribe',transcribe);monkeypatch.setattr(meetings.stt,'enabled',lambda:True)
         app=web.Application();meetings.setup_meeting_routes(app,session_for=session,same_origin=lambda r:r.headers.get('Origin')=='https://velia.example',json_response=lambda data,status=200:web.json_response(data,status=status,headers={'Cache-Control':'no-store'}))
         async with TestServer(app) as server,ClientSession() as client:
@@ -51,7 +51,8 @@ def test_audio_auth_origin_size_duration_language_and_provider_budget(monkeypatc
             assert not calls
             status,result,headers=await post(query='?language=ru');assert status==200
             assert headers['Cache-Control']=='no-store' and result['speaker_identification'] is False and result['warning']=='transcription_requires_review'
-            assert calls[0][2]=='ru' and calls[0][3]=={'timeout':90,'max_text':30000}
+            assert calls[0][2]=='ru' and calls[0][3]=={'timeout':90,'max_text':30000,'timestamps':True,'timestamp_duration':2}
+            assert result['segments']==[{'start':0.1,'end':1.9,'text':'Анна: пришлю отчёт.'}]
             assert (await post())[0]==200
             assert (await post())[0]==429
             assert (await post(user='8'))[0]==200
@@ -75,7 +76,7 @@ def test_cancellation_releases_meeting_slot_without_provider_retry(monkeypatch):
         request=SimpleNamespace(query={},content_type='audio/mpeg',content=Content(),headers={'X-Velia-Meeting-Consent':'1'})
         task=asyncio.create_task(handler(request));await entered.wait();task.cancel()
         with pytest.raises(asyncio.CancelledError):await task
-        monkeypatch.setattr(meetings.stt,'transcribe',lambda *a,**kw:asyncio.sleep(0,result='да'))
+        monkeypatch.setattr(meetings.stt,'transcribe',lambda *a,**kw:asyncio.sleep(0,result={'text':'да','segments':[]}))
         assert (await handler(request)).status==200 and len(calls)==1
     asyncio.run(scenario())
 
@@ -104,7 +105,7 @@ def test_gateway_meeting_binary_upload_preserves_origin_and_consent(monkeypatch)
         calls=[]
         async def fake_transcribe(data,mime,language,**kwargs):
             calls.append(data)
-            return 'Meeting transcript.'
+            return {'text':'Meeting transcript.','segments':[]}
         monkeypatch.setattr(meetings.stt,'enabled',lambda:True)
         monkeypatch.setattr(meetings.stt,'transcribe',fake_transcribe)
         monkeypatch.setattr(meetings,'audio_duration',lambda *a:asyncio.sleep(0,result=2))
