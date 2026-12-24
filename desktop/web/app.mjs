@@ -47,12 +47,12 @@ import {searchHistory} from "./history-search.mjs";
 import {pdfReferences, readablePdfReferences} from "./pdf-preview.mjs";
 import {checkComparisonFiles,comparePdfFile,formatFileComparison,isComparisonDigest,restoreComparisonPdf,runFileComparison,wantsFileComparison} from "./file-compare.mjs";
 import {mountDiagramButtons} from "./diagram-preview.mjs";
-import {canExtractLocalText} from "./document-tools.mjs";
+import {canExtractLocalText,personalDocumentFile,wantsPersonalDocument} from "./document-tools.mjs";
 import {setupVoice} from "./voice.mjs";
 import {mountVeliaMascot} from "./velia-mascot.mjs";
 import {polishVoiceReply} from "./voice-text.mjs";
 import {setupBackgroundTasks, taskAcknowledgement} from "./background-tasks.mjs";
-import {setupAutoloop, parseAutoloop} from './autoloop.mjs';
+import {setupAutoloop, parseAutoloop, personalAutomationIntent} from './autoloop.mjs';
 import {setupIncomePlanner} from './income-planner.mjs';
 import {runFigmaAgent, wantsFigma} from './figma.mjs';
 import {cloudProvider, runCloudAgent, CONNECTION_NAMES, unsupportedGoogleKeepIntent} from './connections.mjs';
@@ -60,7 +60,7 @@ import {documentExportControl} from "./document-exports.mjs";
 import {openArtifact,closeInvalidArtifact} from "./artifacts.mjs";
 import {wantsFinance,financeFollowup,financeRangeFollowup,runFinanceAgent} from './finance.mjs';
 import {wantsCrm,crmFollowup,runCrmAgent} from './crm.mjs';
-import {wantsMeeting,prepareMeeting,meetingReport,meetingChunks,transcribeMeeting} from './meetings.mjs';
+import {wantsMeeting,prepareMeeting,meetingReport,meetingChunks,transcribeMeeting,MEETING_AUDIO_CONSENT} from './meetings.mjs';
 import {diarizeRecording,labelSpeakerSegments,wantsSpeakerSplit} from './voice-speakers.mjs';
 import {meetingControls} from './meeting-ui.mjs';
 import {memoryCommand,memorySource,memoryDraft,recallMemoryAnswer} from './memory.mjs';
@@ -212,6 +212,15 @@ function filePreview(){
     chip.append(view,remove);target.append(chip);
   });
   if(!selectedFiles.length)return;
+  if(agentMode&&selectedFiles.every(item=>personalDocumentFile(item.file))&&!wantsMeeting($('prompt').value,selectedFiles.map(item=>item.file))){
+    const button=document.createElement('button');button.type='button';button.textContent=uiLocale()==='ru'?'Личная проверка документа':'Private document review';
+    button.onclick=()=>fileTools.reviewPersonalDocuments(selectedFiles.map(item=>item.file));target.append(button);
+    if(selectedFiles.length===1&&/\.(txt|md)$/iu.test(selectedFiles[0].file.name)){
+      const meeting=document.createElement('button');meeting.type='button';meeting.textContent=uiLocale()==='ru'?'Разобрать встречу':'Summarize meeting';
+      meeting.onclick=()=>{$('prompt').value=uiLocale()==='ru'?'Подготовь протокол встречи: решения и поручения.':'Summarize the meeting and action items.';resizePrompt();$('prompt').focus();};target.append(meeting);
+    }
+    return;
+  }
   const imagesOnly=selectedFiles.every(item=>item.file.type.startsWith('image/'));
   const menu=document.createElement('details');menu.className='file-tools-menu';
   const summary=document.createElement('summary');summary.textContent='Действия';menu.append(summary);
@@ -256,13 +265,18 @@ function restoreNutritionPhotoDraft(chat,question,answer){
 function addFiles(files) {
   if (busy) return;
   if (!profile) { openAuth(); return; }
-  if (agentMode) { toast('Для файлов выключи Agent и открой обычный диалог.'); return; }
   try {
     const prepared = files.map(prepareFile);
+    if(agentMode){
+      const combined=[...selectedFiles.map(item=>item.file),...prepared];
+      const localDocs=combined.every(personalDocumentFile);
+      const recording=combined.length===1&&(combined[0].type.startsWith('audio/')||/\.(srt|vtt)$/iu.test(combined[0].name));
+      if(!localDocs&&!recording){toast(uiLocale()==='ru'?'Agent: PDF, DOCX, TXT, MD или одна аудиозапись / расшифровка SRT/VTT.':'Agent: PDF, DOCX, TXT, MD or one recording / SRT/VTT transcript.');return;}
+    }
     if (selectedFiles.length + prepared.length > 4) throw new Error('Можно прикрепить до 4 файлов, по 15 МБ каждый.');
     const items=prepared.map(file=>({file,key:crypto.randomUUID()}));
     selectedFiles.push(...items);
-    if(selectedFiles.length===1)beginImagePreparation(items[0]);
+    if(selectedFiles.length===1&&!agentMode)beginImagePreparation(items[0]);
     filePreview(); resizePrompt();
   } catch (error) { toast(error.message); }
 }
@@ -673,6 +687,7 @@ function syncAgentModeControls(){
   const chatLabel=({ar:'دردشة',de:'Chat',en:'Chat',es:'Chat',fr:'Chat',hi:'चैट',id:'Chat',it:'Chat',ja:'チャット',ko:'채팅',nl:'Chat',pl:'Czat',pt:'Chat',ru:'Чат',tr:'Sohbet',uk:'Чат',vi:'Chat',zh:'聊天'})[uiLocale()]||'Chat';
   const disabled=busy||model===EXTERNAL_MODEL||!available;
   controls.hidden=!available;choices.hidden=started;toggle.hidden=!started;
+  $('agent-starter-examples').hidden=!available||!agentMode||started;
   $('mode-chat').textContent=chatLabel;$('mode-chat').disabled=disabled;
   $('mode-agent').disabled=disabled;
   $('mode-chat').setAttribute('aria-pressed',String(!agentMode));
@@ -2038,8 +2053,9 @@ async function runMeetingChat(text,voiceTurn,retryInput=null){
       const file=files[0];title=file.name;
       if(file.type.startsWith('audio/')){
         const split=wantsSpeakerSplit(text,files);
-        answer.content='Распознаю запись встречи…';render();
-        const result=await transcribeMeeting(file,{signal,speakers:split});guard();source=result.text;audio=true;
+        if(!window.confirm(MEETING_AUDIO_CONSENT))throw Error('Распознавание не начато. Запись не отправлялась.');
+        guard();answer.content='Распознаю запись встречи…';render();
+        const result=await transcribeMeeting(file,{signal,speakers:split,consent:true});guard();source=result.text;audio=true;
         if(split){
           let labeled=null;
           if(result.segments?.length){
@@ -2318,6 +2334,19 @@ async function generate(retry = false, voiceTurn = false) {
   if(!retry&&medicalDraftMode==='diet-photo'&&(selectedFiles.length!==1||!selectedFiles[0]?.dietPhoto)){toast('Для разбора вернись в «Здоровье → Диета» и выбери одно фото еды.');return;}
   if(medicalGuided&&(!profile||model===EXTERNAL_MODEL||agentMode)){toast('Для медицинского диалога выбери обычную модель Велии.');return;}
   const requestedText=retry?(current()?.messages?.filter(m=>m.role==='user').at(-1)?.content||''):$('prompt').value;
+  const personalSchedule=!retry&&!medicalGuided&&!nutritionTurn&&agentMode&&!selectedFiles.length&&model!==EXTERNAL_MODEL&&!current()?.externalModel&&
+    personalAutomationIntent(requestedText,pulse.state().settings?.timezone||Intl.DateTimeFormat().resolvedOptions().timeZone);
+  if(personalSchedule){
+    if(!profile){openAuth();return;}
+    await features.open('autopilot',{tab:'schedules',automation:personalSchedule});
+    if(voiceTurn)voice.backgroundAccepted(uiLocale()==='ru'?'Открыла черновик расписания. Проверь источники и время перед включением.':'Schedule draft opened. Review sources and time before enabling.');
+    return;
+  }
+  if(agentMode&&!retry&&!wantsMeeting(requestedText,selectedFiles.map(item=>item.file))&&(wantsPersonalDocument(requestedText)||selectedFiles.some(item=>personalDocumentFile(item.file)))){
+    if(!profile){openAuth();return;}
+    if(!selectedFiles.length||!selectedFiles.every(item=>personalDocumentFile(item.file))){toast(uiLocale()==='ru'?'Прикрепи PDF, DOCX, TXT или MD для личной проверки.':'Attach a PDF, DOCX, TXT or MD for private review.');return;}
+    await fileTools.reviewPersonalDocuments(selectedFiles.map(item=>item.file));return;
+  }
   companyChatLink=siteChatLink=null;
   const companyLink=!retry&&!medicalGuided&&!nutritionTurn&&!agentMode&&!selectedFiles.length&&model!==EXTERNAL_MODEL&&!current()?.externalModel&&
     !current()?.connectionProvider&&!current()?.medicalNoSearch&&companyShortcut(requestedText);
@@ -2482,6 +2511,8 @@ async function generate(retry = false, voiceTurn = false) {
     if(!profile.models.includes(model)){toast(apiError(profile.pro_locked_reason||'pro_tokens_required'));return;}
     await runMiniAppChat(text,voiceTurn);return;
   }
+  const retriedMeeting=!medicalGuided&&!nutritionTurn&&retry&&current()?.messages.filter(m=>m.role==='user').at(-1)?.meetingTurn?current().messages.filter(m=>m.role==='user').at(-1):null;
+  if(!medicalGuided&&!nutritionTurn&&!localNoteDraft&&(retriedMeeting||!retry&&wantsMeeting(text,selectedFiles.map(item=>item.file)))){if(!profile){openAuth();return;}if(!profile.models.includes(model)){toast(apiError(profile.pro_locked_reason||'pro_tokens_required'));return;}await runMeetingChat(retriedMeeting?.content||text,voiceTurn,retriedMeeting);return;}
   if(!medicalGuided&&!nutritionTurn&&!localNoteDraft&&shouldRouteMission(text,{provider:cloudIntent,retry,templateDraft:missionTemplateDraft,projectDraft:missionProjectDraft,agentMode,hasFiles:selectedFiles.length>0,pending:current()?.missionPending})){
     if(!profile){toast('Войди, чтобы сохранить поручение и вернуться к результату.');openAuth();return;}
     if(selectedFiles.length){toast('Для первой версии миссий опиши исходные данные текстом или сохрани их в заметках.');return;}
@@ -2497,8 +2528,6 @@ async function generate(retry = false, voiceTurn = false) {
     if(memory.kind==='recall'&&!profile.models.includes(model)){toast(apiError(profile.pro_locked_reason||'pro_tokens_required'));return;}
     await runMemoryChat(memory,text,voiceTurn);return;
   }
-  const retriedMeeting=!medicalGuided&&!nutritionTurn&&retry&&current()?.messages.filter(m=>m.role==='user').at(-1)?.meetingTurn?current().messages.filter(m=>m.role==='user').at(-1):null;
-  if(!medicalGuided&&!nutritionTurn&&!localNoteDraft&&(retriedMeeting||!retry&&wantsMeeting(text,selectedFiles.map(item=>item.file)))){if(!profile){openAuth();return;}if(!profile.models.includes(model)){toast(apiError(profile.pro_locked_reason||'pro_tokens_required'));return;}await runMeetingChat(retriedMeeting?.content||text,voiceTurn,retriedMeeting);return;}
   const provider=cloudIntent,crmContinuation=current()?.messages.filter(m=>m.role==='assistant').at(-1)?.crm;
   if(!medicalGuided&&!nutritionTurn&&!retry&&!wantsFigma(text)&&!wantsMap(text,current()?.messages||[])&&(!provider||provider==='google'&&/встреч|календар|meeting|calendar|импорт|подгрузи|загрузи|import/iu.test(text))&&
       (wantsCrm(text)||crmContinuation&&crmFollowup(text)||current()?.crmPending&&!wantsFinance(text)&&!wantsPulse(text)&&!/погод|weather|новост|news/iu.test(text))){
@@ -3035,6 +3064,12 @@ mountStarter({onDraft:(prompt)=>{
   if(event==='example_used')starterScenario=scenario;
   recordProductEvent(event,scenario);
 }});
+for(const button of document.querySelectorAll('[data-agent-example-ru]'))button.onclick=()=>{
+  if(busy||!agentMode||!profile)return;
+  const prompt=$('prompt');if(prompt.value.trim()&&!confirm(uiLocale()==='ru'?'Заменить текущий черновик примером?':'Replace the current draft with this example?'))return;
+  prompt.value=uiLocale()==='ru'?button.dataset.agentExampleRu:button.dataset.agentExampleEn;
+  resizePrompt();prompt.focus();
+};
 $("guest-login").onclick = openAuth;
 $("pairing-link").onclick = () => {
   try { sessionStorage.setItem("velia-auth-pending", "1"); } catch {}
@@ -3319,7 +3354,7 @@ if(connectionReturn.searchParams.has('connection')){
 
 $("voice-open").onclick=()=>voice.open();
 $("home-voice-open").onclick=()=>{if(!busy)voice.open();};
-$("attach").onclick=()=>{if(!profile){openAuth();return;}if(agentMode){toast("Файлы доступны в обычном диалоге.");return;}$("attachment-input").click();};
+$("attach").onclick=()=>{if(!profile){openAuth();return;}$("attachment-input").click();};
 $("attachment-input").onchange=()=>{addFiles([...$("attachment-input").files]);$("attachment-input").value='';};
 $('composer').addEventListener('dragover',e=>{if([...e.dataTransfer.types].includes('Files')){e.preventDefault();$('composer').classList.add('file-drag');}});
 $('composer').addEventListener('dragleave',()=>$('composer').classList.remove('file-drag'));

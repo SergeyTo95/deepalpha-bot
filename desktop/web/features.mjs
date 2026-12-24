@@ -1,4 +1,5 @@
 import {mountDietPlanner} from './diet-planner.mjs';
+import {personalSchedulePayload,scheduledReview} from './autoloop.mjs';
 import {mountMedicalConsult,formatMedicalRows} from './medical-consult.mjs';
 import {sectionLabel,uiText,uiLocale} from './site-locale.mjs';
 import {mountVeliaTeam,teamTitle} from './velia-team.mjs';
@@ -1140,11 +1141,32 @@ export function setupFeatures({editSiteLanguage=()=>{},notebook,pulse,webPush,op
     if(available.has('google.calendar.events.list')){const calendar=await call('agent/connectors/google-calendar/status');if(calendar.connected)templates.push(['google.calendar.events.list','События календаря на ближайшие 7 дней']);}
     const list=node('div');
     const calendarAvailable=templates.some(([key])=>key==='google.calendar.events.list');
-    if(draft.secretaryCalendar&&!calendarAvailable) {
+    if(draft.automation){
+      const a=draft.automation,taskAvailable=templates.some(([key])=>key==='velia.tasks.list');
+      const box=node('article',undefined,'feature-card');
+      box.append(node('h3','Предложение расписания'),node('p','Это черновик. Сводка сохраняется в результатах расписания; ничего не отправляется и не меняется автоматически.'));
+      if(a.unsupported.includes('mail'))box.append(node('p','Gmail пока нельзя читать автоматически по расписанию. Почта не будет включена.','feature-notice'));
+      box.append(node('p','Результат содержит черновик плана: события с известным временем и ещё не выполненные задачи отдельно. Велия не назначает сроки самостоятельно.','feature-help'));
+      if(a.tasks&&!taskAvailable)box.append(node('p','Список сохранённых черновиков задач сейчас недоступен.','feature-notice'));
+      if(a.calendar&&!calendarAvailable)box.append(node('p','Google Календарь не подключён к планировщику.','feature-notice'),button('Открыть подключения',()=>open('plugins')));
+      if(a.tasks&&taskAvailable||a.calendar&&calendarAvailable){
+        const fields=[['instruction','Название'],['kind','Повторять','select',[['daily','Ежедневно'],['weekly','Еженедельно']]],['time','Время','time'],['weekday','День недели','select',['Понедельник','Вторник','Среда','Четверг','Пятница','Суббота','Воскресенье'].map((t,i)=>[String(i),t])],['timezone','Часовой пояс IANA']];
+        if(taskAvailable)fields.push(['tasks','Сохранённые черновики задач (до 50)','checkbox']);
+        if(calendarAvailable)fields.push(['calendar','Календарь на ближайшие 7 дней (до 20)','checkbox']);
+        const f=form(fields,'Создать расписание на паузе',async d=>{
+          const data=personalSchedulePayload(d,{taskAvailable,calendarAvailable});
+          await call('agent/schedules',{method:'POST',data});box.remove();await refresh();
+        },{...a,weekday:String(a.weekday),tasks:a.tasks&&taskAvailable,calendar:a.calendar&&calendarAvailable});
+        const update=()=>{f.elements.weekday.closest('label').hidden=f.elements.kind.value!=='weekly';};
+        f.elements.kind.onchange=update;update();box.append(f);
+      }else box.append(node('p','Ни один из выбранных источников нельзя использовать автоматически. Расписание не создано.','feature-empty'));
+      body.append(box);
+    } else if(draft.secretaryCalendar&&!calendarAvailable) {
       body.append(node('p','Календарь недоступен для расписания. Проверь подключение Google в настройках.','feature-notice'),
         button('Открыть подключения',()=>open('plugins')));
     }
-    if(templates.length&&(!draft.secretaryCalendar||calendarAvailable)) {
+    if(draft.automation){ /* reviewed natural-language form above */ }
+    else if(templates.length&&(!draft.secretaryCalendar||calendarAvailable)) {
       const f=form([['instruction','Название задачи'],['template','Что выполнять','select',templates],['notes','Описание черновика','textarea'],['kind','Повторять','select',[['daily','Ежедневно'],['weekly','Еженедельно'],['interval_hours','Через интервал']]],['time','Время','time'],['weekday','День недели','select',['Понедельник','Вторник','Среда','Четверг','Пятница','Суббота','Воскресенье'].map((t,i)=>[String(i),t])],['hours','Интервал, часов','number'],['timezone','Часовой пояс']], 'Создать расписание',async d=>{
         const schedule=d.kind==='interval_hours'?{kind:d.kind,hours:d.hours}:{kind:d.kind,time:d.time,...(d.kind==='weekly'?{weekdays:[Number(d.weekday)]}:{})};
         const argumentsFor=d.template==='velia.tasks.create_draft'?{title:d.instruction,notes:d.notes}:d.template==='velia.tasks.list'?{limit:50}:{max_results:20};
@@ -1160,11 +1182,33 @@ export function setupFeatures({editSiteLanguage=()=>{},notebook,pulse,webPush,op
       const r=await call('agent/schedules/'+s.schedule_id),item=r.schedule;card.replaceChildren(node('h3',item.instruction),node('small',item.enabled?'Включено':'На паузе'),node('p',(item.schedule.kind==='interval_hours'?'Каждые '+item.schedule.hours+' ч.':item.schedule.kind==='weekly'?'Еженедельно в '+item.schedule.time:'Ежедневно в '+item.schedule.time)+' · '+item.timezone),node('p','Следующий запуск: '+when(item.next_run_at)),node('p','Последний запуск: '+when(item.last_run_at)));
       if(item.error_code)card.append(node('p','Последний запуск завершился ошибкой: '+item.error_code,'feature-notice'));
       actions(card,[[item.enabled?'Приостановить':'Включить',async()=>{await call(`agent/schedules/${s.schedule_id}/${item.enabled?'disable':'enable'}`,{method:'POST'});await refresh();}],['Обновить',()=>detail(s,card)],['Удалить расписание',async()=>{if(!confirm('Удалить расписание?'))return;await call('agent/schedules/'+s.schedule_id,{method:'DELETE'});await refresh();}]]);
-      if(item.last_job_id){const out=node('div');card.append(out);await jobView(item.last_job_id,out);}
+      if(item.last_job_id){const out=node('div');card.append(out);await jobView(item.last_job_id,out,item.timezone);}
     };
-    async function jobView(id,out){const r=await call('agent/jobs/'+id),job=r.job;out.replaceChildren(node('h4','Последний результат'),node('p',statuses[job.status]||job.status));
-      for(const a of job.actions||[]){const item=node('div',undefined,'feature-card');item.append(display(a.result||a.arguments));if(a.error_code)item.append(node('p',a.error_code,'feature-notice'));if(a.status==='awaiting_approval')actions(item,[['Подтвердить действие',async()=>{await call(`agent/jobs/${id}/actions/${a.action_id}/approve`,{method:'POST'});await jobView(id,out);}],['Отклонить',async()=>{await call(`agent/jobs/${id}/actions/${a.action_id}/reject`,{method:'POST'});await jobView(id,out);}]]);out.append(item);}
-      if(job.status==='planned')actions(out,[['Выполнить подтверждённое',async()=>{await call(`agent/jobs/${id}/run`,{method:'POST'});await jobView(id,out);}]]);
+    async function jobView(id,out,timezone){const r=await call('agent/jobs/'+id),job=r.job;out.replaceChildren(node('h4','Последний результат'),node('p',statuses[job.status]||job.status));
+      const review=scheduledReview(job);
+      if(review){
+        const plan=node('article',undefined,'feature-card');
+        plan.append(node('h4','Черновик плана для проверки'));
+        if(review.events!==null){
+          plan.append(node('strong','События календаря · ближайшие 7 дней'));
+          for(const event of review.events){
+            let when=event.start;
+            if(/T/.test(when)){try{const dt=new Date(when);if(!Number.isNaN(+dt))when=dt.toLocaleString(undefined,{timeZone:timezone,dateStyle:'medium',timeStyle:'short'});}catch{}}
+            plan.append(node('p',[when,event.title].filter(Boolean).join(' · ')));
+          }
+          if(!review.events.length)plan.append(node('p','Событий в полученной выборке нет.'));
+        }
+        if(review.tasks!==null){
+          plan.append(node('strong','Не выполнено · сохранённые черновики задач'));
+          for(const task of review.tasks)plan.append(node('p',task.title));
+          if(!review.tasks.length)plan.append(node('p','В полученной выборке нет открытых черновиков.'));
+        }
+        if(review.missing.length)plan.append(node('p','Часть источников не вернула данные. Проверь статус запуска.','feature-notice'));
+        if(review.limited.length)plan.append(node('p','Выборка ограничена. Могут быть дополнительные события или задачи.','feature-help'));
+        out.append(plan);
+      }
+      for(const a of job.actions||[]){const item=node('div',undefined,'feature-card');if(!review||a.error_code)item.append(display(a.result||a.arguments));if(a.error_code)item.append(node('p',a.error_code,'feature-notice'));if(a.status==='awaiting_approval')actions(item,[['Подтвердить действие',async()=>{await call(`agent/jobs/${id}/actions/${a.action_id}/approve`,{method:'POST'});await jobView(id,out,timezone);}],['Отклонить',async()=>{await call(`agent/jobs/${id}/actions/${a.action_id}/reject`,{method:'POST'});await jobView(id,out,timezone);}]]);out.append(item);}
+      if(job.status==='planned')actions(out,[['Выполнить подтверждённое',async()=>{await call(`agent/jobs/${id}/run`,{method:'POST'});await jobView(id,out,timezone);}]]);
     }
     async function refresh(){const r=await call('agent/schedules');list.replaceChildren();if(!r.schedules?.length)list.append(node('div','Расписаний пока нет. Создай первое с помощью формы выше.','feature-empty'));for(const item of r.schedules||[]){const card=node('article',undefined,'feature-card');list.append(card);await detail(item,card);}}
     await refresh();

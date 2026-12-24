@@ -1,6 +1,6 @@
 import {readCompletion} from './core.mjs';
 import {missionError, missionRequest} from './missions.mjs';
-import {transcribeMeeting} from './meetings.mjs';
+import {transcribeMeeting,MEETING_AUDIO_CONSENT} from './meetings.mjs';
 
 const sectors = [
   ['general','Своя сфера'], ['studio','Веб-студия / разработка'], ['shop','Интернет-магазин'],
@@ -285,9 +285,10 @@ export async function mountSecretary(parent, {signal, account, requestModel, cur
     analysis.append(attachLabel);
     attach.onchange = () => run(attach,async()=>{
       if (!attach.files[0]) return;
-      status.textContent='Распознаю запись…';
+      if(!window.confirm(MEETING_AUDIO_CONSENT)){attach.value='';status.textContent='Запись не отправлена.';return;}
+      guard();status.textContent='Распознаю запись…';
       try {
-        const audio=await transcribeMeeting(attach.files[0],{signal});
+        const audio=await transcribeMeeting(attach.files[0],{signal,consent:true});
         guard();
         if (audio.text.length>9500) throw Error('Расшифровка длинная. Раздели её на части до 9 500 символов.');
         sourceText.value=audio.text;

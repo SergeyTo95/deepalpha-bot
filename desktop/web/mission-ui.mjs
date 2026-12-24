@@ -8,7 +8,7 @@ const node=(tag,text,className)=>{const e=document.createElement(tag);if(text!==
 const button=(text,action)=>{const e=node('button',text);e.type='button';e.onclick=action;return e;};
 const active=activeMission;
 const roleNames={finance:'Финансы',records:'Память и записи',workspace:'Рабочие сервисы',research:'Исследователь',travel:'Путешествия',writer:'Автор',builder:'Создатель файлов и игр',review:'Согласование'};
-const checkNames={semantic_review:'Смысл и факты нужно проверить.',unknown_source:'В тексте есть ссылка на неизвестный шаг.',missing_source_links:'В тексте не указаны ссылки на полученные результаты.',no_search_results:'Поиск не вернул источников.',flight_search_only:'Цены и наличие мест нужно проверить у продавца.',hotel_search_only:'Цены и наличие номеров нужно проверить у продавца.',trip_search_only:'Это план поездки, не единая бронь. Перепроверь цены, даты и условия у каждого продавца.'};
+const checkNames={ground_search_only:'Расписание, цены и доступность проверь на сайте оператора.',semantic_review:'Смысл и факты нужно проверить.',unknown_source:'В тексте есть ссылка на неизвестный шаг.',missing_source_links:'В тексте не указаны ссылки на полученные результаты.',no_search_results:'Поиск не вернул источников.',flight_search_only:'Цены и наличие мест нужно проверить у продавца.',hotel_search_only:'Цены и наличие номеров нужно проверить у продавца.',trip_search_only:'Это план поездки, не единая бронь. Перепроверь цены, даты и условия у каждого продавца.'};
 const stepStates={pending:'Ожидает',running:'Выполняется',completed:'Готово',awaiting_approval:'Нужно подтверждение',failed:'Не выполнен',uncertain:'Результат не подтверждён'};
 function supervisionPanel(m){
   const s=m.supervision;if(!s)return null;
@@ -35,6 +35,55 @@ const meetingBrief = {
     'Для каждой встречи подготовь короткий брифинг: время, цель по календарю, вопросы для обсуждения и что нужно подготовить. ' +
     'Отдельно отметь, где информации не хватает. Если встреч нет, скажи об этом. Только прочитай календарь и подготовь текст.',
 };
+export function shoppingCard(data){
+  const box=node('section',undefined,'feature-card travel-card');
+  box.append(travelHeading(travelText('Товары и цены','Products and prices'),'🛒'));
+  const p=data.parameters||{};
+  box.append(node('strong',[p.product,p.market].filter(Boolean).join(' · ')));
+  box.append(node('p',travelText('Цены из фрагментов поиска, не проверенные предложения. Точную модификацию, цену, доставку и наличие проверь у продавца.','Prices from search snippets, not verified offers. Confirm the exact variant, price, shipping and stock with the seller.'),'notebook-hint'));
+  if(data.searched_at)box.append(node('small',travelText('Поиск: ','Search: ')+new Date(data.searched_at).toLocaleString()));
+  for(const item of data.results||[]){
+    const row=node('section',undefined,'feature-card');row.append(node('strong',item.title));
+    row.append(node('small',item.match==='name_in_title'?travelText('Название совпало; модификация не подтверждена','Name matches; variant unconfirmed'):travelText('Связанный источник / возможный аналог','Related source / possible alternative')));
+    if(item.price_hint)row.append(node('p',travelText('Указано в выдаче: ','Search snippet: ')+item.price_hint.amount+' '+item.price_hint.currency));
+    row.append(node('p',item.snippet,'notebook-hint'));
+    try{const u=new URL(item.url);if(u.protocol==='https:'){const a=node('a',travelText('Открыть источник','Open source'));a.href=u.href;a.target='_blank';a.rel='noopener noreferrer';row.append(a);}}catch{}
+    box.append(row);
+  }
+  if(!data.results?.length)box.append(node('p',travelText('Цены не получены. Можно открыть поиск вручную.','Prices unavailable. Open the search manually.')));
+  try{const u=new URL(data.search_url);if(u.origin==='https://www.google.com'&&u.pathname==='/search'){const a=node('a',travelText('Проверить цены снова','Check prices again'));a.href=u.href;a.target='_blank';a.rel='noopener noreferrer';box.append(a);}}catch{}
+  if((data.results||[]).length){
+    const compare=node('details');compare.append(node('summary',travelText('Сравнить проверенные цены и доставку','Compare confirmed prices and delivery')));
+    compare.append(node('p',travelText('Введи цену с сайта и доставку в одной валюте. 0 только если доставка бесплатна. Сравнивай одинаковую модификацию и состояние.','Enter seller price and shipping in the same currency. Use 0 only for free shipping. Compare the same variant and condition.'),'notebook-hint'));
+    const form=node('div',undefined,'feature-form');
+    const fields=[];
+    for(const item of data.results.filter(x=>x.match==='name_in_title')){
+      const row=node('div');row.append(node('strong',item.title));
+      const price=node('input'),delivery=node('input');
+      for(const [input,label] of [[price,travelText('Цена товара','Item price')],[delivery,travelText('Доставка','Shipping')]]){
+        input.type='number';input.min='0';input.step='0.01';input.setAttribute('aria-label',label);input.placeholder=label;row.append(input);
+      }
+      const total=node('p','');row.append(total);fields.push({price,delivery,total,title:item.title});form.append(row);
+    }
+    if(fields.length){
+      const out=node('p','');const recalc=()=>{
+        const totals=[];
+        for(const f of fields){
+          const p=f.price.value,d=f.delivery.value;
+          const total=p!==''&&d!==''&&Number(p)>0&&Number(p)<=1e9&&Number(d)>=0&&Number(d)<=1e9?Math.round((Number(p)+Number(d))*100):null;
+          f.total.textContent=total===null?travelText('Итог неизвестен','Total unknown'):travelText('Итого: ','Total: ')+(total/100).toFixed(2);
+          if(total!==null)totals.push({total,title:f.title});
+        }
+        const lowest=totals.length>1?Math.min(...totals.map(x=>x.total)):null;
+        out.textContent=lowest===null?'':travelText('Минимальный введённый итог: ','Lowest entered total: ')+(lowest/100).toFixed(2)+' · '+totals.filter(x=>x.total===lowest).map(x=>x.title).join(' / ');
+      };
+      for(const f of fields){f.price.oninput=recalc;f.delivery.oninput=recalc;}
+      form.append(out);compare.append(form);box.append(compare);
+    }
+  }
+  box.append(node('small',travelText('Снимок сохранён в задаче. Для сравнения позже повтори поиск; автоматических уведомлений о цене пока нет.','Snapshot saved in the task. Repeat the search later to compare; automatic price alerts are not enabled.'),'notebook-hint'));
+  return box;
+}
 function travelHeading(label,icon){
   const header=node('header',undefined,'travel-heading'),badge=node('span',icon,'travel-heading-icon');
   badge.setAttribute?.('aria-hidden','true');header.append(badge,node('strong',label));return header;
@@ -43,6 +92,43 @@ function travelRoute(from,to){
   const route=node('div',undefined,'travel-route');
   if(from)route.append(node('strong',from));if(from&&to)route.append(node('span','→','travel-route-arrow'));if(to)route.append(node('strong',to));
   return route;
+}
+export function groundTransportCard(data){
+  const p=data?.parameters||{},ru=(document.documentElement.lang||'ru').startsWith('ru'),t=(r,e)=>ru?r:e;
+  const box=node('section',undefined,'feature-card travel-card');
+  box.append(travelHeading(t('Наземный транспорт','Ground transportation'),'↔'),travelRoute([p.origin,p.origin_country].filter(Boolean).join(', '),[p.destination,p.destination_country].filter(Boolean).join(', ')));
+  if(p.departure)box.append(node('p',[p.departure,p.return_date].filter(Boolean).join(' → '),'travel-context'));
+  box.append(node('p',t('Ссылки для самостоятельной проверки. Расписание, цены и наличие не подтверждены. Брони нет.','Links for you to check. Schedules, prices and availability are not verified. Nothing booked.'),'notebook-hint'));
+  const names={train:t('Поезд','Train'),bus:t('Автобус','Bus'),rental_car:t('Аренда авто','Car rental'),transit:t('Общественный транспорт','Public transit')};
+  const labels={transit_map:t('Проверить маршрут в Google Maps','Check route in Google Maps'),driving_map:t('Открыть автодорогу','Open driving route'),rental_map:t('Найти пункты проката','Find rental offices'),tcdd:'TCDD',flixbus:'FlixBus'};
+  const checklist={train:t('Проверь станцию, пересадки, багаж, условия возврата.','Check station, transfers, baggage and refund terms.'),bus:t('Проверь остановку, пересадки, багаж и отмену.','Check stop, transfers, baggage and cancellation.'),rental_car:t('Проверь страхование, депозит, пробег, топливо и условия возврата в другом городе.','Check insurance, deposit, mileage, fuel and one-way return terms.'),transit:t('Проверь отправление, остановки, пересадки и тариф на нужную дату.','Check departure, stops, transfers and fare for your date.')};
+  for(const item of (data?.options||[]).slice(0,4)){
+    if(!Object.hasOwn(names,item.mode))continue;
+    const row=node('article',undefined,'travel-option');row.append(node('strong',names[item.mode]),node('p',checklist[item.mode],'travel-context'));
+    for(const link of (item.links||[]).slice(0,3)){
+      try{
+        const u=new URL(link.url);
+        if(u.username||u.password||u.hash||u.protocol!=='https:'||!Object.hasOwn(labels,link.kind))continue;
+        const allowed=link.kind==='tcdd'?u.href==='https://ebilet.tcddtasimacilik.gov.tr/':link.kind==='flixbus'?u.href==='https://www.flixbus.com/':u.origin==='https://www.google.com'&&u.searchParams.get('api')==='1'&&((link.kind==='rental_map'&&u.pathname==='/maps/search/')||(['driving_map','transit_map'].includes(link.kind)&&u.pathname==='/maps/dir/'));
+        if(!allowed)continue;
+        const a=node('a',labels[link.kind],'mission-file');a.href=u.href;a.target='_blank';a.rel='noopener noreferrer';row.append(a);
+      }catch{}
+    }
+    box.append(row);
+  }
+  if(Array.isArray(data?.sources)&&data.sources.length){
+    const notes=node('details');notes.open=true;notes.append(node('summary',t('Источники поиска · не проверенное расписание','Search leads · not verified schedules')));
+    for(const source of data.sources.slice(0,6)){
+      try{
+        const u=new URL(source.url);
+        if(u.protocol!=='https:'||u.username||u.password||u.port||!u.hostname.includes('.')||/\.(?:internal|local|localhost)$/i.test(u.hostname))continue;
+        const link=node('a',source.title,'mission-file');link.href=u.href;link.target='_blank';link.rel='noopener noreferrer';
+        notes.append(link,node('p',source.snippet,'travel-context'));
+      }catch{}
+    }
+    box.append(notes);
+  }
+  return box;
 }
 export function hotelCard(data){
   const box=node('section',undefined,'feature-card travel-card travel-hotel'),p=data?.parameters||{};
@@ -118,8 +204,8 @@ function attachGuideMap(parent,places,signal){
 }
 export function localPlacesCard(data,{signal}={}){
   const t=travelText,box=node('section',undefined,'feature-card travel-card travel-guide');
-  box.append(travelHeading(t('Рестораны и магазины','Restaurants and shops'),'⌖'),node('p',[data?.city,data?.country_code].filter(Boolean).join(' · '),'travel-context'));
-  const labels={restaurant:t('Ресторан','Restaurant'),cafe:t('Кафе','Cafe'),shop:t('Магазин','Shop'),supermarket:t('Супермаркет','Supermarket'),mall:t('Торговый центр','Shopping center'),department_store:t('Универмаг','Department store')};
+  box.append(travelHeading((data?.categories||[]).some(c=>!['restaurant','cafe','shop','supermarket','mall','department_store'].includes(c))?t('Местные услуги и заведения','Local services and places'):t('Рестораны и магазины','Restaurants and shops'),'⌖'),node('p',[data?.city,data?.country_code].filter(Boolean).join(' · '),'travel-context'));
+  const labels={restaurant:t('Ресторан','Restaurant'),cafe:t('Кафе','Cafe'),shop:t('Магазин','Shop'),supermarket:t('Супермаркет','Supermarket'),mall:t('Торговый центр','Shopping center'),department_store:t('Универмаг','Department store'),plumber:t('Сантехник','Plumber'),electrician:t('Электрик','Electrician'),locksmith:t('Слесарь / замки','Locksmith'),carpenter:t('Столяр','Carpenter'),hvac:t('Ремонт кондиционеров','HVAC repair'),cleaning:t('Клининг','Cleaning'),electronics_repair:t('Ремонт электроники','Electronics repair'),car_repair:t('Автосервис','Car repair'),clinic:t('Клиника','Clinic'),dentist:t('Стоматолог','Dentist'),vet:t('Ветеринар','Veterinarian'),laundry:t('Прачечная','Laundry'),hairdresser:t('Парикмахерская','Hairdresser'),pharmacy:t('Аптека','Pharmacy'),bicycle_repair:t('Ремонт велосипедов','Bicycle repair'),shoemaker:t('Сапожник','Shoemaker')};
   const rows=(Array.isArray(data?.places)?data.places:[]).slice(0,12).filter(p=>p&&typeof p.name==='string'&&labels[p.category]&&Number.isFinite(p.lat)&&Math.abs(p.lat)<=90&&Number.isFinite(p.lon)&&Math.abs(p.lon)<=180);
   for(const p of rows){
     const row=node('article',undefined,'mission-text travel-option travel-place');
@@ -136,7 +222,7 @@ export function localPlacesCard(data,{signal}={}){
   if(data?.source==='OpenStreetMap (ODbL)'){
     const attribution=travelLink('https://www.openstreetmap.org/copyright','© OpenStreetMap contributors · ODbL');if(attribution)box.append(attribution);
   }else if(rows.length)box.append(node('small','Wikidata · CC0'));
-  box.append(node('small',t('Открытые записи мест, не рейтинг. Часы, меню, цены, наличие товаров и бронирование не проверены.','Public venue records, not a ranking. Opening hours, menus, prices, stock and bookings are not verified.')));
+  box.append(node('small',t('Открытые записи мест, не рейтинг. Часы, меню, цены, наличие товаров, квалификация и запись не проверены.','Public venue records, not a ranking. Opening hours, menus, prices, stock, credentials and appointments are not verified.')));
   return box;
 }
 export function guideCard(data,{signal}={}){
@@ -387,6 +473,10 @@ export function mountMissionCard(parent,{client,id,signal,toast=()=>{},remind,op
           if(step.result.data.flight?.parameters)row.append(flightCard(step.result.data.flight));row.append(flexCard(step.result.data.flex));
         }else if(step.tool==='local.places'){
           row.append(localPlacesCard(step.result.data,{signal:travelView.signal}));
+        }else if(step.tool==='ground.transport'){
+          row.append(groundTransportCard(step.result.data));
+        }else if(step.tool==='shopping.find'){
+          row.append(shoppingCard(step.result.data));
         }else if(step.tool==='city.guide'){
           row.append(guideCard(step.result.data,{signal:travelView.signal}));
         }else if(step.result.kind==='game'){
@@ -436,7 +526,11 @@ export function mountMissionCard(parent,{client,id,signal,toast=()=>{},remind,op
       form.append(date,save);if(m.due_at)form.append(button('Убрать срок',()=>change(null)));
       form.onsubmit=event=>{event.preventDefault();if(date.value)change(Math.floor(new Date(date.value).getTime()/1000));};deadline.append(form);actions.append(deadline);
     }
-    if(remind)actions.append(button('Напомнить в Пульсе',()=>remind(m)));
+    if(remind){
+      const shopping=m.steps.find(s=>s.tool==='shopping.find'&&s.status==='completed'&&s.result?.data?.parameters?.product);
+      if(shopping)actions.append(button(travelText('Напомнить проверить цену','Remind me to check price'),()=>remind({...m,title:(travelText('Проверить цену: ','Check price: ')+shopping.result.data.parameters.product).slice(0,160)})));
+      else actions.append(button('Напомнить в Пульсе',()=>remind(m)));
+    }
     if (client.saveTemplate && m.status === 'completed') {
       const save = button('Сохранить как шаблон', async () => {
         save.disabled = true;

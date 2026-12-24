@@ -14,7 +14,9 @@ TOOLS={
  'trip.prepare':('Спланировать поездку','read',{'flight':'object: origin,destination,departure,return_date,adults,children,cabin,direct_only,baggage,budget,currency,airline,airline_only,destination_country=null. Same trip budget/currency; round trip; destination equals city or exact airport in city','hotel':'object: city (English),country_code,checkin,checkout,adults,children_ages,rooms,budget,currency,min_stars,min_rating,free_cancel,hotel_name,amenities. checkout=return_date; checkin=departure or next day; matching party and budget/currency','budget':'total trip budget integer or null','currency':'ISO code or null if no budget','local_budget':'optional user-provided total for transfers, meals and activities or null, same currency','flex_days':'0..3, zero unless user explicitly asks for flexible dates','nearby_airports':'boolean, false unless user explicitly permits alternative airports','purpose':'leisure|business|mixed|unknown inferred from goal, never invent','language':'response language ISO code, e.g. ru/en/tr','guide':'boolean: true for tourism/leisure or mixed; false for business or unknown unless sightseeing requested'}),
  'flight.flex':('Сравнить даты и аэропорты','read',{'flight':'object: origin,destination,departure,return_date,adults,children,cabin,direct_only,baggage,budget,currency,airline,airline_only,destination_country','flex_days':'0..3, zero unless user explicitly asks for flexible dates','nearby_airports':'boolean, false unless user explicitly permits alternative airports'}),
  'city.guide':('Путеводитель по городу','read',{'city':'city name in English','country_code':'ISO 3166-1 alpha-2','checkin':'YYYY-MM-DD','checkout':'YYYY-MM-DD (after checkin, at most 30 nights)','language':'response language ISO code, optional'}),
- 'local.places':('Найти рестораны и магазины','read',{'city':'public city name, preferably English','country_code':'ISO 3166-1 alpha-2','categories':'list of restaurant|cafe|shop|supermarket|mall|department_store','public_area':'optional public district or landmark name, not a home address; map handoff only','keyword':'optional requested cuisine, brand or type, local filter and map handoff only','language':'response language ISO code'}),
+ 'local.places':('Найти местные заведения и услуги','read',{'city':'public city name, preferably English','country_code':'ISO 3166-1 alpha-2','categories':'list of restaurant|cafe|shop|supermarket|mall|department_store|plumber|electrician|locksmith|carpenter|hvac|cleaning|electronics_repair|car_repair|clinic|dentist|vet|laundry|hairdresser|pharmacy|bicycle_repair|shoemaker (max 6)','public_area':'optional public district or landmark name, not a home address; map handoff only','keyword':'optional requested cuisine, brand or type, local filter and map handoff only','language':'response language ISO code'}),
+ 'ground.transport':('Наземный транспорт','read',{'modes':'list of train|bus|rental_car|transit requested by user','origin':'public city/station/place only, no home addresses','destination':'public city/station/place or null only for rental city','origin_country':'ISO alpha-2','destination_country':'ISO alpha-2 or null if no destination','departure':'YYYY-MM-DD or null if not provided','return_date':'YYYY-MM-DD or null','language':'two-letter response language'}),
+ 'shopping.find':('Сравнить товары и цены','read',{'product':'exact literal product name explicitly in user goal','market':'country or public market literally named in goal','currency':'ISO currency or null','alternatives':'boolean true only if explicitly requested'}),
  'web.search':('Поиск открытых источников','read',{'query':'public search text'}),
  'calendar.list':('События календаря','read',{'time_min':'RFC3339 with offset','time_max':'RFC3339 with offset'}),
  'game.build':('Собрать браузерную игру','draft',{}),
@@ -75,6 +77,12 @@ def validate_plan(plan,goal):
         elif name=='local.places':
             from desktop.local_places import validate_places,wants_places
             require(len(steps)==1 and wants_places(goal),'mission_places_invalid');validate_places(a)
+        elif name=='ground.transport':
+            from desktop.ground_transport import validate_ground
+            require(len(steps)==1,'mission_ground_invalid');validate_ground(a,goal=goal)
+        elif name=='shopping.find':
+            from desktop.shopping_missions import validate_shopping
+            require(len(steps)==1,'mission_shopping_invalid');validate_shopping(a,goal)
         elif name=='calendar.list':
             require(set(a)=={'time_min','time_max'} and all(text(v,60) for v in a.values()))
             from desktop.workspace_connections import calendar_window

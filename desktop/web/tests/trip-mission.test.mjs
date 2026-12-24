@@ -56,3 +56,19 @@ test('local venue cards show sources, map handoff and unverified facts only',()=
   const osm=JSON.stringify(localPlacesCard({source:'OpenStreetMap (ODbL)',language:'ru',places:[{name:'Market',category:'supermarket',lat:41.9,lon:12.48,source_url:'https://www.openstreetmap.org/node/42'}]}));
   assert.match(osm,/openstreetmap.org\/node\/42/);assert.match(osm,/openstreetmap.org\/copyright/);assert.match(osm,/ODbL/);assert.doesNotMatch(osm,/uselang=/);
 }));
+
+
+test('local services route in Agent and show honest map cards',()=>withDoc(()=>{
+  for(const goal of ['Найди сантехника в Риме','Подбери клинику в Риме','Найди сервисный центр Samsung в Риме','Find a plumber in Rome','Tamir servisi bul Antalya']){
+    assert.equal(shouldRouteMission(goal,{agentMode:true}),true,goal);
+    assert.equal(shouldRouteMission(goal,{}),false,goal);
+    assert.equal(shouldRouteMission(goal,{agentMode:true,hasFiles:true}),false,goal);
+  }
+  assert.equal(shouldRouteMission('Как отремонтировать кондиционер',{agentMode:true}),false);
+  const card=JSON.stringify(localPlacesCard({city:'Rome',country_code:'IT',categories:['plumber','clinic'],
+    places:[{name:'Fixture plumber',category:'plumber',lat:41.9,lon:12.48,source_url:'https://www.openstreetmap.org/node/42'}],
+    handoff:[{category:'clinic',url:'https://www.google.com/maps/search/?api=1&query=clinic+Rome'}],source:'OpenStreetMap (ODbL)'}));
+  assert.match(card,/Local services and places/);assert.match(card,/Fixture plumber/);
+  assert.match(card,/Map search: Clinic/);assert.match(card,/credentials and appointments are not verified/);
+  assert.match(card,/openstreetmap.org\/copyright/);
+}));

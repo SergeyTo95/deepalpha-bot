@@ -1,5 +1,5 @@
 import {crmRequest} from './crm.mjs';
-import {meetingReport,meetingEmail,saveMeetingTask} from './meetings.mjs';
+import {meetingReport,meetingEmail,saveMeetingTask,meetingChecklist} from './meetings.mjs';
 
 const node=(tag,text)=>{const el=document.createElement(tag);if(text!==undefined)el.textContent=text;return el;};
 async function chooseContact({signal,guard}){
@@ -37,8 +37,22 @@ export function meetingControls(meeting,{notebook,openPulse,chatId,guard,toast,p
     guard();await notebook.save({id:'meeting:'+meeting.id,kind:'note',title:meeting.title,content,tags:['Встречи']},{ifAbsent:true});guard();toast('Протокол сохранён в заметки.');
   }),button('Скачать расшифровку',async()=>{downloadText(meeting.source,'VELIA-meeting-transcript.txt');}),button('Черновик письма',async()=>{onDraft(meetingEmail(meeting));}));
   box.append(bar,details);
+  const selected=new Set(),saveSelected=button('Сохранить выбранные в список',async()=>{
+    const entry=meetingChecklist(meeting,[...selected]);
+    if(!window.confirm('Сохранить в личный список следующие проверенные поручения?\n'+entry.items.map(item=>'• '+item.text).join('\n')))return;
+    guard();const existing=(await notebook.load(true)).find(note=>note.id===entry.id);guard();
+    if(existing){toast('Список уже сохранён в заметках. Проверь его перед изменением.');return;}
+    await notebook.save(entry,{ifAbsent:true});guard();
+    toast('Поручения сохранены личным списком в заметках. Напоминания не создавались.');
+  });
+  if(meeting.actions.length){
+    const review=node('p','Отметь проверенные поручения, чтобы сохранить их в личный список.');
+    saveSelected.disabled=true;box.append(review,saveSelected);
+  }
   meeting.actions.forEach((task,index)=>{
-    const row=node('div'),label=node('p',`${index+1}. ${task.text}`);row.className='feature-card';
+    const row=node('div'),label=node('label'),check=node('input');row.className='feature-card';
+    check.type='checkbox';check.onchange=()=>{if(check.checked)selected.add(index);else selected.delete(index);saveSelected.disabled=!selected.size;};
+    label.append(check,node('span',` ${index+1}. ${task.text}`));
     const actions=node('div');actions.className='feature-actions';
     const receipt=meeting.taskReceipts[index];
     const crm=button(receipt?.state==='saved'?'В CRM сохранено':receipt?'Проверь сохранение в CRM':'Сохранить в CRM',async()=>{

@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {meetingChunks,wantsMeeting,verifyMeetingChunk,prepareMeeting,meetingReport,meetingEmail,saveMeetingTask,transcribeMeeting} from '../meetings.mjs';
+import {meetingChunks,wantsMeeting,verifyMeetingChunk,prepareMeeting,meetingReport,meetingEmail,saveMeetingTask,transcribeMeeting,meetingChecklist} from '../meetings.mjs';
 
 const source='Анна: Я отправлю презентацию 2026-11-20.\nБорис: Решили начать пилот.\nАнна: Сколько будет стоить поддержка?';
 const plan=()=>({highlights:[],decisions:[{text:'Начать пилот',evidence:'Борис: Решили начать пилот.'}],actions:[{text:'Отправить презентацию',evidence:'Анна: Я отправлю презентацию 2026-11-20.',owner:'Анна',due_date:'2026-11-20'}],questions:[{text:'Цена поддержки',evidence:'Анна: Сколько будет стоить поддержка?'}]});
@@ -8,8 +8,8 @@ const stream=(p,finish='stop')=>new Response('data: '+JSON.stringify({choices:[{
 const signal=()=>new AbortController().signal;
 
 test('meeting intents leave calendar scheduling and CRM followups on their original routes',()=>{
-  for(const text of ['Подготовь протокол встречи','Выдели решения из сегодняшнего совещания','Сделай итоги созвона','Расшифруй запись'])assert.equal(wantsMeeting(text),true,text);
-  for(const text of ['Расшифруй анализ крови','Назначь встречу с инвестором','Добавь клиента Анну','Что такое протокол встречи?','Прогноз по акциям'])assert.equal(wantsMeeting(text),false,text);
+  for(const text of ['Подготовь протокол встречи','Выдели решения из сегодняшнего совещания','Сделай итоги созвона','Расшифруй запись','Summarize this meeting recording','Extract action items from meeting notes','Toplantıyı özetle'])assert.equal(wantsMeeting(text),true,text);
+  for(const text of ['Расшифруй анализ крови','Назначь встречу с инвестором','Добавь клиента Анну','Что такое протокол встречи?','Прогноз по акциям','Schedule a meeting with John','What are meeting minutes?'])assert.equal(wantsMeeting(text),false,text);
   assert.equal(wantsMeeting('Проанализируй файл',[{type:'audio/mpeg'}]),true);
 });
 
@@ -74,9 +74,20 @@ test('audio transport uses raw bytes, account credentials and explicit unavailab
   const previous=globalThis.fetch;
   try{
     const file=new File(['ID3 audio'],'meeting.mp3',{type:'audio/mpeg'});
-    globalThis.fetch=async(url,options)=>{assert.equal(url,'/web-api/v1/meetings/transcribe');assert.equal(options.body,file);assert.equal(options.credentials,'same-origin');return Response.json({ok:true,text:source,duration_seconds:15});};
-    assert.equal((await transcribeMeeting(file,{signal:signal()})).text,source);
+    globalThis.fetch=async(url,options)=>{assert.equal(url,'/web-api/v1/meetings/transcribe');assert.equal(options.body,file);assert.equal(options.credentials,'same-origin');assert.equal(options.headers['X-Velia-Meeting-Consent'],'1');return Response.json({ok:true,text:source,duration_seconds:15});};
+    await assert.rejects(transcribeMeeting(file,{signal:signal()}),/согласия/);
+    assert.equal((await transcribeMeeting(file,{signal:signal(),consent:true})).text,source);
     globalThis.fetch=async()=>Response.json({ok:false,error:'meeting_transcription_unavailable'},{status:503});
-    await assert.rejects(transcribeMeeting(file,{signal:signal()}),/текстовую расшифровку/);
+    await assert.rejects(transcribeMeeting(file,{signal:signal(),consent:true}),/текстовую расшифровку/);
   }finally{globalThis.fetch=previous;}
+});
+
+test('only reviewed selected meeting tasks become personal checklist items',()=>{
+  const meeting={id:'m',title:'Planning',actions:[{text:'First',owner:'Anna',due_date:'2026-12-31'},{text:'Second',owner:'',due_date:''}]};
+  assert.throws(()=>meetingChecklist(meeting,[]),/Выбери/);
+  assert.throws(()=>meetingChecklist(meeting,[9]),/Выбери/);
+  const list=meetingChecklist(meeting,[1,1]);
+  assert.equal(list.id,'meeting-actions:m');
+  assert.deepEqual(list.items,[{text:'Second',done:false}]);
+  assert.match(meetingChecklist(meeting,[0]).items[0].text,/Anna.*2026-12-31/);
 });

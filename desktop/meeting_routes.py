@@ -51,6 +51,8 @@ def setup_meeting_routes(app,*,session_for,same_origin,json_response):
         try:
             session=await session_for(request)
             if not session:return json_response({'ok':False,'error':'unauthorized'},401)
+            if request.headers.get('X-Velia-Meeting-Consent')!='1':
+                return json_response({'ok':False,'error':'meeting_consent_required'},400)
             if not stt.enabled():return json_response({'ok':False,'error':'meeting_transcription_unavailable'},503)
             mime=request.content_type;language=request.query.get('language','')
             if mime not in FORMATS or language and not re.fullmatch('[a-z]{2}',language):raise ValueError()

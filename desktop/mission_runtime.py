@@ -231,6 +231,12 @@ class MissionTools:
             language=str(getattr(session,'language','')).lower().replace('_','-').split('-')[0]
             if language in LANGUAGES:a={**a,'language':safe_language(language)}
             data=await prepare_places(a);evidence.update(kind='public_venue_search',verified_offers=False)
+        elif name=='ground.transport':
+            from desktop.ground_transport import prepare_ground_sources
+            data=await prepare_ground_sources(a,m['goal'],self.search);evidence.update(kind='ground_transport_handoff',verified_offers=False)
+        elif name=='shopping.find':
+            from desktop.shopping_missions import prepare_shopping
+            data=await prepare_shopping(a,m['goal'],self.search);evidence.update(kind='retail_source_leads',verified_offers=False)
         elif name=='calendar.list':
             data=await self.google_call(session,m,step,'calendar_events_list',a);require(isinstance(data.get('events'),list),'mission_tool_unconfirmed',502);evidence.update(kind='calendar_read')
         elif name=='game.build':

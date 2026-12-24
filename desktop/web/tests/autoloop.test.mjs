@@ -48,3 +48,26 @@ test('saved rules render text safely and use owner-scoped pause and manual-event
     assert.equal(calls[1].path,'autoloop/rules/rule/disable');assert.deepEqual(calls[1].data,{});
   }finally{controller.reset();}
 });
+
+test('personal schedules interpret natural weekly/daily requests and explicitly identify unsupported sources',async()=>{
+  const {personalAutomationIntent,personalSchedulePayload}=await import('../autoloop.mjs');
+  const draft=personalAutomationIntent('Каждый понедельник собирай мои задачи, проверяй почту и готовь план недели','Europe/Istanbul');
+  assert.equal(draft.kind,'weekly');assert.equal(draft.weekday,0);assert.equal(draft.time,'');assert.equal(draft.tasks,true);assert.deepEqual(draft.unsupported,['mail']);
+  assert.throws(()=>personalSchedulePayload(draft,{taskAvailable:true,calendarAvailable:false}));
+  assert.deepEqual(personalSchedulePayload({...draft,time:'09:30'},{taskAvailable:true,calendarAvailable:false}),{instruction:'Еженедельный обзор',timezone:'Europe/Istanbul',schedule:{kind:'weekly',time:'09:30',weekdays:[0]},actions:[{tool_name:'velia.tasks.list',arguments:{limit:50}}]});
+  const daily=personalAutomationIntent('Every day at 8:30 review my tasks and calendar','Australia/Sydney');
+  assert.equal(daily.time,'08:30');assert.equal(daily.calendar,true);assert.equal(daily.kind,'daily');
+  assert.equal(personalSchedulePayload(daily,{taskAvailable:true,calendarAvailable:true}).actions.length,2);
+  assert.throws(()=>personalSchedulePayload(daily,{taskAvailable:true,calendarAvailable:false}));
+  assert.equal(personalAutomationIntent('Каждый понедельник напоминай мне проверить почту','UTC'),null);
+  assert.equal(personalAutomationIntent('Every Monday send my task summary to my boss','UTC'),null);
+  assert.equal(personalAutomationIntent('How do I review tasks every Monday?','UTC'),null);
+  assert.equal(personalAutomationIntent('Каждый день проверяй почту','UTC').tasks,false);
+});
+
+
+test('scheduled plan never fabricates due dates or hides unavailable sources',async()=>{
+ const {scheduledReview}=await import('../autoloop.mjs');
+ assert.deepEqual(scheduledReview({actions:[{tool_name:'velia.tasks.list',result:{items:[{title:'open',completed:false},{title:'done',completed:true}]}},{tool_name:'google.calendar.events.list'}]}),{tasks:[{title:'open'}],events:null,missing:['google.calendar.events.list'],limited:[]});
+ assert.equal(scheduledReview({actions:[{tool_name:'velia.tasks.create_draft'}]}),null);
+});

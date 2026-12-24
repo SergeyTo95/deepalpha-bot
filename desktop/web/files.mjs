@@ -1,7 +1,7 @@
 import {isSpreadsheet,spreadsheetType} from './table-tools.mjs';
 import {mountPDF} from './pdf-preview.mjs';
 import {mountTable} from './file-table-preview.mjs';
-import {canExtractLocalText,localDocumentText,redactContactData} from './document-tools.mjs';
+import {canExtractLocalText,localDocumentText,redactContactData,readPersonalDocuments,personalDocumentReview,documentDraftText} from './document-tools.mjs';
 
 const MIME={jpg:'image/jpeg',jpeg:'image/jpeg',png:'image/png',webp:'image/webp',pdf:'application/pdf',xlsx:spreadsheetType,docx:'application/vnd.openxmlformats-officedocument.wordprocessingml.document',txt:'text/plain',md:'text/plain',csv:'text/plain',json:'text/plain',srt:'text/plain',vtt:'text/plain',mp3:'audio/mpeg',m4a:'audio/mp4',wav:'audio/wav',ogg:'audio/ogg',webm:'audio/webm',flac:'audio/flac'};
 export function prepareFile(file) {
@@ -105,9 +105,32 @@ export function setupFileTools({toast}) {
       actions.append(button('Скачать копию TXT',()=>downloadText(preview.value,'VELIA-contacts-hidden.txt','text/plain')));
     } catch(error){if(!signal.aborted)body.textContent=error.message;}
   }
+  async function reviewPersonalDocuments(files){
+    begin('Документы / Documents');
+    const signal=controller.signal,ru=document.documentElement.lang?.startsWith('ru');
+    const tr=(a,b)=>ru?a:b;
+    const intro=document.createElement('p');intro.textContent=tr('Локальная проверка: файлы и черновики не покидают устройство. Ищем упоминания по словам, не выносим юридических или финансовых заключений.','On-device review: documents and drafts stay on this device. Keyword-based excerpts, not legal or financial conclusions.');body.append(intro);
+    try{
+      const docs=await readPersonalDocuments(files,signal);signal.throwIfAborted();
+      const {excerpts,fields,missingTopics,ambiguousTopics}=personalDocumentReview(docs);
+      const labels={amount:tr('Суммы и платежи','Amounts and payments'),date:tr('Сроки','Dates'),parties:tr('Стороны','Parties'),terms:tr('Условия','Terms'),coverage:tr('Страхование','Insurance'),fields:tr('Поля и реквизиты','Fields and details')};
+      const stats=document.createElement('p');stats.textContent=docs.map(d=>d.name+' · '+d.sections.length+' '+tr('фрагментов','sections')+(d.missing?.length?' · '+tr('Без текста: ','No text: ')+d.missing.join(', '):'')).join(' | ');body.append(stats);
+      const h=document.createElement('h3');h.textContent=tr('Найденные фрагменты — сверить с оригиналом','Found excerpts — check the original');body.append(h);
+      if(!excerpts.length){const p=document.createElement('p');p.textContent=tr('Совпадений нет. Это не означает, что условий нет в документе.','No matches. This does not mean the terms are absent.');body.append(p);}
+      if(missingTopics.length||ambiguousTopics.length){const p=document.createElement('p');p.textContent=(missingTopics.length?tr('Не найдены по ключевым словам: ','Not found by keyword: ')+missingTopics.map(k=>labels[k]).join(', '):'')+(ambiguousTopics.length?' · '+tr('Несколько упоминаний, проверь какое относится к делу: ','Several mentions; confirm which applies: ')+ambiguousTopics.map(k=>labels[k]).join(', '):'');body.append(p);}
+      for(const e of excerpts){const wrapper=document.createElement('details');const summary=document.createElement('summary');summary.textContent=labels[e.topic]+' · '+e.name+' · '+e.ref;const q=document.createElement('p');q.textContent=(e.clipped?'… ':'')+e.quote+(e.clipped?' …':'');wrapper.append(summary,q);body.append(wrapper);}
+      const formTitle=document.createElement('h3');formTitle.textContent=tr('Черновик заполнения','Draft fields');body.append(formTitle);
+      const hint=document.createElement('p');hint.textContent=tr('Заполни значения вручную. Не отправляем форму и не изменяем оригинал. Перед скачиванием проверь каждую строку.','Enter the values manually. The original stays unchanged and nothing is submitted. Review every field before downloading.');body.append(hint);
+      for(const field of fields){const label=document.createElement('label');label.textContent=field.label+' · '+field.name+' · '+field.ref;const input=document.createElement('input');input.type='text';input.autocomplete='off';input.maxLength=1000;input.oninput=()=>{field.value=input.value;};label.append(input);body.append(label);}
+      const note=document.createElement('textarea');note.className='file-redaction-preview';note.maxLength=8000;note.placeholder=tr('Дополнительные поля, вопросы, черновик письма…','Additional fields, questions, draft letter…');note.setAttribute('aria-label',note.placeholder);body.append(note);
+      const check=document.createElement('label'),confirm=document.createElement('input');confirm.type='checkbox';check.append(confirm,document.createTextNode(tr(' Черновик проверен; это не поданная форма.',' Draft reviewed; this is not a submitted form.')));body.append(check);
+      const exported=button(tr('Скачать черновик TXT','Download draft TXT'),()=>{if(!signal.aborted&&confirm.checked)downloadText(documentDraftText(fields,note.value,excerpts),'VELIA-document-draft.txt','text/plain');});exported.disabled=true;confirm.onchange=()=>exported.disabled=!confirm.checked;
+      const invalidate=()=>{confirm.checked=false;exported.disabled=true;};body.addEventListener('input',e=>{if(e.target!==confirm)invalidate();},{signal});actions.append(exported);
+    }catch(error){if(!signal.aborted){const p=document.createElement('p');p.textContent=error.message;body.append(p);}}
+  }
   function openImage(path,name='Изображение Studio'){const url=new URL(path,location.origin);if(url.origin!==location.origin||!url.pathname.startsWith('/web-api/v1/features/media/'))return;begin(name);image(url.href,name);link(url.href,'VELIA-image','Скачать');}
   function downloadText(text,name,mime='text/markdown'){const url=URL.createObjectURL(new Blob([text],{type:mime+';charset=utf-8'}));const a=document.createElement('a');a.href=url;a.download=name.replace(/[\\/\x00-\x1f]/g,'_');a.hidden=true;document.body.append(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(url),60000);}
   function remember(id,file){cache.set(id,file);let total=[...cache.values()].reduce((n,f)=>n+f.size,0);while(total>60*1024*1024||cache.size>12){const key=cache.keys().next().value;total-=cache.get(key).size;cache.delete(key);}}
   function clear(){cache.clear();if(dialog.open)dialog.close();else reset();}
-  return {previewFile,compareFiles,openImage,downloadText,remember,get:id=>cache.get(id),clear};
+  return {previewFile,compareFiles,reviewPersonalDocuments,openImage,downloadText,remember,get:id=>cache.get(id),clear};
 }

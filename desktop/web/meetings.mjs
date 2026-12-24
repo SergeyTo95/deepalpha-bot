@@ -4,7 +4,12 @@ import {crmRequest,crmChange} from './crm.mjs';
 export const MEETING_LIMIT=30000;
 export function wantsMeeting(text,files=[]){
   if(files.some(f=>f.type?.startsWith('audio/')))return true;
-  if(/^(?:что такое|what is)\s/iu.test(text))return false;
+  if(/^(?:что такое|what is|what are|nedir)\s/iu.test(text))return false;
+  // Explicit summary/extraction requests, not calendar booking or generic
+  // discussion of meetings. Continue to support the original Russian route.
+  if(/\b(?:summarize|summarise|extract|prepare|create|write|transcribe)\b.{0,100}\b(?:meeting minutes|meeting notes|meeting transcript|meeting recording|meeting|decisions|action items)\b/iu.test(text)&&
+      /\b(?:meeting|call|minutes|transcript|recording)\b/iu.test(text))return true;
+  if(/(?:toplant[ıi]|görüşme).{0,60}(?:özet|tutanak|kararlar|görevler|deşifre)|(?:özetle|deşifre|tutanak|kararlar|görevler).{0,60}(?:toplant[ıi]|görüşme)/iu.test(text))return true;
   if(!/встреч|совещан|переговор|созвон|заседан|аудио|запис[ьи]|transcri|minutes|расшифровка\s*[:：]/iu.test(text)&&!files.length)return false;
   return /протокол|расшифр|transcri|minutes|(?:итоги|решения|поручения|договор[её]нности).{0,40}(?:встреч|совещан|переговор|созвон|запис)|(?:встреч|совещан|переговор|созвон).{0,50}(?:итоги|решения|поручения|договор[её]нности)/iu.test(text)&&
     (/состав|подготов|сделай|обработ|разбер|выдел|извле|расшифр|проанализ|summar|extract|transcri|create|prepare/iu.test(text)||files.length>0);
@@ -71,12 +76,14 @@ export function meetingEmail(result){
   return 'Черновик письма — не отправлен.\n\nТема: Итоги встречи\n\nКоллеги, фиксирую итоги для проверки и согласования.\n\n'+meetingReport(result)+'\n\nПожалуйста, подтвердите договорённости и уточните ответственных и сроки, где они не указаны.';
 }
 
-const AUDIO_ERRORS={meeting_audio_too_large:'Запись должна быть не больше 15 МБ.',meeting_audio_too_long:'Запись длиннее 20 минут. Раздели её на части или прикрепи готовую расшифровку.',meeting_rate_limit:'Лимит распознавания сейчас исчерпан. Прикрепи готовую расшифровку или попробуй позже.',meeting_transcription_unavailable:'Распознавание записей сейчас недоступно. Можно прикрепить текстовую расшифровку.',meeting_invalid_audio:'Не удалось прочитать аудиозапись. Проверь файл или прикрепи готовую расшифровку.'};
-export async function transcribeMeeting(file,{signal,language='',speakers=false}){
+export const MEETING_AUDIO_CONSENT='Подтверди, что участники встречи согласились на запись и обработку аудио Велией и её сервисом распознавания. Запись будет отправлена на распознавание; текст нужно проверить. Продолжить?';
+const AUDIO_ERRORS={meeting_consent_required:'Нужно подтверждение согласия участников на обработку аудио.',meeting_audio_too_large:'Запись должна быть не больше 15 МБ.',meeting_audio_too_long:'Запись длиннее 20 минут. Раздели её на части или прикрепи готовую расшифровку.',meeting_rate_limit:'Лимит распознавания сейчас исчерпан. Прикрепи готовую расшифровку или попробуй позже.',meeting_transcription_unavailable:'Распознавание записей сейчас недоступно. Можно прикрепить текстовую расшифровку.',meeting_invalid_audio:'Не удалось прочитать аудиозапись. Проверь файл или прикрепи готовую расшифровку.'};
+export async function transcribeMeeting(file,{signal,language='',speakers=false,consent=false}){
+  if(consent!==true)throw Error(AUDIO_ERRORS.meeting_consent_required);
   if(!file.type.startsWith('audio/')||file.size>15*1024*1024)throw Error(AUDIO_ERRORS.meeting_audio_too_large);
   const lang=/^[a-z]{2}$/u.test(language)?language:'';
   const params=new URLSearchParams();if(lang)params.set('language',lang);if(speakers)params.set('speakers','1');
-  const response=await fetch('/web-api/v1/meetings/transcribe'+(params.size?'?'+params:''),{method:'POST',credentials:'same-origin',signal,headers:{'Content-Type':file.type,'X-Velia-Request':'1'},body:file});
+  const response=await fetch('/web-api/v1/meetings/transcribe'+(params.size?'?'+params:''),{method:'POST',credentials:'same-origin',signal,headers:{'Content-Type':file.type,'X-Velia-Request':'1','X-Velia-Meeting-Consent':'1'},body:file});
   const data=await response.json();if(!response.ok||data.ok!==true)throw Error(response.status===401?'Войди в Велию для обработки встречи.':AUDIO_ERRORS[data.error]||'Не удалось распознать запись.');
   meetingChunks(data.text);return data;
 }
@@ -91,4 +98,18 @@ export async function saveMeetingTask({meeting,index,contactId,signal,guard=()=>
   guard();meeting.taskReceipts[index]={state:'attempted',contact_id:contactId};await persist();guard();
   const result=await crmRequest('mutate',{...body,confirmed:true},signal);guard();
   meeting.taskReceipts[index]={state:'saved',contact_id:contactId};await persist();return result;
+}
+
+// Prepare a new personal notebook checklist only from explicitly selected
+// reviewed rows. It never assigns tasks to another participant or sends mail.
+export function meetingChecklist(meeting,indices){
+  const ids=[...new Set(indices)].sort((a,b)=>a-b);
+  if(!ids.length||ids.some(i=>!Number.isInteger(i)||i<0||i>=meeting.actions.length))throw Error('Выбери поручения из протокола.');
+  const items=ids.map(i=>{
+    const row=meeting.actions[i];
+    const text=row.text+(row.owner?' · Ответственный в записи: '+row.owner:'')+(row.due_date?' · Срок: '+row.due_date:'');
+    if(!text.trim()||text.length>500)throw Error('Проверь текст поручения.');
+    return {text,done:false};
+  });
+  return {id:'meeting-actions:'+meeting.id,kind:'list',title:('Поручения: '+meeting.title).slice(0,200),content:'Проверенные пользователем пункты черновика протокола. Сроки не являются напоминаниями.',tags:['Встречи'],items};
 }

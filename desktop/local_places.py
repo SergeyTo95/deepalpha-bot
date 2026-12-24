@@ -16,16 +16,34 @@ OSM_ENDPOINT='https://overpass-api.de/api/interpreter'
 OSM_COPYRIGHT='https://www.openstreetmap.org/copyright'
 OSM_DAY_CAP=60  # 60 x 8s maximum server processing time < public 10min/day.
 OSM_RADIUS_METERS=2500
+MAX_CATEGORIES=6
+# Documented public OSM tags: https://wiki.openstreetmap.org/wiki/Key:craft
+# A named map entry is not a certification, authorization or review.
+SERVICES={
+    'plumber':('craft','plumber'), 'electrician':('craft','electrician'),
+    'locksmith':('craft','locksmith'), 'carpenter':('craft','carpenter'),
+    'hvac':('craft','hvac'), 'cleaning':('craft','cleaning'),
+    'electronics_repair':('craft','electronics_repair'),
+    'car_repair':('shop','car_repair'), 'clinic':('amenity','clinic'),
+    'dentist':('amenity','dentist'), 'vet':('amenity','veterinary'),
+    'laundry':('shop','laundry'), 'hairdresser':('shop','hairdresser'),
+    'pharmacy':('amenity','pharmacy'), 'bicycle_repair':('service:bicycle:repair','yes'),
+    'shoemaker':('craft','shoemaker'),
+}
 OSM_TAGS={'restaurant':'["amenity"="restaurant"]','cafe':'["amenity"="cafe"]',
           'shop':'["shop"]["shop"!~"^(supermarket|mall|department_store|vacant|no)$"]',
           'supermarket':'["shop"="supermarket"]','mall':'["shop"="mall"]',
           'department_store':'["shop"="department_store"]'}
+OSM_TAGS.update({c:f'["{k}"="{v}"]' for c,(k,v) in SERVICES.items()})
 CLASSES = {'restaurant':'Q11707','cafe':'Q30022','shop':'Q213441','supermarket':'Q180846',
            'mall':'Q11315','department_store':'Q216107'}
+# The same OSM budget, global lock and validated city are used. New services
+# use only documented OSM tags, not guessed Wikidata class IDs.
+CATEGORIES=tuple(OSM_TAGS)
 # Public venue intent, not online product purchases or business management.
-VENUE = r'рестора|кафе|кофейн|магазин|супермаркет|торгов[\w ]{0,12}центр|\b(?:restaurants?|caf[eé]s?|coffee shops?|shops?|stores?|supermarkets?|malls?|shopping cent(?:er|re)s?)\b|restoran|kafe|mağaza|\bmarket\b|alışveriş merkezi|餐厅|咖啡馆|商店|超市|レストラン|カフェ|ร้านอาหาร|مطعم|متجر|restauracja|magasin|ristorante|negozio|tienda'
-FIND = r'найди|подбери|поищи|покажи|посоветуй|порекомендуй|где\s+(?:поесть|купить|найти)|куда\s+сходить|рядом|\b(?:find|search|show|nearby|near|where to eat|where to shop|recommend|look for)\b|bul|ara|yakın|trouve|busca|trova|suche|寻找|附近|ابحث'
-EXCLUDED = r'созда[йть]|разработай|открыть\s+(?:свой|бизнес)|интернет[- ]магазин|\bonline store\b|\b(?:build|create|design)\b'
+VENUE = r'сантехник|электрик|слесар|столяр|плотник|клини[нк]|уборк|химчист|прачечн|ремонт|мастерск|мастер(?:а|ов|у)\b|бытов[\w ]{0,9}услуг|сервисн[\w ]{0,12}центр|автосервис|стоматолог|ветеринар|парикмахер|аптек|кондиционер|\b(?:plumbers?|electricians?|locksmiths?|carpenters?|clinics?|dentists?|vets?|veterinarians?|cleaners?|cleaning services?|laundr(?:y|ies)|repair shops?|repair services?|service cent(?:er|re)s?|car repair|electronics repair|hairdressers?|pharmac(?:y|ies)|hvac)\b|tesisatçı|elektrikçi|temizlik|tamir|servis merkezi|klinik|dişçi|veteriner|eczane|kuaför|сантехн|електрик|клінік|прибира|plombier|électricien|nettoyage|réparation|clinique|fontanero|electricista|limpieza|reparación|clínica|Klempner|Elektriker|Reinigung|Werkstatt|Klinik|idraulico|elettricista|riparazione|clinica|维修|诊所|電気工事|修理|عيادة|سباك|рестора|кафе|кофейн|магазин|супермаркет|торгов[\w ]{0,12}центр|\b(?:restaurants?|caf[eé]s?|coffee shops?|shops?|stores?|supermarkets?|malls?|shopping cent(?:er|re)s?)\b|restoran|kafe|mağaza|\bmarket\b|alışveriş merkezi|餐厅|咖啡馆|商店|超市|レストラン|カフェ|ร้านอาหาร|مطعم|متجر|restauracja|magasin|ristorante|negozio|tienda'
+FIND = r'найди|подбери|поищи|покажи|посоветуй|порекомендуй|где\s+(?:поесть|купить|найти|отремонтировать|починить)|куда\s+сходить|рядом|\b(?:find|search|show|nearby|near|where to eat|where to shop|recommend|look for)\b|bul|ara|yakın|trouve|busca|trova|suche|寻找|附近|ابحث'
+EXCLUDED = r'созда[йть]|разработай|открыть\s+(?:свой|бизнес)|интернет[- ]магазин|инструкци|исследовани|\b(?:manual|tutorial|research paper)\b|\bonline store\b|\b(?:build|create|design)\b'
 def wants_places(goal):
     s=str(goal or '')
     return bool(re.search(VENUE,s,re.I) and re.search(FIND,s,re.I) and not re.search(EXCLUDED,s,re.I))
@@ -35,7 +53,7 @@ def validate_places(a):
     require(isinstance(a,dict) and {'city','country_code','categories'}<=set(a)<={'city','country_code','categories','language','public_area','keyword'},error)
     require(_city(a['city']) and isinstance(a['country_code'],str) and re.fullmatch('[A-Z]{2}',a['country_code']),error)
     cats=a['categories']
-    require(isinstance(cats,list) and 1<=len(cats)<=len(CLASSES) and all(isinstance(v,str) and v in CLASSES for v in cats) and len(set(cats))==len(cats),error)
+    require(isinstance(cats,list) and 1<=len(cats)<=MAX_CATEGORIES and all(isinstance(v,str) and v in CATEGORIES for v in cats) and len(set(cats))==len(cats),error)
     # Optional refinements stay local and in clicked map links, never in SPARQL.
     for k in ('public_area','keyword'):
         require(a.get(k) is None or _city(a[k]),error)
@@ -46,7 +64,11 @@ def query(p):
     city,country,language=p['city'],p['country_code'],p['language']
     base=guide.city_guide_query(city,country,language)
     original='(wd:Q570116 "attraction") (wd:Q33506 "museum") (wd:Q11707 "restaurant")'
-    values=' '.join(f'(wd:{CLASSES[c]} "{c}")' for c in p['categories'])
+    values=' '.join(f'(wd:{CLASSES[c]} "{c}")' for c in p['categories'] if c in CLASSES)
+    if not values:
+        # The only result wanted here is the exact city anchor; no WDQS venue
+        # query until a documented Wikidata class is explicitly available.
+        return base[:base.index('  VALUES (?class ?category)')]+'} LIMIT 80'
     assert original in base
     # Original exact city/country anchor, unique coordinate requirement. No
     # expensive recursive type scans. Prefer actual local label, also allow
@@ -80,7 +102,7 @@ def city_anchor(raw,city):
 
 def osm_query(center,categories):
     center=guide._coordinate_pair(center)
-    if not center or not categories or any(c not in OSM_TAGS for c in categories):raise ValueError('invalid map search')
+    if not center or not categories or len(categories)>MAX_CATEGORIES or any(c not in OSM_TAGS for c in categories):raise ValueError('invalid map search')
     lat,lon=center
     return '[out:json][timeout:8][maxsize:10485760];'+''.join(f'nwr(around:{OSM_RADIUS_METERS},{lat:.3f},{lon:.3f}){OSM_TAGS[c]}["name"];out center 20;' for c in categories)
 
@@ -96,8 +118,11 @@ def osm_normalize(raw,center,p):
             pos=guide._coordinate_pair([item.get('lat'),item.get('lon')]) if typ=='node' else guide._coordinate_pair([item.get('center',{}).get('lat'),item.get('center',{}).get('lon')])
             if not pos or guide._distance_km(center,pos)>2.65:continue
             name=tags.get('name:'+p['language']) or tags.get('name')
-            if not guide._label(name) or any(k in tags for k in ('disused','abandoned','demolished','disused:shop','disused:amenity')):continue
-            if tags.get('amenity') in {'restaurant','cafe'}:cat=tags['amenity']
+            if not guide._label(name) or any(k in tags for k in ('disused','abandoned','demolished','disused:shop','disused:amenity','disused:craft','abandoned:shop','abandoned:craft')):continue
+            # Prefer an exact requested service over the generic shop label.
+            service=next((c for c in p['categories'] if c in SERVICES and tags.get(SERVICES[c][0])==SERVICES[c][1]),None)
+            if service:cat=service
+            elif tags.get('amenity') in {'restaurant','cafe'}:cat=tags['amenity']
             elif tags.get('shop') in {'supermarket','mall','department_store'}:cat=tags['shop']
             elif tags.get('shop') and tags['shop'] not in {'vacant','no','closed','yes'} and tags.get('amenity') not in {'bar','pub','fast_food','ice_cream','restaurant','cafe'}:cat='shop'
             else:continue
@@ -109,6 +134,10 @@ def osm_normalize(raw,center,p):
             cuisine=tags.get('cuisine')
             if isinstance(cuisine,str) and guide._label(cuisine):out['description']=cuisine.replace('_',' ').replace(';',', ')
             elif cat=='shop' and guide._label(tags.get('shop')):out['description']=tags['shop'].replace('_',' ')
+            if cat in SERVICES:
+                # A commercial brand tag is not proof of authorized repairs.
+                brand=tags.get('brand')
+                if guide._label(brand):out['description']=brand
             candidates.setdefault(out['id'],out)
         except (TypeError,KeyError,AttributeError,ValueError):continue
     rows=sorted(candidates.values(),key=lambda p:(p['distance_km'],p['name'].casefold(),p['id']))
@@ -212,7 +241,7 @@ async def _lookup(p):
     dsn=os.getenv('VELIA_WEB_GUEST_DATABASE_URL')
     if not dsn:return []
     # Share existing city's global gate and bounded public metadata cache.
-    key=hashlib.sha256(json.dumps(['local-places-v2',p['city'],p['country_code'],sorted(p['categories']),p['language']],ensure_ascii=False).encode()).hexdigest()
+    key=hashlib.sha256(json.dumps(['local-places-v3',p['city'],p['country_code'],sorted(p['categories']),p['language']],ensure_ascii=False).encode()).hexdigest()
     try:
         store=guide._store(dsn)
         state,lease=await asyncio.to_thread(store.take,key)
@@ -251,9 +280,19 @@ LABELS={
  'pt':('restaurantes','cafés','lojas','supermercados','centros comerciais','lojas de departamento'),
  'vi':('nhà hàng','quán cà phê','cửa hàng','siêu thị','trung tâm mua sắm','cửa hàng bách hóa'),
 }
+SERVICE_LABELS={
+ 'en':('plumbers','electricians','locksmiths','carpenters','air conditioning repair','cleaning services','electronics repair','car repair','clinics','dentists','veterinary clinics','laundry','hairdressers','pharmacies','bicycle repair','shoemakers'),
+ 'ru':('сантехники','электрики','слесари и замки','столяры','ремонт кондиционеров','клининговые услуги','ремонт электроники','автосервис','клиники','стоматологи','ветеринарные клиники','прачечные','парикмахерские','аптеки','ремонт велосипедов','сапожники'),
+ 'tr':('tesisatçı','elektrikçi','çilingir','marangoz','klima servisi','temizlik şirketi','elektronik tamiri','oto tamiri','klinik','diş hekimi','veteriner','çamaşırhane','kuaför','eczane','bisiklet tamiri','ayakkabı tamiri'),
+ 'uk':('сантехніки','електрики','слюсарі','столяри','ремонт кондиціонерів','клінінгові послуги','ремонт електроніки','автосервіс','клініки','стоматологи','ветеринарні клініки','пральні','перукарні','аптеки','ремонт велосипедів','ремонт взуття'),
+ 'de':('Klempner','Elektriker','Schlüsseldienst','Tischler','Klimaservice','Reinigungsdienst','Elektronikreparatur','Autowerkstatt','Kliniken','Zahnärzte','Tierarztpraxen','Wäscherei','Friseure','Apotheken','Fahrradreparatur','Schuhreparatur'),
+ 'es':('fontaneros','electricistas','cerrajeros','carpinteros','reparación de aire acondicionado','limpieza','reparación electrónica','taller mecánico','clínicas','dentistas','veterinarias','lavanderías','peluquerías','farmacias','reparación de bicicletas','reparación de calzado'),
+ 'fr':('plombiers','électriciens','serruriers','menuisiers','réparation climatisation','nettoyage','réparation électronique','garages automobiles','cliniques','dentistes','vétérinaires','laveries','coiffeurs','pharmacies','réparation vélos','cordonniers'),
+ 'it':('idraulici','elettricisti','fabbri','falegnami','riparazione climatizzatori','pulizie','riparazione elettronica','autofficine','cliniche','dentisti','veterinari','lavanderie','parrucchieri','farmacie','riparazione biciclette','calzolai'),
+}
 async def prepare_places(a,*,lookup=None):
     p=validate_places(a)
-    labels=dict(zip(CLASSES,LABELS[p['language']]))
+    labels={**dict(zip(CLASSES,LABELS[p['language']])),**dict(zip(SERVICES,SERVICE_LABELS.get(p['language'],SERVICE_LABELS['en'])))}
     handoff=[{'category':c,'url':guide._map_url('search',query=' '.join(x for x in [p.get('keyword'),labels[c],p.get('public_area'),p['city'],p['country_code']] if x))}
              for c in p['categories']]
     # Specific area is a user-controlled map handoff, not a guessed geocode.
