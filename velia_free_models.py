@@ -250,7 +250,7 @@ async def verify_voice_key_async(client, config):
 
 # Explicit server-only text Flash selection. No client model ID or endpoint
 # can select the paid agent route. Existing voice and specialist routes stay.
-CLOUD_FLASH_PROVIDERS = frozenset({"flash_qwen", "flash_luna"})
+CLOUD_FLASH_PROVIDERS = frozenset({"flash_qwen", "flash_luna", "flash_deepinfra"})
 
 def cloud_flash_configuration(*, agent=False, paid=False):
     if not enabled() or not _on("VELIA_FLASH_TIER_ROUTING_ENABLED"):
@@ -260,6 +260,16 @@ def cloud_flash_configuration(*, agent=False, paid=False):
         if key:
             return QuantumConfig("flash_luna", "https://api.openai.com/v1",
                 "gpt-6-luna", key, 4096, thinking_enabled=False)
+    provider = os.getenv("VELIA_FLASH_TEXT_PROVIDER", "qwen").strip().lower()
+    if provider == "deepinfra":
+        key = _key("VELIA_FLASH_DEEPINFRA_API_KEY")
+        if key and not any(c.isspace() for c in key):
+            return QuantumConfig("flash_deepinfra", "https://api.deepinfra.com/v1/openai",
+                "deepseek-ai/DeepSeek-V4.1-Flash-1214", key,
+                2048 if not agent else 4096, thinking_enabled=False)
+        return None  # A missing key must not silently call restricted Alibaba.
+    if provider != "qwen":
+        return None
     key = _key("VELIA_FLASH_QWEN_API_KEY")
     host = os.getenv("VELIA_FLASH_QWEN_WORKSPACE_HOST", "").strip().lower()
     scope = os.getenv("VELIA_FLASH_QWEN_SCOPE", "").strip().lower()
@@ -299,7 +309,7 @@ def cloud_flash_cost(config, usage):
     # Provider usage only; this is an estimate, not a charged token balance.
     if config.provider not in CLOUD_FLASH_PROVIDERS:
         return 0.0
-    rates = (.10, .50) if config.provider == "flash_luna" else (
+    rates = (.098, .294) if config.provider == "flash_deepinfra" else (.10, .50) if config.provider == "flash_luna" else (
         (.029, .287) if os.getenv("VELIA_FLASH_QWEN_SCOPE", "").strip().lower() == "global" else (.10, .40))
     return (usage.get("prompt_tokens", 0) * rates[0] + usage.get("completion_tokens", 0) * rates[1]) / 1_000_000
 
@@ -311,6 +321,8 @@ def cloud_flash_body(config, body):
     if config.provider == "flash_luna":
         body["max_completion_tokens"] = body.pop("max_tokens")
         body.update(reasoning_effort="none", store=False)
+    elif config.provider == "flash_deepinfra":
+        body["reasoning_effort"] = "none"
     else:
         body["enable_thinking"] = False
     return body

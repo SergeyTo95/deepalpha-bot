@@ -26,7 +26,7 @@ CODES = {
     "other": ("Другая / не классифицирована", "Точный текст ошибки скрыт для безопасности."),
 }
 PROVIDERS={"bonsai","velia-quantum","gemini","kimi","openai","anthropic","groq","zai","experiential"}
-MODELS={"velia-flash:qwen","velia-flash:luna","velia-flash","velia-quantum","velia-pro","bonsai"}
+MODELS={"velia-flash:deepseek","velia-flash:qwen","velia-flash:luna","velia-flash","velia-quantum","velia-pro","bonsai"}
 
 
 def collect(hours):

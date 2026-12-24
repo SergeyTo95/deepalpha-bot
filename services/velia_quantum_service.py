@@ -338,7 +338,7 @@ def generate(prompt, *, request_id="", on_delta=None, voice_turn=False, web_sear
         if free_tier:
             LOG.info("VELIA_FREE_API_TURN mode=%s upstream=%s voice=%s thinking=%s model_calls=%d", chat_mode, config.model, bool(voice_turn), turn.config.thinking_enabled, turn.calls)
         return {**result, "ok": True, "text": text, "usage": turn.usage,
-            **({"model": "velia-flash:qwen"} if config.provider == "flash_qwen" else {}),
+            **({"model": "velia-flash:deepseek"} if config.provider == "flash_deepinfra" else {"model": "velia-flash:qwen"} if config.provider == "flash_qwen" else {}),
             "estimated_cost_usd": turn.cost_usd,
             "finish_reason": turn.decoder.finish_reason}
     except QuantumError as exc:

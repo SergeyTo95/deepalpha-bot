@@ -210,7 +210,7 @@ async def _completion_async(client, config, body, *, retry_overload=False, voice
 
 
 def _backup_body(config, backup, body, exc):
-    if config.provider in {"flash_qwen", "flash_luna"} and getattr(exc, "cloud_flash_rejected", False):
+    if config.provider in {"flash_qwen", "flash_luna", "flash_deepinfra"} and getattr(exc, "cloud_flash_rejected", False):
         from velia_free_models import configuration, require_cloud_flash
         require_cloud_flash(config)
         if backup is None or backup != configuration("flash"):
