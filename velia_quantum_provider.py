@@ -242,6 +242,10 @@ def require_zero_spend_key(raw):
 
 
 async def verify_zero_spend_async(client, config):
+    if config.provider in {"flash_qwen", "flash_luna"}:
+        from velia_free_models import require_cloud_flash
+        require_cloud_flash(config)
+        return
     if config.provider.startswith('voice_'):
         from velia_free_models import verify_voice_key_async
         await verify_voice_key_async(client, config)
@@ -277,6 +281,10 @@ async def verify_zero_spend_async(client, config):
 
 
 def verify_zero_spend(client, config):
+    if config.provider in {"flash_qwen", "flash_luna"}:
+        from velia_free_models import require_cloud_flash
+        require_cloud_flash(config)
+        return
     if config.provider.startswith('voice_'):
         from velia_free_models import verify_voice_key
         verify_voice_key(client, config)
@@ -345,6 +353,9 @@ def payload(config, messages, *, stream=False, max_tokens=None, tools=None, tool
         raise QuantumError("quantum_context_too_long", 400)
     result = {"model": config.model, "messages": messages, "stream": stream,
         "max_tokens": min(config.max_tokens, max_tokens or config.max_tokens)}
+    if config.provider in {"flash_qwen", "flash_luna"}:
+        from velia_free_models import cloud_flash_body
+        result = cloud_flash_body(config, result)
     if config.provider.startswith("voice_"):
         from velia_free_models import voice_payload
         result = voice_payload(config, result, tools, tool_choice)

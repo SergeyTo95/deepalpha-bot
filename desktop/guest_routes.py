@@ -162,7 +162,7 @@ def setup_guest_routes(app, *, origin, handlers, json_response, store=None, web_
                 if free_models.enabled():
                     from velia_quantum_turn import stream_turn
                     from desktop.web_search import SEARCH, source_event
-                    config = free_models.configuration("flash")
+                    config = (free_models.cloud_flash_configuration() if free_models.cloud_text_allowed(payload["messages"]) else None) or free_models.configuration("flash")
                     if config is None:
                         return error("flash_unavailable", 503)
                     response = web.StreamResponse(headers={"Content-Type":"text/event-stream", "Cache-Control":"no-store",

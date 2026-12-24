@@ -39,9 +39,9 @@ async def read_text(response):
     return result
 
 
-async def generate_text(model,messages,*,max_tokens=4096):
+async def generate_text(model,messages,*,max_tokens=4096,agent=False,paid=False):
     started=time.monotonic()
-    try:return await _generate_text(model,messages,max_tokens=max_tokens)
+    try:return await _generate_text(model,messages,max_tokens=max_tokens,agent=agent,paid=paid)
     except asyncio.TimeoutError:
         LOG.warning('VELIA_MISSION_MODEL_TIMEOUT model=%s elapsed_ms=%d',model,int((time.monotonic()-started)*1000))
         raise MissionError('mission_model_timeout',504) from None
@@ -51,18 +51,24 @@ async def generate_text(model,messages,*,max_tokens=4096):
         raise
 
 
-async def _generate_text(model,messages,*,max_tokens):
+async def _generate_text(model,messages,*,max_tokens,agent=False,paid=False):
     if model==FLASH_ID:require(flash_enabled(),'flash_unavailable',503)
     # Use exactly the same payload builder, model IDs, credentials and limits as
     # ordinary gateway chat. In particular, free-tier misconfiguration fails closed.
     payload=validate_payload({'model':model,'messages':messages,'stream':True,'max_tokens':max_tokens})
     config=(free_models.configuration(model.removeprefix('velia-')) if free_models.enabled()
         else quantum.configuration() if model==QUANTUM_ID else None)
+    reserve_config=config
+    cloud=free_models.cloud_flash_configuration(agent=True,paid=paid) if agent and model==FLASH_ID else None
+    if cloud and not free_models.cloud_text_allowed(payload["messages"]):cloud=None
+    if cloud:
+        config=cloud
+        payload=quantum.payload(config,payload["messages"],stream=True,max_tokens=max_tokens)
     if model==QUANTUM_ID or free_models.enabled():require(config is not None,'mission_model_unavailable',503)
     async with ClientSession(timeout=ClientTimeout(total=MODEL_TIMEOUT_SECONDS,connect=20,sock_read=MODEL_READ_TIMEOUT_SECONDS),cookie_jar=DummyCookieJar(),trust_env=False) as client:
         if config:
             # Existing spend guard and overload handling; no alternate model/key.
-            async with completion_async(client,config,payload,retry_overload=True) as response:
+            async with completion_async(client,config,payload,retry_overload=not cloud,backup=reserve_config if cloud else None) as response:
                 return await read_text(response)
         is_flash=model==FLASH_ID
         key=os.getenv('VELIA_DESKTOP_FLASH_API_KEY' if is_flash else 'KIMI_API_KEY','').strip()

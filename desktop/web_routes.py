@@ -24,6 +24,7 @@ WEB_CHAT = web.RequestKey("velia_browser_chat", bool)
 WEB_VOICE = web.RequestKey("velia_browser_voice", bool)
 WEB_FIGMA = web.RequestKey("velia_browser_figma", bool)
 WEB_MODEL = web.RequestKey("velia_browser_model", str)
+WEB_AGENT_PAID = web.RequestKey("velia_browser_agent_paid", bool)
 WEB_SESSION = web.RequestKey("velia_browser_session", object)
 WEB_REFRESH_COOKIE = web.RequestKey("velia_browser_refresh_cookie", bool)
 COOKIE = "__Host-velia-web"
@@ -428,6 +429,12 @@ def setup_web_routes(app, *, origin, upstream, authenticate, allowed, valid_sess
                 if not figma_bridge.status((str(session.user_id), session.id))["connected"]:
                     return error("figma_connect_required", 409)
                 forwarded[WEB_FIGMA] = True
+            elif request.path == "/web-api/v1/missions/plan":
+                forwarded[WEB_FIGMA] = True
+                if free_models.cloud_flash_configuration(agent=True, paid=True):
+                    status, state = await upstream("GET", "/mobile-api/v1/economy/me", token=session.access)
+                    forwarded[WEB_AGENT_PAID] = bool(status == 200 and state.get("ok") is True
+                        and free_models.active_paid_account(state.get("account")))
             elif request.path in {"/web-api/v1/map/plan", "/web-api/v1/finance/plan", "/web-api/v1/crm/plan", "/web-api/v1/meetings/plan", "/web-api/v1/memory/plan", "/web-api/v1/apps/plan", "/web-api/v1/missions/plan"}:
                 forwarded[WEB_FIGMA] = True
             elif request.path.startswith("/web-api/v1/connections/"):
@@ -451,9 +458,18 @@ def setup_web_routes(app, *, origin, upstream, authenticate, allowed, valid_sess
         browser_jobs.clear()
     app.on_cleanup.append(cleanup_browser_jobs)
 
-    async def run_browser_job(user_id, session_id, prompt):
+    async def agent_paid(session):
+        if not free_models.cloud_flash_configuration(agent=True, paid=True):
+            return False
         try:
-            return await browser_agent_run(user_id, session_id, prompt)
+            status, state = await upstream("GET", "/mobile-api/v1/economy/me", token=session.access)
+            return status == 200 and state.get("ok") is True and free_models.active_paid_account(state.get("account"))
+        except Exception:
+            return False
+
+    async def run_browser_job(user_id, session_id, prompt, *, paid=False):
+        try:
+            return await browser_agent_run(user_id, session_id, prompt, paid=True) if paid else await browser_agent_run(user_id, session_id, prompt)
         except asyncio.CancelledError:
             raise
         except Exception:
@@ -500,7 +516,7 @@ def setup_web_routes(app, *, origin, upstream, authenticate, allowed, valid_sess
                             for k, j in browser_jobs.items()):
                         return error("browser_agent_busy", 429)
                     task = asyncio.create_task(run_browser_job(
-                        session.user_id, data["session_id"], data["prompt"].strip()))
+                        session.user_id, data["session_id"], data["prompt"].strip(), paid=await agent_paid(session)))
                     job = browser_jobs[key] = {"task": task, "created": now}
                 task = job["task"]
                 if not task.done():
@@ -515,8 +531,8 @@ def setup_web_routes(app, *, origin, upstream, authenticate, allowed, valid_sess
                     or not isinstance(data.get("session_id"), str)
                     or not re.fullmatch(r"[0-9A-Fa-f-]{36}", data["session_id"])):
                 return error("invalid_browser_task", 400)
-            status, result = await browser_agent_run(
-                session.user_id, data["session_id"], data["prompt"].strip()
+            status, result = await run_browser_job(
+                session.user_id, data["session_id"], data["prompt"].strip(), paid=await agent_paid(session)
             )
             return json_response(result, status)
         except AuthenticationUnavailable:

@@ -303,7 +303,7 @@ def create_app(config=None, *, check_identity=True, web_origin=None, guest_store
             async for chunk in response.content.iter_chunked(65536):
                 yield chunk
 
-    async def browser_agent_run(user_id, session_id, prompt):
+    async def browser_agent_run(user_id, session_id, prompt, *, paid=False):
         if os.getenv("VELIA_BROWSER_AGENT_ENABLED", "").lower() not in {"true", "1", "yes", "on"}:
             return 503, {"ok": False, "error": "browser_agent_disabled"}
         secret = str(os.getenv("VELIA_AGENT_CORE_INTERNAL_KEY", "") or "").strip()
@@ -326,6 +326,7 @@ def create_app(config=None, *, check_identity=True, web_origin=None, guest_store
             "User-Agent": "VELIA-Web-Browser-Agent/0.2",
             "X-Velia-User": str(user_id),
             "X-Velia-Session": session_id,
+            "X-Velia-Agent-Plan": "paid" if paid else "free",
         }
         # Railway can wake a private service on the first connection. Do not
         # fail the user's task during that short cold-start window.

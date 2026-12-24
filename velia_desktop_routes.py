@@ -349,9 +349,22 @@ def setup_velia_desktop_routes(app, authenticate, *, prepare_payload=None, filte
                          "invalid_tool_calls", "invalid_tool_arguments"}
                          else "invalid_json", 400)
         is_flash = data["model"] == FLASH_ID
-        from desktop.web_routes import WEB_VOICE, WEB_CHAT
+        from desktop.web_routes import WEB_VOICE, WEB_CHAT, WEB_AGENT_PAID
         quantum_config = (free_models.configuration(data["model"].removeprefix("velia-"), voice=bool(request.get(WEB_VOICE))) if free_models.enabled()
             else quantum.configuration() if data["model"] == QUANTUM_ID else None)
+        if is_flash and free_models.enabled() and request.get(WEB_CHAT) and not request.get(WEB_VOICE):
+            # Only the validated, authenticated Agent endpoint can select Luna.
+            agent = request.path == "/web-api/v1/missions/plan"
+            if (agent or request.path == "/web-api/v1/chat/completions") and quantum_browser and quantum_browser(request) and free_models.cloud_text_allowed(payload["messages"]):
+                cloud = free_models.cloud_flash_configuration(
+                    agent=agent, paid=agent and request.get(WEB_AGENT_PAID, False))
+                if cloud:
+                    quantum_config = cloud
+                    payload=quantum.payload(cloud,payload["messages"],stream=payload["stream"],max_tokens=payload.get("max_tokens"),
+                        tools=payload.get("tools"),tool_choice=payload.get("tool_choice"))
+                    # Preserve the public output limit for the validated Turn builder.
+                    if "max_completion_tokens" in payload:
+                        payload["max_tokens"]=payload["max_completion_tokens"]
         if data["model"] == QUANTUM_ID and quantum_config is None:
             return error("quantum_unavailable", 503)
         failure = await model_permission(request, data["model"])

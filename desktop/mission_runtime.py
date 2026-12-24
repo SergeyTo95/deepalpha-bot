@@ -57,6 +57,17 @@ class MissionTools:
         self.finance,self.crm,self.google,self.search=finance,crm,google,search
         self.origin=origin
         self.letsfg=None
+    async def generate_agent(self,generate,session,model,messages,*,max_tokens):
+        import velia_free_models as free_models
+        if model != "velia-flash" or not free_models.cloud_flash_configuration(agent=True,paid=True):
+            return await generate(model,messages,max_tokens=max_tokens)
+        paid=False
+        try:
+            status,state=await self.upstream("GET","/mobile-api/v1/economy/me",token=session.access)
+            paid=bool(status==200 and state.get("ok") is True and free_models.active_paid_account(state.get("account")))
+        except Exception:
+            pass  # unknown entitlement cannot select Luna
+        return await generate(model,messages,max_tokens=max_tokens,agent=True,paid=paid)
     async def notebook(self,session):
         status,value=await self.upstream('GET','/mobile-api/v1/notebook',token=session.access)
         require(status==200 and value.get('ok') is True,'mission_notebook_unavailable',503)
@@ -150,7 +161,7 @@ class MissionTools:
                     ', все предложения и разделы должны быть закончены.')
                 if planning:system='Ты Велия. Выполни техническое планирование по указанному каталогу. Верни только требуемый JSON, без вступления и Markdown.'
                 try:
-                    answer=await generate(m['model'],[{'role':'system','content':system},{'role':'user','content':prompt}],max_tokens=4096)
+                    answer=await self.generate_agent(generate,session,m['model'],[{'role':'system','content':system},{'role':'user','content':prompt}],max_tokens=4096)
                 except MissionError:raise
                 except Exception as exc:
                     code=getattr(exc,'code','mission_model_unavailable')
@@ -269,7 +280,7 @@ class MissionTools:
                     system = GAME_SYSTEM
                     if edit:
                         system = FPS_REVISION_SYSTEM if version == 2 else GAME_REVISION_SYSTEM
-                    content = await generate(m['model'], [
+                    content = await self.generate_agent(generate,session,m['model'], [
                         {'role': 'system', 'content': system},
                         {'role': 'user', 'content': prompt},
                     ], max_tokens=768)

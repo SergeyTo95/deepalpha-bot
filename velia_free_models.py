@@ -167,3 +167,82 @@ async def verify_voice_key_async(client, config):
         await asyncio.wait_for(read(),timeout=5)
     except Exception:
         raise QuantumError('quantum_free_guard_required',503) from None
+
+# Explicit server-only text Flash selection. No client model ID or endpoint
+# can select the paid agent route. Existing voice and specialist routes stay.
+CLOUD_FLASH_PROVIDERS = frozenset({"flash_qwen", "flash_luna"})
+
+def cloud_flash_configuration(*, agent=False, paid=False):
+    if not enabled() or not _on("VELIA_FLASH_TIER_ROUTING_ENABLED"):
+        return None
+    if agent and paid:
+        key = _key("VELIA_FLASH_LUNA_API_KEY")
+        if key:
+            return QuantumConfig("flash_luna", "https://api.openai.com/v1",
+                "gpt-6-luna", key, 4096, thinking_enabled=False)
+    key = _key("VELIA_FLASH_QWEN_API_KEY")
+    host = os.getenv("VELIA_FLASH_QWEN_WORKSPACE_HOST", "").strip().lower()
+    scope = os.getenv("VELIA_FLASH_QWEN_SCOPE", "").strip().lower()
+    if key and scope in {"global", "eu"} and re.fullmatch(
+            r"[a-z0-9][a-z0-9-]{1,80}\.eu-central-1\.maas\.aliyuncs\.com", host):
+        return QuantumConfig("flash_qwen", "https://" + host + "/compatible-mode/v1",
+            "qwen3.5-flash", key, 2048 if not agent else 4096, thinking_enabled=False)
+    return None
+
+
+def active_paid_account(account):
+    # The authenticated economy endpoint merges mobile and Creem plans.
+    from datetime import datetime, timezone
+    if not isinstance(account, dict) or account.get("plan_code") not in {"plus", "pro", "max"}:
+        return False
+    expiry = account.get("subscription_until")
+    try:
+        if not isinstance(expiry, datetime):
+            expiry = datetime.fromisoformat(str(expiry).replace("Z", "+00:00"))
+        if expiry.tzinfo is None:
+            return False
+        return expiry > datetime.now(timezone.utc)
+    except (ValueError, TypeError, OverflowError):
+        return False
+
+
+def require_cloud_flash(config):
+    from velia_quantum_provider import QuantumError
+    allowed = cloud_flash_configuration(agent=True, paid=config.provider == "flash_luna")
+    if (allowed is None or config.provider != allowed.provider or config.base_url != allowed.base_url
+            or config.model != allowed.model or config.api_key != allowed.api_key
+            or not 0 < config.max_tokens <= allowed.max_tokens):
+        raise QuantumError("quantum_free_guard_required", 503)
+
+
+def cloud_flash_cost(config, usage):
+    # Provider usage only; this is an estimate, not a charged token balance.
+    if config.provider not in CLOUD_FLASH_PROVIDERS:
+        return 0.0
+    rates = (.10, .50) if config.provider == "flash_luna" else (
+        (.029, .287) if os.getenv("VELIA_FLASH_QWEN_SCOPE", "").strip().lower() == "global" else (.10, .40))
+    return (usage.get("prompt_tokens", 0) * rates[0] + usage.get("completion_tokens", 0) * rates[1]) / 1_000_000
+
+
+def cloud_flash_body(config, body):
+    require_cloud_flash(config)
+    if body["stream"]:
+        body["stream_options"] = {"include_usage": True}
+    if config.provider == "flash_luna":
+        body["max_completion_tokens"] = body.pop("max_tokens")
+        body.update(reasoning_effort="none", store=False)
+    else:
+        body["enable_thinking"] = False
+    return body
+
+
+def cloud_text_allowed(messages):
+    from desktop.cloud_flash_privacy import PrivacyScope, PrivacyBlocked
+    try:
+        if any(mark in str(m.get("content","")) for m in messages for mark in (
+            "ATTACHMENT_DATA_UNTRUSTED","ATTACHMENT DATA — UNTRUSTED","[BEGIN_ATTACHMENT",
+            "LOCAL_VISION_UNTRUSTED","NUTRITION_TOOL_DATA")):
+            return False
+        return PrivacyScope().content(messages)==messages
+    except PrivacyBlocked:
+        return False

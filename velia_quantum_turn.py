@@ -135,6 +135,11 @@ class Turn:
         self.decoder.finish()
         for key, value in self.decoder.usage.items():
             self.usage[key] = self.usage.get(key, 0) + value
+        if self.config.provider in free_models.CLOUD_FLASH_PROVIDERS:
+            LOG.info("VELIA_FLASH_CLOUD_USAGE route=%s input=%s output=%s cost=%.6f",
+                self.config.provider, self.decoder.usage.get("prompt_tokens"),
+                self.decoder.usage.get("completion_tokens"), free_models.cloud_flash_cost(self.config,self.decoder.usage))
+
         if self.tool is None:
             if not self.text.strip() or self.decoder.finish_reason != "stop":
                 raise QuantumError("quantum_invalid_response")
@@ -175,7 +180,8 @@ async def stream_turn(client, config, messages, *, search=None, max_tokens=None,
             and not any(m.get("role") == "tool" or m.get("tool_calls") for m in messages)):
         google_reserves = tuple(r for r in free_models.voice_reserves("flash")
                                 if r.provider in {"voice_groq_qwen", "voice_groq"})
-    guest_reserves = guest_flash and free_models.guest_flash_reserves_enabled()
+    cloud = config.provider in free_models.CLOUD_FLASH_PROVIDERS
+    guest_reserves = not cloud and guest_flash and free_models.guest_flash_reserves_enabled()
     if guest_reserves and free_models.fast_social_turn(messages):
         search=None
     turn = Turn(config, messages, search_enabled=search is not None, max_tokens=max_tokens)
@@ -183,7 +189,9 @@ async def stream_turn(client, config, messages, *, search=None, max_tokens=None,
         body = turn.body()
         backup = None
         if turn.calls == 1:
-            if free_models.enabled() and not voice_turn and turn.config.provider == "zai" and turn.config.model == "glm-4.5-flash":
+            if cloud:
+                backup = free_models.configuration("flash")
+            elif free_models.enabled() and not voice_turn and turn.config.provider == "zai" and turn.config.model == "glm-4.5-flash":
                 from velia_quantum_provider import ZAI_FREE_MODEL
                 backup = replace(turn.config, model=ZAI_FREE_MODEL, thinking_enabled=False)
             elif not free_models.enabled():
@@ -191,7 +199,7 @@ async def stream_turn(client, config, messages, *, search=None, max_tokens=None,
         reserves = ()
         if turn.calls == 1:
             reserves = google_reserves or (free_models.voice_reserves() if voice_turn or guest_reserves else ())
-        async with completion_async(client, turn.config, body, retry_overload=turn.calls == 1,
+        async with completion_async(client, turn.config, body, retry_overload=not cloud and turn.calls == 1,
                 backup=backup,
                 on_route=lambda selected: setattr(turn, "config", selected),
                 reserves=reserves) as response:
