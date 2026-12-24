@@ -221,8 +221,14 @@ def after_call(config,usage):
 
 def status(owner, plan, *, is_owner=False):
     from db.database import get_connection
+    from services import velia_byok_credit as byok
     conn=get_connection()
     try:
+        if byok.enabled() and not is_owner:
+            # A standalone transaction releases crashed gateway holds before reading balances.
+            with conn.cursor() as cur:
+                byok.expire(cur,owner)
+            conn.commit()
         with conn.cursor() as cur:
             if plan=="free" and not is_owner:
                 daily=ledger.daily_balance(cur,owner)
@@ -281,12 +287,15 @@ def reserve_voice(cur,owner,ref,wallet,*,day):
     return reserve(cur,owner,ref,wallet,units,day=day,action="voice")
 
 def settle_voice(cur,owner,ref,wallet,*,success,actual_cost):
-    """Explicit flat voice tariff, distinct from observed provider cost.
-    Audio fragments are not separately charged. A failed answer is released.
-    """
+    """Explicit flat voice tariff; never charged per audio fragment."""
+    return settle_fixed(cur,owner,ref,wallet,success=success,actual_cost=actual_cost,action="voice")
+
+def settle_fixed(cur,owner,ref,wallet,*,success,actual_cost,action):
+    """A pre-admitted service fee, not a provider-usage estimate."""
+    if action not in {"voice","byok_text"}:raise ledger.MeterError("invalid_operation")
     old=ledger._event(cur,owner,ref,wallet)
     if old is None:return None
-    if old["action"]!="voice":raise ledger.MeterError("operation_conflict")
+    if old["action"]!=action:raise ledger.MeterError("operation_conflict")
     if wallet=="daily":
         ledger._lock_day(cur,owner,old["day_utc"])
     else:
@@ -298,7 +307,7 @@ def settle_voice(cur,owner,ref,wallet,*,success,actual_cost):
     if wallet=="paid" and charged:
         if charged>whole*100+rem-_pending_held(cur,owner,ref):
             state,charged="unpriced",0
-            LOG.warning("VELIA_VOICE_METER_BALANCE_CHANGED")
+            LOG.warning("VELIA_VOICE_METER_BALANCE_CHANGED" if action=="voice" else "VELIA_BYOK_METER_BALANCE_CHANGED")
         else:ledger._write_paid_balance(cur,owner,whole*100+rem-charged)
     observed=ledger.units_for_cost(actual_cost) if actual_cost is not None else None
     cur.execute("""UPDATE velia_credit_meter_events SET state=%s,charged_units=%s,

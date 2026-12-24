@@ -18,7 +18,7 @@ REPORTS = {
         COUNT(estimated_cost_usd),SUM(estimated_cost_usd),
         COALESCE(SUM(charged_units),0),COALESCE(SUM(observed_units),0),
         COUNT(*) FILTER(WHERE state='pending'),
-        COUNT(*) FILTER(WHERE state='unpriced' OR (state='settled' AND estimated_cost_usd IS NULL)),
+        COUNT(*) FILTER(WHERE state='unpriced' OR (state='settled' AND action<>'byok_text' AND estimated_cost_usd IS NULL)),
         COUNT(*) FILTER(WHERE state='settled' AND observed_units>charged_units AND wallet<>'shadow')
         FROM velia_credit_meter_events WHERE day_utc >= ((NOW() AT TIME ZONE 'UTC')::date - 29)::text
         GROUP BY action,wallet ORDER BY wallet,action"""),

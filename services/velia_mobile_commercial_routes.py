@@ -51,7 +51,8 @@ def setup_velia_mobile_commercial_routes(app: web.Application, mobile_routes_mod
         if not auth:
             return _json_response({"ok": False, "error": "unauthorized"}, status=401)
         from services.velia_plan_policy import catalog
-        return _json_response({**mobile_catalog(), "plan_design":catalog()})
+        from services.velia_byok_credit import tariff
+        return _json_response({**mobile_catalog(), "plan_design":catalog(), "byok_tariff":tariff()})
 
     async def handle_account(request: web.Request) -> web.Response:
         if not api_available():
@@ -120,5 +121,7 @@ def setup_velia_mobile_commercial_routes(app: web.Application, mobile_routes_mod
     app.router.add_post("/mobile-api/v1/economy/google-play/verify", handle_google_play_verify)
     from services.velia_agent_credit import setup_routes as setup_agent_credit
     setup_agent_credit(app)
+    from services.velia_byok_credit import setup_routes as setup_byok_credit
+    setup_byok_credit(app)
     from services.velia_creem_routes import setup_creem_routes
     creem_billing = setup_creem_routes(app, require_auth=require_auth, api_available=api_available)

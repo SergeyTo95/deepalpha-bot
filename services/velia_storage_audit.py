@@ -34,8 +34,10 @@ REVIEWED = frozenset({
 # is selected, decoded, or modified. Any change requires another explicit review.
 REVIEWED_OWNER_AGGREGATES = {
     # Credit admission recovery reads only request IDs and terminal error status.
-    "services/velia_credit_chat.py": "8da6841a939778600312b045eff627f0ad83fee5e1f125f2a81d2fa82e495698",
-    "services/velia_owner_console.py": "025edb5897ab731d7c9faaa4a5649db67ba7dcba623685607c703f6987f0ddea",
+    # BYOK changes use only wallet ledger metadata; the existing chat join is unchanged.
+    # Owner console BYOK change is display labeling only, not SQL.
+    "services/velia_credit_chat.py": "f95cff02054c0253bb504e49224c8c58f0f5e0a2f5763c43327da5231131e91c",
+    "services/velia_owner_console.py": "091d67d659baf73868b55a5de3120072ec1286660e65f75710c489923ca80559",
     "services/velia_owner_charts.py": "68f11e12d4dea6401ec3b5c8c64ff3dec8b3370e10a0d07be05d97f7635a9ce0",
     "services/velia_owner_diagnostics.py": "e87fb34a6c5d25f9774d384d2b00856d718b721f6aabbd0bb326c0acd3019497",
 }

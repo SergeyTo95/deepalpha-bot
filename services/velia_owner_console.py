@@ -362,7 +362,7 @@ def treasury():
     result+="<h2>Контроль</h2>"+(alert_html or "<p>По доступным источникам исключений не обнаружено.</p>")
     result+="<h2>Стоимость и токены · 30 дней</h2>"+rows("usage",lambda value:table(
         ["Действие","Кошелёк","Операций","Есть цена","USD","Токены","Ожидают","Без цены"],
-        [(e(r[0]),e(r[1]),e(r[2]),e(r[3]),e(usd(r[4])),e(credit_units(r[5])),e(r[7]),e(r[8])) for r in value]))
+        [(e("Своя модель · текст" if r[0]=="byok_text" else r[0]),e(r[1]),e(r[2]),e(r[3] if r[0]!="byok_text" else "Внешняя оплата"),e(usd(r[4]) if r[0]!="byok_text" else "Оплачивает пользователь"),e(credit_units(r[5])),e(r[7]),e(r[8])) for r in value]))
     result+="<p>Shadow показывает расчётные, а не списанные токены. Отсутствующий расход не считается нулём. Данные отдельных сервисов ещё не объединены.</p>"
     result+="<h2>Подписки Creem</h2>"+rows("subscriptions",lambda value:table(
         ["Тариф","Активные аккаунты","Просрочено","Отменено"],[tuple(e(x) for x in r) for r in value]))

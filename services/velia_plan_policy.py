@@ -67,8 +67,11 @@ def access_for_plan(plan, *, owner=False, authoritative=True, enforced=None):
     rank=RANK.get(plan,0) if isinstance(plan,str) else 0
     active=enabled() if enforced is None else bool(enforced)
     from services import velia_credit_chat as chat_meter
+    from services import velia_byok_credit as byok
+    bill_byok=bool(byok.enabled() and authoritative and not owner)
     return {"enforced":active,"plan_code":plan if isinstance(plan,str) and plan in RANK else "free",
             "owner":owner is True,"authoritative":authoritative is True,
+            "byok_tariff_active":byok.enabled(),"byok_meter":bill_byok,"byok_reply_credits":credits(byok.UNITS.get(plan if isinstance(plan,str) else "",5)) if bill_byok else None,
             "flash_text_meter":bool(chat_meter.enabled() and active and authoritative and not owner and (rank==0 or chat_meter.paid_enabled())),
             "voice_reply_credits":credits(chat_meter.voice_units()) if chat_meter.voice_enabled() and not owner else None,
             "agent_meter":__import__("services.velia_agent_credit",fromlist=["enabled"]).enabled() and not owner,

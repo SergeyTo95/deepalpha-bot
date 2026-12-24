@@ -16,7 +16,7 @@ MAX_COST_USD = Decimal("1000")
 ACTIONS = frozenset({
     "flash", "quantum", "pro", "agent", "research", "medical", "nutrition",
     "finance", "deepalpha", "travel", "document", "developer", "company",
-    "voice", "vision", "image", "video", "ocr", "plugin", "other",
+    "voice", "byok_text", "vision", "image", "video", "ocr", "plugin", "other",
 })
 REF = re.compile(r"[a-zA-Z0-9_-]{16,128}\Z")
 

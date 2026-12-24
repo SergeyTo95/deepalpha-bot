@@ -574,3 +574,90 @@ def test_persisted_voice_charges_one_reply_not_replay(postgres_chat,monkeypatch)
     assert first["duplicate"] and calls==[True]
     with connect() as c,c.cursor() as cur:
         assert meter.daily_balance(cur,77)["remaining_units"]==480
+
+
+def test_byok_tariff_preview_and_active(monkeypatch):
+    from services import velia_byok_credit as byok
+    for key in ("VELIA_CREDIT_METER_FLASH_ENABLED","VELIA_CREDIT_METER_FLASH_PAID_ENABLED"):
+        monkeypatch.setenv(key,"1")
+    monkeypatch.delenv("VELIA_CREDIT_METER_BYOK_ENABLED",raising=False)
+    assert byok.tariff()["status"]=="preview"
+    monkeypatch.setenv("VELIA_CREDIT_METER_BYOK_ENABLED","1")
+    assert byok.tariff()=={"status":"active","enforced":True,
+        "reply_credits":{"free":"0.05","plus":"0.03","pro":"0.02","max":"0.02"},
+        "discounts":{"free":0,"plus":30,"pro":50,"max":50}}
+
+
+@pytest.mark.parametrize("plan,units,wallet",[("free",5,"daily"),("plus",3,"paid"),("pro",2,"paid"),("max",2,"paid")])
+def test_byok_service_fee_is_shared_fixed_and_not_provider_cost(database,plan,units,wallet):
+    from services import velia_byok_credit as byok
+    from services import velia_credit_chat as chat
+    c=database()
+    with c:
+        with c.cursor() as cur:
+            ref=str(uuid.uuid4());data={"owner":101,"ref":ref}
+            plan_for=lambda _:plan
+            reserve=byok.apply(cur,"reserve",data,plan_resolver=plan_for)
+            assert reserve["reply_credits"]==meter.credits(units)
+            with pytest.raises(meter.MeterError,match="operation_conflict"):
+                byok.apply(cur,"reserve",data,plan_resolver=plan_for)
+            if wallet=="daily":
+                assert meter.daily_balance(cur,101)["remaining_units"]==500-units
+                with pytest.raises(meter.MeterError,match="daily_budget_exhausted"):
+                    chat.reserve(cur,101,"byok-shared-hold-001",wallet,496,day=meter.utc_day())
+            else:
+                assert chat._pending_held(cur,101,"")==units and paid_units(cur,101)==300
+            done=byok.apply(cur,"finish",{**data,"success":True},plan_resolver=lambda _: "free")
+            assert done["charged_credits"]==meter.credits(units) and done["state"]=="settled"
+            assert byok.apply(cur,"finish",{**data,"success":True})["duplicate"]
+            assert meter.daily_balance(cur,101)["remaining_units"]==500-(units if wallet=="daily" else 0)
+            assert paid_units(cur,101)==300-(units if wallet=="paid" else 0)
+            cur.execute("SELECT action,estimated_cost_usd,observed_units FROM velia_credit_meter_events WHERE operation_ref=%s",(ref,))
+            assert cur.fetchone()==("byok_text",None,None)
+    c.close()
+
+
+def test_byok_failed_expired_owner_and_spoofed_requests(database):
+    from services import velia_byok_credit as byok
+    c=database()
+    with c:
+        with c.cursor() as cur:
+            data={"owner":102,"ref":str(uuid.uuid4())}
+            assert byok.apply(cur,"reserve",data,plan_resolver=lambda _:None)["exempt"]
+            assert paid_units(cur,102)==500
+            with pytest.raises(meter.MeterError,match="invalid_meter_request"):
+                byok.apply(cur,"reserve",{**data,"plan":"max"},plan_resolver=lambda _:"free")
+            byok.apply(cur,"reserve",data,plan_resolver=lambda _:"plus")
+            with pytest.raises(meter.MeterError,match="operation_not_found"):
+                byok.apply(cur,"finish",{**data,"owner":101,"success":True})
+            assert byok.apply(cur,"finish",{**data,"success":False})["state"]=="released"
+            assert paid_units(cur,102)==500
+            data["ref"]=str(uuid.uuid4())
+            byok.apply(cur,"reserve",data,plan_resolver=lambda _:"free")
+            cur.execute("UPDATE velia_credit_meter_events SET updated_at=%s WHERE operation_ref=%s",("2000-01-01",data["ref"]))
+            byok.expire(cur,102)
+            assert meter.daily_balance(cur,102)["remaining_units"]==500
+            assert byok.apply(cur,"finish",{**data,"success":True})["state"]=="released"
+    c.close()
+
+
+def test_byok_http_accepts_only_gateway_and_explicit_preview(monkeypatch):
+    import asyncio
+    from aiohttp import web
+    from aiohttp.test_utils import TestClient,TestServer
+    from services import velia_byok_credit as byok
+    monkeypatch.setenv("VELIA_METER_GATEWAY_KEY","A"*48)
+    monkeypatch.setenv("VELIA_METER_BROWSER_KEY","B"*48)
+    monkeypatch.delenv("VELIA_CREDIT_METER_BYOK_ENABLED",raising=False)
+    async def exercise():
+        app=web.Application();byok.setup_routes(app)
+        async with TestClient(TestServer(app)) as c:
+            url="/internal/velia-credit/byok/reserve";data={"owner":101,"ref":str(uuid.uuid4())}
+            gateway={"X-Velia-Meter-Source":"gateway","Authorization":"Bearer "+"A"*48}
+            browser={"X-Velia-Meter-Source":"browser","Authorization":"Bearer "+"B"*48}
+            assert (await c.post(url,json=data,headers=browser)).status==401
+            assert (await c.post(url,json=data)).status==401
+            assert (await c.post(url,json={**data,"price":0},headers=gateway)).status==400
+            response=await c.post(url,json=data,headers=gateway)
+            assert await response.json()=={"ok":True,"preview":True}
+    asyncio.run(exercise())
