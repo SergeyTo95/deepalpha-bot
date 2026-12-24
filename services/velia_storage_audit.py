@@ -35,7 +35,7 @@ REVIEWED = frozenset({
 REVIEWED_OWNER_AGGREGATES = {
     "services/velia_owner_console.py": "8b5c802c6e1dc257583754a8135d85c2f82a46160a24c0c9b4969bcaab628dcf",
     "services/velia_owner_charts.py": "68f11e12d4dea6401ec3b5c8c64ff3dec8b3370e10a0d07be05d97f7635a9ce0",
-    "services/velia_owner_diagnostics.py": "f690d2e84294772101439f50be8e56fb34cb9bd405fad7f36816fbd8b7c3182d",
+    "services/velia_owner_diagnostics.py": "e87fb34a6c5d25f9774d384d2b00856d718b721f6aabbd0bb326c0acd3019497",
 }
 
 TABLE = re.compile(r"\bvelia_messages\b", re.I)

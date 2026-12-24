@@ -311,3 +311,6 @@ def test_actual_owner_aggregate_review_is_pinned_and_chat_gate_remains_enabled(c
     changed = tmp_path / "services/velia_owner_console.py"
     changed.write_bytes(changed.read_bytes() + b'\nunsafe = "SELECT content FROM velia_messages"\n')
     assert audit.unreviewed(tmp_path) == ["services/velia_owner_console.py"]
+    changed = tmp_path / "services/velia_owner_diagnostics.py"
+    changed.write_bytes(changed.read_bytes() + b'\nunsafe = "SELECT content FROM velia_messages"\n')
+    assert audit.unreviewed(tmp_path) == ["services/velia_owner_console.py", "services/velia_owner_diagnostics.py"]
