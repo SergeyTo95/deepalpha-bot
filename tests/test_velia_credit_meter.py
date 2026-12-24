@@ -42,11 +42,14 @@ class SqliteCursor:
     def __exit__(self,*_): self.cur.close()
     @property
     def rowcount(self): return self.cur.rowcount
+    @property
+    def description(self): return self.cur.description
     def fetchone(self): return self.cur.fetchone()
+    def fetchall(self): return self.cur.fetchall()
     def execute(self,statement,args=None):
         if statement.startswith("SELECT pg_advisory_xact_lock"):
             return self.cur.execute("SELECT 1")
-        statement=statement.replace("%s","?").replace(" FOR UPDATE","").replace("NOW()","CURRENT_TIMESTAMP")
+        statement=statement.replace("%s","?").replace(" FOR UPDATE SKIP LOCKED","").replace(" FOR UPDATE","").replace("NOW()-INTERVAL '30 minutes'","datetime('now','-30 minutes')").replace("NOW()","CURRENT_TIMESTAMP")
         return self.cur.execute(statement,tuple(str(v) if isinstance(v,Decimal) else v for v in (args or ())))
 
 
@@ -465,3 +468,109 @@ def test_persisted_flash_credit_wallet_and_idempotency(postgres_chat,monkeypatch
          idempotency_key="meter-real-turn-002",chat_mode="flash")
     assert not failed["ok"] and failed["error"]=="daily_budget_exhausted"
     assert len(client.calls)==1
+
+
+def test_agent_source_key_is_not_user_bearer(monkeypatch):
+    from services import velia_agent_credit as agent
+    monkeypatch.setenv("VELIA_METER_GATEWAY_KEY","A"*48)
+    monkeypatch.setenv("VELIA_METER_BROWSER_KEY","B"*48)
+    assert agent.authenticate({"X-Velia-Meter-Source":"gateway","Authorization":"Bearer "+"A"*48})=="gateway"
+    assert agent.authenticate({"X-Velia-Meter-Source":"browser","Authorization":"Bearer "+"A"*48}) is None
+    assert agent.authenticate({"X-Velia-Meter-Source":"gateway","Authorization":"Bearer user-token"}) is None
+    assert agent.authenticate({"Authorization":"Bearer "+"A"*48}) is None
+
+
+def test_agent_multi_call_round_once_and_share_daily_wallet(database):
+    from services import velia_agent_credit as agent
+    c=database();ref=str(uuid.uuid4());base={"owner":101,"ref":ref}
+    with c:
+        with c.cursor() as cur:
+            agent.ensure_tables(cur)
+            wallet=lambda _: "daily"
+            req={**base,"sequence":1,"route":"flash_deepinfra","input_bytes":1500,"output_cap":2048}
+            assert agent.apply(cur,"gateway","reserve",req,wallet_resolver=wallet)["reserved"]
+            with pytest.raises(meter.MeterError,match="operation_conflict"):
+                agent.apply(cur,"gateway","reserve",req,wallet_resolver=wallet)
+            with pytest.raises(meter.MeterError,match="operation_conflict"):
+                agent.apply(cur,"browser","observe",{**base,"sequence":1,"usage":{"input":3000,"output":100}},wallet_resolver=wallet)
+            agent.apply(cur,"gateway","observe",{**base,"sequence":1,"usage":{"input":3000,"output":100}},wallet_resolver=wallet)
+            agent.apply(cur,"gateway","reserve",{**req,"sequence":2},wallet_resolver=wallet)
+            agent.apply(cur,"gateway","observe",{**base,"sequence":2,"usage":{"input":3000,"output":100}},wallet_resolver=wallet)
+            agent.apply(cur,"gateway","finish",{**base,"success":True},wallet_resolver=wallet)
+            assert meter.daily_balance(cur,101)["remaining_units"]==473  # .0006468, once => 27
+            assert agent.apply(cur,"gateway","finish",{**base,"success":True},wallet_resolver=wallet)["duplicate"]
+            meter.reserve_daily(cur,101,"ordinary-shared-001","flash",30)
+            assert meter.daily_balance(cur,101)["remaining_units"]==443
+    c.close()
+
+
+def test_agent_paid_and_failed_release(database):
+    from services import velia_agent_credit as agent
+    c=database()
+    with c:
+        with c.cursor() as cur:
+            agent.ensure_tables(cur)
+            base={"owner":102,"ref":str(uuid.uuid4())};msg={**base,"sequence":1,"route":"flash_luna","input_bytes":1500,"output_cap":1024}
+            agent.apply(cur,"browser","reserve",msg,wallet_resolver=lambda _:"paid")
+            agent.apply(cur,"browser","observe",{**base,"sequence":1,"usage":{"input":3000,"output":100}},wallet_resolver=lambda _:"paid")
+            agent.apply(cur,"browser","finish",{**base,"success":True},wallet_resolver=lambda _:"paid")
+            assert paid_units(cur,102)==485
+            base={"owner":102,"ref":str(uuid.uuid4())}
+            agent.apply(cur,"browser","reserve",{**msg,**base},wallet_resolver=lambda _:"paid")
+            agent.apply(cur,"browser","finish",{**base,"success":False},wallet_resolver=lambda _:"paid")
+            assert paid_units(cur,102)==485
+            # Owner exemption never creates a hold and pays nothing.
+            assert agent.apply(cur,"browser","reserve",{**msg,"ref":str(uuid.uuid4())},wallet_resolver=lambda _:None)["exempt"]
+    c.close()
+
+
+@pytest.mark.parametrize("fee",[10,20])
+def test_voice_fixed_tariff_separates_cost_from_charge(database,monkeypatch,fee):
+    from services import velia_credit_chat as chat
+    monkeypatch.setenv("VELIA_CREDIT_METER_FLASH_ENABLED","true")
+    monkeypatch.setenv("VELIA_CREDIT_METER_VOICE_UNITS",str(fee))
+    c=database()
+    with c:
+        with c.cursor() as cur:
+            chat.reserve_voice(cur,101,"voice-shared-0001","daily",day=meter.utc_day())
+            assert meter.daily_balance(cur,101)["remaining_units"]==500-fee
+            assert chat.settle_voice(cur,101,"voice-shared-0001","daily",success=True,actual_cost=None)["charged_units"]==fee
+            assert not chat.settle_voice(cur,101,"voice-shared-0001","daily",success=True,actual_cost=None)["new"]
+            cur.execute("SELECT estimated_cost_usd FROM velia_credit_meter_events WHERE operation_ref=%s",("voice-shared-0001",))
+            assert cur.fetchone()[0] is None
+            chat.reserve_voice(cur,102,"voice-paid-fail-0001","paid",day=meter.utc_day())
+            chat.settle_voice(cur,102,"voice-paid-fail-0001","paid",success=False,actual_cost=None)
+            assert paid_units(cur,102)==500
+    c.close()
+
+
+def test_persisted_voice_charges_one_reply_not_replay(postgres_chat,monkeypatch):
+    from services import velia_credit_chat as cm, velia_chat_service as chat
+    from services import velia_quantum_service as quantum, velia_attachment_service as att
+    proxy,connect=postgres_chat
+    for k,v in {"VELIA_CHAT_ENABLED":"true","VELIA_FREE_API_TIERS_ENABLED":"true",
+        "VELIA_ZAI_API_KEY":"fixture-zai","VELIA_CREDIT_METER_FLASH_ENABLED":"1",
+        "VELIA_CREDIT_METER_VOICE_UNITS":"20","VELIA_FLASH_USER_DAILY_LIMIT":"30"}.items():
+        monkeypatch.setenv(k,v)
+    monkeypatch.delenv("VELIA_CHAT_BETA_USER_IDS",raising=False)
+    monkeypatch.setattr(att,"get_connection",connect)
+    monkeypatch.setattr(cm,"wallet_for_user",lambda user:"daily")
+    att.ensure_velia_attachment_tables()
+    with connect() as c, c.cursor() as cur:
+        meter.ensure_tables(cur)
+    calls=[]
+    def fake(*args,**kw):
+        calls.append(kw["voice_turn"])
+        return {"ok":True,"text":"Test spoken response preparation.","provider":"velia-flash",
+            "model":"velia-flash","estimated_cost_usd":0.0,"usage":{}}
+    monkeypatch.setattr(quantum,"generate",fake)
+    from services import velia_superagent_chat_service as superagent
+    monkeypatch.setattr(superagent,"route_free",lambda *a,**k:None)
+    cid=chat.create_conversation(77)["id"]
+    for _ in range(2):
+        first=proxy._attachment_persistence_send(77,cid,"Prepare a spoken response.",
+             idempotency_key="voice-meter-real-001",chat_mode="flash",voice_turn=True)
+        assert first["ok"],first
+    assert first["duplicate"] and calls==[True]
+    with connect() as c,c.cursor() as cur:
+        assert meter.daily_balance(cur,77)["remaining_units"]==480

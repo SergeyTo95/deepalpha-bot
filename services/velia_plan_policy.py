@@ -40,6 +40,8 @@ def design(plan):
         "billing_activation_pending":True,
         "flash_text_daily_active":chat_meter.enabled(),
         "flash_text_paid_active":chat_meter.paid_enabled(),
+        "voice_reply_credits":credits(chat_meter.voice_units()) if chat_meter.voice_enabled() else None,
+        "agent_credit_api_active":__import__("services.velia_agent_credit",fromlist=["enabled"]).enabled(),
     }
 
 def catalog():
@@ -68,6 +70,8 @@ def access_for_plan(plan, *, owner=False, authoritative=True, enforced=None):
     return {"enforced":active,"plan_code":plan if isinstance(plan,str) and plan in RANK else "free",
             "owner":owner is True,"authoritative":authoritative is True,
             "flash_text_meter":bool(chat_meter.enabled() and active and authoritative and not owner and (rank==0 or chat_meter.paid_enabled())),
+            "voice_reply_credits":credits(chat_meter.voice_units()) if chat_meter.voice_enabled() and not owner else None,
+            "agent_meter":__import__("services.velia_agent_credit",fromlist=["enabled"]).enabled() and not owner,
             "actions":{feature:(not active or owner is True or authoritative is True and rank>=minimum)
                        for feature,minimum in MIN_RANK.items()}}
 

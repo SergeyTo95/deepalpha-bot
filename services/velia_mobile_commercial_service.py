@@ -268,6 +268,8 @@ def ensure_commercial_runtime_tables() -> None:
             cur.execute("SELECT pg_advisory_xact_lock(%s)", (1450731741,))
             meter.ensure_tables(cur)
             meter.migrate_chat_admissions(cur)
+            from services import velia_agent_credit
+            velia_agent_credit.ensure_tables(cur)
         conn.commit()
     except Exception:
         conn.rollback()

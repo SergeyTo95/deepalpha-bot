@@ -82,9 +82,9 @@ def _pending_held(cur, owner, ref):
     row=cur.fetchone()
     return int(next(iter(row.values())) if isinstance(row,dict) else row[0])
 
-def reserve(cur, owner, ref, wallet, units, *, day):
+def reserve(cur, owner, ref, wallet, units, *, day, action="flash"):
     """Add/increase the one admission for this operation before each provider call."""
-    ledger._validate(owner,ref,"flash",wallet)
+    ledger._validate(owner,ref,action,wallet)
     if wallet not in {"daily","paid"} or type(units) is not int or not 0 < units <= 100000:
         raise ledger.MeterError("invalid_quote")
     if wallet=="daily":
@@ -92,7 +92,7 @@ def reserve(cur, owner, ref, wallet, units, *, day):
     else:
         whole,rem=ledger._take_paid_lock(cur,owner)
     old=ledger._event(cur,owner,ref,wallet,lock=True)
-    if old and (old["state"]!="pending" or old["action"]!="flash" or old["day_utc"]!=day):
+    if old and (old["state"]!="pending" or old["action"]!=action or old["day_utc"]!=day):
         raise ledger.MeterError("operation_conflict")
     if old:
         cur.execute("""SELECT admission_only FROM velia_credit_meter_events
@@ -114,20 +114,20 @@ def reserve(cur, owner, ref, wallet, units, *, day):
     else:
         cur.execute("""INSERT INTO velia_credit_meter_events
             (owner_id,operation_ref,wallet,day_utc,action,state,reserved_units,admission_only)
-            VALUES(%s,%s,%s,%s,'flash','pending',%s,TRUE)""",(owner,ref,wallet,day,units))
+            VALUES(%s,%s,%s,%s,%s,'pending',%s,TRUE)""",(owner,ref,wallet,day,action,units))
     if cur.rowcount!=1:
         raise ledger.MeterError("operation_conflict")
     return units
 
-def settle(cur,owner,ref,wallet,*,success,cost):
+def settle(cur,owner,ref,wallet,*,success,cost,action="flash"):
     """Settle in the same transaction as the completed assistant message."""
     old=ledger._event(cur,owner,ref,wallet)
     if old is None:
         return None
-    if old["action"]!="flash":
+    if old["action"]!=action:
         raise ledger.MeterError("operation_conflict")
     if wallet=="daily":
-        return ledger.settle_daily(cur,owner,ref,"flash",success=success,cost_usd=cost)
+        return ledger.settle_daily(cur,owner,ref,action,success=success,cost_usd=cost)
     whole,rem=ledger._take_paid_lock(cur,owner)
     old=ledger._event(cur,owner,ref,wallet,lock=True)
     if old["state"]!="pending":
@@ -241,7 +241,9 @@ def status(owner, plan, *, is_owner=False):
                 "paid_available_credits":ledger.credits(available),
                 "daily_limit_credits":ledger.credits(daily["limit_units"]) if daily else None,
                 "daily_remaining_credits":ledger.credits(daily["remaining_units"]) if daily else None,
-                "day_utc":daily["day_utc"] if daily else None}
+                "day_utc":daily["day_utc"] if daily else None,
+                "voice_reply_credits":ledger.credits(voice_units()) if voice_enabled() and not is_owner else None,
+                "agent_meter":__import__("services.velia_agent_credit",fromlist=["enabled"]).enabled() and not is_owner}
     finally:
         conn.close()
 
@@ -251,12 +253,56 @@ def release_abandoned(cur,owner):
     # provider on this API path can still be producing a result. All past
     # terminal/abandoned messages release admission-only holds; never touch
     # legacy escrow or another owner's ledger.
-    cur.execute("""SELECT e.operation_ref,e.wallet FROM velia_credit_meter_events e
+    cur.execute("""SELECT e.operation_ref,e.wallet,e.action FROM velia_credit_meter_events e
         JOIN velia_messages m ON m.request_id=e.operation_ref AND m.user_id=e.owner_id
           AND m.role='assistant'
-        WHERE e.owner_id=%s AND e.admission_only=TRUE AND e.state='pending'
+        WHERE e.owner_id=%s AND e.admission_only=TRUE AND e.state='pending' AND e.action IN ('flash','voice')
           AND m.status='error' AND m.error_code='generation_abandoned'""",(owner,))
     rows=cur.fetchall()
     for row in rows:
-        ref,wallet=(row["operation_ref"],row["wallet"]) if isinstance(row,dict) else row
-        settle(cur,owner,ref,wallet,success=False,cost=None)
+        ref,wallet,action=(row["operation_ref"],row["wallet"],row["action"]) if isinstance(row,dict) else row
+        if action=="voice":settle_voice(cur,owner,ref,wallet,success=False,actual_cost=None)
+        else:settle(cur,owner,ref,wallet,success=False,cost=None)
+
+
+def voice_units():
+    # The owner selects the explicit per-answer voice tariff. Unconfigured
+    # service remains on legacy limits rather than inventing a price.
+    value=os.getenv("VELIA_CREDIT_METER_VOICE_UNITS","").strip()
+    return int(value) if enabled() and value in {"10","20"} else None
+
+def voice_enabled():
+    return voice_units() is not None
+
+def reserve_voice(cur,owner,ref,wallet,*,day):
+    units=voice_units()
+    if units is None:
+        raise ledger.MeterError("credit_meter_unavailable")
+    return reserve(cur,owner,ref,wallet,units,day=day,action="voice")
+
+def settle_voice(cur,owner,ref,wallet,*,success,actual_cost):
+    """Explicit flat voice tariff, distinct from observed provider cost.
+    Audio fragments are not separately charged. A failed answer is released.
+    """
+    old=ledger._event(cur,owner,ref,wallet)
+    if old is None:return None
+    if old["action"]!="voice":raise ledger.MeterError("operation_conflict")
+    if wallet=="daily":
+        ledger._lock_day(cur,owner,old["day_utc"])
+    else:
+        whole,rem=ledger._take_paid_lock(cur,owner)
+    old=ledger._event(cur,owner,ref,wallet,lock=True)
+    if old["state"]!="pending":return {"new":False,**old}
+    charged=old["reserved_units"] if success else 0
+    state="settled" if success else "released"
+    if wallet=="paid" and charged:
+        if charged>whole*100+rem-_pending_held(cur,owner,ref):
+            state,charged="unpriced",0
+            LOG.warning("VELIA_VOICE_METER_BALANCE_CHANGED")
+        else:ledger._write_paid_balance(cur,owner,whole*100+rem-charged)
+    observed=ledger.units_for_cost(actual_cost) if actual_cost is not None else None
+    cur.execute("""UPDATE velia_credit_meter_events SET state=%s,charged_units=%s,
+        observed_units=%s,estimated_cost_usd=%s,updated_at=NOW()
+        WHERE owner_id=%s AND operation_ref=%s AND wallet=%s AND state='pending'""",
+        (state,charged,observed,actual_cost,owner,ref,wallet))
+    return {"new":True,"state":state,"charged_units":charged,"observed_units":observed}

@@ -118,5 +118,7 @@ def setup_velia_mobile_commercial_routes(app: web.Application, mobile_routes_mod
     app.router.add_get("/mobile-api/v1/economy/catalog", handle_catalog)
     app.router.add_get("/mobile-api/v1/economy/me", handle_account)
     app.router.add_post("/mobile-api/v1/economy/google-play/verify", handle_google_play_verify)
+    from services.velia_agent_credit import setup_routes as setup_agent_credit
+    setup_agent_credit(app)
     from services.velia_creem_routes import setup_creem_routes
     creem_billing = setup_creem_routes(app, require_auth=require_auth, api_available=api_available)

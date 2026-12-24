@@ -245,6 +245,7 @@ def install(chat_module: Any) -> None:
             return {"ok": False, "error": "invalid_idempotency_key"}
 
         credit_action = None
+        voice_wallet = None
         now = chat_module._utcnow()
         user_message_id = str(uuid.uuid4())
         assistant_message_id = str(uuid.uuid4())
@@ -310,6 +311,21 @@ def install(chat_module: Any) -> None:
             if budget_error:
                 conn.rollback()
                 return {"ok": False, "error": budget_error}
+
+            # Voice Flash: one explicitly priced completed spoken-response
+            # preparation, never per speech synthesis fragment or ASR call.
+            if chat_meter.voice_enabled() and voice_turn and chat_mode=="flash" and not nutrition_center and not normalized_attachment_ids:
+                try:
+                    voice_wallet=chat_meter.wallet_for_user(int(user_id))
+                    if voice_wallet:
+                        chat_meter.reserve_voice(cursor,int(user_id),request_id,voice_wallet,
+                            day=meter.utc_day(now.replace(tzinfo=timezone.utc) if now.tzinfo is None else now))
+                except meter.MeterError as exc:
+                    conn.rollback()
+                    return {"ok":False,"error":str(exc)}
+                except Exception:
+                    conn.rollback()
+                    return {"ok":False,"error":"credit_meter_unavailable"}
 
             cursor.execute(
                 """
@@ -591,6 +607,11 @@ def install(chat_module: Any) -> None:
                 assistant_row = cursor.fetchone()
                 if credit_action is not None:
                     credit_action.finish(cursor,success=assistant_row is not None and generation.get("ok") is True)
+                if voice_wallet:
+                    chat_meter.settle_voice(cursor,int(user_id),request_id,voice_wallet,
+                        success=assistant_row is not None and generation.get("ok") is True,
+                        actual_cost=meter.observed_generation_cost(generation))
+
                 if assistant_row is not None and meter.shadow_enabled():
                     meter.observe_in_transaction(cursor,int(user_id),request_id,
                         meter.action_for_chat(chat_mode,voice=voice_turn,nutrition=nutrition_center,
@@ -637,6 +658,10 @@ def install(chat_module: Any) -> None:
             assistant_row = cursor.fetchone()
             if credit_action is not None:
                 credit_action.finish(cursor,success=False)
+            if voice_wallet:
+                chat_meter.settle_voice(cursor,int(user_id),request_id,voice_wallet,
+                    success=False,actual_cost=meter.observed_generation_cost(generation))
+
             if assistant_row is not None and meter.shadow_enabled():
                 meter.observe_in_transaction(cursor,int(user_id),request_id,
                     meter.action_for_chat(chat_mode,voice=voice_turn,nutrition=nutrition_center,

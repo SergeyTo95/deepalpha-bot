@@ -520,6 +520,7 @@
   "services/velia_agent_coding_autopilot_routes.py",
   "services/velia_agent_coding_autopilot_service.py",
   "services/velia_agent_connector_crypto_service.py",
+  "services/velia_agent_credit.py",
   "services/velia_agent_google_calendar_routes.py",
   "services/velia_agent_google_calendar_service.py",
   "services/velia_agent_job_service.py",
