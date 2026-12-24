@@ -25,7 +25,7 @@ ROUTES += [
 ROUTES += [("GET", "developer/status"), ("POST", "developer/github/disconnect"), ("POST", "developer/github/web-install-url"),
            ("GET", "developer/installations"), ("GET", "developer/repositories"), ("POST", "developer/projects")]
 ROUTES += [("GET", "agents/{agentId}"), ("PATCH", "agents/{agentId}")]
-ROUTES += [("PATCH", "conversations/{conversation_id}"), ("POST", "conversations/{conversation_id}/share")]
+ROUTES += [("PATCH", "conversations/{conversation_id}"), ("POST", "conversations/{conversation_id}/share"), ("GET","conversation-tree"), ("POST","conversations/{conversation_id}/branches")]
 ROUTES += [("GET", "agent/schedules/status"), ("GET", "agent/schedules"), ("POST", "agent/schedules"),
            ("GET", "agent/schedules/{scheduleId}"), ("POST", "agent/schedules/{scheduleId}/enable"),
            ("POST", "agent/schedules/{scheduleId}/disable"), ("DELETE", "agent/schedules/{scheduleId}")]

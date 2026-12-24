@@ -2733,3 +2733,21 @@ dialog::backdrop {
 .document-local-tools label { display:block; margin:10px 0; font-size:13px; }
 .document-local-tools input:not([type=checkbox]), .document-local-tools select, .document-local-tools textarea { display:block; width:100%; max-width:100%; min-width:0; box-sizing:border-box; padding:10px; margin-top:5px; font:inherit; color:var(--text); background:var(--bg); border:1px solid var(--border); border-radius:8px; }
 .document-local-tools input[type=checkbox] { margin-right:8px; }
+
+/* Personal chat families; compact tree and room navigator. */
+.history-row.history-child {padding-inline-start:16px;border-inline-start:1px solid var(--line,#4b5563);margin-inline-start:12px}
+.history-branch{border:0;background:transparent;color:inherit;min-width:29px;min-height:32px;border-radius:8px;font-size:19px;opacity:.8;cursor:pointer}
+.history-branch:hover,.chat-family button:hover{background:var(--panel-hover,#8882)}
+.chat-family{position:relative;width:min(100%,740px);margin:10px auto 2px;padding:10px 14px;border:1px solid var(--line,#8884);border-radius:14px;box-sizing:border-box}
+.chat-family[hidden]{display:none!important}
+.chat-family-line,.chat-family-strip{display:flex;gap:6px;align-items:center;flex-wrap:wrap}
+.chat-family-label{font-size:13px;flex:1;min-width:0;overflow-wrap:anywhere}
+.chat-family button{background:transparent;color:inherit;border:1px solid var(--line,#8884);border-radius:9px;padding:7px 10px;cursor:pointer;max-width:100%;overflow-wrap:anywhere;font-size:12px}
+.chat-family button[aria-current="true"]{background:var(--panel-hover,#8883);font-weight:600}
+.chat-family-strip{margin-top:7px}
+.chat-family small{display:block;margin-top:7px;opacity:.75;font-size:11px}
+@media(max-width:600px){.chat-family{width:calc(100% - 22px);padding:8px 10px}.chat-family-label{flex-basis:100%}.chat-family button{min-height:36px}}
+
+.history-family-toggle{background:transparent;color:inherit;border:0;min-width:22px;min-height:30px;cursor:pointer;font-size:14px;padding:0}
+
+.message-branch-action{font:inherit;font-size:11px;color:inherit;opacity:.72;border:0;background:none;cursor:pointer;padding:5px 7px;margin-top:3px}

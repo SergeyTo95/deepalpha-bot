@@ -36,7 +36,7 @@
           ></a
         >
         <button class="new-chat" id="new-chat">
-          <span data-icon="plus"></span><span data-en="New chat">Новый диалог</span><span class="key-hint"
+          <span data-icon="plus"></span><span id="new-chat-label" data-en="New chat">Новый диалог</span><span class="key-hint"
             >↗</span
           >
         </button>
@@ -109,7 +109,7 @@
         </header>
         <aside id="client-update" class="client-update" role="status" hidden><span>Доступна новая версия Велии</span><button id="client-update-refresh" type="button">Обновить</button></aside>
         <section id="feature-view" class="feature-view" hidden></section>
-        <div class="conversation-scroll" id="conversation-scroll">
+        <div class="conversation-scroll" id="conversation-scroll"><section id="chat-family" class="chat-family" hidden aria-label="Chat family"></section>
           <section class="welcome" id="welcome">
             <div class="welcome-symbol">
               <img src="/web/favicon.svg" alt="" width="58" height="58" />

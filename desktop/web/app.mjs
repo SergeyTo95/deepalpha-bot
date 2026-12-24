@@ -1,3 +1,4 @@
+import {MAX_CHILDREN,roomMode,eligibleFamily,familyRoot,childChats,organizeChats,applyCloudBranches,localFamilyContext} from './chat-rooms.mjs';
 import {applyLocale,guestLocale,mountLocalePicker,sectionLabel,uiText,uiLocale,normalizeLocale} from './site-locale.mjs';
 import {splitChatReaction,attachChatQuote,asksForChatReaction} from './chat-messenger.mjs';
 import {commandSelection,teamIntent} from './velia-team.mjs';
@@ -613,7 +614,7 @@ function lockHistory() {
   autoloop.reset();
   ++historyQueryVersion; clearTimeout(historyQueryTimer);
   abort?.abort(); clearTimeout(saveTimer); saveTimer = null;
-  notebook.lock();localHistory.lock(); storageKey = null; chats = []; currentId = null;
+  notebook.lock();localHistory.lock(); storageKey = null; chats = []; currentId = null; cloudBranchesReady=false;collapsedChatFamilies.clear();
   topicViews.clear(); legacyTopic=null;
   features.close(); features.clearMedicalData(); voice.stop(); clearFiles(); fileTools.clear();
   $('prompt').value = ''; medicalDraftMode = false;
@@ -760,13 +761,87 @@ function resizePrompt() {
   $("prompt").style.height = Math.min(180, $("prompt").scrollHeight) + "px";
   $("send").disabled = !ready || busy || (!$("prompt").value.trim() && !selectedFiles.length);
 }
+let cloudBranchesReady=false;
+const collapsedChatFamilies=new Set();
 let historyQueryVersion = 0;
 let historyQueryTimer;
+
+const familyText=(ru,en)=>uiLocale()==='ru'?ru:en;
+function makeLocalRoom(title,parent=null,message=null){
+  return {id:crypto.randomUUID(),title,roomMode:true,agent:true,updated:Date.now(),messages:[],...(parent?{parentId:parent.id,roomAnchor:message?.sentAt}: {})};
+}
+async function createRoom(){
+  if(busy||!profile?.browser_agent)return;
+  if(chats.length>=100){toast(familyText('Достигнут лимит истории. Освободи место в списке, чтобы не потерять комнаты.','History limit reached. Free a slot before creating a room.'));return;}
+  const title=window.prompt(familyText('Название главной комнаты','Main room name'),familyText('Новая комната','New room'));
+  if(!title?.trim())return;
+  const c=makeLocalRoom(title.trim().slice(0,120));chats.unshift(c);await openChat(c);save();
+}
+async function createSubchat(source,message=null){
+  if(busy||!profile||!eligibleFamily(source)||source.parentId||!chats.includes(source))return;
+  if(selectedFiles.length){toast(familyText('Сначала отправь или убери вложения.','Send or remove attachments first.'));return;}
+  if(chats.length>=100||childChats(chats,source).length>=MAX_CHILDREN){toast(familyText('В главном чате до 8 веток; освободи место в истории.','Up to 8 branches per root; free a slot in history.'));return;}
+  const isRoom=roomMode(source),title=window.prompt(isRoom?familyText('Название комнаты','Room name'):familyText('Название подчата','Subchat name'),message?.content?.trim().replace(/\s+/g,' ').slice(0,60)||'');
+  if(!title?.trim())return;
+  const account=profile.account;let child;setBusy(true);
+  try{
+    if(source.remote){
+      if(!cloudBranchesReady)throw Error(familyText('Обнови историю, чтобы создать подчат.','Refresh history to create a subchat.'));
+      const result=await featureRequest('conversations/'+source.id+'/branches',{method:'POST',data:{title:title.trim().slice(0,120),anchor_id:message?.serverId||null,request_id:crypto.randomUUID()}});
+      if(profile?.account!==account)return;
+      if(!result.conversation?.id||result.conversation.parent_id!==source.id)throw Error('Invalid branch response');
+      child={id:result.conversation.id,title:result.conversation.title,parentId:source.id,roomAnchor:result.conversation.anchor_id,remote:true,loaded:true,topicHistoryChecked:true,messages:[],updated:Date.now()};
+    }else if(isRoom){child=makeLocalRoom(title.trim().slice(0,120),source,message);}
+    else{child={id:crypto.randomUUID(),title:title.trim().slice(0,120),parentId:source.id,roomAnchor:message?.sentAt,updated:Date.now(),messages:[],missionPrivate:true};}
+    collapsedChatFamilies.delete(source.id);chats.unshift(child);save();
+  }catch(error){if(profile?.account===account)toast(error.message);}
+  finally{if(profile?.account===account)setBusy(false);}
+  if(child&&profile?.account===account){await openChat(child);$('prompt').focus();}
+}
+function renderChatFamily(chat){
+  const el=$('chat-family');el.replaceChildren();
+  $('new-chat-label').textContent=agentMode?familyText('Новая комната','New room'):familyText('Новый диалог','New chat');
+  const root=profile&&eligibleFamily(chat)?familyRoot(chats,chat):null;
+  if(!root||root.parentId){el.hidden=true;return;}
+  if(root.remote&&!cloudBranchesReady){el.hidden=true;return;}
+  const children=childChats(chats,root),isRoom=roomMode(root);
+  el.hidden=false;
+  const row=document.createElement('div');row.className='chat-family-line';
+  const label=document.createElement('span');label.className='chat-family-label';label.textContent=(isRoom?familyText('Главная комната','Main room'):familyText('Главный чат','Main chat'))+' · '+root.title;
+  const go=(name,c)=>{const b=document.createElement('button');b.type='button';b.textContent=name;b.disabled=busy;b.onclick=()=>openChat(c);b.setAttribute('aria-current',String(c.id===chat.id));return b;};
+  if(root.id!==chat.id)row.append(go(familyText('← Главная','← Main'),root));
+  row.append(label);
+  const plus=document.createElement('button');plus.type='button';plus.textContent=isRoom?familyText('+ Комната','+ Room'):familyText('+ Подчат','+ Subchat');plus.disabled=busy||children.length>=MAX_CHILDREN;plus.onclick=()=>createSubchat(root);row.append(plus);
+  if(children.length){
+    const brief=document.createElement('button');brief.type='button';brief.textContent=familyText('Сводка','Overview');brief.disabled=busy;
+    brief.onclick=async()=>{if($('prompt').value.trim()||selectedFiles.length){toast(familyText('Сначала отправь или сохрани черновик.','Send or save your draft first.'));return;}if(root.id!==currentId)await openChat(root);if(currentId!==root.id)return;if(root.remote){$('prompt').value=familyText('Собери итоги всех подчатов: решения, разногласия и следующие шаги. Укажи источники и что не удалось проверить.','Summarize the subchats: decisions, disagreements, next steps and evidence gaps.');resizePrompt();$('prompt').focus();}else await roomOverview(root);};
+    row.append(brief);
+  }
+  el.append(row);
+  if(children.length){const strip=document.createElement('div');strip.className='chat-family-strip';for(const c of children)strip.append(go(c.title,c));el.append(strip);}
+  if(isRoom){const small=document.createElement('small');small.textContent=familyText('Комнаты в защищённой истории этого устройства · задачи сохраняются в «Миссиях»','Rooms in encrypted device history · tasks are saved in Missions');el.append(small);}
+}
+async function roomOverview(root,question=null){
+  if(busy||!profile||!profile.models.includes(model)||model===EXTERNAL_MODEL)return;
+  const snapshot=[root,...childChats(chats,root)].map(c=>({...c,messages:c.messages.map(m=>m.missionId&&missions.get(m.missionId)?.status==='completed'?{...m,content:missionMessageContext(m,missions.get(m.missionId))}:m)}));
+  const context=localFamilyContext(snapshot,snapshot.find(c=>c.id===root.id),question||'итоги решения задачи summary decisions status',4800);
+  if(!context){toast(familyText('В комнатах ещё нет результатов.','No room results yet.'));return;}
+  const account=profile.account,chosen=model,ask=question||familyText('Собери итоги комнат','Summarize the rooms'),user={role:'user',content:ask,sentAt:Date.now(),local:true},answer={role:'assistant',content:'',pending:true,sentAt:Date.now(),local:true,model:chosen};
+  root.messages.push(user,answer);root.updated=Date.now();if(question){$('prompt').value='';resizePrompt();}setBusy(true);abort=new AbortController();const signal=abort.signal;
+  render();save();
+  try{
+    const response=await request('missions/plan',{model:chosen,stream:true,web_search:false,messages:[{role:'user',content:context},{role:'user',content:ask+'. '+familyText('Только сводка; не выполняй действия. Назови комнаты и отметь неполные сведения.','Summary only; no actions. Name rooms and identify evidence gaps.')}]},signal);
+    const result=await readCompletion(response,value=>{if(profile?.account===account)answer.content=value;});
+    if(profile?.account!==account)return;
+    answer.finish=result.finish;
+  }catch(error){if(profile?.account===account)answer.failed=error.message;}
+  finally{if(profile?.account===account){answer.pending=false;setBusy(false);render();save();}if(abort?.signal===signal)abort=null;}
+}
 function renderHistory() {
   const query = $("search").value.trim().slice(0, 200);
   const revision = ++historyQueryVersion;
   clearTimeout(historyQueryTimer);
-  const items = chats.filter(chat => (chat.remote || chat.messages.length) &&
+  const items = chats.filter(chat => (chat.remote || chat.messages.length || chat.roomMode || chat.parentId) &&
     chat.title.toLocaleLowerCase().includes(query.toLocaleLowerCase())).sort(historyOrder);
   drawHistory(items.map(chat => ({chat})), query);
   if (query.length < 2) return;
@@ -796,12 +871,14 @@ function drawHistory(items, filter) {
     return;
   }
   let group = "";
-  for (const {chat, match} of items) {
+  const grouped=filter?items:organizeChats(chats,items);
+  for (const {chat, match,depth=0} of grouped) {
+    if(depth&&!filter&&collapsedChatFamilies.has(chat.parentId)&&chat.id!==currentId)continue;
     const label =
       new Date(chat.updated).toDateString() === new Date().toDateString()
         ? "Сегодня"
         : "Ранее";
-    if (!filter && label !== group) {
+    if (!filter && !depth && label !== group) {
       group = label;
       const h = document.createElement("div");
       h.className = "history-group";
@@ -809,10 +886,10 @@ function drawHistory(items, filter) {
       $("history").append(h);
     }
     const row = document.createElement("div");
-    row.className = "history-row" + (chat.id === currentId ? " active" : "");
+    row.className = "history-row" + (chat.id === currentId ? " active" : "")+(depth?" history-child":"");
     const open = document.createElement("button");
     open.className = "history-open";
-    open.textContent = (chat.isPinned ? "📌 " : "") + chat.title;
+    open.textContent = (depth?"↳ ":roomMode(chat)?"▦ ":"")+(chat.isPinned ? "📌 " : "") + chat.title;
     open.title = chat.title;
     open.disabled = busy;
     if (match?.index >= 0) {
@@ -840,7 +917,18 @@ function drawHistory(items, filter) {
       deleteId = chat.id;
       $("confirm-dialog").showModal();
     };
-    row.append(open, del);
+    if(!filter&&!depth&&childChats(chats,chat).length){
+      const exp=document.createElement('button');exp.type='button';exp.className='history-family-toggle';
+      const closed=collapsedChatFamilies.has(chat.id);exp.textContent=closed?'▸':'▾';exp.setAttribute('aria-expanded',String(!closed));exp.setAttribute('aria-label',closed?'Развернуть ветки':'Свернуть ветки');
+      exp.onclick=()=>{if(closed)collapsedChatFamilies.delete(chat.id);else collapsedChatFamilies.add(chat.id);renderHistory();};row.append(exp);
+    }
+    row.append(open);
+    if(profile&&eligibleFamily(chat)&&!chat.parentId&&(!chat.remote||cloudBranchesReady)){
+      const plus=document.createElement('button');plus.type='button';plus.className='history-branch';plus.textContent='+';
+      plus.title=roomMode(chat)?'Добавить комнату':'Добавить подчат';plus.setAttribute('aria-label',plus.title);
+      plus.disabled=busy;plus.onclick=()=>createSubchat(chat);row.append(plus);
+    }
+    row.append(del);
     $("history").append(row);
   }
 }
@@ -1026,6 +1114,9 @@ function messageNode(message, index) {
     b.onclick=()=>{if(profile?.account===owner)features.open('pulse',message.pulseDraft||(ids.length===1?{itemId:ids[0]}:{}));};
     box.append(b);article.append(box);
   }
+  if(message.role==='user'&&!busy&&profile&&eligibleFamily(current())&&!current().parentId&&(!current().remote||cloudBranchesReady&&message.serverId)&&!message.pending&&!message.failed){
+    const b=document.createElement('button');b.type='button';b.className='message-branch-action';b.textContent=roomMode(current())?'↳ Комната':'↳ Подчат';const source=current();b.onclick=()=>createSubchat(source,message);article.append(b);
+  }
   if(message.role==='user'&&!wantsPulse(message.content)&&/(?:надо бы|нужно будет|обещал[аи]?).{0,100}(?:завтра|сегодня|пятниц|понедельник|вторник|сред|четверг|суббот|воскрес)/iu.test(message.content)){const b=document.createElement('button');b.type='button';b.textContent='Напомнить об этом';b.onclick=()=>features.open('pulse',{title:message.content.slice(0,500),resource:{kind:'chat',id:current().id}});article.append(b);}
   if(message.fileNames?.length){const files=document.createElement('div');files.className='message-files';message.fileNames.forEach((name,i)=>{const id=message.attachmentIds?.[i],available=!!fileTools.get(id),item=document.createElement(available?'button':'span');item.textContent=shortFileName(name,24);item.title=name;item.setAttribute('aria-label',name);if(available){item.type='button';item.onclick=()=>{const original=fileTools.get(id);if(original)fileTools.previewFile(original).catch(()=>toast('Не удалось открыть файл.'));else toast('Оригинал больше не доступен в этой сессии. Прикрепи файл заново.');};}else item.title=name+' — оригинал недоступен в этой сессии.';files.append(item);});article.append(files);}
   if (message.role === 'assistant' && !message.pending) {
@@ -1084,6 +1175,10 @@ function messageNode(message, index) {
       copy.innerHTML = icon("copy") + "Копировать";
       copy.onclick = () => copyText(splitGenUI(message.content).text);
       actions.append(copy);
+      if(profile&&eligibleFamily(current())&&!current().parentId&&(!current().remote||cloudBranchesReady&&message.serverId)&&!message.failed&&!message.pending&&!message.stopped){
+        const branch=document.createElement('button');branch.type='button';branch.textContent=roomMode(current())?'Отдельная комната':'В подчат';
+        const source=current();branch.onclick=()=>createSubchat(source,message);actions.append(branch);
+      }
       const speak = document.createElement("button"); speak.textContent = "Озвучить"; speak.onclick = () => voice.speak(mapReplyText(splitGenUI(message.content).text,message.mapData)); actions.append(speak);
       actions.append(documentExportControl(splitGenUI(message.content).text,toast));
       const artifactContent=splitGenUI(message.content).text;
@@ -1261,6 +1356,7 @@ function render() {
     siteLink = siteChatLink&&siteChatLink.account===profile?.account&&siteChatLink.chatId===currentId?siteChatLink:null,
     nonempty = !!(chat?.messages.length || topics.length || legacyTopic || companyLink || siteLink);
   syncAgentModeControls();
+  renderChatFamily(chat);
   $("nutrition-info").hidden = !chat?.nutritionCenter;
   for(const id of ["chat-share","chat-collaborate","chat-project","chat-reminder","chat-schedule"]){$(id).hidden=!!chat?.nutritionCenter;}
   $("welcome").hidden = nonempty || !!chat?.nutritionCenter;
@@ -1652,7 +1748,7 @@ async function openChat(chat, background = false) {
   currentId = chat.id;
   if(chat.nutritionCenter){setAgentMode(false,true);if(model===EXTERNAL_MODEL)setModel(lastVeliaModel);}
   if (!background) {
-    if(!chat.remote&&chat.agent===true&&!chat.nutritionCenter&&!chat.medicalNoSearch){setModel('velia-flash');setAgentMode(true,true);}
+    if(!chat.remote&&roomMode(chat)&&!chat.nutritionCenter&&!chat.medicalNoSearch){setModel('velia-flash');setAgentMode(true,true);}
     else if(agentMode)setAgentMode(false,true);
     if (chat.externalModel && chat.externalModel === externalModel) {
       setAgentMode(false, true);
@@ -1705,7 +1801,7 @@ async function syncHistory({refreshActive = false} = {}) {
   historySyncInFlight = true;
   const account = profile.account;
   try {
-    const data = await jsonRequest("conversations");
+    const [data,tree] = await Promise.all([jsonRequest("conversations"),featureRequest("conversation-tree",{signal:AbortSignal.timeout(6000)}).catch(()=>null)]);
     if (profile?.account !== account || busy) return;
     const cached = new Map(chats.map((c) => [c.id, c]));
     const remote = data.conversations.map((c) => ({
@@ -1715,6 +1811,7 @@ async function syncHistory({refreshActive = false} = {}) {
     }));
     chats = [...remote, ...chats.filter((c) => !c.remote && !remote.some((r) => r.id === c.id))]
       .sort(historyOrder).slice(0, 100);
+    cloudBranchesReady=Array.isArray(tree?.branches);if(cloudBranchesReady)applyCloudBranches(chats,tree.branches);
     if (currentId && !current()) currentId = null;
     $("history-state").textContent = "История в твоём аккаунте";
     save(); render();
@@ -1779,7 +1876,7 @@ async function applyProfile(value) {
       toast('Защищённое хранилище недоступно. Загружаю облачную историю.');
     }
     if (!current()) currentId = null;
-    else {const localAgent=!current().remote&&current().agent===true&&!current().nutritionCenter&&!current().medicalNoSearch;if(localAgent)setModel('velia-flash');setAgentMode(localAgent,true);}
+    else {const localAgent=!current().remote&&roomMode(current())&&!current().nutritionCenter&&!current().medicalNoSearch;if(localAgent)setModel('velia-flash');setAgentMode(localAgent,true);}
     for (const chat of chats)
       for (const m of chat.messages)
         if (m.pending) {
@@ -1879,12 +1976,13 @@ async function runMissionChat(text,voiceTurn,{game=false,gameParent=null}={}){
   const project=gameParent?null:missionProjectDraft;
   missionTemplateDraft=false;
   const started=performance.now();
-  const context=(chat?.messages||[]).filter(m=>!m.pending&&!m.failed&&!m.missionId).slice(-4).map(m=>m.role+': '+m.content).join('\n').slice(-2000);
+  const ownContext=(chat?.messages||[]).filter(m=>!m.pending&&!m.failed&&!m.missionId).slice(-4).map(m=>m.role+': '+m.content).join('\n').slice(-1000);
+  const context=[ownContext,localFamilyContext(chats,chat,text,1000)].filter(Boolean).join('\n').slice(0,2000);
   const goal=!game&&chat?.missionPending&&!wantsMission(text)?chat.missionPending.goal+'\nУточнение: '+text:text;
-  if(!chat||chat.agent||chat.figma||chat.connectionProvider){chat={id:crypto.randomUUID(),title:text.slice(0,70),messages:[],updated:Date.now()};chats.unshift(chat);currentId=chat.id;}
+  if(!chat||chat.agent&&!chat.roomMode||chat.figma||chat.connectionProvider){chat={id:crypto.randomUUID(),title:text.slice(0,70),messages:[],updated:Date.now(),roomMode:agentMode};chats.unshift(chat);currentId=chat.id;}
   const user={role:'user',content:text,sentAt:Date.now(),requestId:crypto.randomUUID(),missionTurn:true},answer={role:'assistant',content:'Сохраняю задачу…',model:turnModel,local:true,pending:true,sentAt:Date.now(),missionTurn:true};
   chat.messages.push(user,answer);chat.missionPrivate=true;chat.missionPending=null;chat.miniAppPending=null;chat.crmPending=false;chat.financePending=false;chat.finance=false;chat.pulseDraft=null;
-  setAgentMode(false,true);$('prompt').value='';resizePrompt();setBusy(true);abort=new AbortController();const signal=abort.signal;render();
+  if(!chat.roomMode)setAgentMode(false,true);$('prompt').value='';resizePrompt();setBusy(true);abort=new AbortController();const signal=abort.signal;render();
   const guard=()=>{signal.throwIfAborted();if(profile?.account!==owner)throw new DOMException('Account changed','AbortError');};
   try{
     await save();guard();
@@ -1902,10 +2000,10 @@ async function runMissionChat(text,voiceTurn,{game=false,gameParent=null}={}){
 async function runMiniAppChat(text,voiceTurn){
   const owner=profile.account;let chat=current(),pending=wantsMiniApp(text)?null:chat?.miniAppPending;
   const previous=!wantsMiniApp(text)?chat?.messages.filter(m=>m.miniApp&&!m.failed).at(-1)?.miniApp:null;
-  if(!chat||chat.remote||chat.agent||chat.figma||chat.connectionProvider){chat={id:crypto.randomUUID(),title:text.slice(0,70),messages:[],updated:Date.now()};chats.unshift(chat);currentId=chat.id;}
+  if(!chat||chat.remote||chat.agent&&!chat.roomMode||chat.figma||chat.connectionProvider){chat={id:crypto.randomUUID(),title:text.slice(0,70),messages:[],updated:Date.now()};chats.unshift(chat);currentId=chat.id;}
   const user={role:'user',content:text,sentAt:Date.now(),requestId:crypto.randomUUID()},answer={role:'assistant',content:'Готовлю интерактивное приложение…',model,local:true,pending:true,sentAt:Date.now()};
   chat.messages.push(user,answer);chat.miniAppPrivate=true;chat.miniAppPending=null;chat.crmPending=false;chat.financePending=false;chat.finance=false;chat.pulseDraft=null;
-  setAgentMode(false,true);$('prompt').value='';resizePrompt();setBusy(true);abort=new AbortController();const signal=abort.signal;render();
+  if(!chat.roomMode)setAgentMode(false,true);$('prompt').value='';resizePrompt();setBusy(true);abort=new AbortController();const signal=abort.signal;render();
   const guard=()=>{signal.throwIfAborted();if(profile?.account!==owner)throw new DOMException('Account changed','AbortError');};
   try{
     await save();guard();const result=await prepareMiniApp({text,model,request,signal,guard,pending,previous});guard();
@@ -1919,10 +2017,10 @@ async function runMiniAppChat(text,voiceTurn){
 }
 async function runMemoryChat(command,text,voiceTurn){
   const owner=profile.account;let chat=current();
-  if(!chat||chat.remote||chat.agent||chat.figma||chat.connectionProvider){chat={id:crypto.randomUUID(),title:'Память · '+text.slice(0,45),messages:[],updated:Date.now()};chats.unshift(chat);currentId=chat.id;}
+  if(!chat||chat.remote||chat.agent&&!chat.roomMode||chat.figma||chat.connectionProvider){chat={id:crypto.randomUUID(),title:'Память · '+text.slice(0,45),messages:[],updated:Date.now()};chats.unshift(chat);currentId=chat.id;}
   const user={role:'user',content:text,sentAt:Date.now(),requestId:crypto.randomUUID()},answer={role:'assistant',content:'',pending:true,model,local:true,sentAt:Date.now()};
   chat.messages.push(user,answer);chat.crmPending=false;chat.financePending=false;chat.finance=false;chat.pulseDraft=null;
-  setAgentMode(false,true);$('prompt').value='';resizePrompt();setBusy(true);abort=new AbortController();const signal=abort.signal;render();
+  if(!chat.roomMode)setAgentMode(false,true);$('prompt').value='';resizePrompt();setBusy(true);abort=new AbortController();const signal=abort.signal;render();
   const guard=()=>{signal.throwIfAborted();if(profile?.account!==owner)throw new DOMException('Account changed','AbortError');};
   let destination=null;
   try{
@@ -1958,9 +2056,9 @@ async function runNotebookCommand(command,text,voiceTurn){
     if(command.kind==='map'){reply=command.query?'Открыла поиск места на карте.':'Открыла карту.';destination=['map',{query:command.query||''}];}
     if(profile?.account!==owner)return;
     let chat=current();
-    if(!chat||chat.remote||chat.agent||chat.figma||chat.connectionProvider){chat={id:crypto.randomUUID(),title:'Заметки и места',updated:Date.now(),messages:[]};chats.unshift(chat);currentId=chat.id;}
+    if(!chat||chat.remote||chat.agent&&!chat.roomMode||chat.figma||chat.connectionProvider){chat={id:crypto.randomUUID(),title:'Заметки и места',updated:Date.now(),messages:[]};chats.unshift(chat);currentId=chat.id;}
     chat.messages.push({role:'user',content:text,sentAt:Date.now(),requestId:crypto.randomUUID()},{role:'assistant',content:reply,local:true,sentAt:Date.now()});chat.updated=Date.now();
-    setAgentMode(false,true);$('prompt').value='';resizePrompt();render();save();
+    if(!chat.roomMode)setAgentMode(false,true);$('prompt').value='';resizePrompt();render();save();
   }catch(error){if(profile?.account===owner&&error.name!=='AbortError'){toast(error.message);if(voiceTurn)voice.failure(false,error.message);}}
   finally{setBusy(false);if(profile?.account===owner)render();}
   if(profile?.account===owner&&destination)await features.open(...destination);
@@ -1972,7 +2070,7 @@ async function runPulseChat(text,voiceTurn){
   const owner=profile.account;let chat=current();
   if(!chat){chat={id:crypto.randomUUID(),title:'Пульс · напоминания',messages:[],updated:Date.now()};chats.unshift(chat);currentId=chat.id;}
   else if(chat.remote){chat={...chat,id:crypto.randomUUID(),remote:false,messages:chat.messages.slice(-100)};chats.unshift(chat);currentId=chat.id;}
-  const user={role:'user',content:text,sentAt:Date.now(),requestId:crypto.randomUUID()},answer={role:'assistant',content:'',pending:true,model,sentAt:Date.now(),local:true};chat.messages.push(user,answer);setAgentMode(false,true);$('prompt').value='';resizePrompt();setBusy(true);abort=new AbortController();render();await save();
+  const user={role:'user',content:text,sentAt:Date.now(),requestId:crypto.randomUUID()},answer={role:'assistant',content:'',pending:true,model,sentAt:Date.now(),local:true};chat.messages.push(user,answer);if(!chat.roomMode)setAgentMode(false,true);$('prompt').value='';resizePrompt();setBusy(true);abort=new AbortController();render();await save();
   const guard=()=>{abort?.signal.throwIfAborted();if(profile?.account!==owner)throw new DOMException('Account changed','AbortError');};
   try{let draftContext=continuation?last.pulseDraft:null;
     if(!draftContext&&/^(?:напомни|remind)/iu.test(text)&&/(?:этому|этого|этом|this).{0,20}(?:мест|объект|визит|place|visit)/iu.test(text)){
@@ -1987,7 +2085,7 @@ async function runPulseChat(text,voiceTurn){
 async function runFinanceChat(text,voiceTurn) {
   const owner=profile.account;
   let chat=current();
-  if (!chat||chat.remote||chat.agent||chat.figma||chat.connectionProvider) {
+  if (!chat||chat.remote||chat.agent&&!chat.roomMode||chat.figma||chat.connectionProvider) {
     chat={id:crypto.randomUUID(),title:'Финансовый аналитик',messages:[],updated:Date.now()};
     chats.unshift(chat);currentId=chat.id;
   }
@@ -1996,7 +2094,7 @@ async function runFinanceChat(text,voiceTurn) {
   const files=selectedFiles.map(item=>item.file);
   chat.crmPending=false;
   chat.messages.push(user,answer);chat.finance=true;chat.financePending=false;
-  setAgentMode(false,true);$('prompt').value='';resizePrompt();setBusy(true);abort=new AbortController();render();
+  if(!chat.roomMode)setAgentMode(false,true);$('prompt').value='';resizePrompt();setBusy(true);abort=new AbortController();render();
   const signal=abort.signal;
   const guard=()=>{signal.throwIfAborted();if(profile?.account!==owner)throw new DOMException('Account changed','AbortError');};
   try {
@@ -2021,11 +2119,11 @@ async function runFinanceChat(text,voiceTurn) {
 }
 async function runCrmChat(text,voiceTurn){
   const owner=profile.account;let chat=current();
-  if(!chat||chat.remote||chat.agent||chat.figma||chat.connectionProvider){chat={id:crypto.randomUUID(),title:'Контакты и договорённости',messages:[],updated:Date.now()};chats.unshift(chat);currentId=chat.id;}
+  if(!chat||chat.remote||chat.agent&&!chat.roomMode||chat.figma||chat.connectionProvider){chat={id:crypto.randomUUID(),title:'Контакты и договорённости',messages:[],updated:Date.now()};chats.unshift(chat);currentId=chat.id;}
   const pending=Boolean(chat.crmPending),files=selectedFiles.map(item=>item.file);
   const user={role:'user',content:text,sentAt:Date.now(),requestId:crypto.randomUUID()},answer={role:'assistant',content:'Проверяю CRM…',pending:true,model,sentAt:Date.now(),local:true,crm:true};
   chat.messages.push(user,answer);chat.crmPending=false;chat.finance=false;chat.financePending=false;
-  setAgentMode(false,true);$('prompt').value='';resizePrompt();setBusy(true);abort=new AbortController();const signal=abort.signal;render();
+  if(!chat.roomMode)setAgentMode(false,true);$('prompt').value='';resizePrompt();setBusy(true);abort=new AbortController();const signal=abort.signal;render();
   const guard=()=>{signal.throwIfAborted();if(profile?.account!==owner)throw new DOMException('Account changed','AbortError');};
   try{
     await save();guard();let input=text;
@@ -2040,11 +2138,11 @@ async function runCrmChat(text,voiceTurn){
 }
 async function runMeetingChat(text,voiceTurn,retryInput=null){
   const owner=profile.account;let chat=current();
-  if(!chat||chat.remote||chat.agent||chat.figma||chat.connectionProvider){chat={id:crypto.randomUUID(),title:'Встречи и договорённости',messages:[],updated:Date.now()};chats.unshift(chat);currentId=chat.id;}
+  if(!chat||chat.remote||chat.agent&&!chat.roomMode||chat.figma||chat.connectionProvider){chat={id:crypto.randomUUID(),title:'Встречи и договорённости',messages:[],updated:Date.now()};chats.unshift(chat);currentId=chat.id;}
   const files=selectedFiles.map(item=>item.file),previous=chat.messages.filter(m=>m.meetingSource||m.meeting?.source).at(-1);
   const user={role:'user',content:text,sentAt:Date.now(),requestId:crypto.randomUUID(),fileNames:files.map(f=>f.name),meetingTurn:true},answer={role:'assistant',content:'Читаю запись встречи…',pending:true,model,local:true,sentAt:Date.now()};
   chat.messages.push(user,answer);chat.crmPending=false;chat.financePending=false;chat.finance=false;
-  setAgentMode(false,true);$('prompt').value='';resizePrompt();setBusy(true);abort=new AbortController();const signal=abort.signal;render();
+  if(!chat.roomMode)setAgentMode(false,true);$('prompt').value='';resizePrompt();setBusy(true);abort=new AbortController();const signal=abort.signal;render();
   const guard=()=>{signal.throwIfAborted();if(profile?.account!==owner)throw new DOMException('Account changed','AbortError');};
   try{
     await save();guard();let source='',audio=false,title='Итоги встречи',timeline=[];
@@ -2334,6 +2432,9 @@ async function generate(retry = false, voiceTurn = false) {
   if(!retry&&medicalDraftMode==='diet-photo'&&(selectedFiles.length!==1||!selectedFiles[0]?.dietPhoto)){toast('Для разбора вернись в «Здоровье → Диета» и выбери одно фото еды.');return;}
   if(medicalGuided&&(!profile||model===EXTERNAL_MODEL||agentMode)){toast('Для медицинского диалога выбери обычную модель Велии.');return;}
   const requestedText=retry?(current()?.messages?.filter(m=>m.role==='user').at(-1)?.content||''):$('prompt').value;
+  if(!retry&&!voiceTurn&&agentMode&&roomMode(current())&&!current()?.parentId&&childChats(chats,current()).length&&!selectedFiles.length&&model!==EXTERNAL_MODEL&&/(?:итог|сводк|результат|статус|обобщ|собери|summary|summari[sz]|results|status).{0,100}(?:комнат|rooms?)/iu.test(requestedText)){
+    await roomOverview(current(),requestedText.trim());return;
+  }
   const personalSchedule=!retry&&!medicalGuided&&!nutritionTurn&&agentMode&&!selectedFiles.length&&model!==EXTERNAL_MODEL&&!current()?.externalModel&&
     personalAutomationIntent(requestedText,pulse.state().settings?.timezone||Intl.DateTimeFormat().resolvedOptions().timeZone);
   if(personalSchedule){
@@ -2600,7 +2701,7 @@ async function generate(retry = false, voiceTurn = false) {
     if (!chat) {
       if (!profile || agentMode&&!backgroundAgent || connectedTurn || foregroundTask) {
         chat = {id: crypto.randomUUID(), title: text.replace(/\s+/g, " ").slice(0, 70),
-          updated: Date.now(), messages: [], agent: agentMode, ...(figmaTurn ? {figma:true} : {}), ...(connectionProvider?{connectionProvider}:{})};
+          updated: Date.now(), messages: [], agent: agentMode, roomMode:agentMode, ...(figmaTurn ? {figma:true} : {}), ...(connectionProvider?{connectionProvider}:{})};
       } else {
       setBusy(true);
       try {
@@ -2644,11 +2745,16 @@ async function generate(retry = false, voiceTurn = false) {
     payload = agentMode&&!backgroundAgent ? {prompt: user.content, session_id: chat.id} : chat.remote ? {content: user.content, model: selected,
       idempotency_key: user.requestId || (user.requestId = crypto.randomUUID()), ...(user.attachmentIds?.length ? {attachment_ids:user.attachmentIds} : {})} : chatPayload(chat, selected,{messageContext:message=>pulseMessageContext({...message,content:mapMessageContext({...message,content:missionMessageContext({...message,content:miniAppMessageContext(message)},missions.get(message.missionId))})},pulse.state().items)}),
     answer = { role: "assistant", content: "", model: selected, pending: true, agent: agentMode, voiceTurn:Boolean(voiceTurn), sentAt:Date.now() };
+  let familyContextAdded=false;
+  if(profile&&!chat.remote&&!agentMode&&!connectedTurn&&!medicalGuided&&!nutritionTurn&&model!==EXTERNAL_MODEL&&payload.messages){
+    const related=localFamilyContext(chats,chat,user.content);
+    if(related){payload.messages.unshift({role:'user',content:related});familyContextAdded=true;payload.web_search=false;}
+  }
   const privateTurn=nutritionTurn || chat.medicalNoSearch || chat.miniAppPrivate || chat.missionPrivate || chat.remote && chat.topicHistoryChecked===false;
   if(privateTurn && !agentMode){if(chat.remote)payload.medical_no_search=true;payload.web_search=false;}
   if(chat.remote&&medicalGuided)payload.medical_consult=true;
   if (voiceTurn && !agentMode) payload.voice_turn=true;
-  if (!agentMode && internetAvailable && !privateTurn) payload.web_search = true;
+  if (!agentMode && internetAvailable && !privateTurn&&!familyContextAdded) payload.web_search = true;
   if(backgroundAgent)payload.agent=true;
   let loopSpec;
   try{loopSpec=medicalGuided||nutritionTurn?null:parseAutoloop(user.content);}catch(error){toast(error.message);return;}
@@ -2919,7 +3025,7 @@ $("prompt").onkeydown = (e) => {
   }
 };
 $("stop").onclick = () => abort?.abort();
-$("new-chat").onclick = newChat;
+$("new-chat").onclick = ()=>agentMode&&profile?createRoom():newChat();
 $("nutrition-link").onclick=()=>openNutritionCenter();
 $("nutrition-new").onclick=()=>openNutritionCenter(true);
 $("search").oninput = renderHistory;
@@ -3264,6 +3370,7 @@ $("delete-confirm").onclick = async () => {
     if(chat&&profile)await missions.detachChat(chat.id);
     if (chat?.remote) await jsonRequest("conversations/" + chat.id + "/delete", {});
   chats = chats.filter((c) => c.id !== deleteId);
+  for(const c of chats)if(c.parentId===deleteId){delete c.parentId;delete c.roomAnchor;}
   if (currentId === deleteId) currentId = null;
   $("confirm-dialog").close();
   save();
