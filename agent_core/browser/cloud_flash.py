@@ -12,6 +12,12 @@ def configuration(paid=False):
         return v if v and "${{" not in v and not any(c.isspace() for c in v) else ""
     if paid and (k:=key("VELIA_FLASH_LUNA_API_KEY")):
         return ("flash_luna","https://api.openai.com/v1/chat/completions","gpt-6-luna",k)
+    provider=os.getenv("VELIA_FLASH_TEXT_PROVIDER","qwen").strip().lower()
+    if provider=="deepinfra":
+        k=key("VELIA_FLASH_DEEPINFRA_API_KEY")
+        return ("flash_deepinfra","https://api.deepinfra.com/v1/openai/chat/completions","deepseek-ai/DeepSeek-V4.1-Flash-1214",k) if k else None
+    if provider!="qwen":
+        return None
     host=os.getenv("VELIA_FLASH_QWEN_WORKSPACE_HOST","").strip().lower()
     scope=os.getenv("VELIA_FLASH_QWEN_SCOPE","").strip().lower()
     k=key("VELIA_FLASH_QWEN_API_KEY")
@@ -47,5 +53,6 @@ def planning_payload(config,payload):
     if route=="flash_luna":
         body["max_completion_tokens"]=body.pop("max_tokens")
         body.update(reasoning_effort="none",store=False)
+    elif route=="flash_deepinfra":body["reasoning_effort"]="none"
     else:body["enable_thinking"]=False
     return body
