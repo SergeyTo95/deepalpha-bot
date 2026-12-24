@@ -64,7 +64,7 @@ class MissionTools:
         paid=False
         try:
             status,state=await self.upstream("GET","/mobile-api/v1/economy/me",token=session.access)
-            paid=bool(status==200 and state.get("ok") is True and free_models.active_paid_account(state.get("account")))
+            paid=bool(status==200 and state.get("ok") is True and (getattr(session,"owner_console",False) or free_models.active_paid_account(state.get("account"))))
         except Exception:
             pass  # unknown entitlement cannot select Luna
         return await generate(model,messages,max_tokens=max_tokens,agent=True,paid=paid)
@@ -327,6 +327,8 @@ class MissionTools:
                 require(status==200 and value.get('ok') is True,'mission_note_conflict',409)
             data={'id':id,'title':a['title'],'saved':True};evidence.update(kind='note_saved')
         elif name in {'calendar.create','gmail.draft'}:
+            rights=getattr(session,"plan_access",None) or {}
+            require(rights.get("enforced") is not True or (rights.get("actions") or {}).get("integrations_write") is True,"plan_upgrade_required",403)
             preview=await self.preview(session,m,step)
             require(step.get('approved') and step['approved']['until']>time.time() and step['approved']['hash']==digest(preview),'mission_approval_required',409)
             if name=='calendar.create':

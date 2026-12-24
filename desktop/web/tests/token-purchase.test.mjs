@@ -191,3 +191,14 @@ test('preview matrix cannot grant access, activate debits or alter payment butto
   assert.equal(all(root).filter(e=>e.tag==='button').length,0);
   assert.equal(mountPlanDesign(root,{plan_design:plans.map(p=>({...p,enforced:true}))}),null);
 }));
+
+test('active admission matrix clearly distinguishes access from future billing',()=>withUI(()=>{
+  const root=new Element('div');
+  const ids=['chat','voice','vision_documents','agent','medical_nutrition_finance','travel','integrations','research_it','deepalpha','subchats_mini_agents','scheduled_tasks','quantum_pro'];
+  const plans=['free','plus','pro','max'].map(plan_code=>({plan_code,status:'active',enforced:true,
+    features:Object.fromEntries(ids.map(id=>[id,'standard']))}));
+  assert.equal(mountPlanDesign(root,{plan_design:plans})?.tag,'details');
+  assert.ok(all(root).some(e=>e.textContent.includes('Доступ по тарифам включён')));
+  assert.ok(all(root).some(e=>e.textContent.includes('Планируемый Free')));
+  assert.equal(all(root).filter(e=>e.tag==='button').length,0);
+}));

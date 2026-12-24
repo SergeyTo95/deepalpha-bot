@@ -511,6 +511,9 @@ def setup_deepalpha(app, *, session_for, same_origin, json_response, origin, web
             if len(body)>8192 and (research or not isinstance(data,dict) or "choices" not in data or "mode" in data):
                 return error("request_too_large",413)
             news=isinstance(data,dict) and data.get("mode")=="news"
+            rights=getattr(session,"plan_access",None) or {}
+            if news and rights.get("enforced") is True and (rights.get("actions") or {}).get("deepalpha_news") is not True:
+                return error("plan_upgrade_required",403)
             if research:
                 prepared=researcher_brief.prepare(data)
             elif news:

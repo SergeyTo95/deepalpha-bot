@@ -1358,3 +1358,24 @@ def test_owner_console_uses_authoritative_identity_and_rejects_cross_site_post(m
             async with client.get(server.make_url("/admin/owner"),headers=headers(cookie)) as r:
                 assert r.status==404
     asyncio.run(scenario())
+
+
+def test_plan_access_profile_cannot_be_elevated_from_browser_and_owner_is_exempt(monkeypatch):
+    async def scenario():
+        rights={"enforced":True,"authoritative":True,"plan_code":"free","owner":False,
+                "actions":{"premium_models":False,"scheduled_tasks":False}}
+        async with fixture(monkeypatch,features={"owner_console":False,"chat_quantum":True,
+                                                "chat_free_api_tiers":True,"plan_access":rights}) as (server,client,state):
+            cookie,profile,_=await login(server,client)
+            assert profile["plan_access"]["plan_code"]=="free"
+            assert "velia-pro" not in profile["models"] and "velia-quantum" not in profile["models"]
+            assert profile["pro_locked_reason"]=="plan_upgrade_required"
+            # The API identity, not a browser header, changes permissions.
+            async with client.get(server.make_url("/web-api/v1/session"),headers=headers(cookie,**{"X-Plan":"max"})) as r:
+                out=await r.json();assert "velia-pro" not in out["models"]
+            state["features"]["owner_console"]=True
+            state["features"]["plan_access"]={**rights,"owner":True,"actions":{"premium_models":True,"scheduled_tasks":True}}
+            async with client.get(server.make_url("/web-api/v1/session"),headers=headers(cookie)) as r:
+                out=await r.json();assert out["owner_console"] and out["plan_access"]["actions"]["premium_models"]
+                assert "velia-pro" in out["models"]
+    asyncio.run(scenario())

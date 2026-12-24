@@ -235,6 +235,7 @@ def create_app(config=None, *, check_identity=True, web_origin=None, guest_store
         return {"user_id": user["id"], "language": user.get("language", ""), "name": str(user.get("first_name") or "Аккаунт VELIA")[:120],
             "selected_model_inputs": features.get("chat_selected_model_inputs") is True,
             "owner_console": features.get("owner_console") is True,
+            "plan_access": features.get("plan_access") if isinstance(features.get("plan_access"),dict) else None,
             "quantum": features.get("chat_quantum") is True,
             "free_api": features.get("chat_free_api_tiers") is True,
             "background_tasks": features.get("chat_background_tasks") is True,
@@ -250,8 +251,12 @@ def create_app(config=None, *, check_identity=True, web_origin=None, guest_store
         return max(0, credits)
 
     async def authorize_model(token, model, *, files=False):
-        if model == QUANTUM_ID or files and model == "velia-flash":
+        if model in {QUANTUM_ID,"velia-pro"} or files and model == "velia-flash":
             identity = await authenticate(token)
+            if model in {QUANTUM_ID,"velia-pro"}:
+                rights=(identity or {}).get("plan_access") or {}
+                if rights.get("enforced") is True and (rights.get("actions") or {}).get("premium_models") is not True:
+                    return ("plan_upgrade_required",403) if rights.get("authoritative") else ("plan_access_unavailable",503)
             if files and (not identity or not identity.get("selected_model_inputs")):
                 return "selected_model_files_unavailable", 503
             if model == QUANTUM_ID and (not identity or not identity.get("quantum")):

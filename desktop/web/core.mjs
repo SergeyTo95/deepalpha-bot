@@ -189,6 +189,8 @@ export function apiError(code) {
   return (
     {
       unauthorized: "Войди в VELIA, чтобы продолжить.",
+      plan_upgrade_required: "Эта возможность доступна на более высоком тарифе. Посмотри тарифы в разделе Баланс.",
+      plan_access_unavailable: "Не удалось проверить текущий тариф. Попробуй немного позже.",
       background_tasks_unavailable: "Фоновые задачи сейчас недоступны. Отправь обычное сообщение.",
       autoloop_unavailable: 'Повторяющиеся поручения сейчас недоступны. Попробуй позже.',
       autoloop_project_required: 'Для этого поручения нужно выбрать подключённый GitHub-проект.',

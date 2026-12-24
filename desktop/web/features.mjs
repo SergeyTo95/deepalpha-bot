@@ -89,7 +89,7 @@ export async function featureRequest(path, {method = 'GET', data, file, digest, 
       if(result.error?.startsWith('pulse_')){const {pulseErrors}=await import('./pulse.mjs');throw Object.assign(new Error(pulseErrors[result.error]||'Не удалось сохранить изменение в Пульсе.'),{status:response.status});}
       const fileErrors = ['selected_model_files_unavailable','image_has_no_readable_text','document_has_no_readable_text','attachment_ocr_unavailable',
         'attachment_ocr_timeout','attachment_ocr_failed','document_ocr_too_many_pages'];
-      const error = new Error(fileErrors.includes(result.error) ? apiError(result.error)
+      const error = new Error([...fileErrors,'plan_upgrade_required','plan_access_unavailable'].includes(result.error) ? apiError(result.error)
         : messages[response.status] || 'Не удалось выполнить действие. Проверь введённые данные и повтори.');
       error.code = result.error; error.status = response.status; throw error;
     }
@@ -378,7 +378,7 @@ const SECTION_EXAMPLES = Object.freeze({
   memory: 'Сохрани то, что Велии стоит учитывать в будущем, например предпочтительный формат отчётов.',
   voice: 'Чтобы начать разговор, нажми микрофон в чате. Здесь можно настроить голос.',
 });
-export function setupFeatures({editSiteLanguage=()=>{},notebook,pulse,webPush,openPulseResource=()=>{},openMemorySource=()=>{},openSavedMiniApp=()=>{},previewFile=async()=>{},discussNote=()=>{},signedIn, openAuth, openIncomePlanner, toast, isBusy, voiceSettings, openConversation, prepareMedicalChat, openNutritionCenter, openTopic, prepareAgentixChat=()=>{}, prepareFigmaChat=()=>{}, prepareConnectionChat=()=>{}, missionClient=null,workModels=()=>[],collab,openLinkedChat,collectLocalHistory,closeInvite,secretaryAccount=()=>null,secretaryModel,tutorReminder,tutorLanguage,prepareMissionChat=()=>{}, remindMission,productEvent,taskState=()=>null, prepareTask=()=>{}, prepareTeamCommand=()=>{}, externalModelSettings=()=>{}, onUnauthorized = () => {}}) {
+export function setupFeatures({planAccess=()=>null,editSiteLanguage=()=>{},notebook,pulse,webPush,openPulseResource=()=>{},openMemorySource=()=>{},openSavedMiniApp=()=>{},previewFile=async()=>{},discussNote=()=>{},signedIn, openAuth, openIncomePlanner, toast, isBusy, voiceSettings, openConversation, prepareMedicalChat, openNutritionCenter, openTopic, prepareAgentixChat=()=>{}, prepareFigmaChat=()=>{}, prepareConnectionChat=()=>{}, missionClient=null,workModels=()=>[],collab,openLinkedChat,collectLocalHistory,closeInvite,secretaryAccount=()=>null,secretaryModel,tutorReminder,tutorLanguage,prepareMissionChat=()=>{}, remindMission,productEvent,taskState=()=>null, prepareTask=()=>{}, prepareTeamCommand=()=>{}, externalModelSettings=()=>{}, onUnauthorized = () => {}}) {
   const root = document.getElementById('feature-view'), nav = document.getElementById('feature-nav');
   let epoch = 0, section = null, controller = null, inlineBody = null, cleanup=()=>{};
   const close = () => {epoch++; cleanup();cleanup=()=>{};controller?.abort(); inlineBody?.remove(); inlineBody=null; root.replaceChildren(); root.hidden = true; section = null; nav.querySelectorAll('button').forEach(b=>b.removeAttribute('aria-current')); document.getElementById('conversation-scroll').hidden = false; document.querySelector('.composer-area').hidden = false;};
@@ -441,6 +441,8 @@ export function setupFeatures({editSiteLanguage=()=>{},notebook,pulse,webPush,op
   }
   let symptomEntries=[], medicalVisitRows=[];const visitNotes={goal:'',medications:'',questions:''};
   window.addEventListener('beforeunload',event=>{if(symptomEntries.length || Object.values(visitNotes).some(Boolean)){event.preventDefault();event.returnValue='';}});
+  const permits=(feature)=>{const rights=planAccess();return rights?.enforced!==true||rights.actions?.[feature]===true;};
+  function upgradeHint(parent,plan){parent.append(node('p','Эта возможность доступна с тарифа '+plan+'.','feature-notice'),button('Посмотреть тарифы',()=>open('balance')));}
   async function open(name, draft = {}) {
     if(name==='studio'){toast('Studio временно закрыта на техническое обслуживание.');return;}
     if (isBusy()) {toast('Дождись завершения ответа.'); return;}
@@ -924,18 +926,19 @@ export function setupFeatures({editSiteLanguage=()=>{},notebook,pulse,webPush,op
           if(['queued','running'].includes(run.status))actions(row,[['Остановить исследование',async()=>{await call(`research/runs/${run.id}/cancel`,{method:'POST',data:{}});await refreshRuns();}]]);
           progress.append(row);
         }
-        start.disabled=researchState.director?.enabled!==true || ['blocked','cancelled','completed'].includes(r.mission.status) || (data.runs || []).some(item=>['queued','running'].includes(item.status));
+        start.disabled=!permits('research_autonomy') || researchState.director?.enabled!==true || ['blocked','cancelled','completed'].includes(r.mission.status) || (data.runs || []).some(item=>['queued','running'].includes(item.status));
         if(!(data.runs || []).length)progress.append(node('p','Исследование ещё не запущено.'));
         return data.runs || [];
       };
       actions(card,[['Обновить прогресс',()=>update()]]);
       const depth=node('select');depth.setAttribute('aria-label','Глубина исследования');for(const [value,title] of [[1,'Краткое · 1 итерация'],[2,'Стандартное · 2 итерации'],[3,'Углублённое · 3 итерации']]){if(value>(researchState.director?.max_iterations || 2))continue;const option=node('option',title);option.value=String(value);depth.append(option);}depth.value=String(Math.min(2,researchState.director?.max_iterations || 2));card.append(depth);
       const start=button('Начать исследование',async()=>{await run(start,async()=>{await call(`research/missions/${m.id}/runs`,{method:'POST',data:{max_iterations:Number(depth.value)}});});await update().catch(e=>{progress.replaceChildren(node('p',e.message));start.disabled=true;});});
-      start.classList.add('feature-primary');start.disabled=true;card.append(start);
+      start.classList.add('feature-primary');start.disabled=true;card.append(start);if(!permits('research_autonomy'))upgradeHint(card,'Pro');
       card.append(node('p','Запуск включает поиск источников и анализ с выбранным лимитом итераций. Больше итераций может увеличить время и стоимость, но не гарантирует качество. Настроенный внешний AI-провайдер может списать оплату. Автоматический отчёт зависит от конфигурации; сохранённые отчёты доступны ниже.'));
       if(researchState.director?.enabled!==true)card.append(node('p','Автоматическое исследование отключено. Доступные ручные действия — ниже.'));
       const advanced=node('details',undefined,'research-details');advanced.append(node('summary','Источники и ручное управление'));card.append(advanced);
-      actions(advanced,[['Найти литературу',async()=>{const r=await call(`research/missions/${m.id}/literature`,{method:'POST',data:{query:m.goal,max_results:12}});out.replaceChildren(display(r.literature));}],['Синтез',async()=>{const r=await call(`research/missions/${m.id}/synthesize`,{method:'POST',data:{max_sources:12}});out.replaceChildren(display(r.synthesis));}],['Сформировать отчёт',async()=>{const r=await call(`research/missions/${m.id}/reports`,{method:'POST'});out.replaceChildren(renderResearchReport(r.report));}],...['sources','evidence-claims','claims','reports','scientific-alerts'].map((k,i)=>[['Источники','Доказательства','Утверждения','Отчёты','Уведомления'][i],async()=>{const r=await call(`research/missions/${m.id}/${k}`);if(k==='reports')out.replaceChildren(...(r.reports || []).map(renderResearchReport));else out.replaceChildren(display(r[k==='scientific-alerts'?'alerts':k.replaceAll('-','_')]));}])]);
+      actions(advanced,[['Найти литературу',async()=>{const r=await call(`research/missions/${m.id}/literature`,{method:'POST',data:{query:m.goal,max_results:12}});out.replaceChildren(display(r.literature));}],...(!permits('research_synthesis')?[]:[['Синтез',async()=>{const r=await call(`research/missions/${m.id}/synthesize`,{method:'POST',data:{max_sources:12}});out.replaceChildren(display(r.synthesis));}],['Сформировать отчёт',async()=>{const r=await call(`research/missions/${m.id}/reports`,{method:'POST'});out.replaceChildren(renderResearchReport(r.report));}]]),...['sources','evidence-claims','claims','reports','scientific-alerts'].map((k,i)=>[['Источники','Доказательства','Утверждения','Отчёты','Уведомления'][i],async()=>{const r=await call(`research/missions/${m.id}/${k}`);if(k==='reports')out.replaceChildren(...(r.reports || []).map(renderResearchReport));else out.replaceChildren(display(r[k==='scientific-alerts'?'alerts':k.replaceAll('-','_')]));}])]);
+      if(!permits('research_synthesis'))upgradeHint(advanced,'Plus');
       let timer, reportKey;
       const update=async()=>{
         clearTimeout(timer);
@@ -1019,7 +1022,8 @@ export function setupFeatures({editSiteLanguage=()=>{},notebook,pulse,webPush,op
           allowed_paths:data.allowed_paths.split('\n').map(x=>x.trim()).filter(Boolean),blocked_paths:[]}});
         await refresh();
       },{max_steps:5,max_files:5});
-    create.querySelector('[type=submit]').disabled=!readiness.worker_ready&&!(readiness.enabled&&readiness.coding_enabled);
+    create.querySelector('[type=submit]').disabled=!permits('it_autopilot')||!readiness.worker_ready&&!(readiness.enabled&&readiness.coding_enabled);
+    if(!permits('it_autopilot'))upgradeHint(body,'Pro');
     create.elements.allowed_paths.placeholder='Например: src/ или services/chat.py — по одному пути на строку';
     create.elements.allowed_paths.closest('label').append(node('small','Укажи конкретные папки или файлы. Остальной код останется вне разрешённой области.'));
     const advanced=node('details',undefined,'feature-advanced');advanced.append(node('summary','Дополнительные ограничения'));
@@ -1043,12 +1047,13 @@ export function setupFeatures({editSiteLanguage=()=>{},notebook,pulse,webPush,op
         const active=mission.status==='active';
         const toggle=button(active?'Приостановить':'Запустить очередь',()=>run(toggle,async()=>{
           await request(`developer/autopilot/missions/${id}/${active?'pause':'activate'}`,{method:'POST'});await refresh();
-        }));toggle.disabled=!active&&!readiness.worker_ready;controls.append(toggle);card.append(controls);
+        }));toggle.disabled=!active&&(!readiness.worker_ready||!permits('it_autopilot'));controls.append(toggle);card.append(controls);
         const taskForm=form([['instruction','Что нужно сделать','textarea']],'Добавить задачу',async data=>{
           if(!live())return;
           await request('developer/autopilot/missions/'+encodeURIComponent(id)+'/tasks',{method:'POST',data:{...data,priority:0,client_request_id:crypto.randomUUID()}});await refresh();
         });
         if(mountRoleDraft&&mission.status==='paused')mountRoleDraft(taskForm,{element:node,button,locale:uiLocale()});
+        taskForm.querySelector('[type=submit]').disabled=!permits('it_autopilot');
         card.append(taskForm);
         if(mountScreenshotTaskDraft&&mission.status==='paused')mountScreenshotTaskDraft(card,taskForm,{element:node,button,locale:uiLocale(),signal});
         const tasks=await request(`developer/autopilot/missions/${id}/tasks`);if(!live())return;
@@ -1168,7 +1173,8 @@ export function setupFeatures({editSiteLanguage=()=>{},notebook,pulse,webPush,op
     const recurrenceDraft=d=>({...d,weekdays:d.kind==='weekly'&&d.weekdays?.length?[d.weekday,...d.weekdays]:undefined,until:d.kind==='interval_hours'?'':d.until,exclude_dates:d.kind==='interval_hours'?'':d.exclude_dates});
     if(calendarConstraints)body.append(node('p','Время сохраняется по указанному часовому поясу. При переводе часов отсутствующее время пропускается, повторяющееся выполняется один раз. Если числа или пятого дня в месяце нет, месяц пропускается.','feature-help'));
     const calendarAvailable=templates.some(([key])=>key==='google.calendar.events.list');
-    if(draft.automation){
+    if(!permits('scheduled_tasks'))upgradeHint(body,'Plus');
+    if(permits('scheduled_tasks')&&draft.automation){
       const a=draft.automation,taskAvailable=templates.some(([key])=>key==='velia.tasks.list');
       const box=node('article',undefined,'feature-card');
       box.append(node('h3','Предложение расписания'),node('p','Это черновик. Сводка сохраняется в результатах расписания; ничего не отправляется и не меняется автоматически.'));
@@ -1190,11 +1196,11 @@ export function setupFeatures({editSiteLanguage=()=>{},notebook,pulse,webPush,op
         f.elements.kind.onchange=update;if(f.elements.monthlyMode)f.elements.monthlyMode.onchange=update;update();box.append(f);
       }else box.append(node('p','Ни один из выбранных источников нельзя использовать автоматически. Расписание не создано.','feature-empty'));
       body.append(box);
-    } else if(draft.secretaryCalendar&&!calendarAvailable) {
+    } else if(permits('scheduled_tasks')&&draft.secretaryCalendar&&!calendarAvailable) {
       body.append(node('p','Календарь недоступен для расписания. Проверь подключение Google в настройках.','feature-notice'),
         button('Открыть подключения',()=>open('plugins')));
     }
-    if(draft.automation){ /* reviewed natural-language form above */ }
+    if(!permits('scheduled_tasks')||draft.automation){ /* reviewed form or locked */ }
     else if(templates.length&&(!draft.secretaryCalendar||calendarAvailable)) {
       const f=form([['instruction','Название задачи'],['template','Что выполнять','select',templates],['notes','Описание черновика','textarea'],...cadenceFields(true)], 'Создать расписание',async d=>{
         const schedule=calendarScheduleSpec(recurrenceDraft(d),{calendarConstraints,monthly});
@@ -1210,7 +1216,7 @@ export function setupFeatures({editSiteLanguage=()=>{},notebook,pulse,webPush,op
     const detail=async(s,card)=>{
       const r=await call('agent/schedules/'+s.schedule_id),item=r.schedule;card.replaceChildren(node('h3',item.instruction),node('small',item.enabled?'Включено':'На паузе'),node('p',calendarScheduleLabel(item.schedule)+' · '+item.timezone),node('p','Следующий запуск: '+when(item.next_run_at,item.timezone)),node('p','Последний запуск: '+when(item.last_run_at,item.timezone)));
       if(item.error_code)card.append(node('p','Последний запуск завершился ошибкой: '+item.error_code,'feature-notice'));
-      actions(card,[[item.enabled?'Приостановить':'Включить',async()=>{await call(`agent/schedules/${s.schedule_id}/${item.enabled?'disable':'enable'}`,{method:'POST'});await refresh();}],['Обновить',()=>detail(s,card)],['Удалить расписание',async()=>{if(!confirm('Удалить расписание?'))return;await call('agent/schedules/'+s.schedule_id,{method:'DELETE'});await refresh();}]]);
+      actions(card,[...(item.enabled||permits('scheduled_tasks')?[[item.enabled?'Приостановить':'Включить',async()=>{await call(`agent/schedules/${s.schedule_id}/${item.enabled?'disable':'enable'}`,{method:'POST'});await refresh();}]]:[]),['Обновить',()=>detail(s,card)],['Удалить расписание',async()=>{if(!confirm('Удалить расписание?'))return;await call('agent/schedules/'+s.schedule_id,{method:'DELETE'});await refresh();}]]);
       if(item.last_job_id){const out=node('div');card.append(out);await jobView(item.last_job_id,out,item.timezone);}
     };
     async function jobView(id,out,timezone){const r=await call('agent/jobs/'+id),job=r.job;out.replaceChildren(node('h4','Последний результат'),node('p',statuses[job.status]||job.status));

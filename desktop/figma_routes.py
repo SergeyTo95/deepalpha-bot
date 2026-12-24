@@ -79,6 +79,11 @@ def setup_figma_routes(app, *, session_for, same_origin, json_response, connecto
                         bridge.disconnect(owner)
                     result = {"connected": False}
                 else:
+                    rights=getattr(session,"plan_access",None) or {}
+                    reads=getattr(bridge,"read_only_tools",None)
+                    if provider in {"google","shopify"} and reads is not None and rights.get("enforced") is True and (rights.get("actions") or {}).get("integrations_write") is not True:
+                        if not isinstance(data.get("name"),str) or data["name"] not in reads:
+                            return json_response({"ok":False,"error":"plan_upgrade_required"},403)
                     result = await bridge.call(owner, data)
                 return json_response({"ok": True, **result})
         except FigmaError as exc:

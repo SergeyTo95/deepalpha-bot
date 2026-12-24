@@ -155,6 +155,7 @@ class Session:
     quantum_native_tools: bool = False
     selected_model_inputs: bool = False
     owner_console: bool = False
+    plan_access: dict|None = None
     background_jobs: int = 0
     lock: asyncio.Lock = field(default_factory=asyncio.Lock)
 
@@ -269,6 +270,7 @@ def setup_web_routes(app, *, origin, upstream, authenticate, allowed, valid_sess
             session.quantum_native_tools = identity.get("quantum_native_tools") is True
             session.selected_model_inputs = identity.get("selected_model_inputs") is True
             session.owner_console = identity.get("owner_console") is True
+            session.plan_access = identity.get("plan_access")
             request[WEB_REFRESH_COOKIE] = cookie_credentials != (session.access, session.refresh)
         request[WEB_SESSION] = session
         return session
@@ -295,6 +297,8 @@ def setup_web_routes(app, *, origin, upstream, authenticate, allowed, valid_sess
         except AuthenticationUnavailable:
             credits = None
         site_locale = await profile_locale(web_locale, request, session.user_id)
+        rights=session.plan_access or {}
+        premium=rights.get("enforced") is not True or (rights.get("actions") or {}).get("premium_models") is True
         return {"ok": True, "account": account, "site_locale":site_locale, "history_cache_key": hmac.new(
                 os.environ["VELIA_WEB_SESSION_KEY"].encode(),
                 ("velia-local-history-v1:" + origin + ":" + str(session.user_id)).encode(),
@@ -304,15 +308,16 @@ def setup_web_routes(app, *, origin, upstream, authenticate, allowed, valid_sess
             **({"external_models": True} if external_store is not None else {}),
             "selected_model_inputs": session.selected_model_inputs,
             **({"owner_console": True} if session.owner_console else {}),
+            **({"plan_access":rights} if rights.get("enforced") is True else {}),
             **({"free_api_tiers": True} if session.free_api else {}),
             **({"background_tasks": True} if session.background_tasks and session.free_api else {}),
             **({"background_agent": True} if session.background_tasks and session.background_agent and session.free_api and browser_agent_run else {}),
             "browser_agent": browser_agent_run is not None,
             **({"quantum_attachments": session.quantum_attachments} if session.quantum else {}),
-            "pro_locked_reason": None if credits and credits > 0 else
-                "pro_tokens_required" if credits is not None else "token_balance_unavailable",
-            "models": ([MODEL_ID] if credits and credits > 0 else []) + ([FLASH_ID] if flash_enabled() else [])
-                + ([QUANTUM_ID] if session.quantum else [])}
+            "pro_locked_reason": ("plan_upgrade_required" if rights.get("authoritative") else "plan_access_unavailable") if not premium else
+                None if credits and credits > 0 else "pro_tokens_required" if credits is not None else "token_balance_unavailable",
+            "models": ([MODEL_ID] if premium and credits and credits > 0 else []) + ([FLASH_ID] if flash_enabled() else [])
+                + ([QUANTUM_ID] if premium and session.quantum else [])}
     async def current(request):
         try:
             session = await session_for(request)
@@ -380,6 +385,7 @@ def setup_web_routes(app, *, origin, upstream, authenticate, allowed, valid_sess
         session.quantum_native_tools = identity.get("quantum_native_tools") is True
         session.selected_model_inputs = identity.get("selected_model_inputs") is True
         session.owner_console = identity.get("owner_console") is True
+        session.plan_access = identity.get("plan_access")
         previous = decode(request)
         if previous:
             disconnect_connections(previous)
@@ -434,7 +440,7 @@ def setup_web_routes(app, *, origin, upstream, authenticate, allowed, valid_sess
                 if free_models.cloud_flash_configuration(agent=True, paid=True):
                     status, state = await upstream("GET", "/mobile-api/v1/economy/me", token=session.access)
                     forwarded[WEB_AGENT_PAID] = bool(status == 200 and state.get("ok") is True
-                        and free_models.active_paid_account(state.get("account")))
+                        and (session.owner_console or free_models.active_paid_account(state.get("account"))))
             elif request.path in {"/web-api/v1/map/plan", "/web-api/v1/finance/plan", "/web-api/v1/crm/plan", "/web-api/v1/meetings/plan", "/web-api/v1/memory/plan", "/web-api/v1/apps/plan", "/web-api/v1/missions/plan"}:
                 forwarded[WEB_FIGMA] = True
             elif request.path.startswith("/web-api/v1/connections/"):
@@ -463,7 +469,7 @@ def setup_web_routes(app, *, origin, upstream, authenticate, allowed, valid_sess
             return False
         try:
             status, state = await upstream("GET", "/mobile-api/v1/economy/me", token=session.access)
-            return status == 200 and state.get("ok") is True and free_models.active_paid_account(state.get("account"))
+            return status == 200 and state.get("ok") is True and (session.owner_console or free_models.active_paid_account(state.get("account")))
         except Exception:
             return False
 

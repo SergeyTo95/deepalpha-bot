@@ -459,7 +459,7 @@ async function openLinkedChat(link){
   if(!chat)throw Error('Этот локальный чат доступен на устройстве, где он был создан.');
   await openChat(chat);
 }
-const features = setupFeatures({editSiteLanguage:select=>mountLocalePicker(select,updateSiteLocale),collab,openLinkedChat,collectLocalHistory,closeInvite,
+const features = setupFeatures({planAccess:()=>profile?.plan_access,editSiteLanguage:select=>mountLocalePicker(select,updateSiteLocale),collab,openLinkedChat,collectLocalHistory,closeInvite,
 prepareTeamCommand:async ({command,edit})=>{
   if(busy)return;
   if(agentMode||model===EXTERNAL_MODEL||current()?.nutritionCenter){toast('Эти помощники доступны в обычном чате Велии.');return;}
@@ -709,6 +709,7 @@ function updateExternalModel(value) {
 function setModel(value) {
   if (busy || !MODELS[value] || (current()?.nutritionCenter && value===EXTERNAL_MODEL) || (!profile && value !== "velia-flash")
       || (value === EXTERNAL_MODEL && (!profile?.external_models || !externalModel))) return;
+  if (profile?.plan_access?.enforced && profile.plan_access.actions?.premium_models!==true && ['velia-quantum','velia-pro'].includes(value)) {toast(apiError('plan_upgrade_required'));return;}
   if (value === "velia-quantum" && selectedFiles.length && !wantsMeeting($('prompt').value,selectedFiles.map(item=>item.file)) && !profile?.quantum_attachments) { toast(apiError("quantum_attachments_unsupported")); return; }
   model = value;
   if (value !== EXTERNAL_MODEL) {
@@ -2111,9 +2112,14 @@ async function applyProfile(value) {
   missionHistoryReady=true;restoreTaskMessages();
   $("account-label").replaceChildren(document.createTextNode(value.name || "Аккаунт VELIA"));
   const small = document.createElement("small");
-  small.textContent = (Number.isInteger(value.credits) ? value.credits + " токенов · " : "") + (uiLocale()==='ru'?"Выйти из аккаунта":"Sign out");
+  const tier=value.plan_access?.enforced?(value.plan_access.owner?(uiLocale()==='ru'?'Владелец':'Owner'):({free:'Free',plus:'Plus',pro:'Pro',max:'Max'}[value.plan_access.plan_code]||'')):'';
+  small.textContent = (tier?tier+' · ':'') + (Number.isInteger(value.credits) ? value.credits + " токенов · " : "") + (uiLocale()==='ru'?"Выйти из аккаунта":"Sign out");
   $("account-label").append(small);
-  if (model !== EXTERNAL_MODEL && !value.models.includes(model)) toast("Выбранная модель сейчас недоступна. Выбери другую модель.");
+  if (model !== EXTERNAL_MODEL && !value.models.includes(model)) {
+    if(value.plan_access?.enforced && value.plan_access.actions?.premium_models!==true && ['velia-quantum','velia-pro'].includes(model)){
+      toast(apiError('plan_upgrade_required'));setModel('velia-flash');
+    } else toast("Выбранная модель сейчас недоступна. Выбери другую модель.");
+  }
   if (changed && value.external_models) {
     const owner = value.account;
     const active = currentId;
@@ -2129,7 +2135,8 @@ async function applyProfile(value) {
   $("pro-availability").textContent = value.pro_locked_reason ?
     apiError(value.pro_locked_reason) : "Доступен с токенами на балансе";
   $("quantum-availability").textContent = value.models.includes("velia-quantum") ?
-    (value.background_tasks ? "Задачи в фоне · можно продолжать разговор с Flash" : "Доступен в твоём аккаунте") : "Сейчас недоступен";
+    (value.background_tasks ? "Задачи в фоне · можно продолжать разговор с Flash" : "Доступен в твоём аккаунте") :
+    value.plan_access?.enforced&&value.plan_access.actions?.premium_models!==true ? "Доступен с Plus" : "Сейчас недоступен";
   if(value.background_tasks&&!value.pro_locked_reason)$("pro-availability").textContent += " · задачи в фоне";
   setModel(model);
   render();

@@ -22,7 +22,7 @@ ERRORS = {"conversation_not_found", "generation_in_progress", "flash_busy", "fla
     "idempotency_mode_mismatch", "user_daily_limit_exceeded", "global_daily_limit_exceeded"}
 ERRORS |= QUANTUM_ERRORS
 ERRORS |= {'autoloop_unavailable','autoloop_round_limit','autoloop_invalid_receipt','autoloop_execution_uncertain','autoloop_project_required','developer_superagent_unavailable'}
-ERRORS |= {'background_agent_unavailable','background_agent_context_too_long','background_agent_failed',
+ERRORS |= {'plan_upgrade_required','plan_access_unavailable','background_agent_unavailable','background_agent_context_too_long','background_agent_failed',
     'background_agent_interrupted','background_agent_invalid_plan','background_agent_review_failed'}
 ERRORS |= {free_models.error_code(code, mode) for code in QUANTUM_ERRORS for mode in ("flash", "pro")}
 LOG = logging.getLogger(__name__)
@@ -400,8 +400,12 @@ def setup_account_routes(app, *, session_for, same_origin, upstream, upstream_st
 
     async def background(request):
         session = request[ACCOUNT_SESSION]
-        if not session.free_api or not session.background_tasks:
-            return error("background_tasks_unavailable", 503)
+        rights=getattr(session,"plan_access",None) or {}
+        locked=rights.get("enforced") is True and (rights.get("actions") or {}).get("scheduled_tasks") is not True
+        if locked and request.method!="GET" and request.match_info.get("action")!="cancel":
+            return error("plan_upgrade_required",403)
+        if not session.free_api or not session.background_tasks and not locked:
+            return error("background_tasks_unavailable",503)
         job_id = request.match_info.get("job_id")
         if job_id and not ID.fullmatch(job_id):
             return error("background_task_not_found", 404)
@@ -461,8 +465,12 @@ def setup_account_routes(app, *, session_for, same_origin, upstream, upstream_st
     app.router.add_post("/web-api/v1/conversations/{conversation_id}/tasks",background)
     async def autoloop(request):
         session = request[ACCOUNT_SESSION]
-        if not session.free_api or not session.background_tasks:
-            return error('autoloop_unavailable', 503)
+        rights=getattr(session,"plan_access",None) or {}
+        locked=rights.get("enforced") is True and (rights.get("actions") or {}).get("scheduled_tasks") is not True
+        if locked and request.method!="GET" and request.match_info.get("action")!="disable":
+            return error("plan_upgrade_required",403)
+        if not session.free_api or not session.background_tasks and not locked:
+            return error("autoloop_unavailable",503)
         rid, action = request.match_info.get('rule_id'), request.match_info.get('action')
         if rid and not ID.fullmatch(rid):
             return error('autoloop_rule_not_found', 404)

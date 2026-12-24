@@ -30,11 +30,12 @@ const levels={standard:'Доступно',basic:'Базовый',full:'Полн�
 export function mountPlanDesign(root,catalog) {
   const plans=catalog?.plan_design;
   if(!Array.isArray(plans)||plans.length!==4||!['free','plus','pro','max'].every((key,i)=>
-    plans[i]?.plan_code===key&&plans[i]?.status==='preview'&&plans[i]?.enforced===false&&
+    plans[i]?.plan_code===key&&((plans[i]?.status==='preview'&&plans[i]?.enforced===false)||(plans[i]?.status==='active'&&plans[i]?.enforced===true))&&
     Object.keys(featureNames).every(id=>Object.hasOwn(levels,plans[i]?.features?.[id]))))return null;
   const details=element('details',undefined,'feature-card feature-advanced');
   details.append(element('summary','Сравнение возможностей тарифов'));
-  details.append(element('p','Новая система тарифов подготовлена. Пока действует текущий доступ: дробное списание и новый дневной бюджет ещё не включены.','field-hint'));
+  const active=plans.every(p=>p.enforced===true);
+  details.append(element('p',active?'Доступ по тарифам включён для Quantum / PRO, фоновых задач, расширенных исследований, IT-работ, записи Google / Shopify и новостного DeepAlpha. Остальные отличия и дробный бюджет внедряются отдельно.':'Новая система тарифов подготовлена. Пока действует текущий доступ: дробное списание и новый дневной бюджет ещё не включены.','field-hint'));
   const scroll=element('div');scroll.style.overflowX='auto';
   const table=element('table');table.style.minWidth='580px';table.style.width='100%';
   const head=element('thead'),header=element('tr');
@@ -47,7 +48,7 @@ export function mountPlanDesign(root,catalog) {
     body.append(row);
   }
   table.append(body);scroll.append(table);details.append(scroll);
-  details.append(element('p','Новый Free: до 5 токенов в сутки без накопления. Покупные и начисленные по оплаченной подписке остатки сохраняются; баланс компании отдельный.','field-hint'));
+  details.append(element('p','Планируемый Free: до 5 токенов в сутки без накопления. Покупные и начисленные по оплаченной подписке остатки сохраняются; баланс компании отдельный.','field-hint'));
   root.append(details);return details;
 }
 
