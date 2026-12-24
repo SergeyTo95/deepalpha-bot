@@ -6,6 +6,19 @@ const PLAN_USE = {
   max:'Самый большой месячный бюджет для частых объёмных задач.',
 };
 const integer = value => Number.isSafeInteger(value) && value>=0 ? value : null;
+const exact = value => typeof value==='string' && /^(0|[1-9][0-9]{0,11})\.[0-9]{2}$/.test(value) ? value : null;
+function meterView(account){
+  const m=account?.credit_meter;
+  if(m?.mode!=='flash_text_only')return null;
+  if(m.status==='unavailable')return {unavailable:true};
+  if(m.owner_exempt===true)return {owner:true};
+  if(m.enforced!==true)return null;
+  const paid=exact(m.paid_available_credits),remaining=exact(m.daily_remaining_credits),limit=exact(m.daily_limit_credits);
+  if(remaining!==null&&limit==='5.00'&&/^\d{4}-\d{2}-\d{2}$/.test(m.day_utc||'')&&Number(remaining)<=5)
+    return {remaining,limit,paid,day:m.day_utc};
+  if(m.paid_enforced===true&&paid!==null)return {paid};
+  return {unavailable:true};
+}
 const format = value => value===null ? '—' : new Intl.NumberFormat('ru-RU').format(value);
 function expiry(value) {
   if(typeof value!=='string' || !/^\d{4}-\d{2}-\d{2}T/.test(value))return null;
@@ -15,7 +28,8 @@ function expiry(value) {
 export function balanceOverview(account, usage, {now=Date.now()}={}) {
   const code=Object.hasOwn(PLANS,account?.plan_code)?account.plan_code:'free';
   const until=code==='free'?null:expiry(account?.subscription_until);
-  return {code,plan:PLANS[code],credits:format(integer(account?.credits)),
+  const meter=meterView(account);
+  return {code,plan:PLANS[code],meter,credits:meter?.paid??format(integer(account?.credits)),
     status:code==='free'?'Бесплатный доступ':until?(until.getTime()>now?'Доступ до '+new Intl.DateTimeFormat('ru-RU',{day:'numeric',month:'long',year:'numeric'}).format(until):'Период подписки завершён'):'Данные периода уточняются',
     messages:format(integer(usage?.user_messages)),hasUsage:integer(usage?.user_messages)!==null,
     hasBalance:integer(account?.credits)!==null};
@@ -39,6 +53,18 @@ export function mountBalanceOverview(root,{account=null,usage=null,now=Date.now(
     node('p',PLAN_USE[view.code],'balance-caption'));
   const link=node('a','Посмотреть тарифы ↓','balance-plan-link');link.href='#velia-memberships';plan.append(link);
   hero.append(amount,plan);section.append(hero);
+  if(view.meter){
+    const m=view.meter, card=node('article',undefined,'feature-card');
+    if(m.owner)card.append(node('p','Владелец: бюджет Flash не ограничивает аккаунт.'));
+    else if(m.unavailable)card.append(node('p','Не удалось проверить дробный баланс. Обнови раздел.'));
+    else if(m.remaining!==undefined)card.append(node('strong',m.remaining+' / '+m.limit+' токенов на сегодня'),
+      node('p','Дневной бюджет текстового Flash обновляется в 00:00 UTC, остаток не переносится. Покупные токены не расходуются из этого бюджета.'));
+    else card.append(node('strong','Дробное списание текстового Flash'),
+      node('p','Списание по измеренной стоимости успешного ответа. Неиспользованные покупные токены сохраняются.'));
+    if(!m.owner&&!m.unavailable)card.append(node('p','Другие инструменты пока используют прежние правила.','balance-caption'));
+    section.append(card);
+  }
+
   if(view.hasUsage) {
     const activity=node('article',undefined,'balance-activity');
     const value=node('div',undefined,'balance-activity-value');value.append(node('strong',view.messages),node('span','учтено ответов сегодня'));

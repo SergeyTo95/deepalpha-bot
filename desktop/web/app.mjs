@@ -706,12 +706,23 @@ function updateExternalModel(value) {
   else if (!busy) setModel(model);
   syncModelControls();
 }
+function updateFlashCreditNote(){
+  const note=$('flash-credit-note');if(!note)return;
+  const rights=profile?.plan_access;
+  const active=rights?.flash_text_meter===true&&rights?.authoritative===true&&model==='velia-flash'&&!agentMode&&!current()?.nutritionCenter&&!current()?.medicalNoSearch;
+  note.hidden=!active;
+  if(active){
+    const free=rights.plan_code==='free';
+    note.textContent=uiLocale()==='ru'?(free?' · Flash: дневной бюджет 5 токенов, по расходу':' · Flash: дробное списание по расходу'):(free?' · Flash: 5 daily credits, usage-based':' · Flash: usage-based fractional credits');
+  }
+}
 function setModel(value) {
   if (busy || !MODELS[value] || (current()?.nutritionCenter && value===EXTERNAL_MODEL) || (!profile && value !== "velia-flash")
       || (value === EXTERNAL_MODEL && (!profile?.external_models || !externalModel))) return;
   if (profile?.plan_access?.enforced && profile.plan_access.actions?.premium_models!==true && ['velia-quantum','velia-pro'].includes(value)) {toast(apiError('plan_upgrade_required'));return;}
   if (value === "velia-quantum" && selectedFiles.length && !wantsMeeting($('prompt').value,selectedFiles.map(item=>item.file)) && !profile?.quantum_attachments) { toast(apiError("quantum_attachments_unsupported")); return; }
   model = value;
+  updateFlashCreditNote();
   if (value !== EXTERNAL_MODEL) {
     lastVeliaModel = value;
     background.modelChanged(value);
@@ -1569,6 +1580,7 @@ function siteShortcutNode(link) {
   article.append(content);return article;
 }
 function render() {
+  updateFlashCreditNote();
   closeInvalidArtifact();
   restoreTaskMessages(false);
   mapViews.forEach(controller=>controller.abort());mapViews=[];

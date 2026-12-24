@@ -30,3 +30,11 @@ test('rendering allowlists fields and never inserts raw account or global server
     assert.match(rendered,/БАЛАНС VELIA/);for(const hidden of ['do-not-render-secret','global','777','<script>'])assert.equal(rendered.includes(hidden),false);
   } finally {globalThis.document=original;}
 });
+test('meter displays only trusted fractional text Flash status, not all-tool budget',()=>{
+ const credit_meter={mode:'flash_text_only',enforced:true,paid_enforced:false,daily_limit_credits:'5.00',daily_remaining_credits:'4.86',paid_available_credits:'10.66',day_utc:'2026-12-24'};
+ const view=balanceOverview({plan_code:'free',credits:10,credit_meter},null,{now});
+ assert.equal(view.credits,'10.66');assert.equal(view.meter.remaining,'4.86');
+ assert.equal(balanceOverview({credits:10,credit_meter:{...credit_meter,daily_remaining_credits:'6.00'}},null,{now}).meter.unavailable,true);
+ assert.equal(balanceOverview({plan_code:'pro',credits:10,credit_meter:{mode:'flash_text_only',enforced:true,paid_enforced:true,paid_available_credits:'10.66'}},null,{now}).credits,'10.66');
+ assert.equal(balanceOverview({plan_code:'free',credits:10,credit_meter:{...credit_meter,owner_exempt:true}},null,{now}).meter.owner,true);
+});

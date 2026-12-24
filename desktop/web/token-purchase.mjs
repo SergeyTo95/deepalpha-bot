@@ -35,7 +35,7 @@ export function mountPlanDesign(root,catalog) {
   const details=element('details',undefined,'feature-card feature-advanced');
   details.append(element('summary','Сравнение возможностей тарифов'));
   const active=plans.every(p=>p.enforced===true);
-  details.append(element('p',active?'Доступ по тарифам включён для Quantum / PRO, фоновых задач, расширенных исследований, IT-работ, записи Google / Shopify и новостного DeepAlpha. Остальные отличия и дробный бюджет внедряются отдельно.':'Новая система тарифов подготовлена. Пока действует текущий доступ: дробное списание и новый дневной бюджет ещё не включены.','field-hint'));
+  details.append(element('p',active?'Доступ по тарифам включён для Quantum / PRO, фоновых задач, расширенных исследований, IT-работ, записи Google / Shopify и новостного DeepAlpha. Остальные отличия внедряются отдельно; состояние дробного бюджета отображается ниже.':'Новая система тарифов подготовлена. Пока действует текущий доступ: дробное списание и новый дневной бюджет ещё не включены.','field-hint'));
   const scroll=element('div');scroll.style.overflowX='auto';
   const table=element('table');table.style.minWidth='580px';table.style.width='100%';
   const head=element('thead'),header=element('tr');
@@ -48,7 +48,8 @@ export function mountPlanDesign(root,catalog) {
     body.append(row);
   }
   table.append(body);scroll.append(table);details.append(scroll);
-  details.append(element('p','Планируемый Free: до 5 токенов в сутки без накопления. Покупные и начисленные по оплаченной подписке остатки сохраняются; баланс компании отдельный.','field-hint'));
+  const meter=plans[0].flash_text_daily_active===true;
+  details.append(element('p',(meter?'Текстовый Flash на Free: до 5 токенов в сутки без накопления. Остальные инструменты сохраняют прежние правила. ':'Планируемый Free: до 5 токенов в сутки без накопления. ')+'Покупные и начисленные по оплаченной подписке остатки сохраняются; баланс компании отдельный.','field-hint'));
   root.append(details);return details;
 }
 

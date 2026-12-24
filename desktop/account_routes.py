@@ -20,6 +20,7 @@ ERRORS = {"conversation_not_found", "generation_in_progress", "flash_busy", "fla
     "flash_daily_user_limit_exceeded", "flash_daily_global_limit_exceeded",
     "velia_chat_disabled", "pro_tokens_required", "token_balance_unavailable",
     "idempotency_mode_mismatch", "user_daily_limit_exceeded", "global_daily_limit_exceeded"}
+ERRORS |= {"daily_budget_exhausted","insufficient_credits","credit_meter_unavailable","credit_meter_unpriced_provider"}
 ERRORS |= QUANTUM_ERRORS
 ERRORS |= {'autoloop_unavailable','autoloop_round_limit','autoloop_invalid_receipt','autoloop_execution_uncertain','autoloop_project_required','developer_superagent_unavailable'}
 ERRORS |= {'plan_upgrade_required','plan_access_unavailable','background_agent_unavailable','background_agent_context_too_long','background_agent_failed',
