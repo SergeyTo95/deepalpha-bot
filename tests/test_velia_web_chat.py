@@ -1341,12 +1341,17 @@ def test_owner_console_uses_authoritative_identity_and_rejects_cross_site_post(m
             async with client.get(server.make_url("/admin/owner"),headers=headers(cookie,Authorization="Bearer forged")) as r:
                 assert r.status==404
             assert "owner_seen" not in state
+            async with client.get(server.make_url("/admin/owner/treasury-company"),headers=headers(cookie)) as r:
+                assert r.status==404
             state["features"]["owner_console"]=True
             async with client.get(server.make_url("/web-api/v1/session"),headers=headers(cookie)) as r:
                 assert (await r.json())["owner_console"] is True
             async with client.get(server.make_url("/admin/owner"),headers=headers(cookie,Authorization="Bearer forged")) as r:
                 assert r.status==200 and await r.text()=="owner console"
             assert state["owner_seen"]==("Bearer "+TOKEN,None)
+            async with client.get(server.make_url("/admin/owner/treasury-company"),headers=headers(cookie)) as r:
+                assert r.status==200 and "Отдельный источник" in await r.text()
+                assert r.headers["Cache-Control"]=="private, no-store"
             async with client.post(server.make_url("/admin/owner"),headers=headers(cookie,Origin="https://attacker.example"),data={"x":"1"}) as r:
                 assert r.status==403
             state["features"]["owner_console"]=False

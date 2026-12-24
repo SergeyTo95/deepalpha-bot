@@ -19,8 +19,41 @@ function element(tag, text, className) {
   return item;
 }
 
+const featureNames = {
+  chat:'Чат Flash',voice:'Голос',vision_documents:'Фото и документы',agent:'Agent',
+  medical_nutrition_finance:'Здоровье, диета и финансы',travel:'Путешествия',
+  integrations:'Интеграции',research_it:'Исследования и IT Studio',deepalpha:'DeepAlpha',
+  subchats_mini_agents:'Подчаты и мини-агенты',scheduled_tasks:'Задания по расписанию',quantum_pro:'Quantum / PRO',
+};
+const levels={standard:'Доступно',basic:'Базовый',full:'Полный',deep:'Глубокий',advanced:'Расширенный',
+  priority:'Приоритетный',credits:'За токены',unavailable:'—'};
+export function mountPlanDesign(root,catalog) {
+  const plans=catalog?.plan_design;
+  if(!Array.isArray(plans)||plans.length!==4||!['free','plus','pro','max'].every((key,i)=>
+    plans[i]?.plan_code===key&&plans[i]?.status==='preview'&&plans[i]?.enforced===false&&
+    Object.keys(featureNames).every(id=>Object.hasOwn(levels,plans[i]?.features?.[id]))))return null;
+  const details=element('details',undefined,'feature-card feature-advanced');
+  details.append(element('summary','Сравнение возможностей тарифов'));
+  details.append(element('p','Новая система тарифов подготовлена. Пока действует текущий доступ: дробное списание и новый дневной бюджет ещё не включены.','field-hint'));
+  const scroll=element('div');scroll.style.overflowX='auto';
+  const table=element('table');table.style.minWidth='580px';table.style.width='100%';
+  const head=element('thead'),header=element('tr');
+  for(const name of ['Возможности','Free','Plus','Pro','Max'])header.append(element('th',name));
+  head.append(header);table.append(head);
+  const body=element('tbody');
+  for(const [id,label] of Object.entries(featureNames)){
+    const row=element('tr');row.append(element('th',label));
+    for(const plan of plans)row.append(element('td',levels[plan.features[id]]));
+    body.append(row);
+  }
+  table.append(body);scroll.append(table);details.append(scroll);
+  details.append(element('p','Новый Free: до 5 токенов в сутки без накопления. Покупные и начисленные по оплаченной подписке остатки сохраняются; баланс компании отдельный.','field-hint'));
+  root.append(details);return details;
+}
+
 export function mountTokenPurchase(root, catalog, options={}) {
   mountSubscriptionPlans(root, options);
+  mountPlanDesign(root,catalog);
   const section = element('section', undefined, 'feature-card token-purchase');
   const title = element('h3', 'Купить токены');
   section.append(title, element('p', 'Токены VELIA — внутренний баланс для платных возможностей сервиса. Это не криптовалюта; обмен на деньги не предусмотрен.'));

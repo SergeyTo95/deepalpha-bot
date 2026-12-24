@@ -777,10 +777,10 @@ export function mountCompanyWorkspace(root,{account,currentAccount,signal,isCurr
    billing.append(el('h4','Компания · '+price+' в месяц'),
     el('p','До '+offer.seats+' участников; сейчас в команде: '+occupied_seats+'.'),
     el('p','Проекты, задачи, чат, календарь и отраслевые процессы не расходуют ИИ-кредиты.'),
-    el('p','Платные ИИ-действия тарифа будут использовать общий бюджет только этой компании. Личный баланс отдельно.','field-hint'));
+    el('p','Платные ИИ-действия тарифа будут использовать общий бюджет только этой компании. Личный баланс отдельно. Неиспользованный оплаченный остаток переносится при продлении.','field-hint'));
    if(starter.active)billing.append(el('p','Общий баланс: '+starter.available_credits+' кредитов.'),
      el('p','Период до: '+shownDate(new Date(starter.period_end*1000).toISOString(),zone),'field-hint'));
-   else billing.append(el('p','Подключение тарифа пока недоступно. Объём ИИ-кредитов определим по пилоту.','field-hint'));
+   else {billing.append(el('p','Подключение тарифа пока недоступно. Объём ИИ-кредитов определим по пилоту.','field-hint'));if(Number.isSafeInteger(starter.retained_credits)&&starter.retained_credits>0)billing.append(el('p','Сохранённый остаток: '+starter.retained_credits+' кредитов. Доступ после продления.','field-hint'));}
    if(occupied_seats>offer.seats)billing.append(el('p','Тариф рассчитан на команды до '+offer.seats+' человек. Текущие участники сохранят доступ.','field-hint'));
   }
 

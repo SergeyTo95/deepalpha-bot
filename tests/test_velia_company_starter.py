@@ -60,11 +60,29 @@ def test_starter_isolated_replay_seats_and_expiry(tmp_path):
     assert store.edit(owner,"Owner",first,"record.create",{"kind":"task","title":"Normal work"})["record"]
     assert store.view(owner,first)["starter"]["available_credits"]==3
     now[0]=end
+    assert store.view(owner,first)["starter"]["retained_credits"]==3
     with pytest.raises(MissionError,match="company_billing_inactive"):
         store.charge_starter(members[1],first,usage_ref="usage_after_month",credits=1)
     assert store.apply_verified_starter_period(first,**{**order,"receipt_ref":"invoice_renew_02",
           "period_start":end,"period_end":end+31*86400}) is True
-    assert store.view(owner,first)["starter"]["available_credits"]==10
+    assert store.view(owner,first)["starter"]["available_credits"]==13
     now[0]+=31*86400
     assert not store.view(owner,first)["starter"]["active"]
     assert store.view(owner,first)["records"][0]["title"]=="Normal work"
+
+
+def test_company_treasury_aggregates_without_decrypting_projects(tmp_path):
+    from desktop.company_treasury import summary
+    db=MissionStore(session_key="synthetic-treasury",sqlite_path=tmp_path/"treasury.sqlite3")
+    store=CompanyStore(db,"https://velyoncore.ai")
+    store.initialize();store.initialize_starter()
+    owner=store.account(7)
+    cid=store.create(owner,"Owner",{"name":"private fixture"})["company"]["id"]
+    now=int(store.clock())
+    store.apply_verified_starter_period(cid,owner_account=owner,receipt_ref="fixture_invoice_123",
+        expected_product="prod_company_test",provider_product="prod_company_test",paid_minor=1999,
+        currency="USD",period_start=now-1,period_end=now+30*86400-1,allowance=10)
+    store.charge_starter(owner,cid,usage_ref="fixture_usage_123",credits=3)
+    result=summary(db)
+    assert result=={"companies":1,"events":[("invoice",1,10,1),("usage",1,3,1)]}
+    assert "private fixture" not in str(result) and cid not in str(result)

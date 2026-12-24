@@ -334,8 +334,10 @@ class CompanyStore:
         if role not in EDIT:
             return None
         active = self.starter_active(doc)
+        retained=(doc.get("starter") or {}).get("available",0)
         view = {"active":active,"checkout_enabled":False,
-                "available_credits":doc["starter"]["available"] if active else None}
+                "available_credits":doc["starter"]["available"] if active else None,
+                "retained_credits":retained if not active else None}
         if role in ADMIN:
             view.update(offer=COMPANY_STARTER,occupied_seats=len(doc["members"]),
                         period_end=doc["starter"]["end"] if active else None)
@@ -371,7 +373,13 @@ class CompanyStore:
                 require(row and tuple(row)==(cid,period_start,allowance),"company_billing_conflict",409)
                 return False
             require(period_start>=(doc.get("starter") or {}).get("end",0),"company_billing_conflict",409)
-            doc["starter"] = {"start":period_start,"end":period_end,"available":allowance}
+            # Verified paid balances carry into the next verified period.
+            # The wallet remains isolated to this company and cannot be spent
+            # while the subscription is inactive.
+            retained=(doc.get("starter") or {}).get("available",0)
+            require(type(retained) is int and retained>=0 and retained+allowance<=1_000_000_000,
+                    "company_billing_balance",409)
+            doc["starter"] = {"start":period_start,"end":period_end,"available":retained+allowance}
             self.save(cur,doc)
             return True
 

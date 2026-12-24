@@ -212,7 +212,7 @@ export function mountSubscriptionPlans(root, {billing=null, account=null, billin
     controls.push(manage); section.append(manage);
   }
   controls.forEach(button=>initialDisabled.set(button,button.disabled));
-  section.append(element('p','Токены зачисляются после подтверждения платежа. При оформлении новой подписки итог и налоги видны на странице Creem.','field-hint'),
+  section.append(element('p','Токены зачисляются после подтверждения платежа. Неиспользованный платный остаток сохраняется при продлении, если платёж не был возвращён. При оформлении новой подписки итог и налоги видны на странице Creem.','field-hint'),
     element('p','Free остаётся доступным. Разовое пополнение токенов не меняет тариф подписки.','field-hint'));
   root.append(section);
   return section;

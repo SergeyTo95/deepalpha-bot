@@ -975,4 +975,6 @@ def setup_web_routes(app, *, origin, upstream, authenticate, allowed, valid_sess
     async def owner_session(request):
         session = await session_for(request)
         return session if session and session.owner_console else None
+    from desktop.company_treasury import setup_company_treasury
+    setup_company_treasury(app,store=workspace,owner_session=owner_session)
     return owner_session

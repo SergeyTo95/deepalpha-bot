@@ -1,10 +1,10 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {tokenPackages,mountTokenPurchase} from '../token-purchase.mjs';
+import {tokenPackages,mountTokenPurchase,mountPlanDesign} from '../token-purchase.mjs';
 import {CREEM_SUBSCRIPTIONS,paymentDestination} from '../subscription-plans.mjs';
 
 class Element {
-  constructor(tag) {this.tag=tag;this.children=[];this.textContent='';this.events={};this.attributes={};}
+  constructor(tag) {this.tag=tag;this.children=[];this.textContent='';this.events={};this.attributes={};this.style={};}
   append(...items) {this.children.push(...items);}
   setAttribute(name,value) {this.attributes[name]=value;}
   addEventListener(name,callback) {this.events[name]=callback;}
@@ -177,4 +177,17 @@ test('checkout failure is visible next to the clicked plan and button text recov
   const buy=all(card).find(n=>n.textContent==='Выбрать Plus');await buy.events.click();
   assert.equal(buy.textContent,'Выбрать Plus');assert.equal(buy.disabled,false);
   assert.ok(all(card).some(n=>n.textContent.includes('сохранённый заказ будет продолжен')));
+}));
+
+
+test('preview matrix cannot grant access, activate debits or alter payment buttons',()=>withUI(()=>{
+  const root=new Element('div');
+  const ids=['chat','voice','vision_documents','agent','medical_nutrition_finance','travel','integrations','research_it','deepalpha','subchats_mini_agents','scheduled_tasks','quantum_pro'];
+  const plans=['free','plus','pro','max'].map(plan_code=>({plan_code,status:'preview',enforced:false,
+    features:Object.fromEntries(ids.map(id=>[id,id==='quantum_pro'?'unavailable':'standard']))}));
+  assert.equal(mountPlanDesign(root,{plan_design:plans})?.tag,'details');
+  assert.ok(all(root).some(e=>e.textContent.includes('ещё не включены')));
+  assert.ok(all(root).some(e=>e.textContent.includes('остатки сохраняются')));
+  assert.equal(all(root).filter(e=>e.tag==='button').length,0);
+  assert.equal(mountPlanDesign(root,{plan_design:plans.map(p=>({...p,enforced:true}))}),null);
 }));
