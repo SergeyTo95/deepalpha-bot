@@ -100,7 +100,7 @@ def main():
         print("VELYON_STORAGE_SQL_REVIEW_REQUIRED path=" + path, flush=True)
     # Separate inventory for the next rollout: title readers may live outside
     # the message-table consumer list. Only source paths, never SQL or data.
-    for table in ("velia_conversations", "velia_background_chat", "velia_conversation_shares"):
+    for table in ("velia_conversations", "velia_background_chat", "velia_conversation_shares", "velia_chat_family_team"):
         paths = sorted({path for path, _ in inventory(root, re.compile(r"\b" + table + r"\b", re.I))})
         print("VELYON_STORAGE_AUX_AUDIT table=%s files=%d" % (table, len(paths)), flush=True)
         for path in paths:
