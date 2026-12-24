@@ -185,7 +185,34 @@ class BillingStore:
                     confirmed_at BIGINT NOT NULL, estimate_cents BIGINT NOT NULL, tax_included BOOLEAN NOT NULL,
                     credits BIGINT NOT NULL, transaction_id TEXT UNIQUE, paid_cents BIGINT,
                     revoked BIGINT NOT NULL DEFAULT 0, unrecovered BIGINT NOT NULL DEFAULT 0)''')
+                cur.execute("""CREATE TABLE IF NOT EXISTS velia_creem_treasury_receipts (
+                    transaction_id TEXT PRIMARY KEY, subscription_id TEXT NOT NULL,
+                    plan TEXT NOT NULL, kind TEXT NOT NULL, period_start BIGINT NOT NULL,
+                    period_end BIGINT NOT NULL, paid_cents BIGINT NOT NULL CHECK (paid_cents>0),
+                    refunded_cents BIGINT NOT NULL CHECK (refunded_cents>=0 AND refunded_cents<=paid_cents),
+                    first_seen BIGINT NOT NULL, last_seen BIGINT NOT NULL,
+                    amount_conflict BOOLEAN NOT NULL DEFAULT FALSE)""")
             self.ready = True
+
+    def record_treasury_receipt(self, cur, sub_id, tx, plan):
+        # Called only on authenticated, provider-verified invoice events.
+        # No payment credentials or customer identity are stored here.
+        paid = tx['amount_paid']
+        refunded = (paid if tx['status'] in {'refunded','chargeback'} else
+                    tx['refunded_amount'] if tx['status']=='partially_refunded' else 0)
+        now = int(self.clock())
+        self.execute(cur, """INSERT INTO velia_creem_treasury_receipts
+            (transaction_id,subscription_id,plan,kind,period_start,period_end,paid_cents,refunded_cents,first_seen,last_seen)
+            VALUES (?,?,?,?,?,?,?,?,?,?) ON CONFLICT(transaction_id) DO UPDATE SET
+            refunded_cents=CASE WHEN velia_creem_treasury_receipts.paid_cents=excluded.paid_cents
+                AND excluded.refunded_cents>velia_creem_treasury_receipts.refunded_cents
+                THEN excluded.refunded_cents ELSE velia_creem_treasury_receipts.refunded_cents END,
+            last_seen=excluded.last_seen,
+            amount_conflict=CASE WHEN velia_creem_treasury_receipts.paid_cents<>excluded.paid_cents
+                OR velia_creem_treasury_receipts.subscription_id<>excluded.subscription_id
+                THEN TRUE ELSE velia_creem_treasury_receipts.amount_conflict END""",
+            (tx['id'],sub_id,plan,'upgrade' if tx.get('_upgrade') else 'subscription',
+             tx['_start'],tx['_end'],paid,refunded,now,now))
 
     def lock_user(self, cur, user):
         self.execute(cur, 'SELECT user_id,token_balance,subscription_until FROM users WHERE user_id=?' +
@@ -385,6 +412,8 @@ class BillingStore:
                             WHERE id=? AND period_end=? AND status<>'canceled'
                             AND EXISTS (SELECT 1 FROM velia_creem_charges
                                 WHERE id=? AND revoked<credits)""", (sub_id,end,tx_id))
+            if transaction is not None:
+                self.record_treasury_receipt(cur, sub_id, transaction, transaction.get('_plan',order['plan']))
             self.refresh_access(cur, user, account)
             self.execute(cur, 'INSERT INTO velia_creem_deliveries(id,digest,received_at) VALUES (?,?,?)', (event_id, digest, int(self.clock())))
             return {'ok': True, 'credits_granted': granted}

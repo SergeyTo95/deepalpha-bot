@@ -17,10 +17,11 @@ from services.velia_mobile_commercial_service import commercial_state_for_user
 from services.velia_creem_billing import BillingStore
 from services import velia_owner_charts as charts
 from services import velia_owner_diagnostics as diagnostics
+from services import velia_treasurer as treasurer
 
 PREFIX = "/admin/owner"
 SECTIONS = {"overview":"Обзор", "charts":"Графики", "users":"Пользователи", "models":"Модели",
-            "payments":"Оплата", "product":"Разделы", "system":"Система", "diagnostics":"Диагностика", "audit":"Журнал"}
+            "payments":"Оплата", "treasury":"Казначей", "product":"Разделы", "system":"Система", "diagnostics":"Диагностика", "audit":"Журнал"}
 HEADERS = {"Cache-Control":"private, no-store", "Referrer-Policy":"no-referrer",
            "X-Content-Type-Options":"nosniff", "X-Frame-Options":"DENY",
            "Content-Security-Policy":"default-src 'none'; style-src 'unsafe-inline'; form-action 'self'; base-uri 'none'; frame-ancestors 'none'"}
@@ -56,13 +57,14 @@ SECTION_HELP = {
     "users": "Управление аккаунтами, балансами и блокировками",
     "models": "Конфигурация и фактическая работа моделей",
     "payments": "Сводка платёжных заявок и подтверждений",
+    "treasury": "Контроль расхода токенов, подписок, оплат и расхождений. Только чтение.",
     "product": "Активность в разделах VELIA",
     "system": "Доступность базы и информация о релизе",
     "diagnostics": "Ошибки, задержки и маршруты ответов",
     "audit": "История административных действий",
 }
 NAV_GROUPS = (
-    ("Аналитика", ("overview", "charts")),
+    ("Аналитика", ("overview", "charts", "treasury")),
     ("Управление", ("users", "models", "payments", "product")),
     ("Инфраструктура", ("system", "diagnostics", "audit")),
 )
@@ -71,6 +73,7 @@ NAV_ICONS = {
     "charts": '<path d="M3 3v18h18M7 17l4-5 4 2 5-8"/>',
     "users": '<circle cx="9" cy="8" r="3"/><path d="M3 20v-2a6 6 0 0 1 12 0v2M17 5a3 3 0 0 1 0 6m4 9v-2a5 5 0 0 0-3-4"/>',
     "models": '<rect x="6" y="6" width="12" height="12" rx="3"/><path d="M9 3v3m6-3v3M9 18v3m6-3v3M3 9h3m-3 6h3m12-6h3m-3 6h3"/><rect x="10" y="10" width="4" height="4"/>',
+    "treasury": '<path d="M3 8h18v12H3zM3 8l9-5 9 5M7 12v5m5-5v5m5-5v5"/>',
     "payments": '<rect x="3" y="5" width="18" height="14" rx="3"/><path d="M3 10h18M7 15h4"/>',
     "product": '<path d="M12 3l9 5-9 5-9-5 9-5zm-9 9 9 5 9-5m-18 4 9 5 9-5"/>',
     "system": '<rect x="3" y="3" width="18" height="7" rx="2"/><rect x="3" y="14" width="18" height="7" rx="2"/><path d="M7 6.5h.01M7 17.5h.01M12 7h5m-5 11h5"/>',
@@ -154,6 +157,7 @@ def overview():
              ("users","Аккаунты","Поиск, баланс, статус"),
              ("models","Модели","Маршруты и телеметрия"),
              ("payments","Платежи","Заявки и суммы"),
+             ("treasury","Казначей","Расходы, токены, подписки"),
              ("diagnostics","Диагностика","Задержки и ошибки"),
              ("system","Система","База и релиз"))
     quick = "".join(f"<a class='quick-link' href='{PREFIX}/{key}'>{icon(key)}<span><b>{e(title)}</b><small>{e(hint)}</small></span></a>" for key,title,hint in links)
@@ -252,6 +256,59 @@ def payments():
 
 
 
+
+def treasury():
+    report=treasurer.refresh()
+    data=report["sources"]
+    def money_cents(value):
+        return None if value is None else f"{value/100:.2f}"
+    def credit_units(value):
+        return None if value is None else f"{value/100:.2f}"
+    def usd(value):
+        return None if value is None else f"{value:.6f}"
+    def rows(name, convert):
+        value=data.get(name)
+        return "<p>Источник недоступен.</p>" if value is None else convert(value)
+    alert_html="".join("<p class='tip'>"+e(message)+"</p>" for _,message in report["alerts"])
+    usage=data.get("usage")
+    shadow=None if usage is None else sum((r[4] or 0) for r in usage if r[1]=="shadow" and r[3]) if any(r[1]=="shadow" and r[3] for r in usage) else None
+    plans=data.get("subscriptions")
+    invoices=data.get("invoices")
+    paid=None if invoices is None or not any(r[3] is not None for r in invoices) else sum(r[3] or 0 for r in invoices)
+    refunded=None if paid is None else sum(r[4] or 0 for r in invoices)
+    wallets=data.get("wallet")
+    units=None if wallets is None or not wallets else wallets[0][1]
+    result=("<p>Казначей работает без нейросети, каждые 10 минут сверяет агрегаты и предупреждает о расхождениях. Обновлено: "+e(report["checked_at"])+"</p>"
+        +"<div class='grid'>"+card("Счета Creem · USD",money_cents(paid),"Проверено за 30 дней, не банковские зачисления")
+        +card("Возвраты Creem · USD",money_cents(refunded),"По проверенным счетам")
+        +card("Расход ИИ · USD",usd(shadow),"Теневой учёт; охват ниже")
+        +card("Активные подписки Creem",None if plans is None else sum(r[1] for r in plans),"По планам, не общий уникальный итог всех каналов")
+        +card("Общий целый остаток",units,"Общая БД VELIA/DeepAlpha, не только купленные токены")
+        +card("Режим","Наблюдение","Нет новых списаний")+"</div>")
+    result+="<h2>Контроль</h2>"+(alert_html or "<p>По доступным источникам исключений не обнаружено.</p>")
+    result+="<h2>Стоимость и токены · 30 дней</h2>"+rows("usage",lambda value:table(
+        ["Действие","Кошелёк","Операций","Есть цена","USD","Токены","Ожидают","Без цены"],
+        [(e(r[0]),e(r[1]),e(r[2]),e(r[3]),e(usd(r[4])),e(credit_units(r[5])),e(r[7]),e(r[8])) for r in value]))
+    result+="<p>Shadow показывает расчётные, а не списанные токены. Отсутствующий расход не считается нулём. Данные отдельных сервисов ещё не объединены.</p>"
+    result+="<h2>Подписки Creem</h2>"+rows("subscriptions",lambda value:table(
+        ["Тариф","Активные аккаунты","Просрочено","Отменено"],[tuple(e(x) for x in r) for r in value]))
+    result+="<h2>Заказы Creem · 30 дней</h2>"+rows("orders",lambda value:table(
+        ["Тариф","Попытки оформления","Оплачено","Открытые"],[tuple(e(x) for x in r) for r in value]))
+    result+="<h2>Проверенные счета Creem · 30 дней</h2>"+rows("invoices",lambda value:table(
+        ["Тариф","Тип","Счета","Оплачено USD","Возврат USD","Расхождения"],
+        [(e(r[0]),e(r[1]),e(r[2]),e(money_cents(r[3])),e(money_cents(r[4])),e(r[5])) for r in value]))
+    result+="<p>Новые проверенные счета учитываются с запуска Казначея; исторические суммы без подтверждённого счёта не оцениваются. Налоги, комиссии, инфраструктура и банковские выплаты не вычтены.</p>"
+    result+="<h2>Начисленные и отозванные токены Creem</h2>"+rows("subscription_credits",lambda value:table(
+        ["Периоды","Начисления","Отозвано"],[tuple(e(x) for x in r) for r in value]))
+    result+="<h2>Платёжные заявки · 30 дней</h2>"+rows("crypto",lambda value:table(
+        ["Канал","Заявки","Подтверждено","Ожидаемая сумма USD","Начислено токенов","Просрочено"],[tuple(e(x) for x in r) for r in value]))
+    result+="<h2>Мобильные и другие коммерческие начисления</h2>"+rows("mobile",lambda value:table(
+        ["Канал","Тип","Записи","Начислено токенов"],[tuple(e(x) for x in r) for r in value]))
+    result+=rows("mobile_plans",lambda value:table(["Тариф","Источник","Активные записи"],[tuple(e(x) for x in r) for r in value]))
+    result+="<p>Источники не суммируются без сверки: возможны пересекающиеся подписки. Компания имеет отдельный кошелёк: <a href='/admin/owner/treasury-company'>отчёт по компаниям</a>. Казначей не меняет баланс, не оформляет платежи и не читает личные сообщения.</p>"
+    return result
+
+
 # Static allowlist: no query can choose its own table/columns and no content is read.
 PRODUCT_METRICS = (
     ("Чаты (не удалённые)", "velia_conversations", "WHERE deleted_at IS NULL"),
@@ -305,6 +362,9 @@ def audit():
 
 
 def setup_owner_console(app):
+    # In-memory, read-only monitor; disabled for synthetic test apps unless explicitly enabled.
+    if os.getenv("VELIA_TREASURER_ENABLED","").strip().lower() in {"1","true","yes"}:
+        app.cleanup_ctx.append(treasurer.monitor)
     async def view(request):
         auth = await identity(request)
         if not auth:
@@ -312,7 +372,7 @@ def setup_owner_console(app):
         owner,key = auth
         section=request.match_info.get("section","overview")
         views={"overview":overview,"charts":lambda:charts.render(request.query.get("days")),"users":lambda:users(request.query.get("q","")[:120],max(0,min(100000,int(request.query.get("offset","0")))),key,owner),
-            "models":lambda:models(key),"payments":payments,"product":product,"system":system,"diagnostics":lambda:diagnostics.render(request.query.get("hours")),"audit":audit}
+            "models":lambda:models(key),"payments":payments,"treasury":treasury,"product":product,"system":system,"diagnostics":lambda:diagnostics.render(request.query.get("hours")),"audit":audit}
         if section not in views:
             raise web.HTTPNotFound(headers=HEADERS)
         try:

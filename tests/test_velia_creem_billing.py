@@ -786,3 +786,31 @@ def test_actual_subscription_blocks_future_checkout_requests_even_with_old_order
     for plan in PLANS:
         with pytest.raises(BillingError,match='subscription_exists'):service.checkout(7,plan,str(uuid.uuid4()))
     assert len(service.api.posts)==before and balance(connect)[0]==1300
+
+
+def test_treasury_receipts_confirmed_rollover_and_out_of_order_refunds(billing):
+    service, connect = billing
+    purchase(service)
+    deliver(service)
+    deliver(service,event="evt_repeat_verified_receipt")
+    with connect() as conn:
+        assert conn.execute("SELECT COUNT(*),SUM(paid_cents),SUM(refunded_cents) FROM velia_creem_treasury_receipts").fetchone()==(1,1499,0)
+    # Spending some credits cannot cause renewal to replace the remaining balance.
+    with connect() as conn:
+        conn.execute("UPDATE users SET token_balance=1100 WHERE user_id=7")
+    tx = deepcopy(service.api.values[('transactions','tran_example')])
+    tx.update(id='tran_renewal',period_start=(NOW+30*86400)*1000,period_end=(NOW+60*86400)*1000)
+    service.api.values[('transactions','tran_renewal')]=tx
+    service.api.values[('subscriptions','sub_example')].update(
+        updated_at=iso(NOW+1),current_period_end_date=iso(NOW+60*86400),last_transaction_id='tran_renewal')
+    deliver(service,event='evt_renewal_receipt',obj={'id':'sub_example','last_transaction_id':'tran_renewal'})
+    assert balance(connect)[0] == 2300
+    with connect() as conn:
+        assert conn.execute("SELECT COUNT(*),SUM(paid_cents) FROM velia_creem_treasury_receipts").fetchone()==(2,2998)
+    original=service.api.values[('transactions','tran_example')]
+    original.update(status='partially_refunded',refunded_amount=500)
+    # Reuse provider-verified refund processing, including real reference lookup.
+    deliver(service,kind='refund.created',event='evt_treasury_partial',
+            obj={'subscription':'sub_example','transaction':'tran_example','mode':'prod'})
+    with connect() as conn:
+        assert conn.execute("SELECT refunded_cents FROM velia_creem_treasury_receipts WHERE transaction_id='tran_example'").fetchone()==(500,)

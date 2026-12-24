@@ -8,6 +8,7 @@ def test_only_configured_owner_can_access_dashboard_and_mutate(monkeypatch):
     monkeypatch.setenv("ADMIN_ID","7")
     monkeypatch.setattr(owner,"authenticate_access_token",lambda t:{"user_id":7 if t=="owner" else 8} if t in {"owner","other"} else None)
     monkeypatch.setattr(owner,"overview",lambda:"private dashboard")
+    monkeypatch.setattr(owner,"treasury",lambda:"private treasury")
     monkeypatch.setattr(owner.charts,"render",lambda days:"private charts")
     balance=MagicMock(return_value=True);monkeypatch.setattr(owner,"set_balance",balance)
     async def scenario():
@@ -24,6 +25,11 @@ def test_only_configured_owner_can_access_dashboard_and_mutate(monkeypatch):
                 assert r.status==200 and "private charts" in await r.text()
             async with client.get(server.make_url("/admin/owner/charts"),headers={"Authorization":"Bearer other"}) as r:
                 assert r.status==404
+            for h in ({},{"Authorization":"Bearer other"}):
+                async with client.get(server.make_url("/admin/owner/treasury"),headers=h) as r:
+                    assert r.status==404 and "private treasury" not in await r.text()
+            async with client.get(server.make_url("/admin/owner/treasury"),headers=headers) as r:
+                assert r.status==200 and "private treasury" in await r.text()
             form={"_csrf":owner.csrf("owner"),"confirmed":"yes","amount":"120","expected":"100"}
             for h,f in (({"Authorization":"Bearer other"},form),(headers,{**form,"_csrf":"guess"}),(headers,{**form,"confirmed":"no"})):
                 async with client.post(server.make_url("/admin/owner/users/8/balance"),headers=h,data=f,allow_redirects=False) as r:

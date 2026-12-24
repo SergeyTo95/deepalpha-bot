@@ -199,3 +199,26 @@ def test_shadow_never_debits_and_replay_is_immutable(database,monkeypatch):
             assert paid_units(cur,101)==300
             assert meter.daily_balance(cur,101)["remaining_units"]==500
     conn.close()
+
+
+def test_treasurer_uses_native_postgres_read_only(database):
+    if not os.getenv("VELIA_METER_TEST_DATABASE_URL"):
+        pytest.skip("Native PostgreSQL aggregate test runs in Railway CI")
+    from services import velia_treasurer
+    conn=database()
+    with conn:
+        with conn.cursor() as cur:
+            meter.record_shadow(cur,101,"synthetic-usage-001","flash",success=True,cost_usd="0.0003234")
+            meter.record_shadow(cur,102,"synthetic-usage-002","flash",success=True,cost_usd=None)
+    conn.close()
+    def connect():
+        c=database()
+        c.commit()  # preserve session-local search_path across read-only rollbacks
+        return c
+    report=velia_treasurer.snapshot(connect)
+    rows=report["sources"]["usage"]
+    assert len(rows)==1 and rows[0][:4]==("flash","shadow",2,1)
+    assert rows[0][4]==Decimal("0.0003234") and rows[0][5]==14 and rows[0][8]==1
+    assert report["sources"]["wallet"]==[(2,8,0)]
+    assert report["sources"]["invoices"] is None
+    assert "unpriced" in {code for code,_ in report["alerts"]}

@@ -50,7 +50,8 @@ def setup_velia_mobile_commercial_routes(app: web.Application, mobile_routes_mod
         auth = require_auth(request)
         if not auth:
             return _json_response({"ok": False, "error": "unauthorized"}, status=401)
-        return _json_response(mobile_catalog())
+        from services.velia_plan_policy import catalog
+        return _json_response({**mobile_catalog(), "plan_design":catalog()})
 
     async def handle_account(request: web.Request) -> web.Response:
         if not api_available():
@@ -65,6 +66,8 @@ def setup_velia_mobile_commercial_routes(app: web.Application, mobile_routes_mod
             account = result['account']
             if (RANK.get(creem['plan_code'], 0), epoch_or_zero(creem['subscription_until'])) > (RANK.get(account['plan_code'], 0), epoch_or_zero(account['subscription_until'])):
                 account.update(plan_code=creem['plan_code'], subscription_until=creem['subscription_until'], source='creem')
+            from services.velia_plan_policy import design
+            account["plan_design"] = design(account.get("plan_code"))
             from services import velia_credit_meter as meter
             if account.get("plan_code") == "free" and meter.shadow_enabled():
                 try:
