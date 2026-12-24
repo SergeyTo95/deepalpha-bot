@@ -222,3 +222,41 @@ def test_treasurer_uses_native_postgres_read_only(database):
     assert report["sources"]["wallet"]==[(2,8,0)]
     assert report["sources"]["invoices"] is None
     assert "unpriced" in {code for code,_ in report["alerts"]}
+
+
+def test_treasury_income_native_postgres_matches_only_finalized_sales(database):
+    if not os.getenv("VELIA_METER_TEST_DATABASE_URL"):
+        pytest.skip("Native PostgreSQL aggregate test runs in Railway CI")
+    from services import velia_treasury_income as income
+    from datetime import datetime,timezone
+    conn=database()
+    with conn:
+        with conn.cursor() as cur:
+            cur.execute("""CREATE TABLE velia_payment_intents(id integer PRIMARY KEY, asset text, channel text,
+                status text,network text,deposit_address text,expected_amount_atomic numeric,asset_decimals int)""")
+            cur.execute("""CREATE TABLE velia_payment_transactions(intent_id int,network text,asset text,
+                finality text,confirmed_at timestamp,confirmations int,recipient_address text,amount_atomic numeric,detected_at timestamp)""")
+            cur.execute("INSERT INTO velia_payment_intents VALUES(1,'USDT','crypto','fulfilled','tron','fixture',10390000,6)")
+            cur.execute("""INSERT INTO velia_payment_transactions VALUES
+                (1,'tron','USDT','finalized',NOW(),1,'fixture',10390000,NOW()),
+                (1,'tron','USDT','detected',NOW(),1,'fixture',10390000,NOW()),
+                (1,'tron','USDT','finalized',NOW(),1,'wrong',10390000,NOW()),
+                (NULL,'tron','USDT','finalized',NULL,1,'fixture',1200000,NOW())""")
+            cur.execute("""CREATE TABLE velia_creem_treasury_receipts(paid_cents bigint,refunded_cents bigint,
+                amount_conflict boolean,first_seen bigint)""")
+            cur.execute("INSERT INTO velia_creem_treasury_receipts VALUES(1499,100,false,EXTRACT(EPOCH FROM NOW())::bigint)")
+            meter.record_shadow(cur,101,"synthetic-cost-fixture","flash",success=True,cost_usd="0.0003234")
+    conn.close()
+    def connect():
+        c=database();c.commit();return c
+    r=income.report("today",connect)
+    assert r["usdt_count"]==1 and r["usdt"]==Decimal("10.39")
+    assert r["unmatched"]==1 and r["nominal_gross_usd"]==Decimal("25.38")
+    assert r["refund_usd"]==Decimal("1") and r["model_cost_usd"]==Decimal("0.0003234")
+    day=datetime.now(timezone.utc).date()
+    assert income.record_day(7,day,0,(1499,1039,0,100,50,20,40,10),connect=connect)
+    assert not income.record_day(7,day,0,(1499,1039,0,100,50,20,40,10),connect=connect)
+    assert income.report("today",connect)["reconciled_net_cents"]==2318
+    assert income.record_day(7,day,1,(1499,1039,0,100,50,20,40,20),connect=connect)
+    updated=income.report("today",connect)
+    assert updated["verified_days"]==1 and updated["reconciled_net_cents"]==2308

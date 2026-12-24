@@ -9,6 +9,7 @@ def test_only_configured_owner_can_access_dashboard_and_mutate(monkeypatch):
     monkeypatch.setattr(owner,"authenticate_access_token",lambda t:{"user_id":7 if t=="owner" else 8} if t in {"owner","other"} else None)
     monkeypatch.setattr(owner,"overview",lambda:"private dashboard")
     monkeypatch.setattr(owner,"treasury",lambda:"private treasury")
+    monkeypatch.setattr(owner,"treasury_income_panel",lambda *a:"private income")
     monkeypatch.setattr(owner.charts,"render",lambda days:"private charts")
     balance=MagicMock(return_value=True);monkeypatch.setattr(owner,"set_balance",balance)
     async def scenario():
@@ -119,3 +120,29 @@ def test_owner_empty_search_and_pagination(monkeypatch):
     monkeypatch.setattr(owner.control,"list_users",lambda **kwargs:{"total":26,"items":[{"user_id":8,"token_balance":0}]})
     last=owner.users("",25,"csrf",7)
     assert "26–26 из 26" in last and "class='disabled'>Далее" in last
+
+
+def test_treasury_reconciliation_owner_csrf_and_exact_amounts(monkeypatch):
+    from datetime import datetime,timezone
+    from services import velia_treasury_income as income
+    monkeypatch.setenv("ADMIN_ID","7")
+    monkeypatch.setattr(owner,"authenticate_access_token",lambda t:{"user_id":7 if t=="owner" else 8} if t in {"owner","other"} else None)
+    record=MagicMock(return_value=True);monkeypatch.setattr(income,"record_day",record)
+    now=datetime.now(timezone.utc).date().isoformat()
+    async def scenario():
+        app=web.Application();owner.setup_owner_console(app)
+        async with TestServer(app) as server,ClientSession() as client:
+            url=server.make_url("/admin/owner/treasury/reconcile")
+            form={**{field:"0.00" for field in income.FIELDS},"card":"10.39","day":now,"expected":"0",
+                  "confirmed":"yes","_csrf":owner.csrf("owner"),"period":"today"}
+            for headers,body,status in (
+                ({},form,404),({"Authorization":"Bearer other"},form,404),
+                ({"Authorization":"Bearer owner"},{**form,"_csrf":"bad"},403),
+                ({"Authorization":"Bearer owner"},{**form,"confirmed":"no"},403),
+                ({"Authorization":"Bearer owner"},{**form,"ai":"-1"},400)):
+                async with client.post(url,headers=headers,data=body,allow_redirects=False) as r: assert r.status==status
+            record.assert_not_called()
+            async with client.post(url,headers={"Authorization":"Bearer owner"},data=form,allow_redirects=False) as r:
+                assert r.status==303 and "period=today" in r.headers["Location"]
+            assert record.call_args.args[0]==7 and record.call_args.args[3][0]==1039
+    asyncio.run(scenario())

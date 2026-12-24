@@ -18,6 +18,7 @@ from services.velia_creem_billing import BillingStore
 from services import velia_owner_charts as charts
 from services import velia_owner_diagnostics as diagnostics
 from services import velia_treasurer as treasurer
+from services import velia_treasury_income as income
 
 PREFIX = "/admin/owner"
 SECTIONS = {"overview":"Обзор", "charts":"Графики", "users":"Пользователи", "models":"Модели",
@@ -57,7 +58,7 @@ SECTION_HELP = {
     "users": "Управление аккаунтами, балансами и блокировками",
     "models": "Конфигурация и фактическая работа моделей",
     "payments": "Сводка платёжных заявок и подтверждений",
-    "treasury": "Контроль расхода токенов, подписок, оплат и расхождений. Только чтение.",
+    "treasury": "Поступления, расходы, токены и финансовая сверка. Казначей сам не переводит деньги.",
     "product": "Активность в разделах VELIA",
     "system": "Доступность базы и информация о релизе",
     "diagnostics": "Ошибки, задержки и маршруты ответов",
@@ -257,6 +258,74 @@ def payments():
 
 
 
+
+def treasury_income_panel(period,key,selected_day):
+    from decimal import Decimal
+    from datetime import datetime,timezone
+    period=period if period in income.PERIODS else "30"
+    try:
+        report=income.report(period)
+    except Exception:
+        return "<h2>Доходы и расходы</h2><p>Финансовый источник временно недоступен.</p>"
+    def amount(value,precision=2):
+        return None if value is None else f"{Decimal(value):,.{precision}f}".replace(","," ")
+    def cent_amount(value):
+        return None if value is None else amount(Decimal(value)/100)
+    periods="<div class='periods'>"+"".join(
+        f"<a class='period{' selected' if period==code else ''}' href='{PREFIX}/treasury?period={code}'>{e(label)}</a>"
+        for code,label in (("today","Сегодня"),("7","7 дней"),("30","30 дней"),("all","Всё время")))+"</div>"
+    reconciled=report["reconciled_net_cents"] if report["complete"] else None
+    result=("<h2>Доходы и расходы</h2>"+periods+
+        "<p>Период UTC. Оплаты учтены по времени подтверждения в системе, а не поступления на банковский счёт.</p><div class='grid'>"+
+        card("Оплаты Creem · USD",amount(report["card_usd"]),f"Проверенные счета: {e(report['card_count'])}; не банковские выплаты")+
+        card("Получено USDT",amount(report["usdt"],6),f"Привязанные финализированные переводы: {e(report['usdt_count'])}")+
+        card("Учтённый общий оборот · USD",amount(report["nominal_gross_usd"]),"Номинально 1 USDT = $1; только известные каналы, до возвратов")+
+        card("Чистый результат · USD",cent_amount(reconciled),"По полной ручной сверке дней периода; сегодняшний день предварительный")+
+        "</div>")
+    result+=("<div class='grid'>"+card("Возвраты Creem · USD",amount(report["refund_usd"]),"Отнесены к исходным проверенным счетам")+card(
+        "Учтённая себестоимость ИИ · USD",amount(report["model_cost_usd"],6),
+        f"Известные оценки: {e(report['model_priced'])} из {e(report['model_operations'])} операций; не полные счета")+
+        card("Результат до остальных расходов · USD",amount(report["known_result_usd"],6),
+        "Оборот минус известные возвраты и оценка ИИ; не чистая прибыль")+
+        card("Проверено дней",report["verified_days"],("Из "+str(report["expected_days"])) if report["expected_days"] is not None else "Все сохранённые сверки")+"</div>")
+    if report["unmatched"]:
+        result+="<p class='tip'>Есть финализированные USDT без привязанной продажи: "+e(report["unmatched"])+". В выручку не включены.</p>"
+    if report["card_conflicts"]:
+        result+="<p class='tip'>Есть счета с расхождениями: "+e(report["card_conflicts"])+". Их суммы исключены.</p>"
+    result+="<p>Исторические счета, неподключённые источники, комиссии, налоги, банковские выплаты и все внешние счета ИИ автоматически доступны не полностью. Поэтому нулевое количество означает только отсутствие записей в данном источнике, а не нулевой доход бизнеса. Фактический курс USDT и полные расходы сверяются отдельно.</p>"
+    if report["daily"]:
+        result+="<h2>Сверенные итоги</h2><div class='grid'>"+card("Выручка сверенных дней",cent_amount(report["reconciled_gross_cents"]))+card("Расходы сверенных дней",cent_amount(report["reconciled_cost_cents"]))+card("Результат сверенных дней",cent_amount(report["reconciled_net_cents"]))+"</div>"+table(
+            ["Дата UTC","Выручка USD","Расходы USD","Результат USD"],
+            [(e(d["day"]),e(cent_amount(d["gross_cents"])),e(cent_amount(d["cost_cents"])),e(cent_amount(d["net_cents"]))) for d in report["daily"]])
+    if not key: return result
+    today=datetime.now(timezone.utc).date()
+    try: day=income.parse_day(selected_day or today.isoformat())
+    except income.IncomeError: day=today
+    # The selected date can be outside the report period. Read it separately
+    # by using the all-time reconciliation index, not an invented revision.
+    entries=report["daily"]
+    start=report["start"]
+    if (start is not None and day.isoformat()<start) or day.isoformat()>=report["end_exclusive"]:
+        try: entries=income.report("all")["daily"]
+        except Exception: entries=[]
+    existing=next((d for d in entries if d["day"]==day.isoformat()),None)
+    values=dict(zip(income.FIELDS,existing["values"])) if existing else {}
+    form=(f"<details class='manage'><summary>Сверить реальный доход и расходы за день</summary>"
+          f"<form method='get' action='{PREFIX}/treasury'><input type='hidden' name='period' value='{e(period)}'>"
+          f"<label>Дата UTC <input type='date' name='close_day' value='{e(day)}' max='{e(today)}' required></label><button>Открыть дату</button></form>"
+          f"<p>По отчётам платёжных систем, провайдеров и Railway. Вводятся полные дневные суммы, не добавки к автоматической статистике. Нули указываются явно.</p>"
+          f"<form method='post' action='{PREFIX}/treasury/reconcile'>"
+          f"<input type='hidden' name='_csrf' value='{e(key)}'><input type='hidden' name='period' value='{e(period)}'>"
+          f"<input type='hidden' name='day' value='{e(day)}'><input type='hidden' name='expected' value='{e(existing['revision'] if existing else 0)}'>")
+    for field in income.FIELDS:
+        value=cent_amount(values.get(field))
+        # HTML numeric fields use an ungrouped decimal string.
+        clean="" if value is None else value.replace(" ","")
+        form+=f"<label>{e(income.LABELS[field])} <input name='{field}' type='number' min='0' max='999999999.99' step='0.01' value='{e(clean)}' required></label>"
+    form+="<label><input type='checkbox' name='confirmed' value='yes' required> Подтверждаю полноту и сверку сумм за этот день. Запись не выполняет оплату.</label><button>Сохранить сверку</button></form></details>"
+    return result+form
+
+
 def treasury():
     report=treasurer.refresh()
     data=report["sources"]
@@ -372,7 +441,7 @@ def setup_owner_console(app):
         owner,key = auth
         section=request.match_info.get("section","overview")
         views={"overview":overview,"charts":lambda:charts.render(request.query.get("days")),"users":lambda:users(request.query.get("q","")[:120],max(0,min(100000,int(request.query.get("offset","0")))),key,owner),
-            "models":lambda:models(key),"payments":payments,"treasury":treasury,"product":product,"system":system,"diagnostics":lambda:diagnostics.render(request.query.get("hours")),"audit":audit}
+            "models":lambda:models(key),"payments":payments,"treasury":lambda:treasury_income_panel(request.query.get("period"),key,request.query.get("close_day"))+treasury(),"product":product,"system":system,"diagnostics":lambda:diagnostics.render(request.query.get("hours")),"audit":audit}
         if section not in views:
             raise web.HTTPNotFound(headers=HEADERS)
         try:
@@ -440,6 +509,31 @@ def setup_owner_console(app):
         except Exception:
             raise web.HTTPServiceUnavailable(headers=HEADERS)
         raise web.HTTPSeeOther(PREFIX+"/"+section,headers=HEADERS)
+    async def reconcile(request):
+        auth=await identity(request)
+        if not auth:
+            raise web.HTTPNotFound(headers=HEADERS)
+        if request.content_length is not None and request.content_length>8192:
+            raise web.HTTPBadRequest(headers=HEADERS)
+        form=await request.post(); owner,key=auth
+        if not hmac.compare_digest(str(form.get("_csrf","")),key) or form.get("confirmed")!="yes":
+            raise web.HTTPForbidden(headers=HEADERS)
+        try:
+            day=income.parse_day(form.get("day"))
+            expected=int(form.get("expected","-1"))
+            values=tuple(income.cents(form.get(field)) for field in income.FIELDS)
+            if not await asyncio.to_thread(income.record_day,owner,day,expected,values):
+                raise web.HTTPConflict(text="Сверка уже обновлена. Откройте дату заново.",headers=HEADERS)
+        except (income.IncomeError,TypeError,ValueError):
+            raise web.HTTPBadRequest(text="Проверьте дату и все суммы.",headers=HEADERS)
+        except web.HTTPException:
+            raise
+        except Exception:
+            raise web.HTTPServiceUnavailable(headers=HEADERS)
+        period=form.get("period") if form.get("period") in income.PERIODS else "30"
+        raise web.HTTPSeeOther(PREFIX+"/treasury?period="+period+"&close_day="+day.isoformat(),headers=HEADERS)
+
+    app.router.add_post(PREFIX+"/treasury/reconcile",reconcile)
     app.router.add_get(PREFIX,view)
     app.router.add_get(PREFIX+"/{section}",view)
     app.router.add_post(PREFIX+"/models/{route}",mutate)
