@@ -2751,3 +2751,23 @@ dialog::backdrop {
 .history-family-toggle{background:transparent;color:inherit;border:0;min-width:22px;min-height:30px;cursor:pointer;font-size:14px;padding:0}
 
 .message-branch-action{font:inherit;font-size:11px;color:inherit;opacity:.72;border:0;background:none;cursor:pointer;padding:5px 7px;margin-top:3px}
+
+/* Conversation-local navigation: no need to open the history sidebar. */
+.chat-family{position:sticky;top:0;z-index:3;background:var(--bg);border-color:var(--border);width:min(calc(100% - 32px),740px);padding:8px 10px;margin:8px auto 0}
+.chat-family-line{flex-wrap:nowrap;gap:7px}
+.chat-family-label{flex:1 1 0;min-width:0;line-height:1.35;font-size:13px}
+.chat-family-label strong{display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:14px;font-weight:600}
+.chat-family .chat-family-type{margin:0 0 1px;opacity:1;color:var(--muted);font-size:11px;font-weight:500}
+.chat-family button{border-color:var(--border);min-height:36px;flex-shrink:0;font:inherit;font-size:12px;white-space:nowrap}
+.chat-family .chat-family-add{font-weight:600;background:var(--surface)}
+.chat-family .chat-family-icon{display:grid;place-items:center;width:36px;padding:0}
+.chat-family-icon svg{width:16px;height:16px}
+.chat-family-strip{position:relative;flex-wrap:nowrap;overflow-x:auto;scrollbar-width:thin;align-items:stretch;padding-bottom:3px}
+.chat-family .chat-family-tab{max-width:min(200px,72%);text-overflow:ellipsis;overflow:hidden}
+.chat-family .chat-family-tab[aria-current=true]{background:var(--strong);color:var(--on);border-color:var(--strong)}
+.chat-family-footer{display:flex;align-items:center;justify-content:space-between;gap:8px;font-size:11px;color:var(--muted);margin-top:2px}
+.chat-family .chat-family-overview{min-height:28px;padding:3px 9px;border:0;color:var(--soft)}
+.chat-family .chat-family-note{margin:2px 0;font-size:10px;color:var(--muted)}
+.chat-family-fresh{border:0;border-bottom:1px solid var(--border);border-radius:0;padding-block:5px}
+.family-name-dialog input{width:100%;min-width:0;box-sizing:border-box;border:1px solid var(--border);border-radius:10px;background:var(--bg);color:var(--text);padding:12px;font:inherit;font-size:16px;margin:12px 0}
+@media(max-width:600px){.chat-family{width:calc(100% - 22px);padding:7px 8px}.chat-family-label{flex-basis:0}.chat-family button{min-height:38px;padding-inline:8px}.chat-family .chat-family-icon{width:36px;padding:0}.chat-family .chat-family-overview{min-height:30px}}

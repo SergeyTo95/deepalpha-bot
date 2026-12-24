@@ -6,7 +6,7 @@ const app=fs.readFileSync(new URL('../app.mjs',import.meta.url),'utf8');
 const html=fs.readFileSync(new URL('../index.html',import.meta.url),'utf8');
 function fixture(){
  const nodes=new Map(),el=id=>{if(!nodes.has(id))nodes.set(id,{hidden:false,attrs:{},classList:{toggle(){ }},setAttribute(k,v){this.attrs[k]=v},focus(){}});return nodes.get(id)};
- const state={profile:{browser_agent:true},current:()=>state.chat,chat:null,legacyTopic:null,companyChatLink:null,siteChatLink:null,currentId:null,uiLocale:()=> 'ru',busy:false,model:'velia-flash',EXTERNAL_MODEL:'external',agentMode:false,$:el,selectedFiles:[],toast:()=>{},openAuth:()=>{},setAgentMode(v){state.agentMode=v;}};
+ const state={profile:{browser_agent:true},current:()=>state.chat,chat:null,legacyTopic:null,companyChatLink:null,siteChatLink:null,currentId:null,uiLocale:()=> 'ru',busy:false,model:'velia-flash',EXTERNAL_MODEL:'external',agentMode:false,$:el,selectedFiles:[],render:()=>{},toast:()=>{},openAuth:()=>{},setAgentMode(v){state.agentMode=v;}};
  vm.createContext(state);
  const sync=app.slice(app.indexOf('function syncAgentModeControls(){'),app.indexOf('function updateExternalModel'));
  const choose=app.slice(app.indexOf('function chooseChatMode(enabled){'),app.indexOf('$("agent-toggle").onclick = () => chooseChatMode'));

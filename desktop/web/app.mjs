@@ -616,6 +616,7 @@ function lockHistory() {
   abort?.abort(); clearTimeout(saveTimer); saveTimer = null;
   notebook.lock();localHistory.lock(); storageKey = null; chats = []; currentId = null; cloudBranchesReady=false;collapsedChatFamilies.clear();
   topicViews.clear(); legacyTopic=null;
+  for(const id of ['family-name-dialog','confirm-dialog'])if($(id)?.open)$(id).close();
   features.close(); features.clearMedicalData(); voice.stop(); clearFiles(); fileTools.clear();
   $('prompt').value = ''; medicalDraftMode = false;
 }
@@ -770,56 +771,121 @@ const familyText=(ru,en)=>uiLocale()==='ru'?ru:en;
 function makeLocalRoom(title,parent=null,message=null){
   return {id:crypto.randomUUID(),title,roomMode:true,agent:true,updated:Date.now(),messages:[],...(parent?{parentId:parent.id,roomAnchor:message?.sentAt}: {})};
 }
+function familyName(label, value=''){
+  const dialog=$('family-name-dialog'),input=$('family-name-input');
+  if(dialog.open)return Promise.resolve(null);
+  $('family-name-title').textContent=label;
+  $('family-name-cancel').textContent=familyText('Отмена','Cancel');
+  $('family-name-save').textContent=familyText('Сохранить','Save');
+  input.value=value;dialog.returnValue='';
+  return new Promise(resolve=>{
+    dialog.addEventListener('close',()=>resolve(dialog.returnValue==='save'?input.value.trim().slice(0,120)||null:null),{once:true});
+    dialog.showModal();input.focus();input.select();
+  });
+}
+function familyDraftClear(){
+  if(!$('prompt').value.trim()&&!selectedFiles.length)return true;
+  toast(familyText('Сначала отправь или очисти черновик.','Send or clear your draft first.'));return false;
+}
 async function createRoom(){
-  if(busy||!profile?.browser_agent)return;
+  if(busy||!profile?.browser_agent||!familyDraftClear())return;
   if(chats.length>=100){toast(familyText('Достигнут лимит истории. Освободи место в списке, чтобы не потерять комнаты.','History limit reached. Free a slot before creating a room.'));return;}
-  const title=window.prompt(familyText('Название главной комнаты','Main room name'),familyText('Новая комната','New room'));
-  if(!title?.trim())return;
-  const c=makeLocalRoom(title.trim().slice(0,120));chats.unshift(c);await openChat(c);save();
+  const account=profile.account,title=await familyName(familyText('Название главной комнаты','Main room name'),familyText('Новая комната','New room'));
+  if(!title||busy||profile?.account!==account||!familyDraftClear())return;
+  const c=makeLocalRoom(title);chats.unshift(c);await openChat(c);save();
 }
 async function createSubchat(source,message=null){
-  if(busy||!profile||!eligibleFamily(source)||source.parentId||!chats.includes(source))return;
-  if(selectedFiles.length){toast(familyText('Сначала отправь или убери вложения.','Send or remove attachments first.'));return;}
-  if(chats.length>=100||childChats(chats,source).length>=MAX_CHILDREN){toast(familyText('В главном чате до 8 веток; освободи место в истории.','Up to 8 branches per root; free a slot in history.'));return;}
-  const isRoom=roomMode(source),title=window.prompt(isRoom?familyText('Название комнаты','Room name'):familyText('Название подчата','Subchat name'),message?.content?.trim().replace(/\s+/g,' ').slice(0,60)||'');
-  if(!title?.trim())return;
-  const account=profile.account;let child;setBusy(true);
+  if(busy||!profile||model===EXTERNAL_MODEL||!familyDraftClear()||source&&(!eligibleFamily(source)||source.parentId||!chats.includes(source)))return;
+  if(chats.length+(source?1:2)>100||source&&childChats(chats,source).length>=MAX_CHILDREN){toast(familyText('В главном чате до 8 веток; освободи место в истории.','Up to 8 branches per root; free a slot in history.'));return;}
+  const isRoom=source?roomMode(source):agentMode,account=profile.account,initialId=currentId;
+  const title=await familyName(isRoom?familyText('Название подкомнаты','Subroom name'):familyText('Название подчата','Subchat name'),message?.content?.trim().replace(/\s+/g,' ').slice(0,60)||'');
+  if(!title||busy||profile?.account!==account||currentId!==initialId||!familyDraftClear())return;
+  if(source&&!chats.includes(source))return;
+  if(!source&&(!isRoom&&!cloudBranchesReady||isRoom&&!profile.browser_agent)){toast(familyText('Обнови историю и попробуй снова.','Refresh history and try again.'));return;}
+  let child;setBusy(true);
   try{
+    if(!source){
+      const rootTitle=isRoom?familyText('Новая комната','New room'):familyText('Новый чат','New chat');
+      if(isRoom)source=makeLocalRoom(rootTitle);
+      else{
+        const result=await jsonRequest('conversations',{title:rootTitle});
+        if(profile?.account!==account)return;
+        if(!result.conversation?.id)throw Error('Invalid conversation response');
+        source={id:result.conversation.id,title:result.conversation.title||rootTitle,updated:Date.now(),messages:[],remote:true,loaded:true,topicHistoryChecked:true};
+      }
+      chats.unshift(source);currentId=source.id;save();
+    }
     if(source.remote){
       if(!cloudBranchesReady)throw Error(familyText('Обнови историю, чтобы создать подчат.','Refresh history to create a subchat.'));
-      const result=await featureRequest('conversations/'+source.id+'/branches',{method:'POST',data:{title:title.trim().slice(0,120),anchor_id:message?.serverId||null,request_id:crypto.randomUUID()}});
+      const result=await featureRequest('conversations/'+source.id+'/branches',{method:'POST',data:{title,anchor_id:message?.serverId||null,request_id:crypto.randomUUID()}});
       if(profile?.account!==account)return;
       if(!result.conversation?.id||result.conversation.parent_id!==source.id)throw Error('Invalid branch response');
       child={id:result.conversation.id,title:result.conversation.title,parentId:source.id,roomAnchor:result.conversation.anchor_id,remote:true,loaded:true,topicHistoryChecked:true,messages:[],updated:Date.now()};
-    }else if(isRoom){child=makeLocalRoom(title.trim().slice(0,120),source,message);}
-    else{child={id:crypto.randomUUID(),title:title.trim().slice(0,120),parentId:source.id,roomAnchor:message?.sentAt,updated:Date.now(),messages:[],missionPrivate:true};}
+    }else if(isRoom){child=makeLocalRoom(title,source,message);}
+    else{child={id:crypto.randomUUID(),title,parentId:source.id,roomAnchor:message?.sentAt,updated:Date.now(),messages:[],missionPrivate:true};}
     collapsedChatFamilies.delete(source.id);chats.unshift(child);save();
   }catch(error){if(profile?.account===account)toast(error.message);}
-  finally{if(profile?.account===account)setBusy(false);}
+  finally{if(profile?.account===account){setBusy(false);render();}}
   if(child&&profile?.account===account){await openChat(child);$('prompt').focus();}
+}
+function familyDelete(chat){
+  if(busy||!chats.includes(chat)||chat.id===currentId&&!familyDraftClear())return;
+  deleteId=chat.id;
+  const root=familyRoot(chats,chat),sub=!!root&&root.id!==chat.id;
+  $('confirm-title').textContent=sub?(roomMode(chat)?familyText('Удалить подкомнату?','Delete subroom?'):familyText('Удалить подчат?','Delete subchat?')):familyText('Удалить диалог?','Delete conversation?');
+  $('confirm-delete-copy').textContent=sub?familyText('Будет удалён только «'+chat.title+'». Главный диалог и другие ветки сохранятся.','Only “'+chat.title+'” will be deleted. The main conversation and other branches will remain.'):childChats(chats,chat).length?familyText('Диалог будет удалён. Его подчаты останутся отдельными диалогами.','The conversation will be deleted. Its branches will remain separate conversations.'):familyText('Диалог будет удалён из аккаунта на всех устройствах. Локальные диалоги удаляются только в этом браузере.','Cloud conversations are deleted from all devices. Local conversations are only deleted in this browser.');
+  $('confirm-dialog').showModal();
+}
+async function renameFamily(chat){
+  if(busy||!profile||!chats.includes(chat))return;
+  const account=profile.account,root=familyRoot(chats,chat),sub=root&&root.id!==chat.id;
+  const label=roomMode(chat)?(sub?familyText('Название подкомнаты','Subroom name'):familyText('Название комнаты','Room name')):(sub?familyText('Название подчата','Subchat name'):familyText('Название чата','Chat name'));
+  const title=await familyName(label,chat.title);
+  if(!title||busy||profile?.account!==account||!chats.includes(chat))return;
+  setBusy(true);
+  try{
+    if(chat.remote)await featureRequest('conversations/'+chat.id,{method:'PATCH',data:{title}});
+    if(profile?.account!==account)return;chat.title=title;save();
+  }catch(error){if(profile?.account===account)toast(error.message);}
+  finally{if(profile?.account===account){setBusy(false);render();}}
 }
 function renderChatFamily(chat){
   const el=$('chat-family');el.replaceChildren();
   $('new-chat-label').textContent=agentMode?familyText('Новая комната','New room'):familyText('Новый диалог','New chat');
   const root=profile&&eligibleFamily(chat)?familyRoot(chats,chat):null;
-  if(!root||root.parentId){el.hidden=true;return;}
-  if(root.remote&&!cloudBranchesReady){el.hidden=true;return;}
-  const children=childChats(chats,root),isRoom=roomMode(root);
-  el.hidden=false;
+  const fresh=!!profile&&!chat&&model!==EXTERNAL_MODEL&&!companyChatLink&&!siteChatLink&&!legacyTopic;
+  if(!fresh&&(!root||root.parentId||root.remote&&!cloudBranchesReady)){el.hidden=true;return;}
+  const children=childChats(chats,root),isRoom=root?roomMode(root):agentMode,sub=!!root&&root.id!==chat?.id;
+  const plural=isRoom?familyText('Подкомнаты','Subrooms'):familyText('Подчаты','Subchats');
+  const add=isRoom?familyText('+ Подкомната','+ Subroom'):familyText('+ Подчат','+ Subchat');
+  el.hidden=false;el.classList.toggle('chat-family-fresh',fresh);el.setAttribute('aria-label',plural);
   const row=document.createElement('div');row.className='chat-family-line';
-  const label=document.createElement('span');label.className='chat-family-label';label.textContent=(isRoom?familyText('Главная комната','Main room'):familyText('Главный чат','Main chat'))+' · '+root.title;
-  const go=(name,c)=>{const b=document.createElement('button');b.type='button';b.textContent=name;b.disabled=busy;b.onclick=()=>openChat(c);b.setAttribute('aria-current',String(c.id===chat.id));return b;};
-  if(root.id!==chat.id)row.append(go(familyText('← Главная','← Main'),root));
+  const button=(name,action,cls='')=>{const b=document.createElement('button');b.type='button';b.className=cls;b.textContent=name;b.disabled=busy;b.onclick=()=>{if(!busy)action();};return b;};
+  const label=document.createElement('div');label.className='chat-family-label';
+  const type=document.createElement('small');type.className='chat-family-type';type.textContent=sub?(isRoom?familyText('Подкомната','Subroom'):familyText('Подчат','Subchat')):(isRoom?familyText('Главная комната','Main room'):familyText('Главный чат','Main chat'));
+  if(root){const name=document.createElement('strong');name.textContent=chat.title;label.append(type,name);}
+  else{label.textContent=plural;}
   row.append(label);
-  const plus=document.createElement('button');plus.type='button';plus.textContent=isRoom?familyText('+ Комната','+ Room'):familyText('+ Подчат','+ Subchat');plus.disabled=busy||children.length>=MAX_CHILDREN;plus.onclick=()=>createSubchat(root);row.append(plus);
-  if(children.length){
-    const brief=document.createElement('button');brief.type='button';brief.textContent=familyText('Сводка','Overview');brief.disabled=busy;
-    brief.onclick=async()=>{if($('prompt').value.trim()||selectedFiles.length){toast(familyText('Сначала отправь или сохрани черновик.','Send or save your draft first.'));return;}if(root.id!==currentId)await openChat(root);if(currentId!==root.id)return;if(root.remote){$('prompt').value=familyText('Собери итоги всех подчатов: решения, разногласия и следующие шаги. Укажи источники и что не удалось проверить.','Summarize the subchats: decisions, disagreements, next steps and evidence gaps.');resizePrompt();$('prompt').focus();}else await roomOverview(root);};
-    row.append(brief);
+  const plus=button(add,()=>createSubchat(root),'chat-family-add');plus.disabled=busy||children.length>=MAX_CHILDREN||fresh&&!isRoom&&!cloudBranchesReady;row.append(plus);
+  if(sub){
+    const rename=button('',()=>renameFamily(chat),'chat-family-icon');rename.innerHTML=icon('pen');rename.title=familyText('Переименовать','Rename');rename.setAttribute('aria-label',rename.title);row.append(rename);
+    const remove=button('',()=>familyDelete(chat),'chat-family-icon');remove.innerHTML=icon('trash');remove.title=familyText('Удалить','Delete');remove.setAttribute('aria-label',remove.title);row.append(remove);
   }
   el.append(row);
-  if(children.length){const strip=document.createElement('div');strip.className='chat-family-strip';for(const c of children)strip.append(go(c.title,c));el.append(strip);}
-  if(isRoom){const small=document.createElement('small');small.textContent=familyText('Комнаты в защищённой истории этого устройства · задачи сохраняются в «Миссиях»','Rooms in encrypted device history · tasks are saved in Missions');el.append(small);}
+  if(children.length){
+    const strip=document.createElement('div');strip.className='chat-family-strip';strip.setAttribute('role','group');strip.setAttribute('aria-label',plural);
+    const go=(name,c)=>{const b=button(name,()=>{if(c.id!==currentId&&familyDraftClear())void openChat(c);},'chat-family-tab');b.setAttribute('aria-current',String(c.id===chat.id));b.title=c.title;return b;};
+    strip.append(go(isRoom?familyText('Главная','Main'):familyText('Главный','Main'),root));
+    for(const c of children)strip.append(go(c.title,c));el.append(strip);
+    const footer=document.createElement('div');footer.className='chat-family-footer';
+    const count=document.createElement('span');count.textContent=plural+' · '+children.length;footer.append(count);
+    const brief=button(familyText('Сводка','Overview'),async()=>{
+      if(!familyDraftClear())return;if(root.id!==currentId)await openChat(root);if(currentId!==root.id)return;
+      if(root.remote){$('prompt').value=familyText('Собери итоги всех подчатов: решения, разногласия и следующие шаги. Укажи источники и что не удалось проверить.','Summarize the subchats: decisions, disagreements, next steps and evidence gaps.');resizePrompt();$('prompt').focus();}else await roomOverview(root);
+    },'chat-family-overview');footer.append(brief);el.append(footer);
+    const active=strip.querySelector('[aria-current="true"]');if(active)strip.scrollLeft=Math.max(0,active.offsetLeft-strip.offsetLeft-40);
+  }
+  if(isRoom&&root){const small=document.createElement('small');small.className='chat-family-note';small.textContent=familyText('Комнаты сохраняются на этом устройстве','Rooms are saved on this device');el.append(small);}
 }
 async function roomOverview(root,question=null){
   if(busy||!profile||!profile.models.includes(model)||model===EXTERNAL_MODEL)return;
@@ -914,8 +980,7 @@ function drawHistory(items, filter) {
     del.setAttribute("aria-label", "Удалить диалог «" + chat.title + "»");
     del.disabled = busy;
     del.onclick = () => {
-      deleteId = chat.id;
-      $("confirm-dialog").showModal();
+      familyDelete(chat);
     };
     if(!filter&&!depth&&childChats(chats,chat).length){
       const exp=document.createElement('button');exp.type='button';exp.className='history-family-toggle';
@@ -1510,6 +1575,7 @@ function setBusy(value) {
   for (const el of document.querySelectorAll(".suggestion"))
     el.disabled = value;
   renderHistory();
+  renderChatFamily(current());
 }
 async function openNutritionCenter(forceNew=false) {
   if(busy)return;
@@ -3040,6 +3106,7 @@ function chooseChatMode(enabled){
   if(enabled&&selectedFiles.length){toast('Сначала отправь или убери прикреплённые файлы.');return;}
   const previous=currentId;
   setAgentMode(enabled);
+  render();
   if(previous&&!currentId&&agentMode===enabled)toast(uiLocale()==='ru'?'Открыт новый диалог; предыдущий сохранён.':'New conversation opened; previous chat is saved.');
   $("prompt").focus();
 }
@@ -3363,18 +3430,24 @@ $('logout-confirm').onclick = async () => {
 };
 $("delete-cancel").onclick = () => $("confirm-dialog").close();
 $("delete-confirm").onclick = async () => {
-  const chat = chats.find((c) => c.id === deleteId);
+  const targetId=deleteId,account=profile?.account;
+  const chat = chats.find((c) => c.id === targetId);
+  if(!chat||busy)return;
   const button = $("delete-confirm");
   button.disabled = true;
   try {
     if(chat&&profile)await missions.detachChat(chat.id);
+    if(profile?.account!==account)return;
     if (chat?.remote) await jsonRequest("conversations/" + chat.id + "/delete", {});
-  chats = chats.filter((c) => c.id !== deleteId);
-  for(const c of chats)if(c.parentId===deleteId){delete c.parentId;delete c.roomAnchor;}
-  if (currentId === deleteId) currentId = null;
+    if(profile?.account!==account)return;
+  chats = chats.filter((c) => c.id !== targetId);
+  for(const c of chats)if(c.parentId===targetId){delete c.parentId;delete c.roomAnchor;}
+  const returnTo=currentId===targetId&&chat?.parentId?chats.find(c=>c.id===chat.parentId):null;
+  if (currentId === targetId) currentId = null;
   $("confirm-dialog").close();
   save();
   render();
+  if(returnTo)await openChat(returnTo);
   } catch (error) { toast(error.message); }
   finally { button.disabled = false; }
 };
@@ -3472,6 +3545,7 @@ $('prompt').addEventListener('paste',e=>{const files=[...e.clipboardData.files];
 $("chat-tools").onclick=()=>{$("chat-tools-menu").hidden=!$("chat-tools-menu").hidden;};
 async function changeChat(action){
   $("chat-tools-menu").hidden=true;if(busy)return;const chat=current();if(!chat){toast("Сначала открой диалог.");return;}
+  if(action==="rename"&&profile&&eligibleFamily(chat))return renameFamily(chat);
   try{
     if(action==="share"){
       if(!profile||!chat.remote){await copyText(chat.messages.map(m=>(m.role==="user"?"Вы: ":"VELIA: ")+m.content).join("\n\n"));return;}

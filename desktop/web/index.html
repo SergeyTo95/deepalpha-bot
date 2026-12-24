@@ -491,11 +491,18 @@
       aria-labelledby="confirm-title"
     >
       <h2 id="confirm-title">Удалить диалог?</h2>
-      <p>Диалог будет удалён из твоего аккаунта на всех устройствах. Локальные диалоги удаляются только в этом браузере.</p>
+      <p id="confirm-delete-copy">Диалог будет удалён из твоего аккаунта на всех устройствах. Локальные диалоги удаляются только в этом браузере.</p>
       <div class="dialog-actions">
         <button id="delete-cancel">Отмена</button
         ><button id="delete-confirm" class="primary-button">Удалить</button>
       </div>
+    </dialog>
+    <dialog class="confirm-dialog family-name-dialog" id="family-name-dialog" aria-labelledby="family-name-title">
+      <form method="dialog">
+        <h2 id="family-name-title">Название</h2>
+        <input id="family-name-input" aria-labelledby="family-name-title" type="text" maxlength="120" required autocomplete="off" />
+        <div class="dialog-actions"><button id="family-name-cancel" value="cancel" formnovalidate>Отмена</button><button id="family-name-save" value="save" class="primary-button">Сохранить</button></div>
+      </form>
     </dialog>
     <dialog class="confirm-dialog" id="logout-dialog" aria-labelledby="logout-title">
       <h2 id="logout-title">Выйти из VELIA?</h2>
