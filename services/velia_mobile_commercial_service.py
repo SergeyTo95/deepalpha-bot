@@ -262,6 +262,10 @@ def ensure_commercial_runtime_tables() -> None:
             "CREATE INDEX IF NOT EXISTS idx_velia_commercial_fulfillment_token "
             "ON velia_commercial_fulfillment_events(purchase_token_hash)"
         )
+        from services import velia_credit_meter as meter
+        if meter.shadow_enabled():
+            cur.execute("SELECT pg_advisory_xact_lock(%s)", (1450731741,))
+            meter.ensure_tables(cur)
         conn.commit()
     except Exception:
         conn.rollback()

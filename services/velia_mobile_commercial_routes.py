@@ -65,6 +65,12 @@ def setup_velia_mobile_commercial_routes(app: web.Application, mobile_routes_mod
             account = result['account']
             if (RANK.get(creem['plan_code'], 0), epoch_or_zero(creem['subscription_until'])) > (RANK.get(account['plan_code'], 0), epoch_or_zero(account['subscription_until'])):
                 account.update(plan_code=creem['plan_code'], subscription_until=creem['subscription_until'], source='creem')
+            from services import velia_credit_meter as meter
+            if account.get("plan_code") == "free" and meter.shadow_enabled():
+                try:
+                    account["credit_meter_preview"] = await asyncio.to_thread(meter.shadow_status,int(auth["user_id"]))
+                except Exception:
+                    account["credit_meter_preview"] = {"mode":"shadow","enforced":False,"status":"unavailable"}
         return _json_response(result, status=200 if result.get("ok") else 404)
 
     async def handle_google_play_verify(request: web.Request) -> web.Response:

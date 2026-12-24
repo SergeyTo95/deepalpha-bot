@@ -1,12 +1,14 @@
 import logging
 import time
 import uuid
+from datetime import timezone
 from contextvars import ContextVar
 import velia_free_models as free_models
 from typing import Any, Dict, List, Optional
 
 from db.database import get_connection
 from services import velia_storage_crypto as storage
+from services import velia_credit_meter as meter
 from services import velia_flash_service as flash
 from services import velia_quantum_service as quantum
 from services.velia_attachment_service import (
@@ -567,6 +569,11 @@ def install(chat_module: Any) -> None:
                     ),
                 )
                 assistant_row = cursor.fetchone()
+                if assistant_row is not None and meter.shadow_enabled():
+                    meter.observe_in_transaction(cursor,int(user_id),request_id,
+                        meter.action_for_chat(chat_mode,voice=voice_turn,nutrition=nutrition_center,
+                            attachments=bool(normalized_attachment_ids),image=bool(image_followup)),
+                        generation,success=True,now=now.replace(tzinfo=timezone.utc) if now.tzinfo is None else now)
                 conn.commit()
                 return {
                     "ok": True,
@@ -606,6 +613,11 @@ def install(chat_module: Any) -> None:
                 ),
             )
             assistant_row = cursor.fetchone()
+            if assistant_row is not None and meter.shadow_enabled():
+                meter.observe_in_transaction(cursor,int(user_id),request_id,
+                    meter.action_for_chat(chat_mode,voice=voice_turn,nutrition=nutrition_center,
+                        attachments=bool(normalized_attachment_ids),image=bool(image_followup)),
+                    generation,success=False,now=now.replace(tzinfo=timezone.utc) if now.tzinfo is None else now)
             conn.commit()
             return {
                 "ok": False,

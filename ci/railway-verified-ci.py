@@ -93,6 +93,10 @@ def test_group(group, sha):
     try:
         run(f'pg_ctl -D {data} -l {data}/server.log -o "-h 127.0.0.1 -p 55432 -k /tmp" -w start', env)
         started = True
+        if group == 'backend':
+            run('createdb -h 127.0.0.1 -p 55432 velia_meter_ci', env)
+            meter_env = dict(env, VELIA_METER_TEST_DATABASE_URL='postgresql://postgres@127.0.0.1:55432/velia_meter_ci')
+            run('python -m pytest -q -p no:cacheprovider tests/test_velia_credit_meter.py', meter_env)
         for number, (name, spec) in enumerate(manifest.items()):
             if spec['group'] != group:
                 continue
