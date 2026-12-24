@@ -492,7 +492,11 @@ def install(chat_module: Any) -> None:
                         messages.insert(0, {'role':'user','content':task_context})
                     generation = quantum.generate(prompt, messages=messages, chat_mode=chat_mode,
                         account_language=quantum.account_language(chat_module, user_id), request_id=request_id,
-                        on_delta=on_delta, voice_turn=voice_turn, web_search=web_search)
+                        on_delta=on_delta, voice_turn=voice_turn, web_search=web_search,
+                        ordinary_flash=not normalized_attachment_ids and not image_followup and not any(
+                            mark in str(m.get("content", "")) for m in messages for mark in (
+                                "ATTACHMENT_DATA_UNTRUSTED", "ATTACHMENT DATA — UNTRUSTED", "[BEGIN_ATTACHMENT",
+                                "LOCAL_VISION_UNTRUSTED","NUTRITION_TOOL_DATA","Health information only.")))
             elif chat_mode == "flash":
                 generation = flash.generate(
                     flash.build_prompt(chat_module, user_id, conversation_id),

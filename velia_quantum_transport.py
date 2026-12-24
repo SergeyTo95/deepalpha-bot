@@ -162,6 +162,7 @@ def _completion(client, config, body, *, timeout, retry_overload=False, voice_en
             if delay is None:
                 error = response_error(response.status_code, provider_code=code, quota_reason=reason)
                 error.before_response = response.status_code == 429 and code in {"1302", "1305"}
+                error.cloud_flash_rejected = response.status_code in {401, 402, 403, 404, 429}
                 error.pro_kimi_retryable = config.provider == "pro_kimi" and response.status_code in {402, 404, 429, 500, 502, 503, 504, 529}
                 error.voice_retryable = response.status_code in {402,429,502,503,529} and code not in {"1301","1000","1001","1003","1005","1220"}
                 error.voice_retry_after = _voice_delay(response.headers)
@@ -200,6 +201,7 @@ async def _completion_async(client, config, body, *, retry_overload=False, voice
             if delay is None:
                 error = response_error(response.status, provider_code=code, quota_reason=reason)
                 error.before_response = response.status == 429 and code in {"1302", "1305"}
+                error.cloud_flash_rejected = response.status in {401, 402, 403, 404, 429}
                 error.voice_retryable = response.status in {402,429,502,503,529} and code not in {"1301","1000","1001","1003","1005","1220"}
                 error.voice_retry_after = _voice_delay(response.headers)
                 raise error
@@ -208,6 +210,18 @@ async def _completion_async(client, config, body, *, retry_overload=False, voice
 
 
 def _backup_body(config, backup, body, exc):
+    if config.provider in {"flash_qwen", "flash_luna"} and getattr(exc, "cloud_flash_rejected", False):
+        from velia_free_models import configuration, require_cloud_flash
+        require_cloud_flash(config)
+        if backup is None or backup != configuration("flash"):
+            raise exc
+        LOG.info("VELIA_FLASH_RESERVE from=%s reason=%s", config.provider, exc.code)
+        converted=payload(backup, body["messages"], stream=True,
+            max_tokens=body.get("max_completion_tokens", body.get("max_tokens")),
+            tools=body.get("tools"), tool_choice=body.get("tool_choice"))
+        if converted.get("tools") and backup.provider == "zai":
+            converted["tool_stream"] = True
+        return converted
     if config.provider == "pro_kimi" and backup is not None and backup.provider == "pro_minimax" and getattr(exc, "pro_kimi_retryable", False):
         require_pro_kimi_route(config)
         require_minimax_route(backup)

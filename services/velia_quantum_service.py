@@ -213,7 +213,7 @@ def editorial_system_instruction(messages, *, voice_turn=False):
 
 
 @privacy.protected_generation()
-def generate(prompt, *, request_id="", on_delta=None, voice_turn=False, web_search=False, messages=None, account_language="", chat_mode="quantum", _editorial_internal=False, _voice_recovery=0, nutrition_instruction="", nutrition_extract=False):
+def generate(prompt, *, request_id="", on_delta=None, voice_turn=False, web_search=False, messages=None, account_language="", chat_mode="quantum", _editorial_internal=False, _voice_recovery=0, nutrition_instruction="", nutrition_extract=False, ordinary_flash=False):
     # Editorial Mode makes two calls to this SAME configured VELIA mode. The
     # private first draft is never streamed to, or saved by, the client.
     if not nutrition_instruction and not _editorial_internal and editorial.eligible(messages, voice=voice_turn):
@@ -224,13 +224,17 @@ def generate(prompt, *, request_id="", on_delta=None, voice_turn=False, web_sear
                 web_search=bool(web_search and candidate_messages is messages),
                 messages=candidate_messages,
                 account_language=account_language, chat_mode=chat_mode,
-                _editorial_internal=True,
+                _editorial_internal=True, ordinary_flash=ordinary_flash,
             )
         return editorial.two_pass(messages, create, on_delta=on_delta)
     free_tier = free_models.enabled()
     config = free_models.configuration(chat_mode, voice=voice_turn) if free_tier else configuration()
+    reserve_config = config
+    cloud = (free_models.cloud_flash_configuration() if free_tier and chat_mode == "flash"
+        and ordinary_flash and not voice_turn and not nutrition_instruction else None)
+    config = cloud or config
     paid_pro = free_tier and chat_mode == "pro" and free_models.pro_kimi_enabled()
-    use_reserves = not nutrition_extract and free_tier and not paid_pro and (voice_turn or (chat_mode == "flash" and free_models.flash_text_reserves_enabled()))
+    use_reserves = not cloud and not nutrition_extract and free_tier and not paid_pro and (voice_turn or (chat_mode == "flash" and free_models.flash_text_reserves_enabled()))
     smart_flash = bool(use_reserves and chat_mode == 'flash' and free_models.flash_smart_router_enabled())
     if smart_flash and web_search and free_models.flash_skip_search(messages if messages is not None else [{'role':'user','content':prompt}]):
         web_search=False
@@ -290,8 +294,8 @@ def generate(prompt, *, request_id="", on_delta=None, voice_turn=False, web_sear
                 with completion(client, config, body, timeout=(3, 6) if nutrition_extract else (5, 60) if voice_turn else (10, 120),
                         voice_turn=bool((use_reserves or (paid_pro and voice_turn)) and turn.calls == 1),
                         smart_flash=smart_flash and turn.calls==1,
-                        retry_overload=not nutrition_extract and turn.calls == 1,
-                        backup=(free_models.pro_minimax_backup_configuration(voice=voice_turn)
+                        retry_overload=not nutrition_extract and not cloud and turn.calls == 1,
+                        backup=(reserve_config if cloud and turn.calls == 1 else free_models.pro_minimax_backup_configuration(voice=voice_turn)
                                 if not nutrition_extract and paid_pro and config.provider == "pro_kimi" and turn.calls == 1
                                 else groq_backup_configuration(config) if not free_tier and turn.calls == 1 else None),
                         on_route=select_route,
@@ -334,6 +338,7 @@ def generate(prompt, *, request_id="", on_delta=None, voice_turn=False, web_sear
         if free_tier:
             LOG.info("VELIA_FREE_API_TURN mode=%s upstream=%s voice=%s thinking=%s model_calls=%d", chat_mode, config.model, bool(voice_turn), turn.config.thinking_enabled, turn.calls)
         return {**result, "ok": True, "text": text, "usage": turn.usage,
+            **({"model": "velia-flash:qwen"} if config.provider == "flash_qwen" else {}),
             "estimated_cost_usd": turn.cost_usd,
             "finish_reason": turn.decoder.finish_reason}
     except QuantumError as exc:

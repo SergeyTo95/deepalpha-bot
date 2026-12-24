@@ -178,7 +178,12 @@ class Turn:
         self.decoder.finish()
         for key, value in self.decoder.usage.items():
             self.usage[key] = self.usage.get(key, 0) + value
-        if self.config.provider == "pro_minimax":
+        if self.config.provider in free_models.CLOUD_FLASH_PROVIDERS:
+            self.cost_usd += free_models.cloud_flash_cost(self.config, self.decoder.usage)
+            LOG.info("VELIA_FLASH_CLOUD_USAGE route=%s input=%s output=%s cost=%.6f",
+                self.config.provider, self.decoder.usage.get("prompt_tokens"),
+                self.decoder.usage.get("completion_tokens"), free_models.cloud_flash_cost(self.config,self.decoder.usage))
+        elif self.config.provider == "pro_minimax":
             self.cost_usd += minimax_cost(self.decoder.usage, self.decoder.reported_cost_usd)
         elif self.config.provider == "pro_kimi":
             self.cost_usd += pro_kimi_cost(self.decoder.usage)
