@@ -1,7 +1,7 @@
 """Private persistent VELIA Agent Core Browser service.
 
 The public Railway surface exposes health only. Browser tasks require a separate
-internal bearer key and run through VELIA Flash with no paid-model fallback.
+internal bearer key; optional cloud text planning, private browser results remain local.
 Each authenticated VELIA account receives one isolated long-lived Chromium and
 one persisted headless Agent session until its idle TTL expires.
 """
@@ -50,6 +50,7 @@ def _is_release_probe(user_id, conversation):
 
 fixture_id = "velia-agent-core-browser-service"
 fixture_token = secrets.token_hex(32)
+_active_cloud = None
 run_sem = asyncio.Semaphore(RUN_CONCURRENCY)
 
 
@@ -537,6 +538,7 @@ async def health(_request):
 
 
 async def run_browser_task(request):
+    global _active_cloud
     if not _internal_authorized(request):
         return web.json_response({"ok": False, "error": "unauthorized"}, status=401)
     identity = _request_identity(request)
@@ -571,6 +573,8 @@ async def run_browser_task(request):
     child = None
     async with run_sem:
         try:
+            from agent_core.browser.cloud_flash import configuration
+            _active_cloud = configuration(request.headers.get("X-Velia-Agent-Plan") == "paid")
             await _warm_flash()
             session, reused = await _get_session(user_id, conversation)
             async with session.lock:
@@ -697,6 +701,8 @@ async def run_browser_task(request):
                 child.kill()
                 await child.wait()
             raise
+        finally:
+            _active_cloud = None
 
 
 async def _takeover_session(request):
@@ -863,7 +869,7 @@ app.router.add_get("/v1/takeover/state", browser_takeover_state)
 app.router.add_post("/v1/takeover/action", browser_takeover_action)
 # Private loopback model route used only by the child Agent Core process. It is
 # still token-authenticated, and the random token never leaves this container.
-setup_velia_desktop_routes(app, authenticate)
+setup_velia_desktop_routes(app, authenticate, cloud_config=lambda: _active_cloud)
 
 
 if __name__ == "__main__":

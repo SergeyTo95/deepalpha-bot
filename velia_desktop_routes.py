@@ -169,7 +169,7 @@ def validate_payload(data):
     return result
 
 
-def setup_velia_desktop_routes(app, authenticate):
+def setup_velia_desktop_routes(app, authenticate, *, cloud_config=None):
     """Mount a disabled-by-default, bounded preview using mobile access tokens."""
     calls = {}
     active = set()
@@ -252,9 +252,45 @@ def setup_velia_desktop_routes(app, authenticate):
         response = None
         try:
             timeout = ClientTimeout(total=360, sock_read=300) if is_flash else ClientTimeout(total=180, sock_read=90)
-            async with ClientSession(timeout=timeout) as client:
+            async with ClientSession(timeout=timeout,trust_env=False) as client:
                 endpoint = flash_endpoint() if is_flash else os.getenv("KIMI_BASE_URL", "https://api.moonshot.ai/v1").rstrip("/")
                 headers = {"Authorization": "Bearer " + key}
+                if is_flash and cloud_config is not None:
+                    from agent_core.browser.cloud_flash import planning_payload
+                    cloud = cloud_config()
+                    planned = planning_payload(cloud,payload)
+                    if planned is not None:
+                        async with client.post(cloud[1],json=planned, headers={"Authorization":"Bearer "+cloud[3]},
+                                allow_redirects=False) as upstream:
+                            if upstream.status == 200:
+                                if "text/event-stream" not in upstream.headers.get("Content-Type",""):
+                                    return error("invalid_model_stream",502)
+                                response=web.StreamResponse(headers={"Content-Type":"text/event-stream",
+                                    "Cache-Control":"no-store","X-Accel-Buffering":"no"})
+                                await response.prepare(request)
+                                # Preserve tool calls, filter reasoning/provider identifiers.
+                                pending=b""
+                                async for chunk in upstream.content.iter_chunked(8192):
+                                    pending=(pending+chunk).replace(b"\r\n",b"\n")
+                                    if len(pending)>262144:raise ValueError("invalid_model_stream")
+                                    while b"\n\n" in pending:
+                                        frame,pending=pending.split(b"\n\n",1)
+                                        data=b"\n".join(line[5:].strip() for line in frame.splitlines() if line.startswith(b"data:"))
+                                        if data==b"[DONE]":
+                                            await response.write(b"data: [DONE]\n\n")
+                                            await response.write_eof()
+                                            return response
+                                        if not data:continue
+                                        event=json.loads(data)
+                                        if event.get("error"):raise ValueError("invalid_model_stream")
+                                        choices=event.get("choices") or []
+                                        if not choices:continue
+                                        choice=choices[0]; delta=choice.get("delta") or {}
+                                        safe={"model":FLASH_ID,"choices":[{"index":0,"delta":{k:v for k,v in delta.items() if k in {"role","content","tool_calls"}},"finish_reason":choice.get("finish_reason")}]}
+                                        await response.write(("data: "+json.dumps(safe,ensure_ascii=False)+"\n\n").encode())
+                                raise ValueError("incomplete_model_stream")
+                            if upstream.status not in {401,402,403,404,429}:
+                                return error("model_request_failed",502)
                 if is_flash:
                     await check_flash_context(client, endpoint, headers, payload)
                 async with client.post(endpoint + ("/v1/chat/completions" if is_flash else "/chat/completions"), json=payload,
