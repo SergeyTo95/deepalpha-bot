@@ -345,7 +345,7 @@ const voice = setupVoice({
   interrupt:()=>{if(interruptibleVoiceRequest===abort)abort?.abort();},
   send:text=>{if(agentMode&&model==='velia-flash')setAgentMode(false);$("prompt").value=text;return generate(false, true);},
 });
-let lastPulseBadge;
+let lastPulseBadge,lastPulsePetAccount=null;
 function refreshPulseBadges(){
   const count=pulse.state().notifications.filter(notice=>notice.status==='unread').length;
   for(const icon of [document.querySelector('[data-section="pulse"]'),$('pulse-open')]){
@@ -353,6 +353,9 @@ function refreshPulseBadges(){
     icon.dataset.unread=count||'';
     icon.setAttribute('aria-label',count?'Пульс · непрочитанных '+count:'Пульс');
   }
+  const account=profile?.account??null;
+  if(account&&lastPulsePetAccount===account&&Number.isInteger(lastPulseBadge)&&count>lastPulseBadge)mascot.notice();
+  lastPulsePetAccount=account;
   if(count===lastPulseBadge)return;
   lastPulseBadge=count;
   const update=count?navigator.setAppBadge:navigator.clearAppBadge;
@@ -609,7 +612,7 @@ function lockHistory() {
   externalModel = null;
   if (model === EXTERNAL_MODEL) model = lastVeliaModel;
   incomeToSave = null;
-  missionHistoryReady=false;taskNoticeSeen.clear();
+  missionHistoryReady=false;taskNoticeSeen.clear();petNoticeAccount=null;lastPulsePetAccount=null;lastPulseBadge=undefined;
   missions.reset();
   incomePlanner.reset();
   backgroundTakeover=null;

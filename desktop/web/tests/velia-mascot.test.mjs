@@ -170,3 +170,9 @@ test('ambient reactions start within a second, cycle repeatedly, and resume afte
  enabled=true;loop.sync();advance(73900);
  assert.equal(seen.filter(x=>x[1]).length,4);
 });
+
+test('notification expression does not override voice, busy state or its real label',()=>{
+ assert.equal(mascotPresentation({signal:'notice'}).reaction,'🔔');
+ assert.equal(mascotPresentation({signal:'notice',busy:true}).reaction,'…');
+ assert.equal(mascotPresentation({signal:'notice',phase:'speaking'}).reaction,'♫');
+});

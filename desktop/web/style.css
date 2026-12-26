@@ -2835,3 +2835,16 @@ dialog::backdrop {
 .velia-pet-stage[data-action=sleep] .velia-mascot-art{transform:rotate(-13deg) translateY(4px);transition:transform .5s ease-out}
 .velia-pet-stage[data-action=sleep] .velia-mascot-eyes{animation:none;transform:scaleY(.15)}
 @media(prefers-reduced-motion:reduce){.velia-pet-stage[data-action=sleep] .velia-mascot-art{transform:none;transition:none}}
+
+/* Expressive gaze is local to the habitat, independent of blinking and body gestures. */
+.velia-pet-avatar .velia-mascot-eyes{translate:var(--pet-gaze-x,0px) var(--pet-gaze-y,0px);transition:translate .23s ease-out}
+.velia-pet-avatar .velia-mascot-art{rotate:var(--pet-tilt,0deg);transition:rotate .3s ease-out,transform .5s ease-out}
+.velia-pet-stage[data-action=greet] .velia-mascot-art{animation:velia-little-nod 1.45s ease-in-out both}
+.velia-pet-stage[data-action=wake] .velia-mascot-art{animation:velia-stretch 1.95s ease-in-out both}
+.velia-pet-stage[data-action=notice] .velia-mascot-art{animation:velia-little-peek 1.6s ease-in-out both}
+.velia-pet-stage[data-action=surprise] .velia-mascot-art{animation:velia-little-hop .95s 1.2s ease-in-out both}
+.velia-pet-sparks{position:absolute;inset:0;pointer-events:none;overflow:visible;z-index:2}
+.velia-pet-sparks[hidden]{display:none!important}
+.velia-pet-sparks i{position:absolute;left:calc(18% + var(--spark-i) * 31%);top:0;font:normal 19px/1 system-ui,sans-serif;color:var(--text);opacity:0;animation:velia-pet-spark 3.15s calc(var(--spark-i) * .24s) ease-in-out both;text-shadow:0 0 12px #91d8ef90}
+@keyframes velia-pet-spark{0%{transform:translate(0,-10px) rotate(-35deg);opacity:0}16%{opacity:.95}65%{opacity:.9;transform:translate(10px,34px) rotate(45deg)}100%{transform:translate(-7px,58px) rotate(100deg);opacity:0}}
+@media(prefers-reduced-motion:reduce){.velia-pet-avatar .velia-mascot-art,.velia-pet-avatar .velia-mascot-eyes{rotate:none;translate:none;transition:none}.velia-pet-sparks i{animation:none;opacity:1;top:8px}}

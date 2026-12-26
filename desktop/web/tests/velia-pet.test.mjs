@@ -1,11 +1,11 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {normalizePet,defaultPet,createPetPreferences,createPetPlay,petPoint,petDelay,petWords} from '../velia-pet.mjs';
+import {normalizePet,defaultPet,createPetPreferences,createPetPlay,petPoint,petDelay,petWords,petGaze,createPetGreeting,petThemeIcon} from '../velia-pet.mjs';
 test('pet settings are allowlisted, persist only harmless preferences, and work without storage',()=>{
  assert.deepEqual(normalizePet({tone:'url(http://bad)',accessory:'<img>',character:'invalid',enabled:0,identity:'no'}),defaultPet);
  const data=new Map(),storage={getItem:k=>data.get(k),setItem:(k,v)=>data.set(k,v)};
  const prefs=createPetPreferences(storage);prefs.set({enabled:false,tone:'rose',accessory:'bow',character:'playful'});
- assert.deepEqual(createPetPreferences(storage).get(),{enabled:false,tone:'rose',accessory:'bow',character:'playful'});
+ assert.deepEqual(createPetPreferences(storage).get(),{enabled:false,tone:'rose',accessory:'bow',character:'playful',theme:'stars'});
  assert.doesNotThrow(()=>createPetPreferences({getItem(){throw Error()},setItem(){throw Error()}}).set({tone:'gold'}));
  assert.equal(petWords('tr').title,'My Velia');assert.equal(petWords('ru-RU').title,'Моя Велия');
 });
@@ -38,6 +38,21 @@ test('the gentle companion takes naps and playful companion spontaneously dances
   const frames=[],queue=[];
   const play=createPetPlay({eligible:()=>true,preferences:()=>({character}),draw:f=>frames.push(f),random,setTimer(fn){queue.push(fn);return queue.length;},clearTimer(){}});
   play.sync();queue.shift()();assert.equal(frames.at(-1).action,action);
-  queue.shift()();assert.equal(frames.at(-1).action,'rest');
+  queue.shift()();if(action==='sleep'){assert.equal(frames.at(-1).action,'wake');queue.shift()();}assert.equal(frames.at(-1).action,'rest');
  }
+});
+
+test('gaze stays within a tiny local range and greeting happens once per browser session',()=>{
+ const rect={left:10,top:20,width:40,height:40};
+ assert.deepEqual(petGaze(30,40,rect),[0,0]);assert.deepEqual(petGaze(1000,-1000,rect),[2.5,-1.5]);assert.deepEqual(petGaze(NaN,0,rect),[0,0]);
+ const data=new Map(),storage={getItem:k=>data.get(k),setItem:(k,v)=>data.set(k,v)};
+ const greet=createPetGreeting(storage);assert.equal(greet(),true);assert.equal(greet(),false);assert.equal(createPetGreeting(storage)(),false);
+});
+test('rare optional themed surprises, no forced hemisphere, and notification never interrupts play',()=>{
+ const queue=[],frames=[];
+ const play=createPetPlay({eligible:()=>true,preferences:()=>({character:'gentle',theme:'snow'}),draw:f=>frames.push(f),random:()=>.01,setTimer(fn){queue.push(fn);return queue.length;},clearTimer(){}});
+ play.sync();
+ for(let i=0;i<3;i++){queue.shift()();assert.equal(frames.at(-1).action,'sleep');queue.shift()();queue.shift()();}
+ queue.shift()();assert.equal(frames.at(-1).action,'surprise');assert.equal(petThemeIcon('snow'),'❄');assert.equal(petThemeIcon('none'),'');
+ assert.equal(play.act('notice'),false);play.act('play',.4);assert.equal(play.act('notice'),false);
 });
