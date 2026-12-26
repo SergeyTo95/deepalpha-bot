@@ -1,15 +1,18 @@
 FROM python:3.12-slim-bookworm
-ENV PYTHONUNBUFFERED=1 MINERU_TELEMETRY_DISABLED=1 MINERU_MODEL_ONNX_DEVICE=cpu MINERU_MAX_CONCURRENT_WINDOWS=1 HOME=/opt/mineru
+ENV PYTHONUNBUFFERED=1 MINERU_TELEMETRY_DISABLED=1 MINERU_MODEL_ONNX_DEVICE=cpu MINERU_MAX_CONCURRENT_WINDOWS=1
 WORKDIR /opt/app
 RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates libgl1 libglib2.0-0 libseccomp2 fonts-dejavu-core && rm -rf /var/lib/apt/lists/*
 COPY desktop/mineru-worker/requirements.txt /tmp/requirements.txt
 RUN pip install --no-cache-dir -r /tmp/requirements.txt
-RUN mkdir -p /opt/mineru && useradd --no-create-home --uid 10001 --home-dir /opt/mineru parser && chown parser /opt/mineru
+RUN useradd --no-create-home --uid 10001 --home-dir /opt/mineru parser \
+    && install -d -m 0700 -o parser -g parser /opt/mineru /opt/mineru/.cache /opt/mineru/.cache/huggingface /opt/mineru/.cache/huggingface/xet /opt/mineru/.mineru \
+    && chown -R parser:parser /opt/mineru
+ENV HOME=/opt/mineru XDG_CACHE_HOME=/opt/mineru/.cache HF_HOME=/opt/mineru/.cache/huggingface HF_HUB_DISABLE_XET=1 HF_HUB_DISABLE_TELEMETRY=1
 COPY desktop/mineru_worker.py /opt/app/mineru_worker.py
 COPY desktop/mineru_parse_once.py /opt/app/mineru_parse_once.py
 COPY desktop/mineru-worker/models.sha256 /opt/app/models.sha256
 COPY desktop/mineru-worker/MinerU-LICENSE.md /opt/app/MinerU-LICENSE.md
 USER parser
-RUN mineru-kit models download --tier basic --source huggingface && cd /opt/mineru/.mineru/models/MinerU-4.5_models_onnx && sha256sum -c /opt/app/models.sha256
+RUN test -w "$HOME" && test -w "$HF_HOME" && test -w "$HOME/.mineru" && mineru-kit models download --tier basic --source huggingface && cd /opt/mineru/.mineru/models/MinerU-4.5_models_onnx && sha256sum -c /opt/app/models.sha256
 ENV HF_HUB_OFFLINE=1 TRANSFORMERS_OFFLINE=1 MINERU_MODEL_SOURCE=local
 CMD ["python", "mineru_worker.py"]
