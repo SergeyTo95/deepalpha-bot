@@ -20,13 +20,14 @@ def test_private_route(monkeypatch):
         worker=mineru_worker.create_app(parse)
         async with TestServer(worker) as server:
             monkeypatch.setenv('VELIA_MINERU_INTERNAL_URL',str(server.make_url('/')).rstrip('/'))
-            async def session(req):return SimpleNamespace(user_id=1) if req.headers.get('X-Test-Login') else None
+            async def session(req):return SimpleNamespace(user_id=1,owner_console=req.headers.get('X-Test-Owner','1')=='1') if req.headers.get('X-Test-Login') else None
             app=web.Application();mineru_routes.setup_mineru_routes(app,session_for=session,same_origin=lambda r:r.headers.get('X-Velia-Request')=='1',json_response=lambda d,s=200:web.json_response(d,status=s))
             async with TestClient(TestServer(app)) as c:
                 path='/web-api/v1/documents/recognize';h={'Content-Type':'application/pdf','X-Velia-Request':'1','X-Test-Login':'1','X-Velia-Document-Consent':'1'}
                 assert (await c.post(path,data=b'pdf',headers={**h,'X-Velia-Request':'0'})).status==403
                 assert (await c.post(path,data=b'pdf',headers={**h,'X-Test-Login':''})).status==401
                 assert (await c.post(path,data=b'pdf',headers={**h,'X-Velia-Document-Consent':'0'})).status==400
+                assert (await c.post(path,data=b'pdf',headers={**h,'X-Test-Owner':'0'})).status==403
                 assert not calls
                 assert (await (await c.get('/web-api/v1/documents/recognition',headers=h)).json())['available'] is True
                 for _ in range(3):

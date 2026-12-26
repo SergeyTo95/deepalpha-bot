@@ -19,13 +19,17 @@ def config():
     return url, {'Authorization':'Bearer '+token}
 
 
+def permitted(session):
+    return bool(session and (getattr(session,'owner_console',False) is True or os.getenv('VELIA_MINERU_PUBLIC_ENABLED')=='true'))
+
+
 def setup_mineru_routes(app,*,session_for,same_origin,json_response):
     slot=asyncio.Lock(); recent={}
     async def capability(req):
         conf=config()
         if not conf: return json_response({'available':False})
         try:
-            if not await session_for(req): return json_response({'available':False})
+            if not permitted(await session_for(req)): return json_response({'available':False})
             # Capability reads must not wake the sleeping CPU service.
             return json_response({'available':True})
         except (ClientError,TimeoutError,AuthenticationUnavailable,ValueError): return json_response({'available':False})
@@ -35,6 +39,7 @@ def setup_mineru_routes(app,*,session_for,same_origin,json_response):
         try: session=await session_for(req)
         except AuthenticationUnavailable:return error('authentication_unavailable',503)
         if not session:return error('unauthorized',401)
+        if not permitted(session):return error('recognition_unavailable',403)
         if req.headers.get('X-Velia-Document-Consent')!='1':return error('consent_required',400)
         conf=config()
         if not conf:return error('recognition_unavailable',503)

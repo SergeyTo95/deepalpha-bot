@@ -1,7 +1,7 @@
 FROM python:3.12-slim-bookworm
 ENV PYTHONUNBUFFERED=1 MINERU_TELEMETRY_DISABLED=1 MINERU_MODEL_ONNX_DEVICE=cpu MINERU_MAX_CONCURRENT_WINDOWS=1 HOME=/opt/mineru
 WORKDIR /opt/app
-RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates libgl1 libglib2.0-0 fonts-dejavu-core && rm -rf /var/lib/apt/lists/*
+RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates libgl1 libglib2.0-0 libseccomp2 fonts-dejavu-core && rm -rf /var/lib/apt/lists/*
 COPY desktop/mineru-worker/requirements.txt /tmp/requirements.txt
 RUN pip install --no-cache-dir -r /tmp/requirements.txt
 RUN mkdir -p /opt/mineru && useradd --no-create-home --uid 10001 --home-dir /opt/mineru parser && chown parser /opt/mineru
