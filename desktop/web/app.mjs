@@ -48,6 +48,7 @@ import {searchHistory} from "./history-search.mjs";
 import {pdfReferences, readablePdfReferences} from "./pdf-preview.mjs";
 import {checkComparisonFiles,comparePdfFile,formatFileComparison,isComparisonDigest,restoreComparisonPdf,runFileComparison,wantsFileComparison} from "./file-compare.mjs";
 import {mountDiagramButtons} from "./diagram-preview.mjs";
+import {mineruSupported} from "./mineru-ui.mjs";
 import {canExtractLocalText,personalDocumentFile,wantsPersonalDocument} from "./document-tools.mjs";
 import {setupVoice} from "./voice.mjs";
 import {mountVeliaMascot} from "./velia-mascot.mjs";
@@ -271,8 +272,9 @@ function addFiles(files) {
     if(agentMode){
       const combined=[...selectedFiles.map(item=>item.file),...prepared];
       const localDocs=combined.every(personalDocumentFile);
+      const recognition=combined.length===1&&mineruSupported(combined[0]);
       const recording=combined.length===1&&(combined[0].type.startsWith('audio/')||/\.(srt|vtt)$/iu.test(combined[0].name));
-      if(!localDocs&&!recording){toast(uiLocale()==='ru'?'Agent: PDF, DOCX, TXT, MD или одна аудиозапись / расшифровка SRT/VTT.':'Agent: PDF, DOCX, TXT, MD or one recording / SRT/VTT transcript.');return;}
+      if(!localDocs&&!recording&&!recognition){toast(uiLocale()==='ru'?'Agent: PDF, DOCX, TXT, MD, фото, XLSX или одна аудиозапись / расшифровка SRT/VTT.':'Agent: PDF, DOCX, TXT, MD, photo, XLSX or one recording / SRT/VTT transcript.');return;}
     }
     if (selectedFiles.length + prepared.length > 4) throw new Error('Можно прикрепить до 4 файлов, по 15 МБ каждый.');
     const items=prepared.map(file=>({file,key:crypto.randomUUID()}));
@@ -2706,6 +2708,10 @@ async function generate(retry = false, voiceTurn = false) {
     await features.open('autopilot',{tab:'schedules',automation:personalSchedule});
     if(voiceTurn)voice.backgroundAccepted(uiLocale()==='ru'?'Открыла черновик расписания. Проверь источники и время перед включением.':'Schedule draft opened. Review sources and time before enabling.');
     return;
+  }
+  if(agentMode&&!retry&&selectedFiles.length===1&&mineruSupported(selectedFiles[0].file)&&!personalDocumentFile(selectedFiles[0].file)){
+    if(!profile){openAuth();return;}
+    await fileTools.previewFile(selectedFiles[0].file);return;
   }
   if(agentMode&&!retry&&!wantsMeeting(requestedText,selectedFiles.map(item=>item.file))&&(wantsPersonalDocument(requestedText)||selectedFiles.some(item=>personalDocumentFile(item.file)))){
     if(!profile){openAuth();return;}

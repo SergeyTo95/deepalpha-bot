@@ -1,0 +1,2 @@
+mineru==4.5.5
+aiohttp==3.14.5
