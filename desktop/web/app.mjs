@@ -48,7 +48,7 @@ import {searchHistory} from "./history-search.mjs";
 import {pdfReferences, readablePdfReferences} from "./pdf-preview.mjs";
 import {checkComparisonFiles,comparePdfFile,formatFileComparison,isComparisonDigest,restoreComparisonPdf,runFileComparison,wantsFileComparison} from "./file-compare.mjs";
 import {mountDiagramButtons} from "./diagram-preview.mjs";
-import {mineruSupported} from "./mineru-ui.mjs";
+import {mineruSupported,mineruAvailable} from "./mineru-ui.mjs";
 import {canExtractLocalText,personalDocumentFile,wantsPersonalDocument} from "./document-tools.mjs";
 import {setupVoice} from "./voice.mjs";
 import {mountVeliaMascot} from "./velia-mascot.mjs";
@@ -264,7 +264,7 @@ function restoreNutritionPhotoDraft(chat,question,answer){
   filePreview();resizePrompt();prompt.focus();
   toast(intact?'Фото и текст возвращены. Можно выбрать другую модель Велии и нажать «Отправить».':'Текст возвращён. Прикрепи исходное фото заново перед отправкой.');
 }
-function addFiles(files) {
+async function addFiles(files) {
   if (busy) return;
   if (!profile) { openAuth(); return; }
   try {
@@ -272,7 +272,12 @@ function addFiles(files) {
     if(agentMode){
       const combined=[...selectedFiles.map(item=>item.file),...prepared];
       const localDocs=combined.every(personalDocumentFile);
-      const recognition=combined.length===1&&mineruSupported(combined[0]);
+      let recognition=false;
+      if(!localDocs&&combined.length===1&&mineruSupported(combined[0])){
+        const account=profile.account,chatId=currentId,before=selectedFiles.slice();
+        recognition=await mineruAvailable();
+        if(busy||!agentMode||profile?.account!==account||currentId!==chatId||before.length!==selectedFiles.length||before.some((item,i)=>item!==selectedFiles[i]))return;
+      }
       const recording=combined.length===1&&(combined[0].type.startsWith('audio/')||/\.(srt|vtt)$/iu.test(combined[0].name));
       if(!localDocs&&!recording&&!recognition){toast(uiLocale()==='ru'?'Agent: PDF, DOCX, TXT, MD, фото, XLSX или одна аудиозапись / расшифровка SRT/VTT.':'Agent: PDF, DOCX, TXT, MD, photo, XLSX or one recording / SRT/VTT transcript.');return;}
     }

@@ -28,7 +28,7 @@ def test_private_route(monkeypatch):
                 assert (await c.post(path,data=b'pdf',headers={**h,'X-Test-Login':''})).status==401
                 assert (await c.post(path,data=b'pdf',headers={**h,'X-Velia-Document-Consent':'0'})).status==400
                 assert not calls
-                assert (await (await c.get('/web-api/v1/documents/recognition',headers=h)).json())['available']==bool(mineru_worker.shutil.which('mineru-kit'))
+                assert (await (await c.get('/web-api/v1/documents/recognition',headers=h)).json())['available'] is True
                 for _ in range(3):
                     result=await c.post(path,data=b'pdf',headers=h);assert result.status==200;assert (await result.json())['markdown']=='Invoice 42'
                 assert (await c.post(path,data=b'pdf',headers=h)).status==429

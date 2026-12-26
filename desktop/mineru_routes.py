@@ -26,9 +26,8 @@ def setup_mineru_routes(app,*,session_for,same_origin,json_response):
         if not conf: return json_response({'available':False})
         try:
             if not await session_for(req): return json_response({'available':False})
-            async with ClientSession(timeout=ClientTimeout(total=3),trust_env=False) as client:
-                async with client.get(conf[0]+'/health',headers=conf[1],allow_redirects=False) as r:
-                    return json_response({'available':r.status==200 and (await r.json()).get('ok') is True})
+            # Capability reads must not wake the sleeping CPU service.
+            return json_response({'available':True})
         except (ClientError,TimeoutError,AuthenticationUnavailable,ValueError): return json_response({'available':False})
     async def recognize(req):
         def error(code,status):return json_response({'ok':False,'error':code},status)

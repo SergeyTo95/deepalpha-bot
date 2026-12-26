@@ -2,11 +2,11 @@
 const TYPES=new Set(['application/pdf','image/jpeg','image/png','image/webp','application/vnd.openxmlformats-officedocument.wordprocessingml.document','application/vnd.openxmlformats-officedocument.spreadsheetml.sheet']);
 export const mineruSupported=file=>TYPES.has(file?.type)&&file.size>0&&file.size<=8*1024*1024;
 export function validRecognition(result){return result?.ok===true&&result.engine==='MinerU'&&['basic','flash'].includes(result.tier)&&typeof result.markdown==='string'&&result.markdown.trim().length>0&&result.markdown.length<=180000;}
+export async function mineruAvailable(signal){
+  try{const response=await fetch('/web-api/v1/documents/recognition',{signal,credentials:'same-origin',cache:'no-store'});return response.ok&&(await response.json()).available===true;}catch{return false;}
+}
 export async function mountMineru(body,file,signal,download){
-  if(!mineruSupported(file)||signal.aborted)return;
-  let ready=false;
-  try{const response=await fetch('/web-api/v1/documents/recognition',{signal,credentials:'same-origin',cache:'no-store'});ready=response.ok&&(await response.json()).available===true;}catch{return;}
-  if(!ready||signal.aborted)return;
+  if(!mineruSupported(file)||signal.aborted||!await mineruAvailable(signal)||signal.aborted)return;
   const ru=document.documentElement.lang?.startsWith('ru'),tr=(a,b)=>ru?a:b;
   const el=(tag,text)=>{const e=document.createElement(tag);if(text!==undefined)e.textContent=text;return e;};
   const panel=el('details');panel.className='document-local-tools';
