@@ -400,7 +400,7 @@ async function openSavedMiniApp(entry){
   chats.unshift(chat);currentId=chat.id;render();await save();
 }
 const missions=setupMissionClient({profile:()=>profile,onUnauthorized:()=>{lockHistory();profile=null;guest=null;notifyAuthChange('lock');render();openAuth();}});
-let missionHistoryReady=false;const taskNoticeSeen=new Set();
+let missionHistoryReady=false;const taskNoticeSeen=new Set();let petNoticeAccount=null;
 function restoreTaskMessages(paint=true){
   if(!missionHistoryReady||!profile||busy)return false;
   let changed=false;
@@ -413,6 +413,8 @@ missions.subscribe(()=>{
   pulse.refreshTasks();restoreTaskMessages();
   const fresh=missions.notifications().filter(n=>n.status==='unread'&&!taskNoticeSeen.has(n.id));
   for(const n of missions.notifications())taskNoticeSeen.add(n.id);while(taskNoticeSeen.size>500)taskNoticeSeen.delete(taskNoticeSeen.values().next().value);
+  if(profile&&petNoticeAccount===profile.account&&missionHistoryReady&&fresh.some(n=>n.task_status==='completed'))mascot.celebrate();
+  petNoticeAccount=profile?.account??null;
   if(profile&&fresh.length)toast(fresh.length>1?'Есть обновления задач ('+fresh.length+').':pulse.state().settings?.preview?fresh[0].title:fresh[0].task_status==='completed'?'Ваша задача выполнена. Результат сохранён в чате.':'Для вашей задачи есть обновление. Откройте «Задачи» или Pulse.');
 });
 function openMissionReminder(m){
@@ -572,6 +574,7 @@ function openSiteSection(id){
   return features.open(id);
 }
 const siteNavigator=makeNavigatorDialog({entries:siteEntries,resolve:resolveSite,select:id=>void openSiteSection(id)});
+mascot.mountPetSettings(siteNavigator.dialog);
 for(const b of document.querySelectorAll('[data-home-section]'))b.addEventListener('click',()=>{
   if(busy)return;
   recordProductEvent('feature_opened',b.dataset.homeSection==='today'?'today':b.dataset.homeSection);

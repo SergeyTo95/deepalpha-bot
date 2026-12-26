@@ -1,6 +1,7 @@
 // Original VELIA character. Presentation only: no access to prompts, camera,
 // microphone, permissions, user identity, or any network/API.
 import {createRibbonShape} from './velia-ribbon-shape.mjs';
+import {createPetPreferences,applyPetLook,mountPetStage,mountPetControls} from './velia-pet.mjs';
 
 const neutral = ['neutral','', 'Велия рядом'];
 export const ambientExpressions=Object.freeze([
@@ -155,13 +156,13 @@ function addPortrait(root){
     if(root.dataset.phase!==view.phase)root.dataset.phase=view.phase;
     const path=marks[view.reaction]||'';
     if(ink.getAttribute('d')!==path)ink.setAttribute('d',path);
-    const smilie=ambientExpressions.some(([,face])=>face===view.reaction)?view.reaction:'';
+    const smilie=ambientExpressions.some(([,face])=>face===view.reaction)||['🎉','😴'].includes(view.reaction)?view.reaction:'';
     if(emoji.textContent!==smilie)emoji.textContent=smilie;
     if(view.gesture){if(root.dataset.gesture!==view.gesture)root.dataset.gesture=view.gesture;}else if(root.hasAttribute('data-gesture'))delete root.dataset.gesture;
     shape.gesture(view.gesture);
     emoji.hidden=!smilie;svg.style.display=smilie?'none':'';
     reaction.hidden=!path&&!smilie;
-    const label=root.tagName==='BUTTON'?'Навигатор Велии':view.label;
+    const label=root.classList.contains('velia-mascot-compact')?'Навигатор Велии':view.label;
     if(root.title!==label){root.title=label;root.setAttribute('aria-label',label);}
     pose.update(view);
   }};
@@ -169,19 +170,25 @@ function addPortrait(root){
 
 export function mountVeliaMascot({bar,featureView,onNavigate=()=>{}}={}){
   const noop=()=>{};
-  if(!bar)return {voice:noop,busy:noop,agent:noop,mountVoice:noop};
+  if(!bar)return {voice:noop,busy:noop,agent:noop,mountVoice:noop,mountPetSettings:noop,celebrate:noop};
   const doc=bar.ownerDocument,top=doc.createElement('button');
   top.id='velia-mascot';top.className='velia-mascot velia-mascot-compact';top.type='button';top.setAttribute('aria-haspopup','dialog');top.onclick=()=>{onNavigate();syncIdle();render();};
   let compact;
-  try{compact=addPortrait(top);}catch{return {voice:noop,busy:noop,agent:noop,mountVoice:noop};}
+  try{compact=addPortrait(top);}catch{return {voice:noop,busy:noop,agent:noop,mountVoice:noop,mountPetSettings:noop,celebrate:noop};}
   const label=bar.querySelector('.space-label');bar.insertBefore(top,label);bar.classList.add('has-velia-mascot');
   let modal=null,voiceRoot=null,activePortrait=null,phase='idle',section='chat',busy=false,agent=false,level=0,ambient=null,pageAway=false;
+  let storage;try{storage=doc.defaultView.localStorage;}catch{}
+  const prefs=createPetPreferences(storage);
+  const decorate=root=>{applyPetLook(root,prefs.get());let a=root.querySelector(':scope > .velia-pet-accessory');if(!a){a=doc.createElement('span');a.className='velia-pet-accessory';a.setAttribute('aria-hidden','true');root.append(a);}a.textContent=({bow:'🎀',star:'✦',crown:'👑'})[prefs.get().accessory]||'';};
+  let homePet=null,settingsPet=null,controls=null,celebration=null,celebrationTimer=null;
+  const companionAllowed=()=>prefs.get().enabled&&!pageAway&&!doc.hidden&&!busy&&phase==='idle'&&!['medical','nutrition','finance','deepalpha','voice'].includes(section);
+  const ambientAllowed=()=>companionAllowed()&&!agent&&!reduce.matches;
   const reduce=doc.defaultView.matchMedia('(prefers-reduced-motion: reduce)');
-  const eligible=()=>!pageAway&&!doc.hidden&&!reduce.matches&&!busy&&!agent&&phase==='idle'&&!doc.querySelector('dialog[open]')&&!['medical','nutrition','finance','deepalpha','voice'].includes(section);
+  const eligible=()=>ambientAllowed()&&!doc.querySelector('dialog[open]')&&(!homePet||homePet.stage.hidden||!homePet.stage.getClientRects().length);
   const loop=createAmbientLoop({eligible,paint:next=>{ambient=next;render();}});
-  const syncIdle=()=>loop.sync();
+  const syncIdle=()=>{if(!companionAllowed()&&celebrationTimer!==null){clearTimeout(celebrationTimer);celebrationTimer=null;celebration=null;}loop.sync();homePet?.sync();settingsPet?.sync();};
   const render=()=>{
-    const view=mascotPresentation({phase,section,busy,agent,level,ambient:eligible()?ambient:null});
+    const view=mascotPresentation({phase,section,busy,agent,level,ambient:companionAllowed()&&celebration?celebration:eligible()?ambient:null});
     const visible=voiceRoot?.closest('dialog')?.open&&modal?modal:compact;
     if(visible!==activePortrait){activePortrait?.reset();activePortrait=visible;}
     visible.update(view);
@@ -207,11 +214,33 @@ export function mountVeliaMascot({bar,featureView,onNavigate=()=>{}}={}){
   doc.defaultView.addEventListener('pagehide',()=>{pageAway=true;visibility();});
   doc.defaultView.addEventListener('pageshow',()=>{pageAway=false;visibility();});
   doc.addEventListener('visibilitychange',visibility);reduce.addEventListener?.('change',visibility);
+  const home=doc.querySelector('.welcome-symbol');
+  if(home){
+    const original=home.querySelector('img');
+    homePet=mountPetStage(home,{makePortrait:addPortrait,prefs,allowed:()=>companionAllowed()&&!doc.querySelector('dialog[open]')&&section==='chat'});
+    prefs.subscribe(p=>{if(original)original.hidden=p.enabled;syncIdle();});
+    const welcome=home.closest('#welcome');
+    if(welcome)new MutationObserver(visibility).observe(welcome,{attributes:true,attributeFilter:['hidden']});
+  }
+  prefs.subscribe(()=>{decorate(top);if(voiceRoot)decorate(voiceRoot);syncIdle();render();});
+  new MutationObserver(()=>{controls?.sync();homePet?.sync();settingsPet?.sync();}).observe(doc.documentElement,{attributes:true,attributeFilter:['lang']});
   syncIdle();render();
   return {
+    mountPetSettings(parent){
+      if(!parent||settingsPet)return;
+      const host=doc.createElement('div');
+      settingsPet=mountPetStage(host,{makePortrait:addPortrait,prefs,allowed:()=>companionAllowed()&&Boolean(controls?.panel.open)&&Boolean(parent.closest('dialog')?.open)});
+      controls=mountPetControls(parent,prefs,settingsPet);syncIdle();
+    },
+    celebrate(){
+      if(!companionAllowed())return;
+      if(homePet?.celebrate()||settingsPet?.celebrate())return;
+      celebration=ambientExpressions.find(x=>x[2]==='high-five');
+      clearTimeout(celebrationTimer);celebrationTimer=setTimeout(()=>{celebration=null;celebrationTimer=null;render();},3000);render();
+    },
     mountVoice(root){
       try{modal=addPortrait(root);}catch{return;}
-      voiceRoot=root;root.classList.add('velia-mascot','velia-mascot-call');render();
+      voiceRoot=root;root.classList.add('velia-mascot','velia-mascot-call');decorate(root);render();
     },
     voice(next,value=0){if(phase!==next){phase=next;syncIdle();}level=value;render();},
     busy(value){if(busy!==Boolean(value)){busy=Boolean(value);syncIdle();}render();},

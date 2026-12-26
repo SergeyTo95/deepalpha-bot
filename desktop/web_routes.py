@@ -660,7 +660,7 @@ def setup_web_routes(app, *, origin, upstream, authenticate, allowed, valid_sess
         "genui.mjs", "feature-menu.mjs", "agentix-api-platform.mjs",
         "agentix-developer-center.mjs", "google-localization.mjs",
         "signature-pcm-channel.mjs", "tron-checkout.mjs", "voice-turn-live.mjs",
-        "velia-mascot.mjs", "velia-ribbon-shape.mjs",
+        "velia-mascot.mjs", "velia-ribbon-shape.mjs", "velia-pet.mjs",
         "file-compare.mjs", "file-compare-evidence.mjs",
         "secretary-drafts.mjs", "secretary-draft-flow.mjs", "secretary-draft-card.mjs",
         "researcher-intent.mjs", "researcher-brief.mjs", "project-coordinator.mjs", "velia-team.mjs", "voice-speakers.mjs",

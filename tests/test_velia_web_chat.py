@@ -1255,6 +1255,8 @@ def test_browser_shell_carries_a_public_client_version_without_model_calls(monke
             assert response.status==200 and response.headers['Cache-Control']=='no-store'
             assert await response.json()=={'ok':True,'version':version}
             assert (await client.get(server.make_url('/web/client-updates.mjs'))).status==200
+            pet=await client.get(server.make_url('/web/velia-pet.mjs'))
+            assert pet.status==200 and 'javascript' in pet.headers['Content-Type']
             assert state['payloads']==[]
     asyncio.run(scenario())
 

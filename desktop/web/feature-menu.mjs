@@ -103,7 +103,7 @@ export function makeNavigatorDialog({entries,resolve,select}){
  dialog.addEventListener('keydown',e=>{if(e.key==='Escape'){e.preventDefault();e.stopPropagation();dialog.close();}});
  input.addEventListener('keydown',e=>{if(e.key==='Enter'){e.preventDefault();if(results.childElementCount===1)results.firstElementChild.focus();}});
  dialog.append(head,label,copy,results);document.body.append(dialog);
- return {show(q=''){input.value=q;draw();if(!dialog.open)dialog.showModal();input.focus();},close(){if(dialog.open)dialog.close();}};
+ return {dialog,show(q=''){input.value=q;draw();if(!dialog.open)dialog.showModal();input.focus();},close(){if(dialog.open)dialog.close();}};
 }
 const icons={folder:'M3 7h7l2 2h9v11H3zM3 7V5h7l2 2',heart:'M20.8 8.5c0 4-8.8 10-8.8 10s-8.8-6-8.8-10a4.6 4.6 0 0 1 8.8-2 4.6 4.6 0 0 1 8.8 2z',spark:'m12 3 2.8 6.2L21 12l-6.2 2.8L12 21l-2.8-6.2L3 12l6.2-2.8z',bookmark:'M6 4h12v16l-6-4-6 4z',settings:'M12 3v2m0 14v2M3 12h2m14 0h2M5.6 5.6l1.5 1.5m9.8 9.8 1.5 1.5M18.4 5.6l-1.5 1.5m-9.8 9.8-1.5 1.5M12 8a4 4 0 1 0 0 8 4 4 0 1 0 0-8'};
 function el(tag,cls,txt){const e=document.createElement(tag);if(cls)e.className=cls;if(txt!==undefined)e.textContent=txt;return e;}

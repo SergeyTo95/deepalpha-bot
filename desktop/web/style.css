@@ -2799,3 +2799,39 @@ dialog::backdrop {
 .own-model-tariff-row dt { display:flex; flex-wrap:wrap; align-items:center; gap:6px 10px; font-weight:600; color:var(--text); }
 .own-model-tariff-row dd { margin:0; color:var(--text); font-variant-numeric:tabular-nums; white-space:nowrap; }
 .own-model-discount { color:var(--soft); font-size:11px; font-weight:500; }
+
+/* A small, reserved habitat: never covers the conversation or the composer. */
+.velia-pet-stage{position:relative;width:min(100%,222px);height:76px;overflow:hidden;border-radius:16px;background:radial-gradient(ellipse at 50% 78%,color-mix(in srgb,var(--soft) 12%,transparent),transparent 65%);isolation:isolate;touch-action:pan-y}
+.velia-pet-stage[hidden],.welcome-symbol img[hidden],.velia-pet-toy[hidden]{display:none!important}
+.velia-pet-lane{position:absolute;inset:0 36px;--pet-x:.5}
+.velia-pet-avatar,.velia-navigator .velia-pet-avatar{position:absolute;left:calc(var(--pet-x) * 100%);top:4px;width:68px;height:68px;min-height:0;transform:translateX(-50%);transition:left 2.25s cubic-bezier(.45,0,.35,1);padding:0;border:0;background:none;pointer-events:auto;cursor:pointer;border-radius:16px}
+.velia-pet-stage[data-action=play] .velia-pet-avatar{transition-duration:1.35s}
+.velia-pet-avatar .velia-mascot-art{transform-origin:50% 75%}
+.velia-pet-stage[data-action=wander] .velia-mascot-art{animation:velia-pet-trot .6s ease-in-out 4}
+.velia-pet-stage[data-action=play] .velia-mascot-art{animation:velia-pet-trot .38s ease-in-out 5}
+.velia-pet-stage[data-action=pet] .velia-mascot-art{animation:velia-hug 1.85s ease-in-out both}
+.velia-pet-stage:is([data-action=celebrate],[data-action=dance]) .velia-mascot-art{animation:velia-little-dance 2.55s ease-in-out both}
+.velia-pet-toy{position:absolute;left:calc(var(--toy-x) * 100%);bottom:6px;transform:translateX(-50%);font-size:23px;pointer-events:none;animation:velia-toy-roll .65s ease-out both}
+.velia-pet-accessory{position:absolute;font:12px/1 system-ui,sans-serif;left:50%;top:10%;transform:translateX(-50%);pointer-events:none}
+.velia-pet-accessory:empty{display:none}
+.velia-pet-avatar .velia-pet-accessory{font-size:16px}
+.velia-mascot-call .velia-pet-accessory{font-size:25px}
+.velia-mascot[data-pet-tone=rose] .velia-mascot-art{filter:hue-rotate(130deg)}
+.velia-mascot[data-pet-tone=gold] .velia-mascot-art{filter:hue-rotate(235deg) saturate(1.1)}
+.velia-mascot[data-pet-tone=violet] .velia-mascot-art{filter:hue-rotate(70deg)}
+.velia-pet-controls{border:1px solid var(--border);border-radius:12px;margin:10px 0;padding:10px}
+.velia-pet-controls>summary{font-weight:600;cursor:pointer}
+.velia-pet-settings{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px;margin-top:8px}
+.velia-pet-settings .velia-pet-stage,.velia-pet-settings small{grid-column:1/-1;justify-self:center}
+.velia-navigator .velia-pet-settings label{margin:0;min-width:0;font-size:12px}
+.velia-pet-settings label:has(input[type=checkbox]){display:flex;align-items:center;flex-direction:row;grid-column:1/-1}
+.velia-navigator .velia-pet-settings input[type=checkbox]{width:18px;height:18px;min-height:0;padding:0}
+.velia-pet-settings select{width:100%;min-height:36px;border:1px solid var(--border);background:var(--bg);color:var(--text);border-radius:8px;font:inherit;padding:5px}
+.velia-pet-settings small{color:var(--soft);font-size:11px}
+@keyframes velia-pet-trot{0%,100%{transform:translateY(0) rotate(-3deg)}50%{transform:translateY(-5px) rotate(3deg)}}
+@keyframes velia-toy-roll{0%{opacity:0;transform:translate(-50%,-26px) rotate(-170deg)}100%{opacity:1;transform:translateX(-50%) rotate(0)}}
+@media(prefers-reduced-motion:reduce){.velia-pet-avatar{transition:none}.velia-pet-stage *{animation:none!important}}
+
+.velia-pet-stage[data-action=sleep] .velia-mascot-art{transform:rotate(-13deg) translateY(4px);transition:transform .5s ease-out}
+.velia-pet-stage[data-action=sleep] .velia-mascot-eyes{animation:none;transform:scaleY(.15)}
+@media(prefers-reduced-motion:reduce){.velia-pet-stage[data-action=sleep] .velia-mascot-art{transform:none;transition:none}}
