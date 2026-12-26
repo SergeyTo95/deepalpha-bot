@@ -1,10 +1,11 @@
 // Original, browser-only companion. No model, network, audio or user content access.
+import {COSTUME_IDS,costumeId,costumeGesture,mountCostume} from './velia-pet-costumes.mjs';
 export const PET_PREF_KEY='velia-pet-look-v1';
 const choices={
  tone:['original','rose','gold','violet'], accessory:['none','bow','star','crown'],
- character:['gentle','curious','playful'],theme:['stars','snow','flowers','sun','leaves','none']
+ character:['gentle','curious','playful'],theme:['stars','snow','flowers','sun','leaves','none'],costume:COSTUME_IDS
 };
-export const defaultPet=Object.freeze({enabled:true,tone:'original',accessory:'none',character:'gentle',theme:'stars'});
+export const defaultPet=Object.freeze({enabled:true,tone:'original',accessory:'none',character:'gentle',theme:'stars',costume:'classic'});
 export function normalizePet(value){
  const source=value&&typeof value==='object'?value:{};
  const result={enabled:source.enabled!==false};
@@ -38,7 +39,7 @@ const frames={
  rest:['neutral','','breathe'],sleep:['neutral','😴','breathe'],dance:['happy','😊','dance'],wander:['curious','👀','peek'],play:['playful','😉','hop'],
  pet:['compassionate','🤍','hug'],celebrate:['happy','🎉','dance'],greet:['happy','👋','wave'],wake:['neutral','☀️','stretch'],notice:['curious','🔔','peek'],surprise:['surprised','😮','hop']
 };
-export function petFrame(action){return frames[action]||frames.rest;}
+export function petFrame(action,costume){if(action==='costume'&&costumeId(costume)!=='classic')return ['happy','✨',costumeGesture(costume)];return Object.hasOwn(frames,action)?frames[action]:frames.rest;}
 // At most one timer; events override idle, hidden/inactive state cancels all motion.
 export function createPetPlay({eligible,motion=()=>true,preferences,draw,greet=()=>false,random=Math.random,setTimer=setTimeout,clearTimer=clearTimeout}){
  let timer=null,current=null,x=.5,active=false,cycles=0;
@@ -51,6 +52,7 @@ export function createPetPlay({eligible,motion=()=>true,preferences,draw,greet=(
   const ticket=petPoint(random()),personality=preferences().character;
   const sleepChance=personality==='gentle'?.28:.15,danceChance=personality==='playful'?.56:.24;
   cycles++;
+  if(cycles>=3&&ticket>.92&&costumeId(preferences().costume)!=='classic'){cycles=0;paint('costume');later(rest,3200);return;}
   if(cycles>=4&&ticket<.075&&petThemeIcon(preferences().theme)){cycles=0;paint('surprise');later(rest,4000);return;}
   if(ticket<sleepChance){paint('sleep');later(()=>{if(!eligible()||!motion())return rest();paint('wake');later(rest,2200);},5000);return;}
   if(ticket>1-danceChance){paint('dance');later(rest,3300);return;}
@@ -64,9 +66,10 @@ export function createPetPlay({eligible,motion=()=>true,preferences,draw,greet=(
   if(!eligible())return false;
   if(kind==='notice'&&!['rest','wander','sleep','wake'].includes(current))return false;
   if(kind==='surprise'&&!petThemeIcon(preferences().theme))return false;
+  if(kind==='costume'&&costumeId(preferences().costume)==='classic')return false;
   cancel();active=true;
   if(kind==='play'){const toy=petPoint(point);x=motion()?toy:.5;paint('play',toy);later(rest,3800);}
-  else if(['pet','celebrate','notice','surprise'].includes(kind)){paint(kind);later(rest,kind==='surprise'?4000:3100);}
+  else if(['pet','celebrate','notice','surprise','costume'].includes(kind)){paint(kind);later(rest,kind==='surprise'?4000:3100);}
   else rest();
   return true;
  }
@@ -74,12 +77,12 @@ export function createPetPlay({eligible,motion=()=>true,preferences,draw,greet=(
 }
 
 const words={
- ru:{title:'Моя Велия',pet:'Погладить Велию',play:'Бросить клубок',hint:'Коснись свободного места или Велии.',enable:'Живой персонаж',tone:'Цвет',accessory:'Аксессуар',character:'Характер',original:'Оригинальный',rose:'Розовый',gold:'Золотой',violet:'Лиловый',none:'Без аксессуара',bow:'Бантик',star:'Звезда',crown:'Корона',gentle:'Спокойная',curious:'Любопытная',playful:'Игривая',theme:'Сюрпризы',noTheme:'Без сюрпризов',stars:'Звёзды',snow:'Снежинки',flowers:'Цветы',sun:'Солнце',leaves:'Листья'},
- en:{title:'My Velia',pet:'Pet Velia',play:'Throw yarn',hint:'Tap a free spot or Velia.',enable:'Live companion',tone:'Colour',accessory:'Accessory',character:'Personality',original:'Original',rose:'Rose',gold:'Gold',violet:'Violet',none:'None',bow:'Bow',star:'Star',crown:'Crown',gentle:'Gentle',curious:'Curious',playful:'Playful',theme:'Surprises',noTheme:'No surprises',stars:'Stars',snow:'Snowflakes',flowers:'Flowers',sun:'Sunshine',leaves:'Leaves'}
+ ru:{title:'Моя Велия',pet:'Погладить Велию',play:'Бросить клубок',hint:'Коснись свободного места или Велии.',enable:'Живой персонаж',tone:'Цвет',accessory:'Аксессуар',character:'Характер',original:'Оригинальный',rose:'Розовый',gold:'Золотой',violet:'Лиловый',none:'Без аксессуара',bow:'Бантик',star:'Звезда',crown:'Корона',gentle:'Спокойная',curious:'Любопытная',playful:'Игривая',theme:'Сюрпризы',noTheme:'Без сюрпризов',stars:'Звёзды',snow:'Снежинки',flowers:'Цветы',sun:'Солнце',leaves:'Листья',costume:'Гардероб',classic:'Классическая Велия',business:'Деловой костюм',evening:'Вечернее платье',cozy:'Уютный свитер',sport:'Спортивный образ','forest-princess':'Лесная принцесса-огр','space-knight':'Космическая рыцарша','ice-queen':'Ледяная королева',witch:'Волшебница',cyber:'Кибергероиня',fairy:'Лесная фея',showCostume:'Показать образ'},
+ en:{title:'My Velia',pet:'Pet Velia',play:'Throw yarn',hint:'Tap a free spot or Velia.',enable:'Live companion',tone:'Colour',accessory:'Accessory',character:'Personality',original:'Original',rose:'Rose',gold:'Gold',violet:'Violet',none:'None',bow:'Bow',star:'Star',crown:'Crown',gentle:'Gentle',curious:'Curious',playful:'Playful',theme:'Surprises',noTheme:'No surprises',stars:'Stars',snow:'Snowflakes',flowers:'Flowers',sun:'Sunshine',leaves:'Leaves',costume:'Wardrobe',classic:'Classic Velia',business:'Business suit',evening:'Evening gown',cozy:'Cozy sweater',sport:'Sporty style','forest-princess':'Forest ogre princess','space-knight':'Space knight','ice-queen':'Ice queen',witch:'Sorceress',cyber:'Cyber heroine',fairy:'Woodland fairy',showCostume:'Show outfit'}
 };
 export function petWords(lang){return words[String(lang||'').toLowerCase().startsWith('ru')?'ru':'en'];}
 export function applyPetLook(root,preferences){
- root.dataset.petTone=preferences.tone;root.dataset.petAccessory=preferences.accessory;
+ root.dataset.petTone=preferences.tone;root.dataset.petAccessory=preferences.accessory;mountCostume(root,preferences.costume);
 }
 // Each stage stays bounded to reserved space. It cannot intercept chat, menus or text inputs.
 export function mountPetStage(parent,{makePortrait,prefs,allowed,wordsFor=()=>petWords(parent.ownerDocument.documentElement.lang),greet=()=>false}){
@@ -105,7 +108,7 @@ export function mountPetStage(parent,{makePortrait,prefs,allowed,wordsFor=()=>pe
   if(action==='rest'||action==='sleep')gaze();
   sparks.hidden=action!=='surprise';if(!sparks.hidden)for(const spark of sparks.children)spark.textContent=petThemeIcon(prefs.get().theme);
   if(target===null)toy.hidden=true;else{toy.hidden=false;toy.style.setProperty('--toy-x',String(target));}
-  const [expression,reaction,gesture]=petFrame(action);
+  const [expression,reaction,gesture]=petFrame(action,prefs.get().costume);
   portrait.update({phase:'idle',expression,reaction,label:wordsFor().pet,gesture:action==='rest'?'':gesture,level:0});
   avatar.title=wordsFor().pet;avatar.setAttribute('aria-label',wordsFor().pet);
  }});
@@ -124,7 +127,7 @@ export function mountPetStage(parent,{makePortrait,prefs,allowed,wordsFor=()=>pe
  stage.addEventListener('click',event=>{if(event.target.closest('button'))return;const rect=lane.getBoundingClientRect();controller.act('play',rect.width?(event.clientX-rect.left)/rect.width:.5);});
  prefs.subscribe(update);
  reduce.addEventListener?.('change',()=>{controller.act('rest');update();});
- return {sync:update,play:()=>controller.act('play',.15+.7*Math.random()),celebrate:()=>controller.act('celebrate'),notice:()=>controller.act('notice'),surprise:()=>controller.act('surprise'),stage};
+ return {sync:update,play:()=>controller.act('play',.15+.7*Math.random()),celebrate:()=>controller.act('celebrate'),notice:()=>controller.act('notice'),surprise:()=>controller.act('surprise'),showCostume:()=>controller.act('costume'),stage};
 }
 
 export function mountPetControls(parent,prefs,stage){
@@ -136,17 +139,18 @@ export function mountPetControls(parent,prefs,stage){
  const toggle=doc.createElement('label'),toggleText=doc.createElement('span');toggle.append(enabled,toggleText);form.append(toggle);
  const fields={};
  for(const [key,values] of Object.entries(choices)){
-  const label=doc.createElement('label'),span=doc.createElement('span'),select=doc.createElement('select');
+  const label=doc.createElement('label'),span=doc.createElement('span'),select=doc.createElement('select');select.dataset.petChoice=key;
   for(const value of values){const option=doc.createElement('option');option.value=value;select.append(option);}
-  select.addEventListener('change',()=>{prefs.set({[key]:select.value});if(key==='theme')stage.surprise();});label.append(span,select);form.append(label);fields[key]={span,select};
+  select.addEventListener('change',()=>{prefs.set({[key]:select.value});if(key==='theme')stage.surprise();if(key==='costume')stage.showCostume();});label.append(span,select);form.append(label);fields[key]={span,select};
  }
  const play=doc.createElement('button');play.type='button';play.addEventListener('click',()=>stage.play());
- const hint=doc.createElement('small');form.append(play,hint);
+ const show=doc.createElement('button');show.type='button';show.addEventListener('click',()=>stage.showCostume());
+ const hint=doc.createElement('small');form.append(play,show,hint);
  enabled.addEventListener('change',()=>prefs.set({enabled:enabled.checked}));
  function sync(){
   const p=prefs.get(),w=petWords(doc.documentElement.lang);summary.textContent=w.title;toggleText.textContent=w.enable;enabled.checked=p.enabled;
   for(const [key,{span,select}] of Object.entries(fields)){span.textContent=w[key];for(const option of select.options)option.textContent=key==='theme'&&option.value==='none'?w.noTheme:w[option.value];select.value=p[key];}
-  play.textContent=w.play;play.disabled=!p.enabled;hint.textContent=w.hint;
+  play.textContent=w.play;play.disabled=!p.enabled;show.textContent=w.showCostume;show.disabled=!p.enabled||p.costume==='classic';hint.textContent=w.hint;
  }
  prefs.subscribe(sync);panel.addEventListener('toggle',()=>{sync();stage.sync();});
  parent.insertBefore(panel,parent.querySelector('.velia-navigator-results'));form.prepend(stage.stage);

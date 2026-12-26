@@ -2848,3 +2848,42 @@ dialog::backdrop {
 .velia-pet-sparks i{position:absolute;left:calc(18% + var(--spark-i) * 31%);top:0;font:normal 19px/1 system-ui,sans-serif;color:var(--text);opacity:0;animation:velia-pet-spark 3.15s calc(var(--spark-i) * .24s) ease-in-out both;text-shadow:0 0 12px #91d8ef90}
 @keyframes velia-pet-spark{0%{transform:translate(0,-10px) rotate(-35deg);opacity:0}16%{opacity:.95}65%{opacity:.9;transform:translate(10px,34px) rotate(45deg)}100%{transform:translate(-7px,58px) rotate(100deg);opacity:0}}
 @media(prefers-reduced-motion:reduce){.velia-pet-avatar .velia-mascot-art,.velia-pet-avatar .velia-mascot-eyes{rotate:none;translate:none;transition:none}.velia-pet-sparks i{animation:none;opacity:1;top:8px}}
+
+/* Original vector wardrobe, layered on the existing animated ribbon. */
+.velia-mascot-art{position:relative;isolation:isolate}
+.velia-mascot-art>.velia-ribbon-shape{position:relative;z-index:1}
+.velia-mascot-art>.velia-costume-layer{position:absolute;inset:0;width:100%;height:100%;pointer-events:none;overflow:visible}
+.velia-costume-back{z-index:0}
+.velia-costume-front{z-index:2}
+.velia-mascot-reaction,.velia-pet-accessory{z-index:3}
+.velia-mascot[data-pose=thinking] .velia-costume-front,.velia-mascot[data-pose=listening] .velia-costume-front{opacity:.62;transition:opacity .3s ease}
+.velia-costume-lightblade{transform-origin:110px 98px;transform-box:view-box;filter:drop-shadow(0 0 3px #55d8ff)}
+.velia-costume-wand{transform-origin:111px 105px;transform-box:view-box}
+.velia-costume-wings{transform-origin:70px 90px;transform-box:view-box}
+.velia-pet-stage[data-action=costume] [data-pet-costume=business] .velia-mascot-art{animation:velia-little-nod 1.45s ease-in-out both}
+.velia-pet-stage[data-action=costume] :is([data-pet-costume=evening],[data-pet-costume=ice-queen]) .velia-mascot-art{animation:velia-soft-twirl 2.65s both}
+.velia-pet-stage[data-action=costume] [data-pet-costume=cozy] .velia-mascot-art{animation:velia-stretch 1.95s ease-in-out both}
+.velia-pet-stage[data-action=costume] :is([data-pet-costume=sport],[data-pet-costume=cyber]) .velia-mascot-art{animation:velia-little-hop .95s ease-in-out 2}
+.velia-pet-stage[data-action=costume] :is([data-pet-costume=space-knight],[data-pet-costume=fairy]) .velia-mascot-art{animation:velia-side-sway 2.8s ease-in-out both}
+.velia-pet-stage[data-action=costume] [data-pet-costume=forest-princess] .velia-mascot-art{animation:velia-little-dance 2.55s ease-in-out both}
+.velia-pet-stage[data-action=costume] [data-pet-costume=witch] .velia-mascot-art{animation:velia-little-ponder 1.55s ease-in-out both}
+.velia-pet-stage[data-action=costume] .velia-costume-lightblade{animation:velia-lightblade-flourish 2.8s ease-in-out both}
+.velia-pet-stage[data-action=costume] .velia-costume-wand{animation:velia-wand-flourish 2.4s ease-in-out both}
+.velia-pet-stage[data-action=costume] .velia-costume-wings{animation:velia-wing-flutter .55s ease-in-out 4}
+.velia-pet-stage[data-action=costume] .velia-costume-glint{animation:velia-costume-glimmer 1.3s ease-in-out 2}
+@keyframes velia-lightblade-flourish{0%,100%{transform:rotate(0)}22%{transform:rotate(-26deg)}50%{transform:rotate(22deg)}77%{transform:rotate(-10deg)}}
+@keyframes velia-wand-flourish{0%,100%{transform:rotate(0)}35%{transform:rotate(-25deg)}65%{transform:rotate(12deg)}}
+@keyframes velia-wing-flutter{0%,100%{transform:scaleX(1)}50%{transform:scaleX(.8)}}
+@keyframes velia-costume-glimmer{0%,100%{opacity:1}50%{opacity:.4}}
+.velia-pet-settings label:has(select[data-pet-choice=costume]){grid-column:1/-1;font-weight:600}
+.velia-pet-settings .velia-pet-stage{height:100px;width:min(100%,250px)}
+.velia-pet-settings .velia-pet-avatar{width:88px;height:88px;top:5px}
+.velia-pet-settings .velia-pet-lane{inset-inline:46px}
+@media(prefers-reduced-motion:reduce){.velia-costume-front{transition:none}.velia-pet-stage[data-action=costume] *{animation:none!important}}
+/* Body tint and garment palette are independent. */
+.velia-mascot[data-pet-tone] .velia-mascot-art{filter:none}
+.velia-mascot[data-pet-tone=rose] .velia-ribbon-shape{filter:hue-rotate(130deg)}
+.velia-mascot[data-pet-tone=gold] .velia-ribbon-shape{filter:hue-rotate(235deg) saturate(1.1)}
+.velia-mascot[data-pet-tone=violet] .velia-ribbon-shape{filter:hue-rotate(70deg)}
+.velia-mascot[data-pet-costume=forest-princess][data-pet-tone=original] .velia-ribbon-shape{filter:hue-rotate(310deg) saturate(1.05)}
+.velia-mascot[data-pet-costume]:not([data-pet-costume=classic]) .velia-pet-accessory{left:18%;top:auto;bottom:5%}

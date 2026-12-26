@@ -5,7 +5,7 @@ test('pet settings are allowlisted, persist only harmless preferences, and work 
  assert.deepEqual(normalizePet({tone:'url(http://bad)',accessory:'<img>',character:'invalid',enabled:0,identity:'no'}),defaultPet);
  const data=new Map(),storage={getItem:k=>data.get(k),setItem:(k,v)=>data.set(k,v)};
  const prefs=createPetPreferences(storage);prefs.set({enabled:false,tone:'rose',accessory:'bow',character:'playful'});
- assert.deepEqual(createPetPreferences(storage).get(),{enabled:false,tone:'rose',accessory:'bow',character:'playful',theme:'stars'});
+ assert.deepEqual(createPetPreferences(storage).get(),{enabled:false,tone:'rose',accessory:'bow',character:'playful',theme:'stars',costume:'classic'});
  assert.doesNotThrow(()=>createPetPreferences({getItem(){throw Error()},setItem(){throw Error()}}).set({tone:'gold'}));
  assert.equal(petWords('tr').title,'My Velia');assert.equal(petWords('ru-RU').title,'Моя Велия');
 });

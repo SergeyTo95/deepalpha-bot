@@ -157,7 +157,7 @@ function addPortrait(root){
     if(root.dataset.phase!==view.phase)root.dataset.phase=view.phase;
     const path=marks[view.reaction]||'';
     if(ink.getAttribute('d')!==path)ink.setAttribute('d',path);
-    const smilie=ambientExpressions.some(([,face])=>face===view.reaction)||['🎉','😴','🔔'].includes(view.reaction)?view.reaction:'';
+    const smilie=ambientExpressions.some(([,face])=>face===view.reaction)||['🎉','😴','🔔','✨'].includes(view.reaction)?view.reaction:'';
     if(emoji.textContent!==smilie)emoji.textContent=smilie;
     if(view.gesture){if(root.dataset.gesture!==view.gesture)root.dataset.gesture=view.gesture;}else if(root.hasAttribute('data-gesture'))delete root.dataset.gesture;
     shape.gesture(view.gesture);
