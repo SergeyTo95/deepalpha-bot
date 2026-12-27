@@ -873,7 +873,7 @@ def lean_certificates(job):
         name=f'velia_claim_{len(declarations)+1}'
         declarations.append(source[len(HEADER):].replace('velia_claim',name))
     if not declarations:return None
-    return '-- Verified individual integer claims or negated counterexamples, NOT the research conjecture.\n'+HEADER+'\n'.join(declarations)
+    return '-- Verified individual integer claims or negated counterexamples, NOT the research conjecture.\n-- Recheck this combined export offline: lean -j1 -s8192 -M1024 <file>.lean. Each individual proof was checked within 512 MiB.\n'+HEADER+'\n'.join(declarations)
 
 
 def report(job):

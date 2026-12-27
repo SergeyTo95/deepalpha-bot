@@ -169,7 +169,23 @@ def test_collatz_control_independent_of_model_claims(tmp_path,lean):
         assert 'n % 3 ≠ 0' in j['verification']['lean_extrema']['certificate']
         import subprocess
         artifact=tmp_path/'collatz-control.lean';artifact.write_text(lean_certificates(j))
-        assert subprocess.run([str(lean),'-j1','-s8192','-M512',str(artifact)],capture_output=True,timeout=10).returncode==0
+        # Individual certificates above were checked by the production
+        # bounded 512 MiB verifier. This separate CI-only check recompiles
+        # the eight-declaration notebook as a whole; Lean retains earlier
+        # environments until the end of this process (Railway hit -M512).
+        # Do not raise the service's per-claim memory limit or skip proofs.
+        combined=subprocess.run([str(lean),'-j1','-s8192','-M1024',str(artifact)],
+                                capture_output=True,text=True,timeout=20)
+        assert combined.returncode==0, combined.stdout+combined.stderr
+        assert not combined.stderr.strip(), combined.stderr
+        import re
+        lines=combined.stdout.strip().splitlines()
+        assert len(lines)==8, combined.stdout
+        for i,line in enumerate(lines,1):
+            name=f"velia_claim_{i}"
+            if line==f"'{name}' does not depend on any axioms":continue
+            match=re.fullmatch(r"'"+name+r"' depends on axioms: \[([^\]]*)\]",line)
+            assert match and set(x.strip() for x in match[1].split(','))<={'propext','Classical.choice','Quot.sound'},line
         assert j['verification']['cycle_search']['excluded_through']==256
         assert 'Символьная лемма Lean' in report(j)
         assert not any(h.get('claim_audit',{}).get('claims') for h in j['history'])
