@@ -18,6 +18,7 @@ from desktop.mission_schema import MissionError, require
 MODEL_TIMEOUT_SECONDS=330
 MODEL_READ_TIMEOUT_SECONDS=120
 LOG=logging.getLogger(__name__)
+SAFE_ERROR_CODES=quantum.ERRORS | frozenset({'mission_model_unavailable','mission_model_incomplete','mission_result_too_large','mission_cloud_route_unavailable','mission_cloud_privacy_blocked','flash_unavailable','credit_meter_unavailable','credit_meter_unpriced_provider','daily_budget_exhausted','insufficient_credits','plan_upgrade_required','operation_conflict'})
 
 
 async def read_text(response, *, on_usage=None):
@@ -32,27 +33,30 @@ async def read_text(response, *, on_usage=None):
         # [DONE] is the provider's completion boundary. Some SSE servers keep
         # the HTTP connection open after it; waiting for EOF loses a valid answer.
         if decoder.done:break
+    # Receipt can arrive even when the provider stops at its output cap.
+    if on_usage is not None:on_usage(decoder.usage)
     decoder.finish()
     require(decoder.finish_reason=='stop','mission_model_incomplete',502)
     result=''.join(parts).strip()
     require(bool(result),'mission_model_unavailable',502)
-    if on_usage is not None:on_usage(decoder.usage)
     return result
 
 
-async def generate_text(model,messages,*,max_tokens=4096,agent=False,paid=False,meter_owner=None,strict_cloud=False,usage_callback=None):
+async def generate_text(model,messages,*,max_tokens=4096,agent=False,paid=False,meter_owner=None,strict_cloud=False,usage_callback=None,route_callback=None,required_provider=None):
     started=time.monotonic()
-    try:return await _generate_text(model,messages,max_tokens=max_tokens,agent=agent,paid=paid,meter_owner=meter_owner,strict_cloud=strict_cloud,usage_callback=usage_callback)
+    try:return await _generate_text(model,messages,max_tokens=max_tokens,agent=agent,paid=paid,meter_owner=meter_owner,strict_cloud=strict_cloud,usage_callback=usage_callback,route_callback=route_callback,required_provider=required_provider)
     except asyncio.TimeoutError:
         LOG.warning('VELIA_MISSION_MODEL_TIMEOUT model=%s elapsed_ms=%d',model,int((time.monotonic()-started)*1000))
         raise MissionError('mission_model_timeout',504) from None
     except Exception as exc:
         # Types and durations only; do not record provider bodies, prompts or keys.
-        LOG.warning('VELIA_MISSION_MODEL_FAILURE model=%s error_type=%s elapsed_ms=%d',model,type(exc).__name__,int((time.monotonic()-started)*1000))
+        code=getattr(exc,'code','unknown')
+        if not isinstance(code,str) or code not in SAFE_ERROR_CODES:code='unknown'
+        LOG.warning('VELIA_MISSION_MODEL_FAILURE model=%s error_type=%s code=%s elapsed_ms=%d',model,type(exc).__name__,code,int((time.monotonic()-started)*1000))
         raise
 
 
-async def _generate_text(model,messages,*,max_tokens,agent=False,paid=False,meter_owner=None,strict_cloud=False,usage_callback=None):
+async def _generate_text(model,messages,*,max_tokens,agent=False,paid=False,meter_owner=None,strict_cloud=False,usage_callback=None,route_callback=None,required_provider=None):
     if model==FLASH_ID:require(flash_enabled(),'flash_unavailable',503)
     # Use exactly the same payload builder, model IDs, credentials and limits as
     # ordinary gateway chat. In particular, free-tier misconfiguration fails closed.
@@ -61,8 +65,12 @@ async def _generate_text(model,messages,*,max_tokens,agent=False,paid=False,mete
         else quantum.configuration() if model==QUANTUM_ID else None)
     reserve_config=config
     cloud=free_models.cloud_flash_configuration(agent=True,paid=paid) if agent and model==FLASH_ID else None
-    if cloud and not free_models.cloud_text_allowed(payload["messages"]):cloud=None
-    if strict_cloud:require(cloud is not None and cloud.provider in {"flash_deepinfra","flash_luna"},"mission_model_unavailable",503)
+    if cloud and not free_models.cloud_text_allowed(payload["messages"]):
+        if strict_cloud:raise MissionError("mission_cloud_privacy_blocked",403)
+        cloud=None
+    if strict_cloud:
+        require(cloud is not None and cloud.provider in {"flash_deepinfra","flash_luna"} and (required_provider is None or cloud.provider==required_provider),"mission_cloud_route_unavailable" if required_provider is not None else "mission_model_unavailable",503)
+        if route_callback is not None:route_callback(cloud.provider)
     if cloud:
         config=cloud
         payload=quantum.payload(config,payload["messages"],stream=True,max_tokens=max_tokens)

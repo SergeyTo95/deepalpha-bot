@@ -112,6 +112,79 @@ def test_strict_model_route_disables_backup_and_reports_provider(monkeypatch):
     receipt=[]
     assert asyncio.run(g.generate_text('velia-flash',[{'role':'user','content':'x=x'}],agent=True,strict_cloud=True,usage_callback=lambda *a:receipt.append(a)))=='candidate'
     assert receipt[0][0]=='flash_deepinfra' and receipt[0][2]>0
+    with pytest.raises(Exception,match='mission_cloud_route_unavailable'):
+        asyncio.run(g.generate_text('velia-flash',[{'role':'user','content':'x=x'}],agent=True,strict_cloud=True,paid=True,required_provider='flash_luna'))
     monkeypatch.setattr(g.free_models,'cloud_flash_configuration',lambda **_:None)
     with pytest.raises(Exception,match='mission_model_unavailable'):
         asyncio.run(g.generate_text('velia-flash',[{'role':'user','content':'x=x'}],agent=True,strict_cloud=True))
+
+def test_failed_plan_uses_distinct_route_and_counts_cost(tmp_path):
+    from desktop.mission_schema import MissionError
+    async def scenario():
+        s=LabStore(sqlite_path=tmp_path/'lab.db',session_key='x'*48);s.initialize();j=s.create(7,data());calls=[]
+        async def identity(sess):return {'user_id':7,'owner_console':True}
+        async def gen(*a,**kw):
+            route='flash_luna' if kw['paid'] else 'flash_deepinfra'
+            calls.append((route,kw['required_provider']))
+            kw['route_callback'](route);kw['usage_callback'](route,{'prompt_tokens':100,'completion_tokens':50},0.0001)
+            if route=='flash_deepinfra':raise MissionError('mission_model_incomplete',502)
+            return 'Short alternative plan'
+        await run_session(s,7,s.claim(7,j['id'],'planning'),object(),identity,gen)
+        final=s.detail(7,j['id'])
+        assert final['status']=='planned' and final['plan']=='Short alternative plan'
+        assert calls==[('flash_deepinfra',None),('flash_luna','flash_luna')]
+        assert final['used']==2 and final['estimated_cost_usd']==0.0002
+        assert final['attempt_errors'][0]['code']=='mission_model_incomplete'
+        assert len(final['history'])==1
+    asyncio.run(scenario())
+
+@pytest.mark.parametrize('code,expected,status',[('mission_model_incomplete',2,'planned'),('credit_meter_unavailable',1,'failed'),('mission_cloud_privacy_blocked',1,'failed')])
+def test_plan_failures_bounded_and_never_bypass_guards(tmp_path,code,expected,status):
+    from desktop.mission_schema import MissionError
+    async def scenario():
+        s=LabStore(sqlite_path=tmp_path/'lab.db',session_key='x'*48);s.initialize();j=s.create(7,data());calls=[]
+        async def identity(sess):return {'user_id':7,'owner_console':True}
+        async def gen(*a,**kw):
+            calls.append(kw['paid']);raise MissionError(code,503)
+        await run_session(s,7,s.claim(7,j['id'],'planning'),object(),identity,gen)
+        final=s.detail(7,j['id']);assert final['status']==status and final['used']==expected
+        assert len(calls)==expected
+        if status=='planned':assert 'без ИИ' in final['plan'] and not final['history']
+    asyncio.run(scenario())
+
+def test_failed_draft_resumes_and_cannot_exceed_remaining_budget(tmp_path):
+    from desktop.mission_schema import MissionError
+    async def scenario():
+        s=LabStore(sqlite_path=tmp_path/'lab.db',session_key='x'*48);s.initialize();payload=data();payload['calls']=4
+        j=s.create(7,payload);job=s.claim(7,j['id'],'planning')
+        for _ in range(3):s.reserve(7,j['id'],job['lease'])
+        s.checkpoint(7,j['id'],job['lease'],lambda x:s.settle(x,'failed'))
+        calls=[]
+        async def identity(sess):return {'user_id':7,'owner_console':True}
+        async def gen(*a,**kw):
+            calls.append(kw['paid']);raise MissionError('mission_model_incomplete',502)
+        await run_session(s,7,s.claim(7,j['id'],'planning'),object(),identity,gen)
+        final=s.detail(7,j['id'])
+        assert calls==[True] and final['used']==4
+    asyncio.run(scenario())
+
+def test_truncated_stream_records_usage_and_rejects_partial_answer():
+    from desktop.mission_generation import read_text
+    from desktop.mission_schema import MissionError
+    usage=[]
+    class Content:
+        async def iter_chunked(self,_):
+            yield b'data: {"choices":[{"delta":{"content":"incomplete"},"finish_reason":"length"}]}\n\ndata: {"choices":[],"usage":{"prompt_tokens":100,"completion_tokens":1600}}\n\ndata: [DONE]\n\n'
+    response=SimpleNamespace(headers={'Content-Type':'text/event-stream'},content=Content())
+    with pytest.raises(MissionError,match='mission_model_incomplete'):
+        asyncio.run(read_text(response,on_usage=usage.append))
+    assert usage==[{'prompt_tokens':100,'completion_tokens':1600}]
+
+def test_exact_identity_draft_exports_without_model(tmp_path):
+    from desktop.math_lab_routes import page
+    s=LabStore(sqlite_path=tmp_path/'lab.db',session_key='x'*48);s.initialize()
+    payload=data();payload.update(mode='identity',left='(x+y)^2',right='x^2+2*x*y+y^2')
+    j=s.create(7,payload)
+    assert j['used']==0 and j['verification']['status']=='verified_identity'
+    assert BRAND in '\n'.join(p.extract_text() for p in PdfReader(BytesIO(pdf_bytes(j))).pages)
+    assert "if(mode!=='identity')await req(" in page('nonce',True)
