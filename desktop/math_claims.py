@@ -206,6 +206,16 @@ def audit_inverse(stop=None):
     return {'id':'T9_inverse_classes','claim':text,'scope':scope,'status':status,**certificate(status,INVERSE_SOURCE,axioms)}
 
 
+# Universal finite-chain identity and strict bound, no limit on d or valuations.
+CHAIN_SOURCE=HEADER+'private def veliaV (v : Nat → Nat) : Nat → Nat\n  | 0 => 0\n  | k+1 => veliaV v k + v k\nprivate def veliaC (v : Nat → Nat) : Nat → Nat\n  | 0 => 0\n  | k+1 => 9 * veliaC v k + 2^(veliaV v k)\ntheorem velia_claim (a v : Nat → Nat) (d : Nat)\n    (_steps : ∀ i : Nat, i < d → 2^(v i)*a (i+1) = 9*a i+1) :\n    2^(veliaV v d)*a d = 9^d*a 0 + veliaC v d ∧\n      (0 < d → 9^d*a 0 < 2^(veliaV v d)*a d) := by\n  induction d with\n  | zero => simp [veliaV, veliaC]\n  | succ k ih =>\n    have hp := (ih (fun i hi => _steps i (by omega))).1\n    have hstep := _steps k (by omega)\n    have heq : 2^(veliaV v (k+1))*a (k+1) = 9^(k+1)*a 0 + veliaC v (k+1) := calc\n      2^(veliaV v (k+1))*a (k+1) =\n          2^(veliaV v k)*(2^(v k)*a (k+1)) := by simp [veliaV, Nat.pow_add, Nat.mul_assoc]\n      _ = 2^(veliaV v k)*(9*a k+1) := by rw [hstep]\n      _ = 9*(2^(veliaV v k)*a k) + 2^(veliaV v k) := by\n        rw [Nat.mul_add, Nat.mul_one, ← Nat.mul_assoc, Nat.mul_comm (2^(veliaV v k)) 9, Nat.mul_assoc]\n      _ = 9*(9^k*a 0 + veliaC v k) + 2^(veliaV v k) := by rw [hp]\n      _ = 9^(k+1)*a 0 + veliaC v (k+1) := by\n        simp only [Nat.mul_add, Nat.pow_succ, veliaC, Nat.add_assoc]\n        rw [Nat.mul_comm (9^k) 9, Nat.mul_assoc]\n    constructor\n    · exact heq\n    · intro _\n      have hpow : 0 < 2^(veliaV v k) := Nat.pow_pos (by decide)\n      rw [veliaC] at heq\n      omega\n#print axioms velia_claim\n'
+
+def audit_chain_theorem(stop=None):
+    status,axioms=kernel_check(CHAIN_SOURCE,stop)
+    return {'id':'T9_word_identity','claim':'For every finite d and natural sequences a,v, if 2^(v_i)*a_(i+1)=9*a_i+1 for every i<d, then 2^W*a_d=9^d*a_0+C_d, with W=sum v_i and C_0=0, C_(i+1)=9*C_i+2^V_i. For d>0, 9^d*a_0<2^W*a_d.',
+            'scope':'Universal finite lengths, exact step identity; not a bound on total valuations or a proof of divergence.',
+            'status':status,**certificate(status,CHAIN_SOURCE,axioms)}
+
+
 def audit_claim(raw,stop=None):
     names,assumptions,conclusion=parse_claim(raw)
     result={'id':raw['id'],'claim':raw,'scope':'universal integers with explicit assumptions' if names else 'closed integer fact'}

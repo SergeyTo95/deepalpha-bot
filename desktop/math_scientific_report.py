@@ -5,7 +5,7 @@ import re
 from desktop.math_lab import BRAND, ORBIT_LEMMA, COLLATZ9_SOURCE, COLLATZ9_RELATED, recent_audit
 
 # These are technical sections and provider receipts, not mathematical content.
-TECH_BLOCK=re.compile(r'```(?:lean\w*|math-claim|math-invariant|json)[^\n]*\n.*?(?:```|\Z)',re.I|re.S)
+TECH_BLOCK=re.compile(r'```(?:lean\w*|math-claim|math-invariant|math-chain|json)[^\n]*\n.*?(?:```|\Z)',re.I|re.S)
 COST_LINE=re.compile(r'(?i)(?:estimated_cost|input_tokens|output_tokens|prompt_tokens|completion_tokens|\bcost\b|\bUSD\b|(?:расход|стоимост|затрат|токен|тарификац|списан)\w*.*(?:ИИ|модел|сеанс|сесси|запрос|\d|\$)|\$\s*0[.,]\d+)')
 def scientific_text(text):
     text=TECH_BLOCK.sub('',str(text))
@@ -59,6 +59,14 @@ def scientific_report(job):
                 out+=[f"{label}: полная глубина {row['complete_depth']}, пересечений с прямой орбитой: {len(row['matches'])}."]
             if inv.get('return_witness'):out+=['Точный путь возврата: '+str(inv['return_witness'])]
             out+=['Ограниченное отсутствие пересечений не исключает длинные пути или циклы после переходного участка.']
+        if v.get('lean_chain',{}).get('status')=='lean_verified':
+            out+=['## Общая лемма о конечной цепочке',
+                  'Для любой конечной последовательности a_0,…,a_d и показателей v_i с 2^{v_i}·a_{i+1}=9a_i+1 справедливо 2^W·a_d=9^d·a_0+C_d, где V_i=Σ_{j<i}v_j, W=V_d, C_0=0, C_{i+1}=9C_i+2^{V_i}.',
+                  'При d>0 C_d>0, следовательно 9^d·a_0<2^W·a_d. Доказательство индукцией: умножаем равенство предыдущего префикса на 9 и прибавляем 2^{V_i}; это ровно следующее равенство. Формально подтверждено для произвольной конечной длины. Оценка не ограничивает W и не решает исходную гипотезу.']
+        if v.get('chain_regression',{}).get('status')=='complete':
+            out+=['Проверка ошибочного контрпримера: 31→35 с показателем 3, поэтому цепочка 31→7→1 неверна. Действительная цепочка 199→7→1 с показателями 8, 6 удовлетворяет строгой оценке.']
+        if v.get('chain_repeat'):
+            out+=['Точное свидетельство повтора из 1: '+str(v['chain_repeat']['repeat'])]
         r=v.get('invariant_search',{})
         if r.get('rows'):
             out+=['## Индуктивные инварианты',
@@ -86,6 +94,15 @@ def scientific_report(job):
             stmt=(premises+' ⇒ ' if premises else '')+relation(raw)
             state={'lean_verified':'Формально подтверждено при данных предпосылках','counterexample':'Найден контрпример'}.get(c['status'],'Не подтверждено')
             out+=[f"{c.get('id','Лемма')}: {stmt}. {state}."+(' Свидетель: '+str(c.get('witness')) if c.get('witness') is not None else '')]
+        if 'chain_audit' in row:
+            out+=['Числовые контрпримеры без проверенного конкретного свидетельства не подтверждены.']
+        for c in row.get('chain_audit',{}).get('claims',[]):
+            state={'invalid_path':'Путь неверен; контрпример отвергнут','not_counterexample':'Не опровергает заявленную лемму','path_verified':'Конкретный путь подтверждён','orbit_repeat_verified':'Точный повтор из 1 подтверждён'}.get(c.get('status'),'Не подтверждено')
+            out+=[f"Цепочка {c.get('id','')}: {c.get('start','?')} → {c.get('end','?')}, показатели {c.get('valuations',[])}. {state}."]
+            if c.get('first_mismatch'):
+                w=c['first_mismatch']
+                if 'actual_next' in w:out+=[f"Первый неверный шаг {w['step']}: {w['n']} → {w['actual_next']}, действительный показатель {w['actual_v']}."]
+                else:out+=[f"Действительный конечный член: {w.get('actual_end')}."]
         for c in row.get('invariant_audit',{}).get('claims',[]):
             state={'invariant_verified':'Индуктивность подтверждена','counterexample':'Найден контрпример'}.get(c.get('status'),'Не подтверждено')
             out+=[f"Инвариант {c.get('id','')}, модуль {c.get('modulus','?')}, классы {c.get('allowed',[])}: {state}."+(' Свидетель: '+str(c.get('witness')) if c.get('witness') else '')]

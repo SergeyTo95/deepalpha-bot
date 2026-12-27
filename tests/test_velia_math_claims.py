@@ -154,7 +154,9 @@ def test_collatz_control_independent_of_model_claims(tmp_path,lean):
         assert j['verification']['status']=='not_formally_verified'
         assert j['verification']['lean_control']['status']=='lean_verified'
         assert 'Контроль Lean (не новое научное открытие)' in report(j)
-        assert lean_certificates(j).count('theorem velia_claim_')==3
+        assert lean_certificates(j).count('theorem velia_claim_')==4
+        assert j['verification']['lean_chain']['status']=='lean_verified'
+        assert j['verification']['chain_regression']['status']=='complete'
         assert j['verification']['lean_inverse']['status']=='lean_verified'
         assert j['verification']['inverse_search']['edges_checked']==16380
         assert 'Обратные переходы и достижимость' in report(j)
@@ -306,4 +308,67 @@ def test_invariant_live_session_used_by_critic_and_clean_pdf(tmp_path,lean):
             assert term not in pdf.lower(),term
         assert 'Математическая лемма:' in pdf
         assert 'Lean' in report(j) and 'estimated_cost_usd' not in scientific_report(j)
+    asyncio.run(scenario())
+
+
+def test_chain_counterexample_regression_and_exact_word_theorem(lean):
+    from desktop.math_chains import audit,regression,direct,audit_text
+    import threading
+    cert=c.audit_chain_theorem()
+    assert cert['status']=='lean_verified' and '∀ i : Nat' in cert['certificate']
+    r=regression()
+    assert r['status']=='complete'
+    bad=r['invalid_example'];good=r['valid_example']
+    assert bad['status']=='invalid_path' and bad['first_mismatch']['actual_next']=='35'
+    assert bad['first_mismatch']['actual_v']==3 and not bad['word_equation']
+    assert good['status']=='not_counterexample' and good['word_equation'] and good['strict_bound']
+    # Independent deterministic paths with many lengths and values.
+    for n in range(1,200,2):
+        start=n;word=[];C=W=0
+        for j in range(1,16):
+            y,v=direct(n);word.append(v);C=9*C+2**W;W+=v;n=y
+            assert 2**W*n==9**j*start+C and 9**j*start<2**W*n
+            item=audit({'id':'C','kind':'path','start':str(start),'end':str(n),'valuations':word})
+            assert item['status']=='path_verified'
+    # A path word with an incorrect intermediate node is not a witness,
+    # despite correct endpoints and correct valuation word.
+    wrong=audit({'id':'C','kind':'path','start':'199','end':'1','nodes':['199','9','1'],'valuations':[8,6]})
+    assert wrong['word_equation'] and wrong['status']=='invalid_path'
+    repeat=audit({'id':'C','kind':'orbit_repeat','start':'199','end':'1','valuations':[8,6]})
+    assert repeat['status']=='not_counterexample'
+    for candidate in ({'id':'C','kind':'path','start':'1','end':'5','valuations':[0]},
+                      {'id':'C','kind':'path','start':'1','end':'2','valuations':[1]},
+                      {'id':'C','kind':'path','start':'1','end':'5','valuations':[True]},
+                      {'id':'C','kind':'path','start':'1','end':'5','valuations':[257]},
+                      {'id':'C','kind':'path','start':'1','end':'5','valuations':[1]*129}):
+        with pytest.raises(ValueError):audit(candidate)
+    stop=threading.Event();stop.set()
+    assert audit({'id':'C','kind':'path','start':'1','end':'5','valuations':[1]},stop)['status']=='cancelled'
+    assert audit_text('A numeric counterexample without certificate')['claims']==[]
+    assert audit_text('```math-chain\n{"id":"A","id":"B"}\n```')['claims']==[{'status':'unsupported_chain'}]
+
+def test_chain_pipeline_critic_witness_and_clean_pdf(tmp_path,lean):
+    from desktop.math_lab_routes import pdf_bytes
+    from pypdf import PdfReader
+    from io import BytesIO
+    async def scenario():
+        s=LabStore(sqlite_path=tmp_path/'chain.db',session_key='y'*48);s.initialize()
+        j=s.create(7,dict(question='ignored',mode='collatz9',left='',right='',calls=6,minutes=10,public_query='',request_id=str(uuid.uuid4())))
+        async def identity(session):return {'owner_console':True,'user_id':7}
+        prompts=[]
+        bad={'id':'C1','kind':'inverse_bound_counterexample','start':'31','end':'1','nodes':['31','7','1'],'valuations':[4,6]}
+        block='```math-chain\n'+json.dumps(bad)+'\n```'
+        async def generate(model,messages,**kw):
+            prompts.append(json.loads(messages[1]['content']))
+            return 'Исследовательский кандидат\n'+block
+        for phase in ('planning','running'):
+            await run_session(s,7,s.claim(7,j['id'],phase),object(),identity,generate)
+        j=s.detail(7,j['id'])
+        assert j['status']=='completed' and j['verification']['status']=='not_formally_verified'
+        assert j['history'][1]['chain_audit']['claims'][0]['status']=='invalid_path'
+        assert prompts[2]['chain_candidate_audit'][0]['claims'][0]['first_mismatch']['actual_next']=='35'
+        assert prompts[-1]['trusted_facts']['chain_theorem']['status']=='lean_verified'
+        pdf=' '.join(' '.join(p.extract_text().split()) for p in PdfReader(BytesIO(pdf_bytes(j))).pages)
+        assert 'Общая лемма о конечной цепочке' in pdf and '31→35' in pdf and 'Путь неверен' in pdf
+        for term in ('lean','math-chain','usd','estimated_cost'):assert term not in pdf.lower()
     asyncio.run(scenario())

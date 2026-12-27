@@ -128,3 +128,27 @@ billing, usage receipts, provider names and raw machine records. The private
 Web interface and formal certificate export remain intact. Cost reports stay
 in the owner console. Existing saved sessions are rendered by the same clean
 export path; no data migration.
+
+### Exact chain witnesses and the rejected criticism regression
+The previous real report rejected a true strict inequality with an invalid
+path: 31 -> 7 -> 1; actual T(31)=35, valuation 3. The corrected path
+199 -> 7 -> 1 has forward valuations 8,6 and satisfies 9^2*199<2^14.
+Every structured math-chain block is bounded data, needs positive odd
+endpoints, forward exponent list, and optional asserted intermediate nodes.
+All steps, valuations, endpoints, and the closed integer equation are checked
+independently. Invalid paths or valid paths satisfying the bound are not
+counterexamples. A repeat is certified only along an exact chain from 1.
+Missing blocks never validate prose; critiques must cite checked witnesses.
+The UI keeps all private details; scientific PDFs explicitly identify rejected
+witnesses without tool or expense names.
+
+The universal kernel-checked theorem for any finite d and natural functions
+a,v proves 2^W*a_d=9^d*a_0+C_d from every step equality, where
+V_i=sum_{j<i}v_j, W=V_d, C_0=0 and C_{i+1}=9*C_i+2^V_i. For d>0 the
+correction is positive, so 9^d*a_0<2^W*a_d. This validates the inequality
+for arbitrary finite length, not merely tested cases. It does not bound W,
+prove divergence or rule out cycles. The exact endpoint equation also
+suffices for a specified positive exponent word and positive odd endpoints
+by factoring out the head exponent (remaining factor odd) and induction;
+this explanatory lemma is not separately certified by the kernel.
+No new servers or model calls.
