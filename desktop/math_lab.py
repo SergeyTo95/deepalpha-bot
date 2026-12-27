@@ -18,10 +18,10 @@ from fractions import Fraction
 from itertools import combinations
 from cryptography.fernet import Fernet
 from desktop.guest_store import GuestStore
-from desktop.math_invariants import search as invariant_search, audit_text as audit_invariant_text, PROTOCOL as INVARIANT_PROTOCOL
-from desktop.math_chains import audit_text as audit_chain_text, regression as chain_regression, audit_pairs, PAIR_PROTOCOL, PROTOCOL as CHAIN_PROTOCOL
-from desktop.math_growth import growth_profile, audit_growth_text, PROTOCOL as GROWTH_PROTOCOL
-from desktop.math_claims import audit_text, audit_claim, audit_extrema, audit_inverse, audit_chain_theorem, audit_word_theorem, audit_pair_theorem, audit_growth_theorem, CLAIM_PROTOCOL
+from desktop.math_invariants import search as invariant_search, audit_text as audit_invariant_text
+from desktop.math_chains import audit_text as audit_chain_text, regression as chain_regression, audit_pairs, PROTOCOL as CHAIN_PROTOCOL
+from desktop.math_growth import growth_profile, audit_growth_text, history_profile, audit_history_text, HISTORY_PROTOCOL, PROTOCOL as GROWTH_PROTOCOL
+from desktop.math_claims import audit_text, audit_claim, audit_extrema, audit_inverse, audit_chain_theorem, audit_word_theorem, audit_pair_theorem, audit_growth_theorem, audit_history_theorem, CLAIM_PROTOCOL
 
 BRAND = 'Velia Math Labs | Siarhei Dudkin'
 ACTIVE = {'planning', 'running'}
@@ -367,7 +367,7 @@ def collatz9_check():
     return {'status':'disproved_orbit' if evidence['status']=='repeat_found' else 'not_formally_verified',
             'method':'exact integer iteration, independent division cross-check',
             'problem':'Althofer Prize 2 (9n+1, start 1)','finite_computation':evidence,
-            'short_cycle_enumeration':short_collatz9_cycles(), 'growth_profile':growth_profile()}
+            'short_cycle_enumeration':short_collatz9_cycles(), 'growth_profile':growth_profile(), 'history_profile':history_profile()}
 
 def trusted_facts(job):
     facts={'conditional_lemma':ORBIT_LEMMA}
@@ -386,6 +386,13 @@ def trusted_facts(job):
             facts['growth_profile']=v['growth_profile']
         if 'lean_growth' in v:
             facts['conditional_growth']={k:v['lean_growth'][k] for k in ('status','claim','scope') if k in v['lean_growth']}
+        if v.get('history_profile',{}).get('status')=='complete':
+            facts['history_profile']=v['history_profile']
+        if 'lean_history' in v:
+            facts['history_theorem']={k:v['lean_history'][k] for k in ('status','claim','scope') if k in v['lean_history']}
+        facts['history_guard']='Пусть L_t=min_{0≤s≤t} H_s. Для R_0=0, R_(t+1)=max(0,R_t+3−v_t), точная формула R_t=H_t−L_t (индукция из леммы одного шага). R_t≥0 ничего не говорит о нижней границе H_t. Просадка от максимума H не равна минимальной границе H. При H_t+C≥0 нарушение H_(t+1)<−C эквивалентно v_t≥H_t+C+4, то есть 2^(H_t+C+4) делит 9n_t+1. Эквивалентно запрещённому остатку n_t≡−9^(−1) mod 2^(H_t+C+4). Требуется доказать отсутствие первого пересечения динамического барьера или индуктивный переход для другого достаточного условия. Это НЕ доказано.'
+        if v.get('history_profile',{}).get('status')=='complete':facts['paired_obstruction']='Абстрактная пара (n mod 256,H mod 64): реальная орбита достигает (199,62) при t=53 и v=10. Для любой целевой пары (r,h), r нечётно, выбери v≥8 с v≡62+3−h mod64; выбери положительное y≡r mod256 и y≡(2^v)^(-1)+9 mod27 по КТО. Тогда m=(2^v*y−1)/9 положительно нечётно, не кратно 3, m≡199 mod256, T(m)=y. Каждая из 8192 целей независимо проверена, значит строгого индуктивного множества пар из 1 при этих модулях нет. Это абстрактные рёбра, не фактическая достижимость целей из 1. Не повторять предложенный парный инвариант.'
+        facts['rejected_ideas']='B<D для всех слов при D>0 ложно: w=(6,1), k=2,W=7,B=9+64=73,D=128−81=47. R_t=H_t ложно в общем случае. Условие монотонности H_t (v≤3) ложно на самой орбите. Не повторять конечную оценку V_t≤3t+C при C≥0 на 4096 шагах: более сильная V_t≤3t уже проверена только конечно.'
         facts['growth_target']='H_t=3t−V_t. Если существует фиксированное C≥0, для всех достаточно больших t V_t≤3t+C, то n_t≥(9/8)^t/2^C→∞. Условие не доказано. H_(t+1)=H_t+3−v_t; локальные просадки возможны. Нужна оценка именно орбиты из 1, а не всех начальных чисел.'
         facts['word_obstruction']='Для любого конечного положительного слова длины d, W=sum v, C=C_d, возьми m≡(2^W−C)*(9^d)^{-1} mod 2^(W+1). Выбери положительного представителя не кратного 3. Тогда m нечётно, y=(9^d*m+C)/2^W положительно нечётно. Достаточность слова даёт ровно это слово показателей. В частности, сколько угодно последовательных v=4 реализуемо при ДРУГИХ начальных числах; универсальная оценка блоков средним ≤3 ложна. Это не контрпример для орбиты из 1.'
     if job['mode']=='collatz9' and 'cycle_search' in job['verification']:
@@ -477,15 +484,20 @@ class LabStore(GuestStore):
             check(len(d['jobs'])<20,'storage_full',409)
             j={**payload,'id':str(uuid.uuid4()),'request_id':key,'created_at':self.clock(),'status':'draft','lease':None,'lease_until':0,'used':0,'seconds_used':0,'plan':'','sources':[],'history':[],'verification':verification,'notice':'','searched':False,'started_at':0,'estimated_cost_usd':0.0}
             if mode=='collatz9':
-                rejected=[]
+                rejected=[];hist_rejected=[]
                 for old in d['jobs']:
                     if old['mode']!='collatz9':continue
                     for h in reversed(old['history']):
+                        for c in h.get('history_audit',{}).get('claims',[]):
+                            if c.get('status') in ('counterexample','abstract_exclusion_refuted'):
+                                item={k:v for k,v in c.items() if k not in ('id','status','witness','anchor')}
+                                if item not in hist_rejected and len(hist_rejected)<10:hist_rejected.append(item)
                         for c in h.get('growth_audit',{}).get('claims',[]):
                             if c.get('status')=='counterexample':
                                 item={k:c[k] for k in ('scope','a','C','length')}
                                 if item not in rejected and len(rejected)<12:rejected.append(item)
                 j['prior_growth_rejections']=rejected
+                j['prior_history_rejections']=hist_rejected
             d['jobs'].insert(0,j);return j
         return self.tx(user,change)
     def claim(self,user,id,phase):
@@ -545,21 +557,21 @@ def model_prompt(job,role):
         'Ответ на русском. План до 220 слов; остальные роли компактно, закончи вывод в пределах ответа.')
     if role in ('solver','critic') and job['mode']!='identity':system+='\n'+CLAIM_PROTOCOL
     if job['mode']=='collatz9' and role in ('plan','solver','critic','synthesis'):
-        system+='\nНовая стратегия: исследование роста конкретной орбиты из 1. Цель — строгая амортизированная оценка V_t≤3t+C (или другая достаточная оценка с наклоном строго ниже log₂9) для всех достаточно больших t. Изучи H_t=3t−V_t, связь просадок с достижимыми состояниями и накопленной поправкой. Не предполагай независимость показателей, не переноси статистику на бесконечность, не требуй одинаковой оценки для всех нечётных стартов: произвольные конечные слова реализуемы. Старые проверки циклов, остатков и обратных путей — справка, не повторяй их как новые исследования. Не повторяй гипотезы из rejected_growth_bounds; используй свидетельства опровержений для изменения потенциала.'
+        system+='\nНовая стратегия: исследование роста конкретной орбиты из 1. Цель — строгая амортизированная оценка V_t≤3t+C (или другая достаточная оценка с наклоном строго ниже log₂9) для всех достаточно больших t. Изучи H_t=3t−V_t, связь просадок с достижимыми состояниями и накопленной поправкой. Не предполагай независимость показателей, не переноси статистику на бесконечность, не требуй одинаковой оценки для всех нечётных стартов: произвольные конечные слова реализуемы. Старые проверки циклов, остатков и обратных путей — справка, не повторяй их как новые исследования. Не повторяй гипотезы из rejected_growth_bounds или rejected_history_bounds; используй свидетельства опровержений для изменения потенциала. На этой сессии запрещён возврат к доказательству через циклы, D/B и старые статические остаточные графы. Изучи динамический барьер с модулем 2^(H_t+C+4), связанный с точным префиксом, либо другое действительно новое достаточное условие.'
         if role=='plan':
             system+='\nРаспредели работу: разведчик ищет амортизированный потенциал; доказатель выводит универсальный для данной орбиты переход/индукцию с базой; скептик ищет точные контрпримеры и скрытую достижимость.'
         elif role=='solver':
             attempt=sum(h['role']=='solver' for h in job['history'])
             if attempt==0:
-                system+='\nРоль: разведчик роста. Выдвини конкретную формулу потенциала с историей/состоянием, пригодную для амортизации. Используй профиль только для фальсификации. Дай тестируемую границу и точное условие индукции.'
+                system+='\nРоль: разведчик роста. Ищи точное ограничение на запрещённый динамический остаток через величину и арифметику префикса; предложи новую лемму, не тождество. Если предлагаешь потенциал, сформулируй P_t, область, базу и проверяемый шаг. Используй профиль только для фальсификации. Дай тестируемую границу и точное условие индукции.'
             else:
-                system+='\nРоль: доказатель. Возьми недостающую лемму о росте после критики, попробуй индукцию со строгим инвариантом, связанным с префиксом из 1. Если опровергнута, выбери существенно иной потенциал. Докажи переход без кругового предположения. Не заявляй доказательство при пробеле.'
+                system+='\nРоль: доказатель. Возьми недостающую лемму о росте после критики, попробуй индукцию со строгим инвариантом, связанным с префиксом из 1. Если опровергнута, выбери существенно иной потенциал. Докажи переход без кругового предположения о росте или недостижимости. Если не можешь, выдай точный открытый шаг, а не возвращайся к циклам. Не заявляй доказательство при пробеле.'
         elif role=='critic':
             system+='\nРоль: опровергатель роста. Отдельно проверь базу и переход потенциала, все кванторы, максимальный показатель и блоковые просадки. Опровергай универсальные границы конструктивным словом; различай произвольный старт и достижимость из 1. Укажи контрпример в math-growth, если применимо.'
         else:
             system+='\nИтог: выдели только строгие условные выводы и проверенные конечные границы; явно укажи, доказана ли оценка V_t для всех достаточно больших t. Проверенные конечные префиксы не доказывают её.'
     if job['mode']=='collatz9' and role in ('solver','critic'):
-        system+='\n'+INVARIANT_PROTOCOL+'\n'+CHAIN_PROTOCOL+'\n'+PAIR_PROTOCOL+'\n'+GROWTH_PROTOCOL
+        system+='\n'+CHAIN_PROTOCOL+'\n'+GROWTH_PROTOCOL+'\n'+HISTORY_PROTOCOL+'\nВыдвигай конкретное утверждение с кванторами и базой/переходом; один новый шаг, не повтор плана. Для проверяемого численного кандидата обязательно приложи подходящий структурированный блок. Если проверка невозможна, назови точный пробел.'
     if job['mode']=='collatz9' and role=='synthesis':
         system+='\nОпирайся на машинную проверку цепочек. Если word_sufficiency и pair_cancellation подтверждены, не называй достаточность равенства открытым пробелом: открыт вопрос невозможности пары слов, а не достаточность слова. Не называй числовую критику доказанной, если соответствующий путь отсутствует в аудите или имеет invalid_path/not_counterexample. Если символьная лемма 9^d*m<2^W*y подтверждена, не отвергай её из-за неверного контрпримера. Не добавляй новые неподтверждённые числовые контрпримеры.'
     if role=='solver' and job['mode']=='collatz9' and 'cycle_search' in job['verification']:
@@ -587,6 +599,17 @@ def model_prompt(job,role):
           'pair_candidate_audit':[{'role':h['role'],'claims':[{k:v for k,v in c.items() if k not in ('prefix','cycle','difference','denominator')} for c in h.get('pair_audit',{}).get('claims',[])]} for h in selected if h.get('pair_audit')],
           'exact_checker':{'status':job['verification']['status'],'method':job['verification']['method']} if job['mode']=='identity' else job['verification']['status']}
     if job['mode']=='collatz9':
+        if role in ('plan','solver','critic'):
+            for key in ('cycle_condition','cycle_search','inverse_search','reachable_cycle_criterion','pair_cancellation','lean_inverse','short_cycle_enumeration','chain_regression','lean_control'):
+                data['trusted_facts'].pop(key,None)
+        data['history_candidate_audit']=[{'role':h['role'],'claims':h['history_audit']['claims']} for h in selected if h.get('history_audit')]
+        hist_rejected=list(job.get('prior_history_rejections',[]))
+        for h in history:
+            for c in h.get('history_audit',{}).get('claims',[]):
+                if c.get('status') in ('counterexample','abstract_exclusion_refuted'):
+                    item={k:v for k,v in c.items() if k not in ('id','status','witness','anchor')}
+                    if item not in hist_rejected:hist_rejected.append(item)
+        data['rejected_history_bounds']=hist_rejected[-10:]
         data['growth_candidate_audit']=[{'role':h['role'],'claims':[{**c, 'witness':{k:v for k,v in c.get('witness',{}).items() if k not in ('start','end')}} if len(str(c.get('witness',{})))>800 else c for c in h['growth_audit']['claims']]} for h in selected if h.get('growth_audit')]
         rejected=list(job.get('prior_growth_rejections',[]))
         for h in history:
@@ -638,6 +661,15 @@ async def run_session(store,user,job,session,identity,generate,search=None):
             x['history'].append({'role':role,'route':observed.get('route',selected or 'unconfirmed'),'text':result,'at':store.clock(),'usage':observed})
             cost(x);x['notice']=''
         saved=await cp(save)  # bill receipt before starting optional local verification
+        if role in ('solver','critic','synthesis') and j['mode']=='collatz9':
+            remaining=j['minutes']*60-store.elapsed(saved)
+            if remaining>0:
+                stop=threading.Event()
+                try:
+                    historic=await asyncio.wait_for(asyncio.to_thread(audit_history_text,result,stop),min(remaining,4))
+                except asyncio.TimeoutError:historic={'claims':[],'omitted':0,'coverage':'Time limit; history claims unverified.'}
+                finally:stop.set()
+                saved=await cp(lambda x:x['history'][-1].update(history_audit=historic))
         if role in ('solver','critic','synthesis') and j['mode']=='collatz9':
             remaining=j['minutes']*60-store.elapsed(saved)
             if remaining>0:
@@ -765,7 +797,7 @@ async def run_session(store,user,job,session,identity,generate,search=None):
                 finally:stop.set()
                 await cp(lambda x:x['verification'].update(lean_extrema=extrema))
         if job['mode']=='collatz9':
-            for key,fn,timeout in (('growth_profile',growth_profile,4),('lean_growth',audit_growth_theorem,6),('inverse_search',collatz9_inverse_search,8),('lean_inverse',audit_inverse,6),('invariant_search',invariant_search,8),('chain_regression',chain_regression,4),('lean_chain',audit_chain_theorem,6),('lean_word',audit_word_theorem,6),('lean_pair',audit_pair_theorem,6)):
+            for key,fn,timeout in (('history_profile',history_profile,4),('lean_history',audit_history_theorem,6),('growth_profile',growth_profile,4),('lean_growth',audit_growth_theorem,6),('inverse_search',collatz9_inverse_search,8),('lean_inverse',audit_inverse,6),('invariant_search',invariant_search,8),('chain_regression',chain_regression,4),('lean_chain',audit_chain_theorem,6),('lean_word',audit_word_theorem,6),('lean_pair',audit_pair_theorem,6)):
                 if key in job['verification']:continue
                 who=await identity(session);check(who and who.get('owner_console') is True and who.get('user_id')==user,'owner_required',403)
                 remaining=job['minutes']*60-store.elapsed(job)
@@ -830,7 +862,7 @@ def lean_certificates(job):
     if inverse:claims.insert(0,inverse)
     chain=job['verification'].get('lean_chain')
     if chain:claims.insert(0,chain)
-    for key in ('lean_word','lean_pair','lean_growth'):
+    for key in ('lean_word','lean_pair','lean_growth','lean_history'):
         proof=job['verification'].get(key)
         if proof:claims.insert(0,proof)
     for c in claims:
@@ -846,7 +878,7 @@ def lean_certificates(job):
 
 def report(job):
     verdict=job['verification'];status=verdict['status'];label={'verified_identity':'Точное доказательство полиномиального тождества','disproved_identity':'Точное опровержение полиномиального тождества','not_formally_verified':'Промежуточный научный отчёт — формального доказательства нет','disproved_orbit':'Точное опровержение расходимости: повторение в заданной орбите'}[status]
-    out=[f'# {BRAND}',f'## {label}',f'Задача: {job["question"]}',f'Статус сессии: {job["status"]}; использовано запросов: {job["used"]}/{job["max_calls"]}.',f'Оценка расходов по полученным данным провайдеров: USD {job.get("estimated_cost_usd",0):.6f}. Не включает незавершённые вызовы и неизвестные расходы.','## Строгая проверка',json.dumps({k:v for k,v in verdict.items() if k not in ('lean_control','lean_extrema','cycle_search','inverse_search','lean_inverse','invariant_search','lean_chain','chain_regression','lean_word','lean_pair','lean_growth')},ensure_ascii=False),'## План',job['plan'] or 'План не завершён.','## Материалы поиска (выдержки, не подтверждение содержания статей)']
+    out=[f'# {BRAND}',f'## {label}',f'Задача: {job["question"]}',f'Статус сессии: {job["status"]}; использовано запросов: {job["used"]}/{job["max_calls"]}.',f'Оценка расходов по полученным данным провайдеров: USD {job.get("estimated_cost_usd",0):.6f}. Не включает незавершённые вызовы и неизвестные расходы.','## Строгая проверка',json.dumps({k:v for k,v in verdict.items() if k not in ('lean_control','lean_extrema','cycle_search','inverse_search','lean_inverse','invariant_search','lean_chain','chain_regression','lean_word','lean_pair','lean_growth','lean_history')},ensure_ascii=False),'## План',job['plan'] or 'План не завершён.','## Материалы поиска (выдержки, не подтверждение содержания статей)']
     if job['mode']=='collatz9':
         e=verdict['finite_computation'];c=verdict['short_cycle_enumeration']
         out[7:7]=['## Точные леммы и проверенный конечный эксперимент',ORBIT_LEMMA,
@@ -876,6 +908,8 @@ def report(job):
         for key in ('lean_word','lean_pair'):
             if key in verdict:
                 out[7:7]=['## Достаточность слова и сокращение',json.dumps({k:v for k,v in verdict[key].items() if k!='certificate'},ensure_ascii=False)]
+        if 'lean_history' in verdict:
+            out[7:7]=['## Лемма исторического резерва и барьера',json.dumps({k:v for k,v in verdict['lean_history'].items() if k!='certificate'},ensure_ascii=False)]
         if 'lean_growth' in verdict:
             out[7:7]=['## Условная лемма роста',json.dumps({k:v for k,v in verdict['lean_growth'].items() if k!='certificate'},ensure_ascii=False)]
         if 'lean_chain' in verdict:

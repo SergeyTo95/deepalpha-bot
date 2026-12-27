@@ -216,7 +216,8 @@ def test_fixed_problem_prompt_and_pdf(tmp_path):
     assert j['question']==COLLATZ9_QUESTION and j['used']==0
     prompt=json.loads(model_prompt(j,'plan')[1]['content'])
     assert prompt['trusted_facts']['conditional_lemma']==ORBIT_LEMMA
-    assert prompt['trusted_facts']['short_cycle_enumeration']['max_period']==6
+    assert 'short_cycle_enumeration' not in prompt['trusted_facts']
+    assert prompt['trusted_facts']['history_profile']['pair_checked']==8192
     assert prompt['exact_checker']=='not_formally_verified'
     assert '4096' in report(j) and 'floor(√2*n+4)' in report(j)
     pdf=' '.join(' '.join(p.extract_text().split()) for p in PdfReader(BytesIO(pdf_bytes(j))).pages)

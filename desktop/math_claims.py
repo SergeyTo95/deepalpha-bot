@@ -242,6 +242,12 @@ def audit_growth_theorem(stop=None):
     status,axioms=kernel_check(GROWTH_SOURCE,stop)
     return {'id':'T9_conditional_growth','claim':'9^t ≤ 2^V*n and V ≤ 3*t+C imply 9^t ≤ 2^C*8^t*n','scope':'Universal pointwise implication; the eventual bound V_t ≤ 3*t+C is NOT established. Combined with the exact path identity from 1, that bound would imply divergence by geometric growth.','status':status,**certificate(status,GROWTH_SOURCE,axioms)}
 
+HISTORY_SOURCE=HEADER+'theorem velia_claim :\n  (∀ (H L x R : Int), R=H-L → max 0 (R+x)=(H+x)-min L (H+x)) ∧\n  (∀ (t V C v : Nat), V≤3*t+C →\n    (3*(t+1)+C<V+v ↔ 3*t+C-V+4≤v)) := by\n  constructor\n  · intro H L x R hr\n    omega\n  · intro t V C v hb\n    omega\n#print axioms velia_claim\n'
+
+def audit_history_theorem(stop=None):
+    status,axioms=kernel_check(HISTORY_SOURCE,stop)
+    return {'id':'T9_history_guard','claim':'R=H−L implies max(0,R+x)=H+x−min(L,H+x); V≤3t+C implies (3(t+1)+C<V+v iff 3t+C−V+4≤v)','scope':'Universal one-step reserve identity and first-crossing threshold; neither establishes no crossing for all t.','status':status,**certificate(status,HISTORY_SOURCE,axioms)}
+
 def audit_claim(raw,stop=None):
     names,assumptions,conclusion=parse_claim(raw)
     result={'id':raw['id'],'claim':raw,'scope':'universal integers with explicit assumptions' if names else 'closed integer fact'}

@@ -5,7 +5,7 @@ import re
 from desktop.math_lab import BRAND, ORBIT_LEMMA, COLLATZ9_SOURCE, COLLATZ9_RELATED, recent_audit
 
 # These are technical sections and provider receipts, not mathematical content.
-TECH_BLOCK=re.compile(r'```(?:lean\w*|math-claim|math-invariant|math-chain|math-cycle-pair|math-growth|json)[^\n]*\n.*?(?:```|\Z)',re.I|re.S)
+TECH_BLOCK=re.compile(r'```(?:lean\w*|math-claim|math-invariant|math-chain|math-cycle-pair|math-growth|math-history|json)[^\n]*\n.*?(?:```|\Z)',re.I|re.S)
 COST_LINE=re.compile(r'(?i)(?:estimated_cost|input_tokens|output_tokens|prompt_tokens|completion_tokens|\bcost\b|\bUSD\b|(?:расход|стоимост|затрат|токен|тарификац|списан)\w*.*(?:ИИ|модел|сеанс|сесси|запрос|\d|\$)|\$\s*0[.,]\d+)')
 def scientific_text(text):
     text=TECH_BLOCK.sub('',str(text))
@@ -46,6 +46,20 @@ def scientific_report(job):
             out+=['Это точные конечные результаты. Ни отсутствие нарушений на длинных блоках, ни среднее значение не доказывают бесконечную оценку.']
         if v.get('lean_growth',{}).get('status')=='lean_verified':
             out+=['Формально подтверждено условное неравенство: для всех натуральных t,V,C,n, если 9^t≤2^V·n и V≤3t+C, то 9^t≤2^C·8^t·n. Доказательство: 2^V≤2^{3t+C}=2^C·8^t; умножаем на n и применяем транзитивность. Это условный шаг, не доказательство самой оценки показателей.']
+        hist=v.get('history_profile',{})
+        if hist.get('status')=='complete':
+            a=hist['pair_anchor']
+            out+=['## Исторический потенциал и динамический барьер',
+                f"Проверено {hist['guard_checks']} последовательных переходов при H_t≥0. Пересечений H_(t+1)<0: {hist['first_crossings']}. Минимальный запас H_(t+1): {hist['min_guard_margin']}. Конечный результат, не доказательство.",
+                'При H_t+C≥0 нарушение H_(t+1)<−C равносильно v_t≥H_t+C+4; следовательно 2^{H_t+C+4} делит 9n_t+1. Иначе говоря, необходимо исключить единственный динамический остаток n_t≡−9^{-1} по этому модулю. Не доказано, что орбита избегает его всегда.',
+                '## Проверка парного инварианта',
+                f"Орбита из 1 достигает пары (n mod 256,H mod 64)=({a['source_r']},{a['source_h']}) при t={a['index']}, показатель следующего перехода {a['actual_v']}.",
+                'Для любой целевой пары (r,h) с нечётным r выбираем v≥8, v≡62+3−h (mod 64), и y≡r (mod 256), y≡(2^v)^{-1}+9 (mod 27). Китайская теорема об остатках даёт положительное нечётное y. Тогда m=(2^v·y−1)/9 положительно нечётно, не кратно 3, m≡199 (mod 256), T(m)=y. Поэтому из достигнутого абстрактного класса есть ребро к каждой целевой паре.',
+                f"Все {hist['pair_checked']} из {hist['pair_domain']} рёбер независимо проверены. Строгий индуктивный инвариант только по этой паре остатков невозможен. Абстрактное ребро не доказывает достижимость конкретного m или y из 1.",
+                'Ещё одно опровержение: универсальное B<D при D>0 ложно. Слово (6,1) даёт B=73, D=47; это не цикл и не контрпример к исходной задаче.']
+        if v.get('lean_history',{}).get('status')=='lean_verified':
+            out+=['Формально подтверждено: при R=H−L имеем max(0,R+x)=H+x−min(L,H+x). С начальными H_0=R_0=L_0=0 индукцией получаем R_t=H_t−min_{0≤s≤t}H_s. Это не нижняя граница H_t: отсечение отрицательного резерва теряет информацию о минимуме.',
+                  'Формально подтверждён и порог нарушения: при V≤3t+C, неравенство 3(t+1)+C<V+v равносильно 3t+C−V+4≤v. Из него следует критерий первого пересечения, а не исключение пересечения.']
         if v.get('lean_word',{}).get('status')=='lean_verified':
             out+=['## Ограничение универсальных оценок',
                   'Для любого конечного положительного слова длины d с суммой W и поправкой C_d существует m, удовлетворяющее m≡(2^W−C_d)(9^d)^{-1} mod 2^{W+1}, так как 9^d нечётно. Выбираем положительный представитель, не кратный 3; он нечётный. Тогда y=(9^d·m+C_d)/2^W положительно нечётно. Достаточность слова восстанавливает точный путь. В частности, любое число последовательных показателей 4 реализуемо при подходящем начальном числе. Значит, универсальная оценка V≤3t+C для всех стартов и всех t при едином C невозможна. Это не контрпример на орбите из 1.']
@@ -127,6 +141,15 @@ def scientific_report(job):
                 w=c['first_mismatch']
                 if 'actual_next' in w:out+=[f"Первый неверный шаг {w['step']}: {w['n']} → {w['actual_next']}, действительный показатель {w['actual_v']}."]
                 else:out+=[f"Действительный конечный член: {w.get('actual_end')}."]
+        for c in row.get('history_audit',{}).get('claims',[]):
+            st=c.get('status')
+            if st not in ('counterexample','finite_confirmed','abstract_exclusion_refuted'):continue
+            if st=='abstract_exclusion_refuted':
+                w=c['witness'];a=c['anchor']
+                out+=[f"Исключение пары {c['id']}: модуль 2^{c['k']} и {c['M']}, цель ({c['r']},{c['h']}). Опровергнута индуктивность: достигнутый класс ({a['source_r']},{a['source_h']}) при t={a['index']}; конкретное абстрактное ребро {w['m']}→{w['y']}, v={w['v']}. Фактическая достижимость свидетеля из 1 не утверждается."]
+            else:
+                out+=[f"Потенциал {c['id']}: H_t плюс поправка по остатку mod 2^{c['k']}, поправки {c['correction']}, условие "+('неубывание' if c['goal']=='nondecreasing' else 'неотрицательность')+'. '+('Найден точный контрпример.' if st=='counterexample' else 'Подтверждено только конечно.')]
+                if c.get('witness'):out+=[f"Свидетель: {c['witness']}."]
         for c in row.get('growth_audit',{}).get('claims',[]):
             if c.get('status') not in ('counterexample','finite_confirmed'):continue
             scope={'prefix':'префикс из 1','window':'блок на орбите из 1','all':'произвольный допустимый старт'}[c['scope']]

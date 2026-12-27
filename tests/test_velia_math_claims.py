@@ -154,10 +154,11 @@ def test_collatz_control_independent_of_model_claims(tmp_path,lean):
         assert j['verification']['status']=='not_formally_verified'
         assert j['verification']['lean_control']['status']=='lean_verified'
         assert 'Контроль Lean (не новое научное открытие)' in report(j)
-        assert lean_certificates(j).count('theorem velia_claim_')==7
+        assert lean_certificates(j).count('theorem velia_claim_')==8
         assert j['verification']['lean_word']['status']=='lean_verified'
         assert j['verification']['lean_pair']['status']=='lean_verified'
         assert j['verification']['lean_growth']['status']=='lean_verified'
+        assert j['verification']['lean_history']['status']=='lean_verified'
         assert j['verification']['lean_chain']['status']=='lean_verified'
         assert j['verification']['chain_regression']['status']=='complete'
         assert j['verification']['lean_inverse']['status']=='lean_verified'
@@ -433,6 +434,7 @@ def test_new_pair_criterion_pipeline_and_pdf(tmp_path,lean):
         assert j['verification']['lean_word']['status']=='lean_verified'
         assert j['verification']['lean_pair']['status']=='lean_verified'
         assert j['verification']['lean_growth']['status']=='lean_verified'
+        assert j['verification']['lean_history']['status']=='lean_verified'
         assert j['history'][1]['pair_audit']['claims'][0]['status']=='pair_rejected'
         assert prompts[2]['pair_candidate_audit'][0]['claims'][0]['status']=='pair_rejected'
         assert 'тогда и только тогда' in prompts[-1]['trusted_facts']['reachable_cycle_criterion']
@@ -487,6 +489,7 @@ def test_growth_roles_and_history(tmp_path,lean):
         j=s.detail(7,j['id'])
         assert j['used']==len(prompts)==6 and j['verification']['status']=='not_formally_verified'
         assert j['verification']['lean_growth']['status']=='lean_verified'
+        assert j['verification']['lean_history']['status']=='lean_verified'
         assert 'разведчик роста' in prompts[1][0]['content']
         assert 'опровергатель роста' in prompts[2][0]['content']
         assert 'Роль: доказатель' in prompts[3][0]['content']
@@ -498,4 +501,55 @@ def test_growth_roles_and_history(tmp_path,lean):
         pdf=' '.join(' '.join(p.extract_text().split()) for p in PdfReader(BytesIO(pdf_bytes(j))).pages)
         assert 'Исследование накопленного роста' in pdf and 'Найден точный контрпример' in pdf and 'формального доказательства нет' in pdf
         for term in ('lean','math-growth','usd','estimated_cost'):assert term not in pdf.lower()
+    asyncio.run(scenario())
+
+def test_history_profile_and_exact_pair():
+    from desktop.math_growth import history_profile, audit_history, pair_anchor, pair_witness
+    from desktop.math_chains import direct
+    h=history_profile()
+    assert h['status']=='complete' and h['pair_checked']==h['pair_domain']==8192
+    assert h['pair_anchor']==dict(index=53,source_r=199,source_h=62,actual_v=10)
+    assert h['first_crossings']==0 and h['min_guard_margin']==2 and h['guard_checks']==4096
+    for k,M in [(2,3),(6,17),(8,64),(12,128)]:
+        a=pair_anchor(k,M);assert a
+        for r,h in [(1,0),((1<<k)-1,M-1)]:
+            w=pair_witness(k,M,a,r,h)
+            assert direct(int(w['m']))==(int(w['y']),w['v'])
+            assert int(w['m'])%3!=0 and int(w['m'])%(1<<k)==a['source_r']
+            assert (a['source_h']+3-w['v'])%M==h and int(w['y'])%(1<<k)==r
+    r=audit_history(dict(id='P1',kind='potential',k=2,correction=[0,0],goal='nondecreasing'))
+    assert r['status']=='counterexample' and r['witness']['t']==3
+    assert audit_history(dict(id='P2',kind='potential',k=2,correction=[0,0],goal='nonnegative'))['status']=='finite_confirmed'
+    assert audit_history(dict(id='P3',kind='pair_exclusion',k=8,M=64,r=1,h=1))['status']=='abstract_exclusion_refuted'
+
+def test_history_audits_end_to_end(tmp_path,lean):
+    from desktop.math_lab_routes import pdf_bytes
+    from pypdf import PdfReader
+    from io import BytesIO
+    async def scenario():
+        s=LabStore(sqlite_path=tmp_path/'history.db',session_key='g'*48);s.initialize()
+        data=dict(question='ignored',mode='collatz9',left='',right='',calls=6,minutes=10,public_query='',request_id=str(uuid.uuid4()))
+        j=s.create(7,data)
+        async def identity(session):return {'owner_console':True,'user_id':7}
+        prompts=[]
+        raw=dict(id='P1',kind='pair_exclusion',k=8,M=64,r=1,h=1)
+        block='```math-history\n'+json.dumps(raw)+'\n```'
+        async def generate(model,messages,**kw):
+            prompts.append(json.loads(messages[1]['content']))
+            return 'Кандидат\n'+block
+        for phase in ('planning','running'):
+            await run_session(s,7,s.claim(7,j['id'],phase),object(),identity,generate)
+        j=s.detail(7,j['id'])
+        assert j['used']==len(prompts)==6 and j['verification']['status']=='not_formally_verified'
+        assert j['verification']['lean_history']['status']=='lean_verified'
+        assert prompts[2]['history_candidate_audit'][0]['claims'][0]['status']=='abstract_exclusion_refuted'
+        assert prompts[2]['trusted_facts']['history_profile']['pair_checked']==8192
+        assert 'reachable_cycle_criterion' not in prompts[1]['trusted_facts']
+        assert 'reachable_cycle_criterion' in prompts[-1]['trusted_facts']
+        new=s.create(7,data|{'request_id':str(uuid.uuid4())})
+        assert len(new['prior_history_rejections'])==1
+        assert new['prior_history_rejections'][0]['kind']=='pair_exclusion'
+        pdf=' '.join(' '.join(p.extract_text().split()) for p in PdfReader(BytesIO(pdf_bytes(j))).pages)
+        assert 'Проверка парного инварианта' in pdf and 'Опровергнута индуктивность' in pdf and 'формального доказательства нет' in pdf
+        for term in ('lean','math-history','usd','estimated_cost'):assert term not in pdf.lower()
     asyncio.run(scenario())
