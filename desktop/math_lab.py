@@ -18,7 +18,7 @@ from fractions import Fraction
 from itertools import combinations
 from cryptography.fernet import Fernet
 from desktop.guest_store import GuestStore
-from desktop.math_claims import audit_text, audit_claim, CLAIM_PROTOCOL
+from desktop.math_claims import audit_text, audit_claim, audit_extrema, CLAIM_PROTOCOL
 
 BRAND = 'Velia Math Labs | Siarhei Dudkin'
 ACTIVE = {'planning', 'running'}
@@ -198,6 +198,93 @@ def short_collatz9_cycles():
     return {'max_period':6,'counts':counts,'cycles':[list(map(str,c)) for c in sorted(cycles)],
             'conclusion':'no_cycles_with_period_at_most_6' if not cycles else 'short_cycles_found'}
 
+# A least-period cycle has k distinct positive odd values, none divisible by 3.
+# Combinatorial bound by their k smallest possible values, followed by a
+# complete minimum-element search. No random assumptions or floating-point logs.
+CYCLE_SEARCH_PERIODS=256
+CYCLE_SEARCH_MIN_CAP=100000
+CYCLE_SEARCH_STEP_CAP=4000000
+
+def collatz9_cycle_search(stop=None,max_period=CYCLE_SEARCH_PERIODS,min_cap=CYCLE_SEARCH_MIN_CAP,step_cap=CYCLE_SEARCH_STEP_CAP):
+    """Exact exclusion of finite least periods, not proof of divergence.
+    Reject limits outside the code-owned bounded envelope. Partial result never
+    asserts unchecked periods. Independent division checks any discovered cycle.
+    """
+    check(type(max_period) is int and 1<=max_period<=CYCLE_SEARCH_PERIODS
+          and type(min_cap) is int and 1<=min_cap<=CYCLE_SEARCH_MIN_CAP
+          and type(step_cap) is int and 1<=step_cap<=CYCLE_SEARCH_STEP_CAP,'invalid_cycle_search')
+    numerator=denominator=power9=1
+    a=1;rows=[];cycles=[];excluded=[];unresolved=[];by_bound=0;checked=steps=0
+    digest=hashlib.sha256()
+    def cancelled():return stop is not None and stop.is_set()
+    def is_cycle_at(m,k,W):
+        # Every step and valuation exact. Stop early only when minimum/period/
+        # total-valuation constraints exclude this particular candidate.
+        nonlocal steps
+        x=m;total=0
+        for t in range(1,k+1):
+            if steps>=step_cap or cancelled():return None
+            y=9*x+1;v=(y&-y).bit_length()-1;x=y>>v;total+=v;steps+=1
+            if x<m or total>W:return False
+            if x==m:return t==k and total==W
+        return False
+    for k in range(1,max_period+1):
+        if cancelled() or steps>=step_cap:
+            unresolved.extend(range(k,max_period+1));break
+        while a%3==0:a+=2
+        numerator*=9*a+1;denominator*=a;power9*=9;a+=2
+        # Strict lower bound 2^W>9^k. Upper bound uses k distinct admissible
+        # values sorted ascending, so n_(i)>=a_i and 9+1/n_(i)<=9+1/a_i.
+        W=power9.bit_length();words=[]
+        while (1<<W)*denominator<=numerator:
+            words.append(W);W+=1
+        if not words:
+            by_bound+=1;excluded.append(k);digest.update(f'{k}:bound\n'.encode());continue
+        period_complete=True;period_found=False
+        for W in words:
+            # For any minimum m: 2^W <= (9+1/m)^k. The right-hand side
+            # strictly decreases in m. Exact binary search for its last integer.
+            def allowed(m):return (9*m+1)**k >= (1<<W)*m**k
+            if allowed(min_cap+1):
+                rows.append({'period':k,'valuation_sum':W,'status':'minimum_bound_over_cap'})
+                period_complete=False;continue
+            lo=1;hi=min_cap+1
+            check(allowed(lo),'cycle_internal_mismatch',500)
+            while lo+1<hi:
+                mid=(lo+hi)//2
+                if allowed(mid):lo=mid
+                else:hi=mid
+            count=0;status='excluded'
+            for m in range(1,lo+1,2):
+                if m%3==0:continue
+                result=is_cycle_at(m,k,W)
+                if result is None:status='budget_or_cancelled';period_complete=False;break
+                count+=1;checked+=1
+                digest.update(f'{k}:{W}:{m}:{int(result)}\n'.encode())
+                if result:
+                    # Check actual least period and total valuation independently.
+                    x=m;seq=[];total=0
+                    for _ in range(k):
+                        check(x not in seq,'cycle_internal_mismatch',500)
+                        seq.append(x);x=9*x+1
+                        while x%2==0:x//=2;total+=1
+                    check(x==m and min(seq)==m and total==W,'cycle_internal_mismatch',500)
+                    cycles.append({'period':k,'valuation_sum':W,'minimum':str(m),'orbit':[str(v) for v in seq]})
+                    period_found=True;status='cycle_found';break
+            rows.append({'period':k,'valuation_sum':W,'max_minimum':lo,'checked_minima':count,'status':status})
+        if period_found:continue
+        if period_complete:excluded.append(k)
+        else:unresolved.append(k)
+    # Only the contiguous initial range can be described as fully excluded.
+    covered=set(excluded);prefix=0
+    while prefix+1 in covered:prefix+=1
+    return {'method':'exact distinct-element product bound and minimum search',
+            'max_period':max_period,'excluded_through':prefix,'excluded_by_product_bound':by_bound,
+            'excluded_periods':excluded,'unresolved_periods':unresolved,'candidates_checked':checked,
+            'transitions_checked':steps,'cases':rows,'cycles':cycles,'trace_sha256':digest.hexdigest(),
+            'status':'complete' if not unresolved else 'partial',
+            'scope':'least positive odd cycle periods only; not an infinite proof or reachability result'}
+
 def collatz9_check():
     evidence=accelerated_orbit(9,1,ORBIT_STEPS)
     return {'status':'disproved_orbit' if evidence['status']=='repeat_found' else 'not_formally_verified',
@@ -216,6 +303,15 @@ def trusted_facts(job):
                      cycle_condition='Для достижимого цикла длины k: n(2^W-9^k)=Σ_{j=0}^{k-1}9^{k-1-j}2^{V_j}, V_j=Σ_{i<j}v_i, W=V_k. Правая часть положительна, поэтому 2^W>9^k. Это необходимое, не достаточное условие. Для цикла 2^W=∏(9+1/n_i), поэтому 9^k<2^W≤10^k. Перебор всех разбиений W на k положительных частей полон для фиксированного k.',
                      arithmetic_guard='Пусть V_t=Σ_{i<t}s_i. Из 2^V_t*n_t=9^t*n_0+Σ_{j<t}9^{t-1-j}2^V_j следует n_t ≥ 9^t*n_0/2^V_t (а не ≤). Достаточно доказать V_t ≤ (log₂9−ε)t для всех достаточно больших t с ε>0; этот факт НЕ установлен. При n нечётном n mod 4 может быть 1 или 3. T(n) mod 4 не определяется только n mod 4: 1→5, 5→23. Оба исходных числа равны 1 mod 4, результаты 1 и 3 mod 4.',
                      limit='Конечное отсутствие повторений НЕ есть доказательство отсутствия повторений во всей бесконечной траектории.')
+    if job['mode']=='collatz9' and 'cycle_search' in job['verification']:
+        c=job['verification']['cycle_search']
+        facts['cycle_search']={k:c[k] for k in ('status','max_period','excluded_through','excluded_by_product_bound','candidates_checked','transitions_checked','unresolved_periods','scope')}
+        facts['cycle_search']['proof_method']='В цикле наименьшего периода k все k элементов различны, нечётны и не делятся на 3. Отсюда 2^W≤∏(9+1/a_i), где a_i — k наименьших положительных нечётных чисел, не кратных 3. Кроме того, при минимуме m имеем 2^W≤(9+1/m)^k. Точный поиск последнего допустимого m, затем всех кандидатов от 1 до него, исключает только полностью проверенные конечные периоды. Не повторяй эти результаты как новую лемму.'
+        facts['cycle_search']['cycles_found']=[{'period':x['period'],'minimum':x['minimum']} for x in c['cycles'][:5]]
+    if job['mode']=='collatz9' and 'lean_extrema' in job['verification']:
+        e=job['verification']['lean_extrema']
+        facts['lean_extrema']={'status':e['status'],'claim':e.get('claim',''),'scope':e.get('scope',''),
+                               'use':'Применяй к минимуму/максимуму цикла, если соответствующее сравнение с последующим элементом установлено; m≥1 достаточно. Это не доказательство существования или отсутствия циклов.'}
     if job['mode']=='collatz9' and 'lean_control' in job['verification']:
         control=job['verification']['lean_control']
         facts['lean_control']={'scope':'known finite modulo-4 counterexample, not a new result', 'status':control['status'], 'claim':'T9(1)%4 != T9(5)%4'}
@@ -324,6 +420,8 @@ def model_prompt(job,role):
         'Машинный аудит лемм: counterexample опровергает именно предъявленную формулу; lean_verified подтверждает только её при указанных предпосылках. Проверяй соответствие формулы тексту (укажи конкретный id и что именно доказано). irrelevant_claim — подмена или проверка замкнутой формулы, не засчитывай её как подтверждение леммы. Не повторяй уже установленные факты как новые шаги. Явно отбрасывай опровергнутые шаги. Непроверенные леммы нельзя выдавать за доказанные. '
         'Ответ на русском. План до 220 слов; остальные роли компактно, закончи вывод в пределах ответа.')
     if role in ('solver','critic') and job['mode']!='identity':system+='\n'+CLAIM_PROTOCOL
+    if role=='solver' and job['mode']=='collatz9' and 'cycle_search' in job['verification']:
+        system+='\nНе трать попытку на переписывание уже исключённых конечных периодов, известных контролей и символьных лемм. Используй их, чтобы выдвинуть новый критерий для произвольного периода или препятствие достижимости. Если нового строгого шага нет, так и напиши; не выдумывай формальную лемму.'
     def excerpt(text,cap):
         # An explicit omission marker; the model must not assume a clipped proof is complete.
         if len(text)<=cap:return text
@@ -427,6 +525,17 @@ async def run_session(store,user,job,session,identity,generate,search=None):
             else:
                 await cp(lambda x:(x.update(plan=j['history'][-1]['text']),store.settle(x,'planned','План готов. Проверьте и запустите исследование.')))
             return
+        if job['mode']=='collatz9' and 'cycle_search' not in job['verification']:
+            who=await identity(session);check(who and who.get('owner_console') is True and who.get('user_id')==user,'owner_required',403)
+            remaining=job['minutes']*60-store.elapsed(job)
+            if remaining>0:
+                stop=threading.Event()
+                try:
+                    search_result=await asyncio.wait_for(asyncio.to_thread(collatz9_cycle_search,stop),min(remaining,12))
+                except asyncio.TimeoutError:search_result=None
+                finally:stop.set()
+                if search_result is not None:
+                    await cp(lambda x:x['verification'].update(cycle_search=search_result))
         # Code-owned finite control, clearly separate from newly proposed lemmas.
         # This detects a production verifier problem even if the model emits no claims.
         if job['mode']=='collatz9' and 'lean_control' not in job['verification']:
@@ -439,6 +548,16 @@ async def run_session(store,user,job,session,identity,generate,search=None):
                 except asyncio.TimeoutError:control={'status':'lean_timeout'}
                 finally:stop.set()
                 await cp(lambda x:x['verification'].update(lean_control=control))
+        if job['mode']=='collatz9' and 'lean_extrema' not in job['verification']:
+            who=await identity(session);check(who and who.get('owner_console') is True and who.get('user_id')==user,'owner_required',403)
+            remaining=job['minutes']*60-store.elapsed(job)
+            if remaining>0:
+                stop=threading.Event()
+                try:
+                    extrema=await asyncio.wait_for(asyncio.to_thread(audit_extrema,stop),min(remaining,6))
+                except asyncio.TimeoutError:extrema={'status':'lean_timeout'}
+                finally:stop.set()
+                await cp(lambda x:x['verification'].update(lean_extrema=extrema))
         # Alternate routes within the durable owner-approved session budget.
         while True:
             j=await cp(lambda x:None)
@@ -483,6 +602,8 @@ def lean_certificates(job):
     claims=[c for row in job['history'] for c in row.get('claim_audit',{}).get('claims',[])]
     control=job['verification'].get('lean_control')
     if control:claims.insert(0,control)
+    extrema=job['verification'].get('lean_extrema')
+    if extrema:claims.insert(0,extrema)
     for c in claims:
         source=c.get('certificate')
         if not source or not source.startswith(HEADER):continue
@@ -496,7 +617,7 @@ def lean_certificates(job):
 
 def report(job):
     verdict=job['verification'];status=verdict['status'];label={'verified_identity':'Точное доказательство полиномиального тождества','disproved_identity':'Точное опровержение полиномиального тождества','not_formally_verified':'Промежуточный научный отчёт — формального доказательства нет','disproved_orbit':'Точное опровержение расходимости: повторение в заданной орбите'}[status]
-    out=[f'# {BRAND}',f'## {label}',f'Задача: {job["question"]}',f'Статус сессии: {job["status"]}; использовано запросов: {job["used"]}/{job["max_calls"]}.',f'Оценка расходов по полученным данным провайдеров: USD {job.get("estimated_cost_usd",0):.6f}. Не включает незавершённые вызовы и неизвестные расходы.','## Строгая проверка',json.dumps({k:v for k,v in verdict.items() if k!='lean_control'},ensure_ascii=False),'## План',job['plan'] or 'План не завершён.','## Материалы поиска (выдержки, не подтверждение содержания статей)']
+    out=[f'# {BRAND}',f'## {label}',f'Задача: {job["question"]}',f'Статус сессии: {job["status"]}; использовано запросов: {job["used"]}/{job["max_calls"]}.',f'Оценка расходов по полученным данным провайдеров: USD {job.get("estimated_cost_usd",0):.6f}. Не включает незавершённые вызовы и неизвестные расходы.','## Строгая проверка',json.dumps({k:v for k,v in verdict.items() if k not in ('lean_control','lean_extrema','cycle_search')},ensure_ascii=False),'## План',job['plan'] or 'План не завершён.','## Материалы поиска (выдержки, не подтверждение содержания статей)']
     if job['mode']=='collatz9':
         e=verdict['finite_computation'];c=verdict['short_cycle_enumeration']
         out[7:7]=['## Точные леммы и проверенный конечный эксперимент',ORBIT_LEMMA,
@@ -508,6 +629,26 @@ def report(job):
                   'Конечная проверка использует целые числа без округления и не доказывает бесконечную расходимость.',
                   trusted_facts(job)['arithmetic_guard'],
                   'Для цикла длины k: 2^W=∏(9+1/n_i), откуда 9^k<2^W≤10^k. Для каждого такого W полный перебор k положительных показателей, затем точная проверка найденного целого n. Это исключает только периоды из проверенного диапазона.']
+        if 'cycle_search' in verdict:
+            c=verdict['cycle_search']
+            extra=['## Новый точный поиск наименьших периодов без запросов ИИ',
+                   f'Проверенный непрерывный диапазон исключённых периодов: {str(1)+"–"+str(c["excluded_through"]) if c["excluded_through"] else "нет"}. Лимит: {c["max_period"]}.',
+                   f'Точный верхний предел произведения исключил {c["excluded_by_product_bound"]} периодов. Проверено {c["candidates_checked"]} пар (W, минимум), {c["transitions_checked"]} переходов.',
+                   'Все элементы цикла НАИМЕНЬШЕГО периода различны; они положительные нечётные и не делятся на 3 (из 2^v·T(n)=9n+1).',
+                   'Если отсортировать элементы цикла, i-й элемент не меньше i-го разрешённого числа a_i; поэтому 9^k < 2^W ≤ ∏(9+1/a_i).',
+                   'При минимальном элементе m также 2^W ≤ (9+1/m)^k. Правая часть строго убывает по m. Целочисленным двоичным поиском вычислен последний допустимый m для каждой пары k,W; все нечётные m, не кратные 3, до этого предела проверены точно.',
+                   'При переходе ниже m, слишком большой сумме показателей или возврате раньше k кандидат не может иметь минимум m и наименьший период k. Это строгое конечное исключение, не доказательство бесконечного утверждения.',
+                   'Непроверенные периоды: '+(str(c['unresolved_periods']) if c['unresolved_periods'] else 'нет в заявленном диапазоне')+'.',
+                   'Найденные циклы (если есть, достижимость из 1 не доказана): '+json.dumps(c['cycles'],ensure_ascii=False),
+                   'SHA256 журнала: '+c['trace_sha256'],
+                   'Подробные случаи (k; W; верхняя граница минимума; проверено; состояние):']
+            extra += [f"{r['period']}; {r['valuation_sum']}; {r.get('max_minimum','не установлена')}; {r.get('checked_minima',0)}; {r['status']}" for r in c['cases']]
+            out[7:7]=extra
+        if 'lean_extrema' in verdict:
+            e=verdict['lean_extrema']
+            out[7:7]=['## Символьная лемма Lean (все натуральные m,n,v)',
+                      'При m≥1 и 2^v·n=9m+1: если n≥m, то v≤3; если n≤m, то v≥4. Кроме того, n не кратно 3. Это применимо к минимуму и максимуму любого цикла, включая минимум 1, и обосновывает исключение кратных 3. Это только необходимые условия.',
+                      json.dumps({k:v for k,v in e.items() if k!='certificate'},ensure_ascii=False)]
         if 'lean_control' in verdict:
             control=verdict['lean_control']
             out[7:7]=['## Контроль Lean (не новое научное открытие)',

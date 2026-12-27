@@ -55,7 +55,12 @@ def expression(src):
             table={ast.Add:'+',ast.Sub:'-',ast.Mult:'*',ast.Mod:'%',ast.FloorDiv:'/',ast.Pow:'^'}
             op=table.get(type(n.op));require(op is not None)
             if op in ('%','/'):require(b[0]=='lit' and 1<=b[1]<=100000)
-            if op=='^':require(b[0]=='lit' and b[1]<=4 and a[0] in ('lit','var'))
+            if op=='^':
+                # Allow small powers of compound polynomial expressions, but
+                # never nested powers (keeps exact arithmetic size bounded).
+                def polynomial_base(e):
+                    return e[0] in ('lit','var') or e[0] in ('+','-','*','neg') and all(polynomial_base(t) for t in e[1:])
+                require(b[0]=='lit' and b[1]<=8 and polynomial_base(a))
             return (op,a,b)
         raise InvalidClaim('unsupported_claim')
     return parse(tree)
@@ -178,6 +183,17 @@ def kernel_check(source,stop=None):
     finally:
         _LOCK.release()
 
+# Fixed symbolic lemma: all natural m,n,v, not a bound on sampled literals.
+# The hypotheses encode the exact accelerated step, without assuming m>=5.
+EXTREMA_SOURCE=HEADER+'theorem velia_claim (m n v : Nat) (_hm : 1 ≤ m) (_step : 2^v*n = 9*m+1) :\n    ((m ≤ n → v ≤ 3) ∧ (n ≤ m → 4 ≤ v)) ∧ n % 3 ≠ 0 := by\n  constructor\n  · constructor\n    · intro h\n      apply Nat.le_of_not_gt\n      intro hv\n      have h4 : 4 ≤ v := by omega\n      have hp : 2^4 ≤ 2^v := Nat.pow_le_pow_right (by decide) h4\n      have hmul : 2^4*m ≤ 2^v*n := Nat.mul_le_mul hp h\n      change 16*m ≤ 2^v*n at hmul\n      omega\n    · intro h\n      apply Nat.le_of_not_gt\n      intro hv\n      have h3 : v ≤ 3 := by omega\n      have hp : 2^v ≤ 2^3 := Nat.pow_le_pow_right (by decide) h3\n      have hmul : 2^v*n ≤ 2^3*m := Nat.mul_le_mul hp h\n      change 2^v*n ≤ 8*m at hmul\n      omega\n\n  · intro h\n    have hn : n = 3*(n/3) := by omega\n    have he : 2^v*n = 3*(2^v*(n/3)) := calc\n        2^v*n = 2^v*(3*(n/3)) := congrArg (fun x => 2^v*x) hn\n        _ = 3*(2^v*(n/3)) := by rw [← Nat.mul_assoc, Nat.mul_comm (2^v) 3, Nat.mul_assoc]\n    omega\n#print axioms velia_claim\n'
+
+def audit_extrema(stop=None):
+    scope='universal Nat variables; step identity and m>=1'
+    text='For all natural m,n,v: 1<=m and 2^v*n=9*m+1 imply (m<=n -> v<=3) and (n<=m -> 4<=v) and n%3!=0.'
+    status,axioms=kernel_check(EXTREMA_SOURCE,stop)
+    return {'id':'T9_step_extrema','claim':text,'scope':scope,'status':status,**certificate(status,EXTREMA_SOURCE,axioms)}
+
+
 def audit_claim(raw,stop=None):
     names,assumptions,conclusion=parse_claim(raw)
     result={'id':raw['id'],'claim':raw,'scope':'universal integers with explicit assumptions' if names else 'closed integer fact'}
@@ -202,7 +218,7 @@ def audit_claim(raw,stop=None):
             source=HEADER+'theorem velia_claim : '+statement+' := by decide\n#print axioms velia_claim\n'
             status,axioms=kernel_check(source,stop)
             return {**result,'status':'counterexample','witness':env,'left_value':str(value(conclusion[1],env)),'right_value':str(value(conclusion[2],env)),'tested':count,'lean_status':status,**certificate(status,source,axioms)}
-    source=HEADER+theorem(names,assumptions,conclusion,'decide' if not names and not assumptions else 'omega')
+    source=HEADER+theorem(names,assumptions,conclusion,'decide' if not names and not assumptions else 'first | omega | (apply Int.mul_nonneg <;> omega) | (apply Int.pow_nonneg <;> omega) | grind')
     status,axioms=kernel_check(source,stop)
     return {**result,'status':status,'tested':count,'matching_assumptions':matching,'premises_witnessed':matching>0,**certificate(status,source,axioms)}
 
@@ -236,7 +252,7 @@ CLAIM_PROTOCOL=(
     'приложи до 3 отдельных блоков ```math-claim с одной JSON-записью вида '
     '{"id":"L1","assume":[{"left":"x","op":">=","right":"0"}],"left":"x+1","op":">","right":"x"}. '
     'Переменные x,y,z — целые, ограничения только явно в assume (до 3). '
-    'Выражения: +,-,*,%,// (положительный постоянный делитель), ^ (степень 0..4 атома), '
+    'Выражения: +,-,*,%,// (положительный постоянный делитель), ^ (степень 0..8 полинома без вложенных степеней), '
     'целые числа; операторы ==,!=,<,<=,>,>=. Для конкретного шага 9n+1 доступно T9(1), T9(5), T9(23) и другие нечётные положительные литералы до 100000; T9(x) не поддерживается. Например, T9(1)%4 != T9(5)%4. Это точная проверка конечного факта, не общего утверждения. Формализация обязана точно соответствовать тексту; '
     'если настоящая лемма не выразима, напиши НЕ ФОРМАЛИЗОВАНА и причину, НЕ подменяй её другой формулой. Не отправляй тавтологии и нерелевантные проверки. Используй уникальный id для каждой новой леммы; исправления обозначай новым id. '
     'Не пиши статус Lean сам. Если найден контрпример, откажись от соответствующей леммы, '

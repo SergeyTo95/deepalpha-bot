@@ -58,3 +58,31 @@ as an arbitrary symbolic valuation. A separate, code-owned finite modulo-4 contr
 runs once at the start of Collatz9 research, outside model call counts; it checks
 whether the Lean runtime works on a relevant known fact. The control does not count
 as a novel result or prove divergence. No new resident resources.
+
+### Stronger exact cycle search and symbolic checks
+On authenticated research start (not guest or plan), fixed bounded search for
+least periods 1..256 uses exact integer inequalities. In any cycle every element
+is positive, odd, and not divisible by 3, and a least-period k cycle has k distinct
+elements. With a_i the k smallest positive odds not divisible by 3, the exact
+telescoping product satisfies 9^k < 2^W <= product_i (9+1/a_i).
+If m is the minimum, 2^W <= (9+1/m)^k, a strictly decreasing function of m.
+For every surviving integer pair k,W, binary search gives the largest possible
+integer m, then iterate all admissible minima. A return before k, a smaller
+element, or cumulative valuation >W rules out that candidate. Any candidate
+cycle must be independently verified with actual division/valuation.
+Explicit minimum and step budget limits, stop-event cancellation, and unresolved
+periods never become proof. Local exact results: 157 periods excluded by product
+bound, 99 remaining (k,W) cases, 14199 candidates / 1870219 transitions, no
+least-period cycles <=256. Independently reproduced in JS BigInt. No claim of
+absence of longer cycles, nor of reachability of any unrelated found cycle.
+The full report records case bounds, result and trace hash.
+
+The code-owned Lean proof `T9_step_extrema` establishes for all natural m,n,v,
+if 1<=m and 2^v*n=9*m+1, then (m<=n implies v<=3) and (n<=m implies 4<=v), and n is not divisible by 3.
+This independently proves the minimum/maximum cycle valuation condition
+including the case m=1, NOT the general conjecture. This proof is exported
+with the finite control separately from novel model claims. General structured
+claims now support compound polynomial bases to constant powers <=8 without
+nested powers, and trusted fixed tactics omega, nonnegative product/power,
+and grind for some polynomial identities. Any failure remains unproved.
+No raw model tactics, native_decide, sorry, network or additional services.

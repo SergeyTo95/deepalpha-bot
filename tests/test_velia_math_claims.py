@@ -39,7 +39,7 @@ def test_collatz_modulo_claims(lean):
     for left,right in [('-3//2','-2'),('-3%2','1'),('2^4','16')]:
         assert c.audit_claim(claim(left=left,op='==',right=right))['status']=='lean_verified'
 
-@pytest.mark.parametrize('expr',['__import__("os")','x.__class__','x/2','x//0','x//y','x%(-1)','x^999','(x+y)^4','x; sorry','x\n#eval IO.Process.spawn','(x+1)**(x+1)','a','1.0','x[0]','x**-1','x'*200])
+@pytest.mark.parametrize('expr',['__import__("os")','x.__class__','x/2','x//0','x//y','x%(-1)','x^999','(x^2+y)^4','x; sorry','x\n#eval IO.Process.spawn','(x+1)**(x+1)','a','1.0','x[0]','x**-1','x'*200])
 def test_strict_expression_rejection(expr):
     with pytest.raises(c.InvalidClaim):c.expression(expr)
 
@@ -154,6 +154,46 @@ def test_collatz_control_independent_of_model_claims(tmp_path,lean):
         assert j['verification']['status']=='not_formally_verified'
         assert j['verification']['lean_control']['status']=='lean_verified'
         assert 'Контроль Lean (не новое научное открытие)' in report(j)
-        assert lean_certificates(j).count('theorem velia_claim_')==1
+        assert lean_certificates(j).count('theorem velia_claim_')==2
+        assert j['verification']['lean_extrema']['status']=='lean_verified'
+        assert 'n % 3 ≠ 0' in j['verification']['lean_extrema']['certificate']
+        import subprocess
+        artifact=tmp_path/'collatz-control.lean';artifact.write_text(lean_certificates(j))
+        assert subprocess.run([str(lean),'-j1','-s8192','-M512',str(artifact)],capture_output=True,timeout=10).returncode==0
+        assert j['verification']['cycle_search']['excluded_through']==256
+        assert 'Символьная лемма Lean' in report(j)
         assert not any(h.get('claim_audit',{}).get('claims') for h in j['history'])
     asyncio.run(scenario())
+
+def test_unbounded_symbolic_extrema_and_polynomials(lean):
+    r=c.audit_extrema()
+    assert r['status']=='lean_verified' and set(r['axioms'])<={'propext','Quot.sound','Classical.choice'}
+    assert '2^v*n = 9*m+1' in r['certificate'] and 'm ≤ n → v ≤ 3' in r['certificate']
+    good=c.audit_claim(claim(left='(x+y)^2',op='==',right='x^2+2*x*y+y^2'))
+    assert good['status']=='lean_verified'
+    bad=c.audit_claim(claim(left='(x+y)^2',op='==',right='x^2+y^2'))
+    assert bad['status']=='counterexample' and bad['lean_status']=='lean_verified'
+    pos=c.audit_claim(claim(assume=[rel('x','>=','0'),rel('y','>=','0')],left='x*y',op='>=',right='0'))
+    assert pos['status']=='lean_verified'
+    for expr in ['(x^2+y)^4','(x^2)^2','(x+y)^9','(x%2)^2','(T9(1))^2']:
+        with pytest.raises(c.InvalidClaim):c.expression(expr)
+
+def test_exact_cycle_search_256_and_fail_closed():
+    from desktop.math_lab import collatz9_cycle_search
+    import threading
+    r=collatz9_cycle_search()
+    # Independently reproduced by BigInt enumeration, exact counts not rounded.
+    assert (r['status'],r['excluded_through'],r['excluded_by_product_bound'])==('complete',256,157)
+    assert r['candidates_checked']==14199 and r['transitions_checked']==1870219
+    assert not r['cycles'] and not r['unresolved_periods'] and len(r['cases'])==99
+    assert r['trace_sha256']=='da507e5342c17512ba4ac4f3993aeaa631caf13423516f0dad1387b1208cf678'
+    # Cross-check short periods against independent valuation-word enumeration.
+    from desktop.math_lab import short_collatz9_cycles
+    assert short_collatz9_cycles()['cycles']==[] and r['excluded_periods'][:6]==list(range(1,7))
+    partial=collatz9_cycle_search(max_period=16,min_cap=1)
+    assert partial['status']=='partial' and partial['excluded_through']==4 and 5 in partial['unresolved_periods']
+    tiny=collatz9_cycle_search(max_period=16,step_cap=1)
+    assert tiny['status']=='partial' and tiny['transitions_checked']<=1 and tiny['excluded_through']<=4
+    stop=threading.Event();stop.set()
+    stopped=collatz9_cycle_search(stop,max_period=6)
+    assert stopped['status']=='partial' and stopped['excluded_through']==0 and stopped['unresolved_periods']==list(range(1,7))
