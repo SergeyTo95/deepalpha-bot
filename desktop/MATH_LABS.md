@@ -19,3 +19,28 @@ Use [Lean 4](https://github.com/leanprover/lean4), [mathlib4](https://github.com
 ## Tests
 
 `python -m pytest tests/test_velia_math_lab.py tests/test_velia_mission_generation.py` — synthetic provider only; no billable requests. `node --test desktop/web/tests/*.test.mjs` tests the existing Web app. Check the live owner account, actual model routing/cost, private PostgreSQL, and Pulse delivery after publication. Do not run real cloud research without the owner's selected budget.
+
+### Machine-checkable lemma audit (Lean 4.35.0)
+The solver and critic may submit up to three structured `math-claim` JSON blocks per turn.
+The domain is Int, with explicit assumptions. A strict AST parser accepts only bounded
+integer arithmetic, comparisons, positive constant floor division/modulo, and small
+powers. Python searches a fixed grid for exact counterexamples. Independently the
+pinned official Lean kernel checks a trusted generated statement using only `omega`
+or `decide`. Counterexamples are certified as closed conjunctions of the premises
+and negated conclusion. `#print axioms` must return only standard axioms (or none);
+no `sorry`, native evaluation, arbitrary model code, custom names/imports or tactics
+are executed. Neither a sampled search passing nor a proof of a narrower formalization
+proves the entire question. Claims unsupported by the DSL or unproved by Lean are
+explicitly not verified. Even a formally verified implication may have vacuous
+premises; the report records whether a sampled witness met the premises.
+Source equivalence to the prose requires human/critic review. The overall research
+verdict stays not_formally_verified.
+
+No new services, credentials, or storage volume. The slim official Lean runtime is
+bundled in Web, spawned only for a bounded check, one process at a time, no inherited
+credentials. A memory-headroom guard skips checks if necessary; five-second wall
+time, CPU/virtual memory/Lean allocation limits. Model-written Lean candidates remain
+inert downloads. Completed sessions export the checked restricted lemmas as a single
+Lean file (not the conjecture), and the report distinguishes unverified prose.
+The pinned release checksum is verified at image build; the build runs real proof
+and rejection tests before release. Reference: https://lean-lang.org/doc/reference/latest/ValidatingProofs/

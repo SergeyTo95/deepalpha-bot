@@ -11,12 +11,14 @@ import json
 import re
 import secrets
 import time
+import threading
 import uuid
 from contextlib import closing
 from fractions import Fraction
 from itertools import combinations
 from cryptography.fernet import Fernet
 from desktop.guest_store import GuestStore
+from desktop.math_claims import audit_text, CLAIM_PROTOCOL
 
 BRAND = 'Velia Math Labs | Siarhei Dudkin'
 ACTIVE = {'planning', 'running'}
@@ -212,6 +214,7 @@ def trusted_facts(job):
                      finite_computation=job['verification']['finite_computation'],
                      short_cycle_enumeration=job['verification']['short_cycle_enumeration'],
                      cycle_condition='Для достижимого цикла длины k: n(2^W-9^k)=Σ_{j=0}^{k-1}9^{k-1-j}2^{V_j}, V_j=Σ_{i<j}v_i, W=V_k. Правая часть положительна, поэтому 2^W>9^k. Это необходимое, не достаточное условие. Для цикла 2^W=∏(9+1/n_i), поэтому 9^k<2^W≤10^k. Перебор всех разбиений W на k положительных частей полон для фиксированного k.',
+                     arithmetic_guard='Пусть V_t=Σ_{i<t}s_i. Из 2^V_t*n_t=9^t*n_0+Σ_{j<t}9^{t-1-j}2^V_j следует n_t ≥ 9^t*n_0/2^V_t (а не ≤). Достаточно доказать V_t ≤ (log₂9−ε)t для всех достаточно больших t с ε>0; этот факт НЕ установлен. При n нечётном n mod 4 может быть 1 или 3. T(n) mod 4 не определяется только n mod 4: 1→5, 5→23. Оба исходных числа равны 1 mod 4, результаты 1 и 3 mod 4.',
                      limit='Конечное отсутствие повторений НЕ есть доказательство отсутствия повторений во всей бесконечной траектории.')
     return facts
 
@@ -315,7 +318,9 @@ def model_prompt(job,role):
         'результаты проверки Lean или внешние действия. Проверенные кодом факты и условная общая лемма '
         'заданы отдельно; используй лемму только если её условия выполнены. Не переноси теорему для одной '
         'рекурсии на другую. Числа, эвристики и конечные эксперименты не доказывают бесконечное утверждение. '
+        'Машинный аудит лемм: counterexample опровергает именно предъявленную формулу; lean_verified подтверждает только её при указанных предпосылках. Проверяй соответствие формулы тексту и явно отбрасывай опровергнутые шаги. Непроверенные леммы нельзя выдавать за доказанные. '
         'Ответ на русском. План до 220 слов; остальные роли компактно, закончи вывод в пределах ответа.')
+    if role in ('solver','critic') and job['mode']!='identity':system+='\n'+CLAIM_PROTOCOL
     def excerpt(text,cap):
         # An explicit omission marker; the model must not assume a clipped proof is complete.
         if len(text)<=cap:return text
@@ -333,7 +338,10 @@ def model_prompt(job,role):
           'latest_solver_reviewed':recent_audit(job)[0],
           'distinct_provider_review':recent_audit(job)[1],
           'trusted_facts':trusted_facts(job),
+          'machine_claim_audit':[{'role':h['role'],'claims':[{k:v for k,v in c.items() if k not in ('certificate','sha256','axioms')} for c in h.get('claim_audit',{}).get('claims',[])], 'omitted':h.get('claim_audit',{}).get('omitted',0)} for h in selected if h.get('claim_audit')],
           'exact_checker':{'status':job['verification']['status'],'method':job['verification']['method']} if job['mode']=='identity' else job['verification']['status']}
+    if len(json.dumps(data,ensure_ascii=False))>26000:
+        for row in data['recent']:row['text']=excerpt(row['text'],1800)
     check(len(json.dumps(data,ensure_ascii=False))<=26000,'context_too_large')
     return [{'role':'system','content':system},{'role':'user','content':json.dumps(data,ensure_ascii=False)}]
 
@@ -370,7 +378,20 @@ async def run_session(store,user,job,session,identity,generate,search=None):
         def save(x):
             x['history'].append({'role':role,'route':observed.get('route',selected or 'unconfirmed'),'text':result,'at':store.clock(),'usage':observed})
             cost(x);x['notice']=''
-        return await cp(save),None,selected or observed.get('route')
+        saved=await cp(save)  # bill receipt before starting optional local verification
+        if role in ('solver','critic') and j['mode']!='identity':
+            remaining=j['minutes']*60-store.elapsed(saved)
+            if remaining>0:
+                stop=threading.Event()
+                try:
+                    claim_audit=await asyncio.wait_for(asyncio.to_thread(audit_text,result,stop),min(remaining,18))
+                except asyncio.TimeoutError:
+                    claim_audit={'claims':[],'omitted':0,'coverage':'Verification time limit; all claims unverified.'}
+                finally:stop.set()
+            else:
+                claim_audit={'claims':[],'omitted':0,'coverage':'Session time limit; all claims unverified.'}
+            saved=await cp(lambda x:x['history'][-1].update(claim_audit=claim_audit))
+        return saved,None,selected or observed.get('route')
     async def call(role,paid):
         j,error,actual=await attempt(role,paid)
         if error is None:return j
@@ -441,6 +462,21 @@ def lean_candidate(job):
             return '-- UNVERIFIED AI CANDIDATE. Do not execute outside an isolated proof verifier.\n'+matches[-1].strip()+'\n'
     return None
 
+def lean_certificates(job):
+    from desktop.math_claims import HEADER
+    declarations=[]
+    for row in job['history']:
+        for c in row.get('claim_audit',{}).get('claims',[]):
+            source=c.get('certificate')
+            if not source or not source.startswith(HEADER):continue
+            if hashlib.sha256(source.encode()).hexdigest()!=c.get('sha256'):continue
+            if c['status']!='lean_verified' and c.get('lean_status')!='lean_verified':continue
+            name=f'velia_claim_{len(declarations)+1}'
+            declarations.append(source[len(HEADER):].replace('velia_claim',name))
+    if not declarations:return None
+    return '-- Verified individual integer claims or negated counterexamples, NOT the research conjecture.\n'+HEADER+'\n'.join(declarations)
+
+
 def report(job):
     verdict=job['verification'];status=verdict['status'];label={'verified_identity':'Точное доказательство полиномиального тождества','disproved_identity':'Точное опровержение полиномиального тождества','not_formally_verified':'Промежуточный научный отчёт — формального доказательства нет','disproved_orbit':'Точное опровержение расходимости: повторение в заданной орбите'}[status]
     out=[f'# {BRAND}',f'## {label}',f'Задача: {job["question"]}',f'Статус сессии: {job["status"]}; использовано запросов: {job["used"]}/{job["max_calls"]}.',f'Оценка расходов по полученным данным провайдеров: USD {job.get("estimated_cost_usd",0):.6f}. Не включает незавершённые вызовы и неизвестные расходы.','## Строгая проверка',json.dumps(verdict,ensure_ascii=False),'## План',job['plan'] or 'План не завершён.','## Материалы поиска (выдержки, не подтверждение содержания статей)']
@@ -453,6 +489,7 @@ def report(job):
                   'Первые члены: '+', '.join(e['prefix'])+'.',
                   f'Перебрано {sum(row["words_checked"] for row in c["counts"])} слов показателей для периодов 1–{c["max_period"]}; '+('найдены циклы.' if c['cycles'] else 'циклов нет.'),
                   'Конечная проверка использует целые числа без округления и не доказывает бесконечную расходимость.',
+                  trusted_facts(job)['arithmetic_guard'],
                   'Для цикла длины k: 2^W=∏(9+1/n_i), откуда 9^k<2^W≤10^k. Для каждого такого W полный перебор k положительных показателей, затем точная проверка найденного целого n. Это исключает только периоды из проверенного диапазона.']
     elif job['mode']=='research' and re.search(r'9\s*\*?\s*n\s*\+\s*1',job['question'],re.I):
         out[7:7]=['## Контроль логики (условная лемма)',ORBIT_LEMMA,
@@ -463,9 +500,23 @@ def report(job):
         out+=['## Статус рецензирования последней попытки',
               'Рецензия другой моделью сохранена.' if distinct else
               'Независимая рецензия другой моделью не подтверждена. Не считать попытку проверенной.']
+    checked=[c for h in job['history'] for c in h.get('claim_audit',{}).get('claims',[])]
+    if any('claim_audit' in h for h in job['history']):
+        out+=['## Машинный аудит лемм',
+              f'Подтверждено Lean: {sum(c["status"]=="lean_verified" for c in checked)}; найдены точные контрпримеры: {sum(c["status"]=="counterexample" for c in checked)}; другие: {sum(c["status"] not in ("lean_verified","counterexample") for c in checked)}.',
+              'Это проверка конкретных формул, не доказательство всей задачи. Условия леммы и соответствие математическому тексту требуют контроля. Непредставленные формулы не проверены.']
     out+=['## Исследовательский журнал — кандидаты, не доказательства']
-    for item in job['history']:out += [f'### {item["role"]} / {item["route"]}',item['text']]
+    for item in job['history']:
+        out += [f'### {item["role"]} / {item["route"]}',item['text']]
+        if 'claim_audit' in item:
+            a=item['claim_audit']
+            out+=['Машинный аудит: только явно формализованные целочисленные утверждения; остальные леммы НЕ проверены.']
+            if not a['claims']:out+=['Подтверждённых формул нет. '+a.get('coverage','')]
+            for c in a['claims']:
+                out+=[json.dumps({k:v for k,v in c.items() if k!='certificate'},ensure_ascii=False)]
+            if a['omitted']:out+=[f'Пропущено сверх лимита: {a["omitted"]}.']
+
     if job.get('attempt_errors'):
         out+=['## Ошибки вызовов (учтены в лимите)',json.dumps(job['attempt_errors'],ensure_ascii=False)]
-    out+=['## Ограничения','Точные проверки: введённое полиномиальное тождество и конечная орбита в специальном режиме 9n+1. Общее бесконечное утверждение остаётся непроверенным, кроме точного контрпримера повторения. Независимая экспертная и машинная проверка Lean для общих утверждений ещё требуется. Авторство научных результатов подлежит отдельной проверке.']
+    out+=['## Ограничения','Точные проверки: введённое полиномиальное тождество и конечная орбита в специальном режиме 9n+1. Общее бесконечное утверждение остаётся непроверенным, кроме точного контрпримера повторения. Lean проверяет только явно формализованные поддерживаемые леммы; совпадение формализации с текстом и доказательство исходной задачи требуют независимой проверки. Авторство научных результатов подлежит отдельной проверке.']
     return '\n\n'.join(out)

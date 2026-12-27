@@ -1,0 +1,119 @@
+import asyncio
+import json
+import os
+from pathlib import Path
+import uuid
+import pytest
+from desktop import math_claims as c
+from desktop.math_lab import LabStore, run_session, lean_certificates, report, model_prompt
+
+def rel(left,op,right):return dict(left=left,op=op,right=right)
+def claim(id='L1',assume=None,left='x+y',op='>=',right='x'):
+    return {'id':id,'assume':assume or [],**rel(left,op,right)}
+
+@pytest.fixture
+def lean(monkeypatch):
+    path=Path(os.getenv('VELIA_TEST_LEAN',str(c.LEAN)))
+    if not path.is_file():
+        assert os.getenv('VELIA_REQUIRE_LEAN_TEST')!='1','Pinned Lean missing from release'
+        pytest.skip('Lean not installed in local environment')
+    monkeypatch.setattr(c,'LEAN',path)
+    # Build/CI check is a deliberate smoke test regardless of host cache accounting.
+    monkeypatch.setattr(c,'memory_available',lambda:True)
+    return path
+
+def test_kernel_and_wrong_sign(lean):
+    good=c.audit_claim(claim(assume=[rel('y','>=','0')]))
+    assert good['status']=='lean_verified' and good['sha256'] and good['premises_witnessed']
+    bad=c.audit_claim(claim(assume=[rel('y','>','0')],op='<='))
+    assert bad['status']=='counterexample' and bad['witness']=={'x':0,'y':1}
+    assert bad['lean_status']=='lean_verified' and bad['axioms']==[]
+    assert '¬' in bad['certificate']
+
+def test_collatz_modulo_claims(lean):
+    false=c.audit_claim(claim(assume=[rel('x','>','0'),rel('x%2','==','1')],left='(9*x+1)%4',op='==',right='2'))
+    assert false['status']=='counterexample' and false['witness']=={'x':3} and false['lean_status']=='lean_verified'
+    true=c.audit_claim(claim(assume=[rel('x%4','==','1')],left='(9*x+1)%4',op='==',right='2'))
+    assert true['status']=='lean_verified'
+    # Correct floor division and modulo for negative integers (positive divisor).
+    for left,right in [('-3//2','-2'),('-3%2','1'),('2^4','16')]:
+        assert c.audit_claim(claim(left=left,op='==',right=right))['status']=='lean_verified'
+
+@pytest.mark.parametrize('expr',['__import__("os")','x.__class__','x/2','x//0','x//y','x%(-1)','x^999','(x+y)^4','x; sorry','x\n#eval IO.Process.spawn','(x+1)**(x+1)','a','1.0','x[0]','x**-1','x'*200])
+def test_strict_expression_rejection(expr):
+    with pytest.raises(c.InvalidClaim):c.expression(expr)
+
+def test_no_proof_when_engine_unavailable(monkeypatch):
+    monkeypatch.setattr(c,'LEAN',Path('/no/such/lean'))
+    good=c.audit_claim(claim(assume=[rel('y','>=','0')]))
+    assert good['status']=='lean_unavailable' and 'certificate' not in good
+    bad=c.audit_claim(claim(assume=[rel('y','>','0')],op='<='))
+    assert bad['status']=='counterexample' and bad['lean_status']=='lean_unavailable'
+
+def test_bounded_missing_blocks(monkeypatch):
+    monkeypatch.setattr(c,'LEAN',Path('/no/such/lean'))
+    block='```math-claim\n'+json.dumps(claim(assume=[rel('y','>=','0')]))+'\n```'
+    assert c.audit_text('```lean\n#eval IO.println "x"\n```')['claims']==[]
+    r=c.audit_text(block*5)
+    assert len(r['claims'])==3 and r['omitted']==2
+    assert c.audit_text('```math-claim\n{"id":"L"}\n```')['claims']==[{'status':'unsupported_claim'}]
+
+def test_no_certificate_for_unsupported_nonlinear(lean):
+    r=c.audit_claim(claim(left='x*x',right='0'))
+    assert r['status']=='lean_unproved' and r['tested']>0 and 'certificate' not in r
+
+def test_low_memory_guard(lean,monkeypatch):
+    monkeypatch.setattr(c,'memory_available',lambda:False)
+    assert c.audit_claim(claim(assume=[rel('y','>=','0')]))['status']=='lean_memory_guard'
+
+def test_live_pipeline_independent_checks_and_pdf(tmp_path,lean):
+    async def scenario():
+        s=LabStore(sqlite_path=tmp_path/'lab.db',session_key='a'*48);s.initialize()
+        payload=dict(question='Test conjecture',mode='research',left='',right='',calls=6,minutes=10,public_query='',request_id=str(uuid.uuid4()))
+        j=s.create(7,payload)
+        async def identity(session):return {'owner_console':True,'user_id':7}
+        prompts=[]
+        bad=claim(assume=[rel('y','>','0')],op='<=')
+        good=claim(assume=[rel('y','>=','0')])
+        async def generate(model,messages,**kw):
+            prompts.append(json.loads(messages[1]['content']))
+            call=len(prompts)
+            kw['usage_callback']('flash_luna' if kw['paid'] else 'flash_deepinfra',{'prompt_tokens':20,'completion_tokens':10},0.0001)
+            return 'Candidate\n```math-claim\n'+json.dumps(bad if call==2 else good)+'\n```' if call in (2,3,4,5) else 'Plan or final'
+        for phase in ('planning','running'):
+            await run_session(s,7,s.claim(7,j['id'],phase),object(),identity,generate)
+        j=s.detail(7,j['id'])
+        assert j['status']=='completed' and j['used']==6 and j['verification']['status']=='not_formally_verified'
+        assert j['history'][1]['claim_audit']['claims'][0]['status']=='counterexample'
+        assert j['history'][2]['claim_audit']['claims'][0]['status']=='lean_verified'
+        assert prompts[2]['machine_claim_audit'][0]['claims'][0]['witness']=={'x':0,'y':1}
+        assert j['estimated_cost_usd']==0.0006
+        assert 'Машинный аудит лемм' in report(j)
+        source=lean_certificates(j)
+        assert source.count('theorem velia_claim_')==4 and source.count('import Init')==1
+        import subprocess
+        artifact=tmp_path/'certificates.lean';artifact.write_text(source)
+        checked=subprocess.run([str(lean),'-j1','-s8192','-M512',str(artifact)],capture_output=True,timeout=10)
+        assert checked.returncode==0 and checked.stdout.count(b'velia_claim_')==4
+        from aiohttp import web
+        from aiohttp.test_utils import TestClient,TestServer
+        from types import SimpleNamespace
+        from desktop.math_lab_routes import setup_math_lab
+        owner=SimpleNamespace(user_id=7,owner_console=True,background_jobs=0)
+        async def auth(req):return owner if req.headers.get('X-Test-Owner')=='yes' else None
+        app=web.Application();setup_math_lab(app,owner_session=auth,same_origin=lambda r:True,session_identity=identity,handlers={'generate_background':generate,'reserve_background':lambda _:None,'release_background':lambda _:None},store=s)
+        async with TestClient(TestServer(app)) as client:
+            url='/web-api/v1/math-lab/'+j['id']+'/certificates'
+            assert (await client.get(url)).status==404
+            response=await client.get(url,headers={'X-Test-Owner':'yes'})
+            assert response.status==200 and await response.text()==source
+    asyncio.run(scenario())
+
+def test_cancelled_audit_starts_no_compiler(monkeypatch):
+    import threading
+    stop=threading.Event();stop.set()
+    def never(*args,**kw):raise AssertionError('compiler started after cancel')
+    monkeypatch.setattr(c,'kernel_check',never)
+    block='```math-claim\n'+json.dumps(claim())+'\n```'
+    assert c.audit_text(block,stop)['omitted']==1
+    assert c.audit_claim(claim(),stop)['status']=='lean_cancelled'

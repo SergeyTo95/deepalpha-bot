@@ -1,0 +1,224 @@
+"""Bounded mathematical claims, translated into trusted Lean syntax.
+
+Untrusted model output is *data*: no model-written Lean/Python/shell is executed.
+All arithmetic is over mathematical integers. A finite passing search is not a proof.
+"""
+import ast
+import hashlib
+import itertools
+import json
+from pathlib import Path
+import re
+import subprocess
+import tempfile
+import threading
+import time
+
+LEAN = Path('/opt/velia-lean/bin/lean')
+LEAN_VERSION = '4.35.0'
+MAX_CLAIMS = 3
+OPS = {'==':'=', '!=':'≠', '<':'<', '<=':'≤', '>':'>', '>=':'≥'}
+VAR_NAMES = ('x','y','z')
+SAMPLES = (0,1,-1,2,-2,3,-3,4,-4,5,-5,6,-6,7,-7,8,-8,16,23,31,64)
+# One compiler process at a time, even if an interrupted job's thread is finishing.
+_LOCK = threading.Lock()
+HEADER = 'import Init\nset_option maxHeartbeats 100000\nset_option maxRecDepth 512\n'
+
+class InvalidClaim(ValueError):
+    pass
+
+def require(ok):
+    if not ok:
+        raise InvalidClaim('unsupported_claim')
+
+def expression(src):
+    require(isinstance(src,str) and 0<len(src)<=120 and re.fullmatch(r'[xyz0-9 +*%/()\-^]+',src))
+    try:
+        tree=ast.parse(src.strip().replace('^','**'),mode='eval').body
+    except (SyntaxError,ValueError,RecursionError):
+        raise InvalidClaim('unsupported_claim') from None
+    require(sum(1 for _ in ast.walk(tree))<=25)
+    def parse(n):
+        if isinstance(n,ast.Constant) and type(n.value) is int and 0<=n.value<=100000:
+            return ('lit',n.value)
+        if isinstance(n,ast.Name) and n.id in VAR_NAMES:
+            return ('var',n.id)
+        if isinstance(n,ast.UnaryOp) and isinstance(n.op,(ast.USub,ast.UAdd)):
+            return ('neg',parse(n.operand)) if isinstance(n.op,ast.USub) else parse(n.operand)
+        if isinstance(n,ast.BinOp):
+            a,b=parse(n.left),parse(n.right)
+            table={ast.Add:'+',ast.Sub:'-',ast.Mult:'*',ast.Mod:'%',ast.FloorDiv:'/',ast.Pow:'^'}
+            op=table.get(type(n.op));require(op is not None)
+            if op in ('%','/'):require(b[0]=='lit' and 1<=b[1]<=100000)
+            if op=='^':require(b[0]=='lit' and b[1]<=4 and a[0] in ('lit','var'))
+            return (op,a,b)
+        raise InvalidClaim('unsupported_claim')
+    return parse(tree)
+
+def variables(e):
+    if e[0]=='var':return {e[1]}
+    if e[0]=='lit':return set()
+    return set().union(*(variables(a) for a in e[1:]))
+
+def value(e,env):
+    op=e[0]
+    if op=='lit':return e[1]
+    if op=='var':return env[e[1]]
+    a=value(e[1],env)
+    if op=='neg':return -a
+    b=value(e[2],env)
+    if op=='+':return a+b
+    if op=='-':return a-b
+    if op=='*':return a*b
+    if op=='%':return a%b
+    if op=='/':return a//b
+    if op=='^':return a**b
+    raise InvalidClaim('unsupported_claim')
+
+def lean_expr(e):
+    op=e[0]
+    if op=='lit':return f'({e[1]} : Int)'
+    if op=='var':return e[1]
+    if op=='neg':return f'(-{lean_expr(e[1])})'
+    if op=='^':return f'({lean_expr(e[1])} ^ {e[2][1]})'
+    return f'({lean_expr(e[1])} {op} {lean_expr(e[2])})'
+
+def relation(raw):
+    require(isinstance(raw,dict) and set(raw)=={'left','op','right'} and isinstance(raw['op'],str) and raw['op'] in OPS)
+    return (raw['op'],expression(raw['left']),expression(raw['right']))
+
+def relation_value(r,env):
+    op,a,b=r; a,b=value(a,env),value(b,env)
+    return {'==':a==b,'!=':a!=b,'<':a<b,'<=':a<=b,'>':a>b,'>=':a>=b}[op]
+
+def relation_lean(r):
+    return f'{lean_expr(r[1])} {OPS[r[0]]} {lean_expr(r[2])}'
+
+def parse_claim(raw):
+    require(isinstance(raw,dict) and set(raw)=={'id','assume','left','op','right'})
+    require(isinstance(raw['id'],str) and re.fullmatch(r'[A-Za-z][A-Za-z0-9_]{0,15}',raw['id']))
+    require(isinstance(raw['assume'],list) and len(raw['assume'])<=3)
+    assumptions=[relation(a) for a in raw['assume']]
+    conclusion=relation({k:raw[k] for k in ('left','op','right')})
+    names=sorted(set().union(*(variables(r[1])|variables(r[2]) for r in assumptions+[conclusion])))
+    return names,assumptions,conclusion
+
+def theorem(names,assumptions,conclusion,proof='omega'):
+    args=' '.join(f'({v} : Int)' for v in names)
+    premises=' '.join(f'(h{i} : {relation_lean(r)})' for i,r in enumerate(assumptions))
+    return f'theorem velia_claim {args} {premises} : {relation_lean(conclusion)} := by {proof}\n#print axioms velia_claim\n'
+
+def memory_available():
+    # Railway cgroup v2 includes the gateway, page cache and this short-lived child.
+    # Fail closed when a known container limit cannot accommodate the measured peak.
+    try:
+        limit=Path('/sys/fs/cgroup/memory.max').read_text().strip()
+        if limit!='max':
+            return int(limit)-int(Path('/sys/fs/cgroup/memory.current').read_text())>=768*1024**2
+    except (OSError,ValueError):pass
+    try:
+        for line in Path('/proc/meminfo').read_text().splitlines():
+            if line.startswith('MemAvailable:'):return int(line.split()[1])>=768*1024
+    except (OSError,ValueError,IndexError):pass
+    return False
+
+def kernel_check(source,stop=None):
+    """Only call with source constructed by theorem()/trusted header.
+
+    No credentials passed to Lean; no model-written code, imports, tactics,
+    options, names, or filesystem paths. Bounded resources and wall time.
+    """
+    if stop is not None and stop.is_set():return 'lean_cancelled',None
+    if not LEAN.is_file():return 'lean_unavailable',None
+    if not _LOCK.acquire(blocking=False):return 'lean_busy',None
+    try:
+        if not memory_available():return 'lean_memory_guard',None
+        with tempfile.TemporaryDirectory(prefix='velia-claim-') as tmp:
+            p=Path(tmp)/'Claim.lean';p.write_text(source,encoding='utf-8')
+            try:
+                with subprocess.Popen(['/usr/bin/prlimit','--cpu=4:4','--as=8589934592','--fsize=1048576','--core=0','--nofile=64','--',str(LEAN),'-j1','-s8192','-M512',str(p)],
+                    cwd=tmp,env={'PATH':'/usr/bin:/bin','HOME':tmp,'TMPDIR':tmp,'LANG':'C.UTF-8'},stdout=subprocess.PIPE,stderr=subprocess.STDOUT) as proc:
+                    deadline=time.monotonic()+5
+                    while True:
+                        if (stop is not None and stop.is_set()) or time.monotonic()>=deadline:
+                            proc.kill();proc.communicate()
+                            return ('lean_cancelled' if stop is not None and stop.is_set() else 'lean_unproved'),None
+                        try:
+                            output=proc.communicate(timeout=.1)[0].decode('utf-8',errors='replace').strip()
+                            break
+                        except subprocess.TimeoutExpired:pass
+            except OSError:return 'lean_unproved',None
+            # Check exact named theorem, forbid warnings/sorry/extra axioms.
+            if proc.returncode or 'warning:' in output or 'error:' in output:return 'lean_unproved',None
+            if output=="'velia_claim' does not depend on any axioms":
+                axioms=[]
+            else:
+                m=re.fullmatch(r"'velia_claim' depends on axioms: \[([^\]]*)\]",output)
+                if not m:return 'lean_unproved',None
+                axioms=[v.strip() for v in m[1].split(',')]
+                if not set(axioms)<={'propext','Classical.choice','Quot.sound'}:return 'lean_unproved',None
+            return 'lean_verified',axioms
+    except OSError:
+        return 'lean_unavailable',None
+    finally:
+        _LOCK.release()
+
+def audit_claim(raw,stop=None):
+    names,assumptions,conclusion=parse_claim(raw)
+    result={'id':raw['id'],'claim':raw,'scope':'universal integers with explicit assumptions'}
+    count=0;matching=0
+    for point in itertools.product(SAMPLES,repeat=len(names)):
+        env=dict(zip(names,point));count+=1
+        if stop is not None and stop.is_set():return {**result,'status':'lean_cancelled','tested':count}
+        if not all(relation_value(r,env) for r in assumptions):continue
+        matching+=1
+        if not relation_value(conclusion,env):
+            # Lean can independently certify this closed counterexample too.
+            subst=lambda e: ('lit',env[e[1]]) if e[0]=='var' and env[e[1]]>=0 else ('neg',('lit',-env[e[1]])) if e[0]=='var' else e if e[0]=='lit' else (e[0],*(subst(a) for a in e[1:]))
+            inst=lambda r: (r[0],subst(r[1]),subst(r[2]))
+            # Closed proposition asserts all premises and NEGATED conclusion.
+            # Premises must be PROVEN, not merely implication with false premises.
+            statement=' ∧ '.join(['('+relation_lean(inst(r))+')' for r in assumptions]+['¬ ('+relation_lean(inst(conclusion))+')'])
+            source=HEADER+'theorem velia_claim : '+statement+' := by decide\n#print axioms velia_claim\n'
+            status,axioms=kernel_check(source,stop)
+            return {**result,'status':'counterexample','witness':env,'left_value':str(value(conclusion[1],env)),'right_value':str(value(conclusion[2],env)),'tested':count,'lean_status':status,**certificate(status,source,axioms)}
+    source=HEADER+theorem(names,assumptions,conclusion,'decide' if not names and not assumptions else 'omega')
+    status,axioms=kernel_check(source,stop)
+    return {**result,'status':status,'tested':count,'matching_assumptions':matching,'premises_witnessed':matching>0,**certificate(status,source,axioms)}
+
+def certificate(status,source,axioms):
+    if status!='lean_verified':return {}
+    return {'lean_version':LEAN_VERSION,'axioms':axioms,'certificate':source,'sha256':hashlib.sha256(source.encode()).hexdigest()}
+
+def unique_object(pairs):
+    obj={}
+    for key,val in pairs:
+        require(key not in obj)
+        obj[key]=val
+    return obj
+
+def audit_text(text,stop=None):
+    """Each structured block is checked, never trust model-asserted verdicts."""
+    matches=re.findall(r"```math-claim\s*\n(.*?)```",text,re.S)
+    results=[]
+    for block in matches[:MAX_CLAIMS]:
+        if stop is not None and stop.is_set():break
+        try:
+            require(len(block)<=1000)
+            raw=json.loads(block,object_pairs_hook=unique_object)
+            results.append(audit_claim(raw,stop))
+        except (InvalidClaim,ValueError,TypeError,RecursionError):
+            results.append({'status':'unsupported_claim'})
+    return {'claims':results,'omitted':max(0,len(matches)-len(results)),'coverage':'Only explicit supported claims; all other prose is unverified.'}
+
+CLAIM_PROTOCOL=(
+    'Для каждой существенной новой леммы, которую можно выразить целочисленной формулой, '
+    'приложи до 3 отдельных блоков ```math-claim с одной JSON-записью вида '
+    '{"id":"L1","assume":[{"left":"x","op":">=","right":"0"}],"left":"x+1","op":">","right":"x"}. '
+    'Переменные x,y,z — целые, ограничения только явно в assume (до 3). '
+    'Выражения: +,-,*,%,// (положительный постоянный делитель), ^ (степень 0..4 атома), '
+    'целые числа; операторы ==,!=,<,<=,>,>=. Формализация обязана точно соответствовать тексту; '
+    'каждая неподдерживаемая/неформализованная лемма остаётся непроверенной. '
+    'Не пиши статус Lean сам. Если найден контрпример, откажись от соответствующей леммы, '
+    'а не исправляй уже проверенное утверждение задним числом.'
+)
