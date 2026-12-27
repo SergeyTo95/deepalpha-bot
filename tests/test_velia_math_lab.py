@@ -75,3 +75,43 @@ def test_owner_http_controls_and_cancel_no_further_model_calls(tmp_path):
             assert (await client.post(base+'/'+id+'/stop',json={},headers=h)).status==200
             assert (await client.post(base+'/'+id+'/plan',json={},headers=h)).status==409
     asyncio.run(scenario())
+
+
+def test_identity_session_ends_early_on_exact_result(tmp_path):
+    async def scenario():
+        s=LabStore(sqlite_path=tmp_path/'lab.db',session_key='x'*48);s.initialize()
+        payload=data();payload.update(mode='identity',left='(x+y)^2',right='x^2+2*x*y+y^2',calls=12)
+        j=s.create(7,payload);assert j['verification']['status']=='verified_identity'
+        async def identity(sess):return {'owner_console':True,'user_id':7}
+        async def generate(*a,**kw):return 'Exact verifier result is separate from model text.'
+        for phase in ('planning','running'):
+            active=s.claim(7,j['id'],phase);await run_session(s,7,active,object(),identity,generate)
+        final=s.detail(7,j['id']);assert final['used']==4 and final['status']=='completed'
+        assert 'Точное доказательство полиномиального тождества' in report(final)
+    asyncio.run(scenario())
+
+
+def test_strict_model_route_disables_backup_and_reports_provider(monkeypatch):
+    from contextlib import asynccontextmanager
+    from desktop import mission_generation as g
+    from types import SimpleNamespace
+    config=SimpleNamespace(provider='flash_deepinfra')
+    monkeypatch.setattr(g,'flash_enabled',lambda:True);monkeypatch.setattr(g,'validate_payload',lambda x:x)
+    monkeypatch.setattr(g.free_models,'enabled',lambda:True);monkeypatch.setattr(g.free_models,'configuration',lambda _:object())
+    monkeypatch.setattr(g.free_models,'cloud_flash_configuration',lambda **_:config);monkeypatch.setattr(g.free_models,'cloud_text_allowed',lambda _:True)
+    monkeypatch.setattr(g.quantum,'payload',lambda c,m,**kw:{'messages':m,'max_tokens':kw['max_tokens']})
+    import desktop.agent_credit_client as billing
+    monkeypatch.setattr(billing,'enabled',lambda:False)
+    @asynccontextmanager
+    async def transport(client,selected,body,**kw):
+        assert selected is config and kw['backup'] is None and kw['retry_overload'] is False
+        yield object()
+    monkeypatch.setattr(g,'completion_async',transport)
+    async def read(response,on_usage):on_usage({'prompt_tokens':20,'completion_tokens':12});return 'candidate'
+    monkeypatch.setattr(g,'read_text',read)
+    receipt=[]
+    assert asyncio.run(g.generate_text('velia-flash',[{'role':'user','content':'x=x'}],agent=True,strict_cloud=True,usage_callback=lambda *a:receipt.append(a)))=='candidate'
+    assert receipt[0][0]=='flash_deepinfra' and receipt[0][2]>0
+    monkeypatch.setattr(g.free_models,'cloud_flash_configuration',lambda **_:None)
+    with pytest.raises(Exception,match='mission_model_unavailable'):
+        asyncio.run(g.generate_text('velia-flash',[{'role':'user','content':'x=x'}],agent=True,strict_cloud=True))

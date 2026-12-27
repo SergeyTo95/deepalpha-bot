@@ -155,6 +155,7 @@ RUN python -m pytest -q -p no:cacheprovider tests/test_agentix_search_contract.p
 COPY tests/test_agentix_voice_contract.py /app/tests/test_agentix_voice_contract.py
 RUN python -m pytest -q -p no:cacheprovider tests/test_agentix_voice_contract.py
 COPY desktop/mineru_worker.py desktop/mineru_routes.py desktop/math_lab.py desktop/math_lab_routes.py /app/desktop/
+COPY tests/test_velia_math_lab.py /app/tests/test_velia_math_lab.py
 COPY tests/test_velia_mineru.py /app/tests/
 RUN python -m pytest -q -p no:cacheprovider tests/test_velia_mineru.py
 COPY desktop/agentix_release.py /app/desktop/
@@ -217,6 +218,7 @@ COPY tests/test_velia_company_web_agents.py /app/tests/test_velia_company_web_ag
 COPY tests/test_velia_company_work_agents.py /app/tests/test_velia_company_work_agents.py
 RUN python -m pytest -q -p no:cacheprovider tests/test_velia_company_work_agents.py tests/test_velia_company_web_agents.py tests/test_velia_company_development.py tests/test_velia_company_industry.py tests/test_velia_company_starter.py
 RUN python -m pytest -v --tb=short -p no:cacheprovider tests/test_velia_game_missions.py tests/test_velia_missions.py tests/test_velia_task_delivery.py tests/test_velia_secretary.py tests/test_velia_project_checks.py tests/test_velia_collaboration.py tests/test_velia_company.py tests/test_velia_tutor.py tests/test_velia_studio_video_pilot.py tests/test_velia_studio_image.py
+RUN python -m pytest -q -p no:cacheprovider tests/test_velia_math_lab.py
 RUN python -m pytest -v --tb=short -p no:cacheprovider tests/test_velia_document_missions.py tests/test_velia_mission_generation.py tests/test_velia_free_flights.py tests/test_velia_flight_queue.py tests/test_velia_hotels.py tests/test_velia_trip_missions.py tests/test_velia_trip_flex.py tests/test_velia_trip_guide.py tests/test_velia_local_places.py tests/test_velia_ground_transport.py tests/test_velia_shopping_missions.py
 
 # Keep raw modules and test fixtures out of the production image.
