@@ -32,7 +32,7 @@ def require(ok):
         raise InvalidClaim('unsupported_claim')
 
 def expression(src):
-    require(isinstance(src,str) and 0<len(src)<=120 and re.fullmatch(r'[xyz0-9 +*%/()\-^]+',src))
+    require(isinstance(src,str) and 0<len(src)<=120 and re.fullmatch(r'[Txyz0-9 +*%/()\-^]+',src))
     try:
         tree=ast.parse(src.strip().replace('^','**'),mode='eval').body
     except (SyntaxError,ValueError,RecursionError):
@@ -43,6 +43,11 @@ def expression(src):
             return ('lit',n.value)
         if isinstance(n,ast.Name) and n.id in VAR_NAMES:
             return ('var',n.id)
+        # Fixed 9n+1 map, closed literal arguments only. No model-defined functions.
+        if isinstance(n,ast.Call) and isinstance(n.func,ast.Name) and n.func.id=='T9':
+            require(not n.keywords and len(n.args)==1)
+            arg=parse(n.args[0]);require(arg[0]=='lit' and 1<=arg[1]<=100000 and arg[1]%2==1)
+            return ('T9',arg)
         if isinstance(n,ast.UnaryOp) and isinstance(n.op,(ast.USub,ast.UAdd)):
             return ('neg',parse(n.operand)) if isinstance(n.op,ast.USub) else parse(n.operand)
         if isinstance(n,ast.BinOp):
@@ -66,6 +71,10 @@ def value(e,env):
     if op=='var':return env[e[1]]
     a=value(e[1],env)
     if op=='neg':return -a
+    if op=='T9':
+        n=9*a+1
+        while n%2==0:n//=2
+        return n
     b=value(e[2],env)
     if op=='+':return a+b
     if op=='-':return a-b
@@ -80,6 +89,10 @@ def lean_expr(e):
     if op=='lit':return f'({e[1]} : Int)'
     if op=='var':return e[1]
     if op=='neg':return f'(-{lean_expr(e[1])})'
+    if op=='T9':
+        # For positive odd literals n<=100000, 9*n+1 < 2^20.
+        # 20 stripping steps are therefore sufficient, exactly, not heuristic.
+        return f'(Nat.rec (9 * {lean_expr(e[1])} + 1) (fun _ (n : Int) => if n % 2 = 0 then n / 2 else n) 20)'
     if op=='^':return f'({lean_expr(e[1])} ^ {e[2][1]})'
     return f'({lean_expr(e[1])} {op} {lean_expr(e[2])})'
 
@@ -105,7 +118,7 @@ def parse_claim(raw):
 
 def theorem(names,assumptions,conclusion,proof='omega'):
     args=' '.join(f'({v} : Int)' for v in names)
-    premises=' '.join(f'(h{i} : {relation_lean(r)})' for i,r in enumerate(assumptions))
+    premises=' '.join(f'(_h{i} : {relation_lean(r)})' for i,r in enumerate(assumptions))
     return f'theorem velia_claim {args} {premises} : {relation_lean(conclusion)} := by {proof}\n#print axioms velia_claim\n'
 
 def memory_available():
@@ -142,21 +155,23 @@ def kernel_check(source,stop=None):
                     while True:
                         if (stop is not None and stop.is_set()) or time.monotonic()>=deadline:
                             proc.kill();proc.communicate()
-                            return ('lean_cancelled' if stop is not None and stop.is_set() else 'lean_unproved'),None
+                            return ('lean_cancelled' if stop is not None and stop.is_set() else 'lean_timeout'),None
                         try:
                             output=proc.communicate(timeout=.1)[0].decode('utf-8',errors='replace').strip()
                             break
                         except subprocess.TimeoutExpired:pass
-            except OSError:return 'lean_unproved',None
+            except OSError:return 'lean_launch_failed',None
             # Check exact named theorem, forbid warnings/sorry/extra axioms.
-            if proc.returncode or 'warning:' in output or 'error:' in output:return 'lean_unproved',None
+            if proc.returncode<0:return 'lean_runtime_error',None
+            if proc.returncode or 'error:' in output:return 'lean_unproved',None
+            if 'warning:' in output:return 'lean_warning',None
             if output=="'velia_claim' does not depend on any axioms":
                 axioms=[]
             else:
                 m=re.fullmatch(r"'velia_claim' depends on axioms: \[([^\]]*)\]",output)
-                if not m:return 'lean_unproved',None
+                if not m:return 'lean_audit_mismatch',None
                 axioms=[v.strip() for v in m[1].split(',')]
-                if not set(axioms)<={'propext','Classical.choice','Quot.sound'}:return 'lean_unproved',None
+                if not set(axioms)<={'propext','Classical.choice','Quot.sound'}:return 'lean_axiom_rejected',None
             return 'lean_verified',axioms
     except OSError:
         return 'lean_unavailable',None
@@ -165,7 +180,12 @@ def kernel_check(source,stop=None):
 
 def audit_claim(raw,stop=None):
     names,assumptions,conclusion=parse_claim(raw)
-    result={'id':raw['id'],'claim':raw,'scope':'universal integers with explicit assumptions'}
+    result={'id':raw['id'],'claim':raw,'scope':'universal integers with explicit assumptions' if names else 'closed integer fact'}
+    # A true closed formula with hypotheses cannot establish an orbit/cycle
+    # lemma depending on those hypotheses. Do not reward this known substitution.
+    conclusion_vars=variables(conclusion[1])|variables(conclusion[2])
+    if assumptions and not conclusion_vars and relation_value(conclusion,{}):
+        return {**result,'status':'irrelevant_claim','reason':'true closed conclusion independent of supplied assumptions'}
     count=0;matching=0
     for point in itertools.product(SAMPLES,repeat=len(names)):
         env=dict(zip(names,point));count+=1
@@ -217,8 +237,8 @@ CLAIM_PROTOCOL=(
     '{"id":"L1","assume":[{"left":"x","op":">=","right":"0"}],"left":"x+1","op":">","right":"x"}. '
     'Переменные x,y,z — целые, ограничения только явно в assume (до 3). '
     'Выражения: +,-,*,%,// (положительный постоянный делитель), ^ (степень 0..4 атома), '
-    'целые числа; операторы ==,!=,<,<=,>,>=. Формализация обязана точно соответствовать тексту; '
-    'каждая неподдерживаемая/неформализованная лемма остаётся непроверенной. '
+    'целые числа; операторы ==,!=,<,<=,>,>=. Для конкретного шага 9n+1 доступно T9(1), T9(5), T9(23) и другие нечётные положительные литералы до 100000; T9(x) не поддерживается. Например, T9(1)%4 != T9(5)%4. Это точная проверка конечного факта, не общего утверждения. Формализация обязана точно соответствовать тексту; '
+    'если настоящая лемма не выразима, напиши НЕ ФОРМАЛИЗОВАНА и причину, НЕ подменяй её другой формулой. Не отправляй тавтологии и нерелевантные проверки. Используй уникальный id для каждой новой леммы; исправления обозначай новым id. '
     'Не пиши статус Lean сам. Если найден контрпример, откажись от соответствующей леммы, '
     'а не исправляй уже проверенное утверждение задним числом.'
 )

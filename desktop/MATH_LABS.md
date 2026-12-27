@@ -44,3 +44,17 @@ inert downloads. Completed sessions export the checked restricted lemmas as a si
 Lean file (not the conjecture), and the report distinguishes unverified prose.
 The pinned release checksum is verified at image build; the build runs real proof
 and rejection tests before release. Reference: https://lean-lang.org/doc/reference/latest/ValidatingProofs/
+
+### First live report correction
+The 27 Dec report exposed unused-hypothesis linter warnings: Lean accepted the first
+and third encoded statements, but the wrapper rejected warnings. Trusted generated
+premise names now use the recommended underscore prefix, preserving the kernel and
+axiom requirements. Genuine warnings still prevent certification. Closed true
+conclusions independent of their supplied assumptions are marked irrelevant, not
+rewarded as proofs of a different lemma. A fixed T9(n) function is available only
+for concrete positive odd literals <=100000; the code independently evaluates it
+in Python and Lean (20 divisions suffice since 9*n+1 < 2^20). It cannot be used
+as an arbitrary symbolic valuation. A separate, code-owned finite modulo-4 control
+runs once at the start of Collatz9 research, outside model call counts; it checks
+whether the Lean runtime works on a relevant known fact. The control does not count
+as a novel result or prove divergence. No new resident resources.

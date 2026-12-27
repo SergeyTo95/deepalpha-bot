@@ -117,3 +117,43 @@ def test_cancelled_audit_starts_no_compiler(monkeypatch):
     block='```math-claim\n'+json.dumps(claim())+'\n```'
     assert c.audit_text(block,stop)['omitted']==1
     assert c.audit_claim(claim(),stop)['status']=='lean_cancelled'
+
+def test_exact_report_regressions(lean):
+    # Lean used to accept this but app rejected benign unused-hypothesis warnings.
+    good=c.audit_claim(claim(assume=[rel('x','>=','1'),rel('x%2','!=','0')],left='(9*x+1)//2',op='>',right='0'))
+    assert good['status']=='lean_verified'
+    dummy=c.audit_claim(claim(assume=[rel('x','>=','1'),rel('y','>=','1'),rel('x%2','!=','0')],left='2^(0)+0',op='>=',right='0'))
+    assert dummy['status']=='irrelevant_claim' and 'certificate' not in dummy
+
+def test_fixed_T9_real_kernel(lean):
+    for n in (1,5,23,99999):
+        # Last result is computed independently instead of guessing.
+        q=9*n+1
+        while q%2==0:q//=2
+        x=c.audit_claim(claim(left=f'T9({n})%97',op='==',right=str(q%97)))
+        assert x['status']=='lean_verified'
+    true=c.audit_claim(claim(left='T9(1)%4',op='!=',right='T9(5)%4'))
+    assert true['status']=='lean_verified'
+    bad=c.audit_claim(claim(left='T9(1)%4',op='==',right='T9(5)%4'))
+    assert bad['status']=='counterexample' and bad['left_value']=='1' and bad['right_value']=='3' and bad['lean_status']=='lean_verified'
+    for expr in ['T9(x)','T9(2)','T9(0)','T9(-1)','T9(100001)','T9(3,5)','T9(T9(1))','T9(x=1)','T99(1)']:
+        with pytest.raises(c.InvalidClaim):c.expression(expr)
+
+def test_collatz_control_independent_of_model_claims(tmp_path,lean):
+    async def scenario():
+        s=LabStore(sqlite_path=tmp_path/'control.db',session_key='b'*48);s.initialize()
+        j=s.create(7,dict(question='ignored',mode='collatz9',left='',right='',calls=6,minutes=10,public_query='',request_id=str(uuid.uuid4())))
+        async def identity(session):return {'owner_console':True,'user_id':7}
+        calls=[]
+        async def generate(*args,**kw):
+            calls.append(1);return 'No supported formulas; not proved'
+        for phase in ('planning','running'):
+            await run_session(s,7,s.claim(7,j['id'],phase),object(),identity,generate)
+        j=s.detail(7,j['id'])
+        assert j['status']=='completed' and j['used']==len(calls)==6
+        assert j['verification']['status']=='not_formally_verified'
+        assert j['verification']['lean_control']['status']=='lean_verified'
+        assert 'Контроль Lean (не новое научное открытие)' in report(j)
+        assert lean_certificates(j).count('theorem velia_claim_')==1
+        assert not any(h.get('claim_audit',{}).get('claims') for h in j['history'])
+    asyncio.run(scenario())

@@ -18,7 +18,7 @@ from fractions import Fraction
 from itertools import combinations
 from cryptography.fernet import Fernet
 from desktop.guest_store import GuestStore
-from desktop.math_claims import audit_text, CLAIM_PROTOCOL
+from desktop.math_claims import audit_text, audit_claim, CLAIM_PROTOCOL
 
 BRAND = 'Velia Math Labs | Siarhei Dudkin'
 ACTIVE = {'planning', 'running'}
@@ -216,6 +216,9 @@ def trusted_facts(job):
                      cycle_condition='Для достижимого цикла длины k: n(2^W-9^k)=Σ_{j=0}^{k-1}9^{k-1-j}2^{V_j}, V_j=Σ_{i<j}v_i, W=V_k. Правая часть положительна, поэтому 2^W>9^k. Это необходимое, не достаточное условие. Для цикла 2^W=∏(9+1/n_i), поэтому 9^k<2^W≤10^k. Перебор всех разбиений W на k положительных частей полон для фиксированного k.',
                      arithmetic_guard='Пусть V_t=Σ_{i<t}s_i. Из 2^V_t*n_t=9^t*n_0+Σ_{j<t}9^{t-1-j}2^V_j следует n_t ≥ 9^t*n_0/2^V_t (а не ≤). Достаточно доказать V_t ≤ (log₂9−ε)t для всех достаточно больших t с ε>0; этот факт НЕ установлен. При n нечётном n mod 4 может быть 1 или 3. T(n) mod 4 не определяется только n mod 4: 1→5, 5→23. Оба исходных числа равны 1 mod 4, результаты 1 и 3 mod 4.',
                      limit='Конечное отсутствие повторений НЕ есть доказательство отсутствия повторений во всей бесконечной траектории.')
+    if job['mode']=='collatz9' and 'lean_control' in job['verification']:
+        control=job['verification']['lean_control']
+        facts['lean_control']={'scope':'known finite modulo-4 counterexample, not a new result', 'status':control['status'], 'claim':'T9(1)%4 != T9(5)%4'}
     return facts
 
 
@@ -318,7 +321,7 @@ def model_prompt(job,role):
         'результаты проверки Lean или внешние действия. Проверенные кодом факты и условная общая лемма '
         'заданы отдельно; используй лемму только если её условия выполнены. Не переноси теорему для одной '
         'рекурсии на другую. Числа, эвристики и конечные эксперименты не доказывают бесконечное утверждение. '
-        'Машинный аудит лемм: counterexample опровергает именно предъявленную формулу; lean_verified подтверждает только её при указанных предпосылках. Проверяй соответствие формулы тексту и явно отбрасывай опровергнутые шаги. Непроверенные леммы нельзя выдавать за доказанные. '
+        'Машинный аудит лемм: counterexample опровергает именно предъявленную формулу; lean_verified подтверждает только её при указанных предпосылках. Проверяй соответствие формулы тексту (укажи конкретный id и что именно доказано). irrelevant_claim — подмена или проверка замкнутой формулы, не засчитывай её как подтверждение леммы. Не повторяй уже установленные факты как новые шаги. Явно отбрасывай опровергнутые шаги. Непроверенные леммы нельзя выдавать за доказанные. '
         'Ответ на русском. План до 220 слов; остальные роли компактно, закончи вывод в пределах ответа.')
     if role in ('solver','critic') and job['mode']!='identity':system+='\n'+CLAIM_PROTOCOL
     def excerpt(text,cap):
@@ -424,6 +427,18 @@ async def run_session(store,user,job,session,identity,generate,search=None):
             else:
                 await cp(lambda x:(x.update(plan=j['history'][-1]['text']),store.settle(x,'planned','План готов. Проверьте и запустите исследование.')))
             return
+        # Code-owned finite control, clearly separate from newly proposed lemmas.
+        # This detects a production verifier problem even if the model emits no claims.
+        if job['mode']=='collatz9' and 'lean_control' not in job['verification']:
+            who=await identity(session);check(who and who.get('owner_console') is True and who.get('user_id')==user,'owner_required',403)
+            remaining=job['minutes']*60-store.elapsed(job)
+            if remaining>0:
+                stop=threading.Event()
+                try:
+                    control=await asyncio.wait_for(asyncio.to_thread(audit_claim,{'id':'T9_mod4_control','assume':[],'left':'T9(1)%4','op':'!=','right':'T9(5)%4'},stop),min(remaining,6))
+                except asyncio.TimeoutError:control={'status':'lean_timeout'}
+                finally:stop.set()
+                await cp(lambda x:x['verification'].update(lean_control=control))
         # Alternate routes within the durable owner-approved session budget.
         while True:
             j=await cp(lambda x:None)
@@ -465,21 +480,23 @@ def lean_candidate(job):
 def lean_certificates(job):
     from desktop.math_claims import HEADER
     declarations=[]
-    for row in job['history']:
-        for c in row.get('claim_audit',{}).get('claims',[]):
-            source=c.get('certificate')
-            if not source or not source.startswith(HEADER):continue
-            if hashlib.sha256(source.encode()).hexdigest()!=c.get('sha256'):continue
-            if c['status']!='lean_verified' and c.get('lean_status')!='lean_verified':continue
-            name=f'velia_claim_{len(declarations)+1}'
-            declarations.append(source[len(HEADER):].replace('velia_claim',name))
+    claims=[c for row in job['history'] for c in row.get('claim_audit',{}).get('claims',[])]
+    control=job['verification'].get('lean_control')
+    if control:claims.insert(0,control)
+    for c in claims:
+        source=c.get('certificate')
+        if not source or not source.startswith(HEADER):continue
+        if hashlib.sha256(source.encode()).hexdigest()!=c.get('sha256'):continue
+        if c['status']!='lean_verified' and c.get('lean_status')!='lean_verified':continue
+        name=f'velia_claim_{len(declarations)+1}'
+        declarations.append(source[len(HEADER):].replace('velia_claim',name))
     if not declarations:return None
     return '-- Verified individual integer claims or negated counterexamples, NOT the research conjecture.\n'+HEADER+'\n'.join(declarations)
 
 
 def report(job):
     verdict=job['verification'];status=verdict['status'];label={'verified_identity':'Точное доказательство полиномиального тождества','disproved_identity':'Точное опровержение полиномиального тождества','not_formally_verified':'Промежуточный научный отчёт — формального доказательства нет','disproved_orbit':'Точное опровержение расходимости: повторение в заданной орбите'}[status]
-    out=[f'# {BRAND}',f'## {label}',f'Задача: {job["question"]}',f'Статус сессии: {job["status"]}; использовано запросов: {job["used"]}/{job["max_calls"]}.',f'Оценка расходов по полученным данным провайдеров: USD {job.get("estimated_cost_usd",0):.6f}. Не включает незавершённые вызовы и неизвестные расходы.','## Строгая проверка',json.dumps(verdict,ensure_ascii=False),'## План',job['plan'] or 'План не завершён.','## Материалы поиска (выдержки, не подтверждение содержания статей)']
+    out=[f'# {BRAND}',f'## {label}',f'Задача: {job["question"]}',f'Статус сессии: {job["status"]}; использовано запросов: {job["used"]}/{job["max_calls"]}.',f'Оценка расходов по полученным данным провайдеров: USD {job.get("estimated_cost_usd",0):.6f}. Не включает незавершённые вызовы и неизвестные расходы.','## Строгая проверка',json.dumps({k:v for k,v in verdict.items() if k!='lean_control'},ensure_ascii=False),'## План',job['plan'] or 'План не завершён.','## Материалы поиска (выдержки, не подтверждение содержания статей)']
     if job['mode']=='collatz9':
         e=verdict['finite_computation'];c=verdict['short_cycle_enumeration']
         out[7:7]=['## Точные леммы и проверенный конечный эксперимент',ORBIT_LEMMA,
@@ -491,6 +508,11 @@ def report(job):
                   'Конечная проверка использует целые числа без округления и не доказывает бесконечную расходимость.',
                   trusted_facts(job)['arithmetic_guard'],
                   'Для цикла длины k: 2^W=∏(9+1/n_i), откуда 9^k<2^W≤10^k. Для каждого такого W полный перебор k положительных показателей, затем точная проверка найденного целого n. Это исключает только периоды из проверенного диапазона.']
+        if 'lean_control' in verdict:
+            control=verdict['lean_control']
+            out[7:7]=['## Контроль Lean (не новое научное открытие)',
+                      'Точный контрпример к зависимости T9(n) mod 4 только от n mod 4: входы 1 и 5 равны по модулю 4, а T9(1) mod 4 ≠ T9(5) mod 4.',
+                      json.dumps({k:v for k,v in control.items() if k!='certificate'},ensure_ascii=False)]
     elif job['mode']=='research' and re.search(r'9\s*\*?\s*n\s*\+\s*1',job['question'],re.I):
         out[7:7]=['## Контроль логики (условная лемма)',ORBIT_LEMMA,
                   'Использовать только для детерминированной орбиты натуральных чисел. Исторические ответы ниже могут содержать ошибки.']
