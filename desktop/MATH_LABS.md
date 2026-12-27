@@ -86,3 +86,21 @@ claims now support compound polynomial bases to constant powers <=8 without
 nested powers, and trusted fixed tactics omega, nonnegative product/power,
 and grind for some polynomial identities. Any failure remains unproved.
 No raw model tactics, native_decide, sorry, network or additional services.
+
+### Reverse transitions and reachability
+For admissible positive odd y (not divisible by 3), all positive odd inverse
+predecessors are (2^v*y-1)/9, v>=1 and 2^v*y=1 mod 9. For predecessors also
+not divisible by 3, exclude 2^v*y=1 mod 27. Since 2^18=1 mod 27, exactly two of
+18 exponent residues remain for every target coprime to 3. Lean proves the
+universal equivalence, mod-27 reduction and finite residue-class count; the
+certificate is available with other checked lemmas. Bound the inverse tree to
+depth 12 and exponents <=18, using independent forward division for every edge
+and witness. Compare with an exact forward index of 4096 steps: target 1 checks
+bounded return, target n_64 supplies a positive control. In the initial local run
+16380 edges, no intersection with return tree, 12 known exact intersections
+with the control. A bounded no-match never proves unbounded nonreachability,
+and no return to 1 does not exclude cycles entered after a transient. Models
+are explicitly directed toward an invariant of reachability or a general
+obstruction, not repeating the previously excluded periods. No new model calls,
+service or permanent process. Structured integer claims accept common variable
+aliases but at most three unique variables per claim.

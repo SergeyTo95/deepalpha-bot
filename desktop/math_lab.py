@@ -18,7 +18,7 @@ from fractions import Fraction
 from itertools import combinations
 from cryptography.fernet import Fernet
 from desktop.guest_store import GuestStore
-from desktop.math_claims import audit_text, audit_claim, audit_extrema, CLAIM_PROTOCOL
+from desktop.math_claims import audit_text, audit_claim, audit_extrema, audit_inverse, CLAIM_PROTOCOL
 
 BRAND = 'Velia Math Labs | Siarhei Dudkin'
 ACTIVE = {'planning', 'running'}
@@ -285,6 +285,80 @@ def collatz9_cycle_search(stop=None,max_period=CYCLE_SEARCH_PERIODS,min_cap=CYCL
             'status':'complete' if not unresolved else 'partial',
             'scope':'least positive odd cycle periods only; not an infinite proof or reachability result'}
 
+# Exact inverse families, independent of model output. The exponent cap is
+# a finite slice of an infinite family, not a bound on actual trajectories.
+INVERSE_DEPTH=12
+INVERSE_EXPONENT=18
+INVERSE_EDGE_CAP=20000
+
+def inverse_classes(y):
+    """All exponent classes 1..18 producing positive odd predecessors not
+    divisible by 3, for a positive odd y not divisible by 3."""
+    check(type(y) is int and y>0 and y%2==1 and y%3!=0,'invalid_inverse_target')
+    return tuple(v for v in range(1,19)
+                 if pow(2,v,9)*y%9==1 and pow(2,v,27)*y%27!=1)
+
+def collatz9_inverse_search(stop=None,depth=INVERSE_DEPTH,exponent=INVERSE_EXPONENT,edge_cap=INVERSE_EDGE_CAP):
+    check(type(depth) is int and 1<=depth<=INVERSE_DEPTH
+          and type(exponent) is int and 1<=exponent<=INVERSE_EXPONENT
+          and type(edge_cap) is int and 1<=edge_cap<=INVERSE_EDGE_CAP,'invalid_inverse_search')
+    def cancelled():return stop is not None and stop.is_set()
+    def forward(n):
+        q=9*n+1;v=0
+        while q%2==0:q//=2;v+=1
+        return q,v
+    # Independent exact forward index, retaining first occurrence if repeated.
+    n=1;index={1:0};orbit=[1];digest=hashlib.sha256()
+    for t in range(1,ORBIT_STEPS+1):
+        if cancelled():return {'status':'cancelled'}
+        n,_=forward(n);index.setdefault(n,t);orbit.append(n)
+    # Target n_64 is a nontrivial positive control. Target 1 tests a return;
+    # an unrelated cycle is not a counterexample to the actual prize.
+    targets=[('return_to_one',1,0),('known_reachable_control',orbit[64],64)]
+    rows=[];edges=0;classes=[]
+    for r in range(1,27):
+        if r%3:
+            y=r if r%2 else r+27
+            candidates=inverse_classes(y)
+            assert len(candidates)==2
+            classes.append({'target_mod27':r,'exponents_mod18':list(candidates)})
+    for label,target,known_index in targets:
+        frontier=[(target,())];layers=[1];matches=[];complete=True
+        for d in range(1,depth+1):
+            nxt=[]
+            for y,path in frontier:
+                if cancelled() or edges>=edge_cap:
+                    complete=False;break
+                for v in inverse_classes(y):
+                    if v>exponent:continue
+                    if edges>=edge_cap or cancelled():
+                        complete=False;break
+                    m,rem=divmod((y<<v)-1,9)
+                    if rem or m<=0 or m%2!=1 or m%3==0 or forward(m)!=(y,v):
+                        raise LabError('inverse_internal_mismatch',500)
+                    seq=(v,)+path
+                    edges+=1;digest.update(f'{label}:{d}:{m}:{y}:{v}\n'.encode())
+                    nxt.append((m,seq))
+                    if m in index:
+                        # Reconstruct exact path and verify it independently.
+                        a=m
+                        for actual in seq:
+                            a,got=forward(a)
+                            if got!=actual:raise LabError('inverse_internal_mismatch',500)
+                        if a!=target:raise LabError('inverse_internal_mismatch',500)
+                        matches.append({'forward_index':index[m],'value':str(m),'depth':d,'forward_valuations':list(seq)})
+                if not complete:break
+            if not complete:break
+            frontier=nxt;layers.append(len(frontier))
+        rows.append({'target':label,'target_value':str(target),'known_forward_index':known_index,
+                     'complete_depth':len(layers)-1,'layer_counts':layers,'matches':matches,
+                     'status':'complete' if complete else 'partial'})
+    return {'status':'complete' if all(r['status']=='complete' for r in rows) else 'partial',
+            'depth_limit':depth,'exponent_limit':exponent,'forward_steps':ORBIT_STEPS,
+            'edges_checked':edges,'trace_sha256':digest.hexdigest(),'residue_classes':classes,'targets':rows,
+            'return_witness':rows[0]['matches'][0] if rows[0]['matches'] else None,
+            'scope':'Only bounded reverse paths with each exponent <= limit, all nodes odd positive and not divisible by 3. No match is not an unbounded exclusion.'}
+
 def collatz9_check():
     evidence=accelerated_orbit(9,1,ORBIT_STEPS)
     return {'status':'disproved_orbit' if evidence['status']=='repeat_found' else 'not_formally_verified',
@@ -312,6 +386,16 @@ def trusted_facts(job):
         e=job['verification']['lean_extrema']
         facts['lean_extrema']={'status':e['status'],'claim':e.get('claim',''),'scope':e.get('scope',''),
                                'use':'Применяй к минимуму/максимуму цикла, если соответствующее сравнение с последующим элементом установлено; m≥1 достаточно. Это не доказательство существования или отсутствия циклов.'}
+    if job['mode']=='collatz9' and 'inverse_search' in job['verification']:
+        inv=job['verification']['inverse_search']
+        facts['inverse_search']={k:inv[k] for k in ('status','depth_limit','exponent_limit','forward_steps','edges_checked','scope') if k in inv}
+        if 'targets' in inv:
+            facts['inverse_search']['targets']=[{k:r[k] for k in ('target','known_forward_index','complete_depth','status')}|{'matches':len(r['matches'])} for r in inv['targets']]
+            facts['inverse_search']['residue_classes']=inv['residue_classes']
+        facts['inverse_search']['structure']='Все предшественники положительного нечётного y имеют вид m=(2^v*y-1)/9, v>=1, 2^v*y≡1 (mod 9). Для y не кратного 3 существует ровно один класс v mod 6. Если m тоже не кратно 3, нужно исключить 2^v*y≡1 (mod 27): остаются два класса v mod 18. Каждый класс допускает бесконечно много v. Для y=1 классы 6 и 12 mod 18: m=7,455,...; v=18 даёт m=29127, кратное 3. Для слова длины d с суммой W и префиксами V_j обратный кандидат из y обязан удовлетворять 9^d*m=2^W*y−Σ 9^(d−1−j)*2^V_j; делимость на 9^d — необходимая проверка, ещё нужны точные промежуточные условия. Отсутствие пересечения конечных деревьев НЕ исключает цикл после переходного участка.'
+    if job['mode']=='collatz9' and 'lean_inverse' in job['verification']:
+        e=job['verification']['lean_inverse']
+        facts['lean_inverse']={k:e[k] for k in ('status','claim','scope') if k in e}
     if job['mode']=='collatz9' and 'lean_control' in job['verification']:
         control=job['verification']['lean_control']
         facts['lean_control']={'scope':'known finite modulo-4 counterexample, not a new result', 'status':control['status'], 'claim':'T9(1)%4 != T9(5)%4'}
@@ -420,6 +504,8 @@ def model_prompt(job,role):
         'Машинный аудит лемм: counterexample опровергает именно предъявленную формулу; lean_verified подтверждает только её при указанных предпосылках. Проверяй соответствие формулы тексту (укажи конкретный id и что именно доказано). irrelevant_claim — подмена или проверка замкнутой формулы, не засчитывай её как подтверждение леммы. Не повторяй уже установленные факты как новые шаги. Явно отбрасывай опровергнутые шаги. Непроверенные леммы нельзя выдавать за доказанные. '
         'Ответ на русском. План до 220 слов; остальные роли компактно, закончи вывод в пределах ответа.')
     if role in ('solver','critic') and job['mode']!='identity':system+='\n'+CLAIM_PROTOCOL
+    if job['mode']=='collatz9' and role in ('plan','solver','critic','synthesis'):
+        system+='\nНовая стратегия: обратная динамика и достижимость произвольного цикла из 1. Используй точные классы показателей mod 18 и обратную формулу. Не считай отсутствие возврата к 1 доказательством отсутствия повторения после переходного участка. Попробуй доказать новый инвариант множества достижимых из 1 значений либо критерий несовместимости обратных ветвей произвольного цикла с этой орбитой. Если такой критерий не доказан, сформулируй точный открытый пробел. Проверяй обе импликации; не заменяй их эвристикой среднего показателя.'
     if role=='solver' and job['mode']=='collatz9' and 'cycle_search' in job['verification']:
         system+='\nНе трать попытку на переписывание уже исключённых конечных периодов, известных контролей и символьных лемм. Используй их, чтобы выдвинуть новый критерий для произвольного периода или препятствие достижимости. Если нового строгого шага нет, так и напиши; не выдумывай формальную лемму.'
     def excerpt(text,cap):
@@ -558,6 +644,22 @@ async def run_session(store,user,job,session,identity,generate,search=None):
                 except asyncio.TimeoutError:extrema={'status':'lean_timeout'}
                 finally:stop.set()
                 await cp(lambda x:x['verification'].update(lean_extrema=extrema))
+        if job['mode']=='collatz9':
+            for key,fn,timeout in (('inverse_search',collatz9_inverse_search,8),('lean_inverse',audit_inverse,6)):
+                if key in job['verification']:continue
+                who=await identity(session);check(who and who.get('owner_console') is True and who.get('user_id')==user,'owner_required',403)
+                remaining=job['minutes']*60-store.elapsed(job)
+                if remaining<=0:break
+                stop=threading.Event()
+                try:
+                    result=await asyncio.wait_for(asyncio.to_thread(fn,stop),min(remaining,timeout))
+                except asyncio.TimeoutError:result={'status':'timeout'}
+                finally:stop.set()
+                def save_inverse(x):
+                    x['verification'][key]=result
+                    if key=='inverse_search' and result.get('return_witness'):
+                        x['verification']['status']='disproved_orbit'
+                await cp(save_inverse)
         # Alternate routes within the durable owner-approved session budget.
         while True:
             j=await cp(lambda x:None)
@@ -604,6 +706,8 @@ def lean_certificates(job):
     if control:claims.insert(0,control)
     extrema=job['verification'].get('lean_extrema')
     if extrema:claims.insert(0,extrema)
+    inverse=job['verification'].get('lean_inverse')
+    if inverse:claims.insert(0,inverse)
     for c in claims:
         source=c.get('certificate')
         if not source or not source.startswith(HEADER):continue
@@ -617,7 +721,7 @@ def lean_certificates(job):
 
 def report(job):
     verdict=job['verification'];status=verdict['status'];label={'verified_identity':'Точное доказательство полиномиального тождества','disproved_identity':'Точное опровержение полиномиального тождества','not_formally_verified':'Промежуточный научный отчёт — формального доказательства нет','disproved_orbit':'Точное опровержение расходимости: повторение в заданной орбите'}[status]
-    out=[f'# {BRAND}',f'## {label}',f'Задача: {job["question"]}',f'Статус сессии: {job["status"]}; использовано запросов: {job["used"]}/{job["max_calls"]}.',f'Оценка расходов по полученным данным провайдеров: USD {job.get("estimated_cost_usd",0):.6f}. Не включает незавершённые вызовы и неизвестные расходы.','## Строгая проверка',json.dumps({k:v for k,v in verdict.items() if k not in ('lean_control','lean_extrema','cycle_search')},ensure_ascii=False),'## План',job['plan'] or 'План не завершён.','## Материалы поиска (выдержки, не подтверждение содержания статей)']
+    out=[f'# {BRAND}',f'## {label}',f'Задача: {job["question"]}',f'Статус сессии: {job["status"]}; использовано запросов: {job["used"]}/{job["max_calls"]}.',f'Оценка расходов по полученным данным провайдеров: USD {job.get("estimated_cost_usd",0):.6f}. Не включает незавершённые вызовы и неизвестные расходы.','## Строгая проверка',json.dumps({k:v for k,v in verdict.items() if k not in ('lean_control','lean_extrema','cycle_search','inverse_search','lean_inverse')},ensure_ascii=False),'## План',job['plan'] or 'План не завершён.','## Материалы поиска (выдержки, не подтверждение содержания статей)']
     if job['mode']=='collatz9':
         e=verdict['finite_computation'];c=verdict['short_cycle_enumeration']
         out[7:7]=['## Точные леммы и проверенный конечный эксперимент',ORBIT_LEMMA,
@@ -644,6 +748,25 @@ def report(job):
                    'Подробные случаи (k; W; верхняя граница минимума; проверено; состояние):']
             extra += [f"{r['period']}; {r['valuation_sum']}; {r.get('max_minimum','не установлена')}; {r.get('checked_minima',0)}; {r['status']}" for r in c['cases']]
             out[7:7]=extra
+        if 'inverse_search' in verdict:
+            inv=verdict['inverse_search']
+            extra=['## Обратные переходы и достижимость',trusted_facts(job)['inverse_search']['structure'],
+                   'Проверка: '+inv['status']+'. Проверенные переходы сверены независимым прямым вычислением.']
+            if 'targets' in inv:
+                extra += [f"Проверено {inv['edges_checked']} обратных рёбер, глубина до {inv['depth_limit']}, показатели до {inv['exponent_limit']}, прямой индекс до {inv['forward_steps']}.",
+                          'Классы показателей (остаток y mod 27; два разрешённых класса v mod 18): '+json.dumps(inv['residue_classes'],ensure_ascii=False),
+                          'Дерево к 1 и контроль к известному n_64; контроль подтверждает конкретные пути, не общее утверждение.',
+                          'SHA256: '+inv['trace_sha256']]
+                for r in inv['targets']:
+                    extra += [f"{r['target']}: y={r['target_value']}, полная глубина {r['complete_depth']}; числа путей по уровням {r['layer_counts']}; пересечения с прямой орбитой: {len(r['matches'])}.",
+                              'Точные свидетели (индекс, число, глубина, показатели вдоль пути): '+json.dumps(r['matches'],ensure_ascii=False)]
+            if inv.get('return_witness'):
+                extra += ['Найден и проверен путь возврата к 1: '+json.dumps(inv['return_witness'],ensure_ascii=False)]
+            extra += ['Ограниченная обратная проверка не исключает длинные пути, большие показатели и циклы после переходного участка.']
+            out[7:7]=extra
+        if 'lean_inverse' in verdict:
+            out[7:7]=['## Символьное свидетельство Lean для обратной динамики',
+                      json.dumps({k:v for k,v in verdict['lean_inverse'].items() if k!='certificate'},ensure_ascii=False)]
         if 'lean_extrema' in verdict:
             e=verdict['lean_extrema']
             out[7:7]=['## Символьная лемма Lean (все натуральные m,n,v)',

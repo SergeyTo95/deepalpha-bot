@@ -154,7 +154,11 @@ def test_collatz_control_independent_of_model_claims(tmp_path,lean):
         assert j['verification']['status']=='not_formally_verified'
         assert j['verification']['lean_control']['status']=='lean_verified'
         assert 'Контроль Lean (не новое научное открытие)' in report(j)
-        assert lean_certificates(j).count('theorem velia_claim_')==2
+        assert lean_certificates(j).count('theorem velia_claim_')==3
+        assert j['verification']['lean_inverse']['status']=='lean_verified'
+        assert j['verification']['inverse_search']['edges_checked']==16380
+        assert 'Обратные переходы и достижимость' in report(j)
+        assert 'Символьное свидетельство Lean для обратной динамики' in report(j)
         assert j['verification']['lean_extrema']['status']=='lean_verified'
         assert 'n % 3 ≠ 0' in j['verification']['lean_extrema']['certificate']
         import subprocess
@@ -197,3 +201,44 @@ def test_exact_cycle_search_256_and_fail_closed():
     stop=threading.Event();stop.set()
     stopped=collatz9_cycle_search(stop,max_period=6)
     assert stopped['status']=='partial' and stopped['excluded_through']==0 and stopped['unresolved_periods']==list(range(1,7))
+
+
+def test_reverse_exact_classes_and_bounded_intersection(lean):
+    from desktop.math_lab import inverse_classes,collatz9_inverse_search
+    import threading
+    result=c.audit_inverse()
+    assert result['status']=='lean_verified' and 'Fin 27' in result['certificate']
+    assert set(result['axioms'])<={'propext','Classical.choice','Quot.sound'}
+    for y in range(1,300,2):
+        if y%3==0:continue
+        residues=inverse_classes(y)
+        assert len(residues)==2
+        # Independent brute force over exponents up to 4 full periods.
+        for v in range(1,73):
+            a=(2**v*y-1)
+            expected=a%9==0 and (a//9)%3!=0
+            assert ((v-1)%18+1 in residues)==expected
+    r=collatz9_inverse_search()
+    assert r['status']=='complete' and r['edges_checked']==16380
+    assert r['trace_sha256']=='b206cadd2195edd89a3d91ef8161afed1c78d45bdf73cbf0925958d44b069877'
+    assert len(r['residue_classes'])==18
+    assert r['targets'][0]['matches']==[]
+    control=r['targets'][1]
+    assert control['complete_depth']==12 and control['layer_counts']==[2**i for i in range(13)]
+    assert [x['forward_index'] for x in control['matches']]==list(range(63,51,-1))
+    for witness in control['matches']:
+        n=int(witness['value'])
+        for v in witness['forward_valuations']:
+            a=9*n+1; n=a//2**v
+            assert a==n*2**v and n%2==1
+        assert n==int(control['target_value'])
+    limited=collatz9_inverse_search(edge_cap=3)
+    assert limited['status']=='partial' and limited['edges_checked']==3
+    assert limited['targets'][0]['complete_depth']==1
+    stop=threading.Event();stop.set()
+    assert collatz9_inverse_search(stop)=={'status':'cancelled'}
+
+def test_claim_variable_aliases_remain_bounded(lean):
+    assert c.audit_claim(claim(assume=[rel('m','>=','0')],left='m+1',op='>',right='0'))['status']=='lean_verified'
+    with pytest.raises(c.InvalidClaim):
+        c.parse_claim(claim(left='x+y+z+m',right='0'))

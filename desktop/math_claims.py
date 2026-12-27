@@ -18,7 +18,7 @@ LEAN = Path('/opt/velia-lean/bin/lean')
 LEAN_VERSION = '4.35.0'
 MAX_CLAIMS = 3
 OPS = {'==':'=', '!=':'≠', '<':'<', '<=':'≤', '>':'>', '>=':'≥'}
-VAR_NAMES = ('x','y','z')
+VAR_NAMES = ('x','y','z','m','n','v','k','w','t')
 SAMPLES = (0,1,-1,2,-2,3,-3,4,-4,5,-5,6,-6,7,-7,8,-8,16,23,31,64)
 # One compiler process at a time, even if an interrupted job's thread is finishing.
 _LOCK = threading.Lock()
@@ -32,7 +32,7 @@ def require(ok):
         raise InvalidClaim('unsupported_claim')
 
 def expression(src):
-    require(isinstance(src,str) and 0<len(src)<=120 and re.fullmatch(r'[Txyz0-9 +*%/()\-^]+',src))
+    require(isinstance(src,str) and 0<len(src)<=120 and re.fullmatch(r'[Txyzmnvkwt0-9 +*%/()\-^]+',src))
     try:
         tree=ast.parse(src.strip().replace('^','**'),mode='eval').body
     except (SyntaxError,ValueError,RecursionError):
@@ -119,6 +119,7 @@ def parse_claim(raw):
     assumptions=[relation(a) for a in raw['assume']]
     conclusion=relation({k:raw[k] for k in ('left','op','right')})
     names=sorted(set().union(*(variables(r[1])|variables(r[2]) for r in assumptions+[conclusion])))
+    require(len(names)<=3)
     return names,assumptions,conclusion
 
 def theorem(names,assumptions,conclusion,proof='omega'):
@@ -194,6 +195,17 @@ def audit_extrema(stop=None):
     return {'id':'T9_step_extrema','claim':text,'scope':scope,'status':status,**certificate(status,EXTREMA_SOURCE,axioms)}
 
 
+# Universal code-owned inverse theorem: existence of the positive odd
+# predecessor, exclusion of multiples of 3, and exponent periodicity mod 18.
+INVERSE_SOURCE=HEADER+'theorem velia_claim (y v : Nat) (_hy : 1 ≤ y) (_odd : y % 2 = 1) (_hv : 1 ≤ v) :\n    ((2^v*y) % 9 = 1 ↔ ∃ m : Nat, 1 ≤ m ∧ m % 2 = 1 ∧ 2^v*y = 9*m+1) ∧\n    ((2^v*y) % 27 = 1 ↔ (2^v*y) % 9 = 1 ∧ ((2^v*y)/9) % 3 = 0) ∧\n    ((2^v*y) % 27 = (2^(v%18)*(y%27)) % 27) ∧\n    (∀ r : Fin 27, r.val % 3 ≠ 0 →\n      ((List.range 18).filter (fun w => (2^w*r.val)%9 == 1 && (2^w*r.val)%27 != 1)).length = 2) := by\n  have hpos : 0 < 2^v*y := Nat.mul_pos (Nat.pow_pos (by decide)) (by omega)\n  have hsucc : v = (v-1).succ := by omega\n  have heven : 2^v*y = 2*(2^(v-1)*y) := calc\n    2^v*y = 2^((v-1).succ)*y := congrArg (fun t => 2^t*y) hsucc\n    _ = 2*(2^(v-1)*y) := by rw [Nat.pow_succ, Nat.mul_comm (2^(v-1)) 2, Nat.mul_assoc]\n  constructor\n  · constructor\n    · intro h\n      have hdiv := Nat.mod_add_div (2^v*y) 9\n      exact ⟨(2^v*y)/9, by omega, by omega, by omega⟩\n    · intro h\n      obtain ⟨m,_,_,hs⟩ := h\n      omega\n  · constructor\n    · omega\n    · constructor\n      · have hv : v = v%18 + 18*(v/18) := (Nat.mod_add_div v 18).symm\n        have hpow : 2^v % 27 = 2^(v%18) % 27 := calc\n          2^v % 27 = 2^(v%18+18*(v/18)) % 27 := congrArg (fun t => 2^t % 27) hv\n          _ = (2^(v%18) * (2^18)^(v/18)) % 27 := by rw [Nat.pow_add, Nat.pow_mul]\n          _ = 2^(v%18) % 27 := by\n            rw [Nat.mul_mod, Nat.pow_mod (2^18) (v/18) 27]\n            simp [show 2^18 % 27 = 1 by decide]\n        rw [Nat.mul_mod, hpow, Nat.mul_mod (2^(v%18)) (y%27) 27, Nat.mod_mod]\n      · decide\n#print axioms velia_claim\n'
+
+def audit_inverse(stop=None):
+    scope='All natural y,v with y>=1, y odd and v>=1; exact inverse and modular period, not reachability of arbitrary cycles.'
+    text='2^v*y mod9=1 iff a positive odd predecessor m exists with 2^v*y=9*m+1. 2^v*y mod27=1 iff mod9=1 and (2^v*y/9) mod3=0. 2^v*y mod27=(2^(v mod18)*(y mod27)) mod27. Every target residue coprime to 3 has exactly two admissible exponent residues in 0..17.'
+    status,axioms=kernel_check(INVERSE_SOURCE,stop)
+    return {'id':'T9_inverse_classes','claim':text,'scope':scope,'status':status,**certificate(status,INVERSE_SOURCE,axioms)}
+
+
 def audit_claim(raw,stop=None):
     names,assumptions,conclusion=parse_claim(raw)
     result={'id':raw['id'],'claim':raw,'scope':'universal integers with explicit assumptions' if names else 'closed integer fact'}
@@ -251,7 +263,7 @@ CLAIM_PROTOCOL=(
     'Для каждой существенной новой леммы, которую можно выразить целочисленной формулой, '
     'приложи до 3 отдельных блоков ```math-claim с одной JSON-записью вида '
     '{"id":"L1","assume":[{"left":"x","op":">=","right":"0"}],"left":"x+1","op":">","right":"x"}. '
-    'Переменные x,y,z — целые, ограничения только явно в assume (до 3). '
+    'Переменные x,y,z,m,n,v,k,w,t — целые, не более 3 различных имён в одной формуле; ограничения только явно в assume (до 3). '
     'Выражения: +,-,*,%,// (положительный постоянный делитель), ^ (степень 0..8 полинома без вложенных степеней), '
     'целые числа; операторы ==,!=,<,<=,>,>=. Для конкретного шага 9n+1 доступно T9(1), T9(5), T9(23) и другие нечётные положительные литералы до 100000; T9(x) не поддерживается. Например, T9(1)%4 != T9(5)%4. Это точная проверка конечного факта, не общего утверждения. Формализация обязана точно соответствовать тексту; '
     'если настоящая лемма не выразима, напиши НЕ ФОРМАЛИЗОВАНА и причину, НЕ подменяй её другой формулой. Не отправляй тавтологии и нерелевантные проверки. Используй уникальный id для каждой новой леммы; исправления обозначай новым id. '
