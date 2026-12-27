@@ -235,6 +235,13 @@ def audit_pair_theorem(stop=None):
             'status':status,**certificate(status,PAIR_SOURCE,axioms)}
 
 
+
+GROWTH_SOURCE=HEADER+'theorem velia_claim (t V C n : Nat)\n    (_orbit : 9^t ≤ 2^V*n) (_bound : V ≤ 3*t+C) :\n    9^t ≤ 2^C*8^t*n := by\n  have hp : 2^V ≤ 2^(3*t+C) := Nat.pow_le_pow_right (by decide) _bound\n  have hm := Nat.mul_le_mul_right n hp\n  have he : 2^(3*t+C)*n = 2^C*8^t*n := by\n    rw [Nat.pow_add,Nat.pow_mul]\n    change 8^t*2^C*n = 2^C*8^t*n\n    rw [Nat.mul_comm (8^t) (2^C)]\n  rw [he] at hm\n  exact Nat.le_trans _orbit hm\n#print axioms velia_claim\n'
+
+def audit_growth_theorem(stop=None):
+    status,axioms=kernel_check(GROWTH_SOURCE,stop)
+    return {'id':'T9_conditional_growth','claim':'9^t ≤ 2^V*n and V ≤ 3*t+C imply 9^t ≤ 2^C*8^t*n','scope':'Universal pointwise implication; the eventual bound V_t ≤ 3*t+C is NOT established. Combined with the exact path identity from 1, that bound would imply divergence by geometric growth.','status':status,**certificate(status,GROWTH_SOURCE,axioms)}
+
 def audit_claim(raw,stop=None):
     names,assumptions,conclusion=parse_claim(raw)
     result={'id':raw['id'],'claim':raw,'scope':'universal integers with explicit assumptions' if names else 'closed integer fact'}

@@ -154,9 +154,10 @@ def test_collatz_control_independent_of_model_claims(tmp_path,lean):
         assert j['verification']['status']=='not_formally_verified'
         assert j['verification']['lean_control']['status']=='lean_verified'
         assert 'Контроль Lean (не новое научное открытие)' in report(j)
-        assert lean_certificates(j).count('theorem velia_claim_')==6
+        assert lean_certificates(j).count('theorem velia_claim_')==7
         assert j['verification']['lean_word']['status']=='lean_verified'
         assert j['verification']['lean_pair']['status']=='lean_verified'
+        assert j['verification']['lean_growth']['status']=='lean_verified'
         assert j['verification']['lean_chain']['status']=='lean_verified'
         assert j['verification']['chain_regression']['status']=='complete'
         assert j['verification']['lean_inverse']['status']=='lean_verified'
@@ -431,6 +432,7 @@ def test_new_pair_criterion_pipeline_and_pdf(tmp_path,lean):
         assert j['status']=='completed' and j['verification']['status']=='not_formally_verified'
         assert j['verification']['lean_word']['status']=='lean_verified'
         assert j['verification']['lean_pair']['status']=='lean_verified'
+        assert j['verification']['lean_growth']['status']=='lean_verified'
         assert j['history'][1]['pair_audit']['claims'][0]['status']=='pair_rejected'
         assert prompts[2]['pair_candidate_audit'][0]['claims'][0]['status']=='pair_rejected'
         assert 'тогда и только тогда' in prompts[-1]['trusted_facts']['reachable_cycle_criterion']
@@ -439,4 +441,61 @@ def test_new_pair_criterion_pipeline_and_pdf(tmp_path,lean):
         assert 'Эквивалентная диофантова задача' in pdf and 'формального доказательства нет' in pdf
         assert 'Точное диофантово равенство не выполнено' in pdf
         for token in ('lean','usd','math-cycle-pair','estimated_cost'):assert token not in pdf.lower()
+    asyncio.run(scenario())
+
+def test_growth_profile_and_exact_bounds():
+    from desktop.math_growth import growth_profile,audit_growth,arbitrary_word,prefix_trace,audit_growth_text
+    from desktop.math_chains import direct
+    r=growth_profile()
+    assert (r['steps'],r['total_v'],r['min_H'],r['final_H'])==(4096,8181,0,4107)
+    assert r['max_drawdown_H']==20 and r['windows'][0]['above_3t']==130
+    sums=prefix_trace()
+    for scope,a,C,length,status in [('prefix',3,0,4096,'finite_confirmed'),('prefix',1,0,4096,'counterexample'),('window',3,0,8,'counterexample'),('window',3,0,64,'finite_confirmed'),('all',3,0,8,'counterexample'),('all',3,256,128,'counterexample')]:
+        result=audit_growth(dict(id='G1',scope=scope,a=a,C=C,length=length),sums)
+        assert result['status']==status
+        if scope=='all':
+            w=result['witness'];n=int(w['start'])
+            assert n%2==1 and n%3!=0
+            total=0
+            for i in range(length):
+                n,v=direct(n);assert v==(a+C+1 if i==0 else a);total+=v
+            assert total>a*length+C and n==int(w['end'])
+    for word in ([4]*32,[1,2,5,1],[40,1,40]):
+        n,end=arbitrary_word(word)
+        for exponent in word:
+            n,v=direct(n);assert v==exponent
+        assert n==end
+    assert audit_growth_text('```math-growth\n{"id":"G1","id":"G2"}\n```')['claims']==[{'status':'unsupported_growth'}]
+
+def test_growth_roles_and_history(tmp_path,lean):
+    from desktop.math_lab import model_prompt
+    from desktop.math_lab_routes import pdf_bytes
+    from pypdf import PdfReader
+    from io import BytesIO
+    async def scenario():
+        s=LabStore(sqlite_path=tmp_path/'growth.db',session_key='g'*48);s.initialize()
+        data=dict(question='ignored',mode='collatz9',left='',right='',calls=6,minutes=10,public_query='',request_id=str(uuid.uuid4()))
+        j=s.create(7,data)
+        async def identity(session):return {'owner_console':True,'user_id':7}
+        prompts=[]
+        block='```math-growth\n'+json.dumps(dict(id='G1',scope='window',a=3,C=0,length=8))+'\n```'
+        async def generate(model,messages,**kw):
+            prompts.append(messages)
+            return 'Гипотеза\n'+block
+        for phase in ('planning','running'):
+            await run_session(s,7,s.claim(7,j['id'],phase),object(),identity,generate)
+        j=s.detail(7,j['id'])
+        assert j['used']==len(prompts)==6 and j['verification']['status']=='not_formally_verified'
+        assert j['verification']['lean_growth']['status']=='lean_verified'
+        assert 'разведчик роста' in prompts[1][0]['content']
+        assert 'опровергатель роста' in prompts[2][0]['content']
+        assert 'Роль: доказатель' in prompts[3][0]['content']
+        ctx=json.loads(prompts[2][1]['content'])
+        assert ctx['growth_candidate_audit'][0]['claims'][0]['status']=='counterexample'
+        assert ctx['rejected_growth_bounds']==[dict(scope='window',a=3,C=0,length=8)]
+        j2=s.create(7,data|{'request_id':str(uuid.uuid4())})
+        assert j2['prior_growth_rejections']==ctx['rejected_growth_bounds']
+        pdf=' '.join(' '.join(p.extract_text().split()) for p in PdfReader(BytesIO(pdf_bytes(j))).pages)
+        assert 'Исследование накопленного роста' in pdf and 'Найден точный контрпример' in pdf and 'формального доказательства нет' in pdf
+        for term in ('lean','math-growth','usd','estimated_cost'):assert term not in pdf.lower()
     asyncio.run(scenario())

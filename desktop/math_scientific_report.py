@@ -5,7 +5,7 @@ import re
 from desktop.math_lab import BRAND, ORBIT_LEMMA, COLLATZ9_SOURCE, COLLATZ9_RELATED, recent_audit
 
 # These are technical sections and provider receipts, not mathematical content.
-TECH_BLOCK=re.compile(r'```(?:lean\w*|math-claim|math-invariant|math-chain|math-cycle-pair|json)[^\n]*\n.*?(?:```|\Z)',re.I|re.S)
+TECH_BLOCK=re.compile(r'```(?:lean\w*|math-claim|math-invariant|math-chain|math-cycle-pair|math-growth|json)[^\n]*\n.*?(?:```|\Z)',re.I|re.S)
 COST_LINE=re.compile(r'(?i)(?:estimated_cost|input_tokens|output_tokens|prompt_tokens|completion_tokens|\bcost\b|\bUSD\b|(?:расход|стоимост|затрат|токен|тарификац|списан)\w*.*(?:ИИ|модел|сеанс|сесси|запрос|\d|\$)|\$\s*0[.,]\d+)')
 def scientific_text(text):
     text=TECH_BLOCK.sub('',str(text))
@@ -36,6 +36,19 @@ def scientific_report(job):
             f"Точная орбита из 1: {e['steps_checked']} переходов. "+('Обнаружено повторение.' if e['status']=='repeat_found' else 'Повторений в проверенном диапазоне нет.'),
             'Первые члены: '+', '.join(e['prefix'])+'.',
             'Конечная орбита не доказывает расходимость.']
+        g=v.get('growth_profile',{})
+        if g.get('steps'):
+            out+=['## Исследование накопленного роста',
+                  'Обозначим v_i=ν₂(9n_i+1), V_t=Σ_{i<t}v_i, H_t=3t−V_t. Тогда H_{t+1}=H_t+3−v_t. Из точной формулы пути следует n_t≥9^t/2^{V_t}. Если V_t≤3t+C для всех достаточно больших t при фиксированном C≥0, то n_t≥(9/8)^t/2^C→∞. Существование такой границы не доказано.',
+                  f"Проверено {g['steps']} переходов. Сумма V={g['total_v']}, средний показатель {g['total_v']/g['steps']:.6f}; H в конце {g['final_H']}, минимум H={g['min_H']}, наибольшая просадка H={g['max_drawdown_H']}. Наибольший показатель {g['max_v']} (индекс {g['max_v_at']}).",
+                  'Длина блока; минимум суммы; максимум суммы; начало максимального блока (индекс с нуля); число блоков с суммой выше 3×длина:']
+            out += [f"{r['length']}; {r['min_sum']}; {r['max_sum']}; {r['max_at']}; {r['above_3t']}" for r in g['windows']]
+            out+=['Это точные конечные результаты. Ни отсутствие нарушений на длинных блоках, ни среднее значение не доказывают бесконечную оценку.']
+        if v.get('lean_growth',{}).get('status')=='lean_verified':
+            out+=['Формально подтверждено условное неравенство: для всех натуральных t,V,C,n, если 9^t≤2^V·n и V≤3t+C, то 9^t≤2^C·8^t·n. Доказательство: 2^V≤2^{3t+C}=2^C·8^t; умножаем на n и применяем транзитивность. Это условный шаг, не доказательство самой оценки показателей.']
+        if v.get('lean_word',{}).get('status')=='lean_verified':
+            out+=['## Ограничение универсальных оценок',
+                  'Для любого конечного положительного слова длины d с суммой W и поправкой C_d существует m, удовлетворяющее m≡(2^W−C_d)(9^d)^{-1} mod 2^{W+1}, так как 9^d нечётно. Выбираем положительный представитель, не кратный 3; он нечётный. Тогда y=(9^d·m+C_d)/2^W положительно нечётно. Достаточность слова восстанавливает точный путь. В частности, любое число последовательных показателей 4 реализуемо при подходящем начальном числе. Значит, универсальная оценка V≤3t+C для всех стартов и всех t при едином C невозможна. Это не контрпример на орбите из 1.']
         if e['status']=='repeat_found':
             out+=[f"Повторение n={e['repeated_value']} при индексах {e['first_repeat_at']} и {e['repeated_at']}, период {e['period']}."]
         if v.get('lean_extrema',{}).get('status')=='lean_verified':
@@ -114,6 +127,17 @@ def scientific_report(job):
                 w=c['first_mismatch']
                 if 'actual_next' in w:out+=[f"Первый неверный шаг {w['step']}: {w['n']} → {w['actual_next']}, действительный показатель {w['actual_v']}."]
                 else:out+=[f"Действительный конечный член: {w.get('actual_end')}."]
+        for c in row.get('growth_audit',{}).get('claims',[]):
+            if c.get('status') not in ('counterexample','finite_confirmed'):continue
+            scope={'prefix':'префикс из 1','window':'блок на орбите из 1','all':'произвольный допустимый старт'}[c['scope']]
+            state='Найден точный контрпример' if c['status']=='counterexample' else 'Подтверждено только в конечном диапазоне'
+            out+=[f"Граница {c['id']}: V≤{c['a']}t+{c['C']}; область: {scope}, длина {c['length']}. {state}."]
+            if c.get('witness'):
+                w=c['witness']
+                if c['scope']=='all':
+                    out+=[f"Начало {w['start']}; первый показатель {w['first_v']}, остальные {w['remaining_v']}; {w['length']} переходов. Сумма {w['total_v']} > {w['bound']}. Достижимость из 1 не утверждается."]
+                else:
+                    out+=[f"Индекс начала {w['s']}, длина {w['t']}: сумма {w['total_v']} > {w['bound']}."]
         for c in row.get('pair_audit',{}).get('claims',[]):
             result={'pair_rejected':'Точное диофантово равенство не выполнено','orbit_repeat_verified':'Точный повтор из 1 подтверждён'}.get(c.get('status'),'Не подтверждено')
             out+=[f"Пара {c.get('id','')}: префикс {c.get('prefix',[])}, цикл {c.get('cycle',[])}. {result}."]

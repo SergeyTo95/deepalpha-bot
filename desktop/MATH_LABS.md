@@ -174,3 +174,6 @@ gives a positive odd a=N/2^U=B/D; the checked word converse then gives
 The bounded math-cycle-pair proposal format checks exact integer identity
 and independently replays any proposed witness starting at 1. It never
 claims a cycle from an unrelated starting value. No extra model calls.
+
+### Growth strategy (9n+1, start 1)
+The solver now studies cumulative valuation V_t and amortized potential H_t=3t−V_t, with a scout, proof-oriented solver and independent critic within the existing model-call budget. Exact integer diagnostics use at most 4096 transitions, independently checked by repeated division; sliding windows report violations, not a proof. The fixed checked theorem is conditional: 9^t≤2^V*n and V≤3t+C imply 9^t≤2^C*8^t*n. An eventual bound V_t≤3t+C would imply divergence; it is NOT established. Finite word realizability via the congruence modulo 2^(W+1) rules out universal bounds on all starts. The bounded math-growth data protocol checks prefixes, windows, or constructs a witness from arbitrary starts (≤128 steps); it never certifies an unbounded claim. Rejected bounds are retained for later attempts and new owner sessions, without new paid model calls. The scientific PDF presents conditional results, numerical counterexamples, and remaining gaps without costs or verifier branding.
