@@ -154,7 +154,9 @@ def test_collatz_control_independent_of_model_claims(tmp_path,lean):
         assert j['verification']['status']=='not_formally_verified'
         assert j['verification']['lean_control']['status']=='lean_verified'
         assert 'Контроль Lean (не новое научное открытие)' in report(j)
-        assert lean_certificates(j).count('theorem velia_claim_')==4
+        assert lean_certificates(j).count('theorem velia_claim_')==6
+        assert j['verification']['lean_word']['status']=='lean_verified'
+        assert j['verification']['lean_pair']['status']=='lean_verified'
         assert j['verification']['lean_chain']['status']=='lean_verified'
         assert j['verification']['chain_regression']['status']=='complete'
         assert j['verification']['lean_inverse']['status']=='lean_verified'
@@ -371,4 +373,70 @@ def test_chain_pipeline_critic_witness_and_clean_pdf(tmp_path,lean):
         pdf=' '.join(' '.join(p.extract_text().split()) for p in PdfReader(BytesIO(pdf_bytes(j))).pages)
         assert 'Общая лемма о конечной цепочке' in pdf and '31→35' in pdf and 'Путь неверен' in pdf
         for term in ('lean','math-chain','usd','estimated_cost'):assert term not in pdf.lower()
+    asyncio.run(scenario())
+
+
+def test_sufficient_word_and_pair_certificates(lean):
+    from desktop.math_chains import audit_pair,word_terms,audit_pairs,direct
+    from itertools import product
+    import threading
+    word=c.audit_word_theorem();pair=c.audit_pair_theorem()
+    assert word['status']=='lean_verified' and pair['status']=='lean_verified'
+    assert '∃ a : Nat → Nat' in word['certificate'] and '0 < v i' in word['certificate']
+    assert 'D*N=2^U*B ↔' in pair['certificate']
+    # Independent exhaustive check of the finite word equivalence for small inputs.
+    for start in range(1,100,2):
+        for length in range(1,4):
+            for vs in product(range(1,6),repeat=length):
+                n=start;valid=True
+                for v in vs:
+                    n,actual=direct(n)
+                    if actual!=v:valid=False;break
+                W,C=word_terms(vs);end,rem=divmod(9**length*start+C,2**W)
+                assert valid==(not rem and end>0 and end%2==1)
+                if valid:assert n==end
+    # No false cycle witnesses for short words; independent actual replay.
+    for p in range(3):
+        for k in range(1,4):
+            for vs in product(range(1,5),repeat=p+k):
+                raw={'id':'P1','prefix':list(vs[:p]),'cycle':list(vs[p:])}
+                a=audit_pair(raw)
+                assert a['status']=='pair_rejected' and not a['pair_equation']
+    for bad in ({'id':'P1','prefix':[],'cycle':[]},{'id':'P1','prefix':[True],'cycle':[1]},
+                {'id':'P1','prefix':[],'cycle':[0]},{'id':'P1','prefix':[],'cycle':[1]*129}):
+        with pytest.raises(ValueError):audit_pair(bad)
+    stop=threading.Event();stop.set();assert audit_pair({'id':'P1','prefix':[],'cycle':[1]},stop)['status']=='cancelled'
+    raw={'id':'P1','prefix':[1,1],'cycle':[2,1]}
+    block='```math-cycle-pair\n'+json.dumps(raw)+'\n```'
+    assert audit_pairs(block)['claims'][0]['status']=='pair_rejected'
+    assert audit_pairs(block*3)['omitted']==1
+
+def test_new_pair_criterion_pipeline_and_pdf(tmp_path,lean):
+    from desktop.math_lab_routes import pdf_bytes
+    from pypdf import PdfReader
+    from io import BytesIO
+    async def scenario():
+        s=LabStore(sqlite_path=tmp_path/'word.db',session_key='g'*48);s.initialize()
+        j=s.create(7,dict(question='ignored',mode='collatz9',left='',right='',calls=6,minutes=10,public_query='',request_id=str(uuid.uuid4())))
+        async def identity(session):return {'owner_console':True,'user_id':7}
+        prompts=[]
+        raw={'id':'P1','prefix':[1,1],'cycle':[2,1]}
+        block='```math-cycle-pair\n'+json.dumps(raw)+'\n```'
+        async def generate(model,messages,**kw):
+            prompts.append(json.loads(messages[1]['content']))
+            return 'Кандидат\n'+block
+        for phase in ('planning','running'):
+            await run_session(s,7,s.claim(7,j['id'],phase),object(),identity,generate)
+        j=s.detail(7,j['id'])
+        assert j['status']=='completed' and j['verification']['status']=='not_formally_verified'
+        assert j['verification']['lean_word']['status']=='lean_verified'
+        assert j['verification']['lean_pair']['status']=='lean_verified'
+        assert j['history'][1]['pair_audit']['claims'][0]['status']=='pair_rejected'
+        assert prompts[2]['pair_candidate_audit'][0]['claims'][0]['status']=='pair_rejected'
+        assert 'тогда и только тогда' in prompts[-1]['trusted_facts']['reachable_cycle_criterion']
+        pdf=' '.join(' '.join(p.extract_text().split()) for p in PdfReader(BytesIO(pdf_bytes(j))).pages)
+        assert 'Необходимый и достаточный критерий конечного пути' in pdf
+        assert 'Эквивалентная диофантова задача' in pdf and 'формального доказательства нет' in pdf
+        assert 'Точное диофантово равенство не выполнено' in pdf
+        for token in ('lean','usd','math-cycle-pair','estimated_cost'):assert token not in pdf.lower()
     asyncio.run(scenario())

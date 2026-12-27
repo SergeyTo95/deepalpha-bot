@@ -5,7 +5,7 @@ import re
 from desktop.math_lab import BRAND, ORBIT_LEMMA, COLLATZ9_SOURCE, COLLATZ9_RELATED, recent_audit
 
 # These are technical sections and provider receipts, not mathematical content.
-TECH_BLOCK=re.compile(r'```(?:lean\w*|math-claim|math-invariant|math-chain|json)[^\n]*\n.*?(?:```|\Z)',re.I|re.S)
+TECH_BLOCK=re.compile(r'```(?:lean\w*|math-claim|math-invariant|math-chain|math-cycle-pair|json)[^\n]*\n.*?(?:```|\Z)',re.I|re.S)
 COST_LINE=re.compile(r'(?i)(?:estimated_cost|input_tokens|output_tokens|prompt_tokens|completion_tokens|\bcost\b|\bUSD\b|(?:расход|стоимост|затрат|токен|тарификац|списан)\w*.*(?:ИИ|модел|сеанс|сесси|запрос|\d|\$)|\$\s*0[.,]\d+)')
 def scientific_text(text):
     text=TECH_BLOCK.sub('',str(text))
@@ -67,6 +67,17 @@ def scientific_report(job):
             out+=['Проверка ошибочного контрпримера: 31→35 с показателем 3, поэтому цепочка 31→7→1 неверна. Действительная цепочка 199→7→1 с показателями 8, 6 удовлетворяет строгой оценке.']
         if v.get('chain_repeat'):
             out+=['Точное свидетельство повтора из 1: '+str(v['chain_repeat']['repeat'])]
+        if v.get('lean_word',{}).get('status')=='lean_verified':
+            out+=['## Необходимый и достаточный критерий конечного пути',
+                  'Для положительных нечётных m,y и любого конечного слова положительных показателей, равенство 2^W·y=9^d·m+C_d равносильно существованию точной цепочки из m в y с этими показателями. Достаточность формально подтверждена для произвольной длины.',
+                  'Идея доказательства: из равенства для последнего шага следует 2^{V_{d−1}}(2^{v_{d−1}}y−1)=9(9^{d−1}m+C_{d−1}). Девять взаимно просто с двойкой, поэтому z=(2^{v_{d−1}}y−1)/9 — положительное нечётное целое. Сокращение даёт равенство для префикса из m в z. Индукция восстанавливает его, а нечётность y подтверждает точный последний показатель.']
+        if all(v.get(key,{}).get('status')=='lean_verified' for key in ('lean_word','lean_pair','lean_chain')):
+            out+=['## Эквивалентная диофантова задача о достижимом цикле',
+                  'Возьмём префикс u длины p и непустое слово цикла w длины k, все показатели положительны. Обозначим U=Σu, W=Σw, A=C(u), B=C(w), N=9^p+A, D=2^W−9^k.',
+                  'Орбита из 1 повторяется тогда и только тогда, когда для некоторой пары таких слов D·N=2^U·B.',
+                  'Необходимость следует из формул пути 1→a и a→a. Для достаточности B положительно и нечётно, N положительно; равенство вынуждает D положительно и нечётно. Формально подтверждённое сокращение даёт положительное нечётное a, N=2^U·a и B=D·a. Достаточность конечного слова восстанавливает оба пути. Таким образом, остаётся доказать невозможность равенства для всех пар или предъявить одну точную пару. Эквивалентная формулировка не является решением.']
+        if v.get('pair_repeat'):
+            out+=['Точное свидетельство повтора по паре слов: '+str(v['pair_repeat']['repeat'])]
         r=v.get('invariant_search',{})
         if r.get('rows'):
             out+=['## Индуктивные инварианты',
@@ -103,6 +114,9 @@ def scientific_report(job):
                 w=c['first_mismatch']
                 if 'actual_next' in w:out+=[f"Первый неверный шаг {w['step']}: {w['n']} → {w['actual_next']}, действительный показатель {w['actual_v']}."]
                 else:out+=[f"Действительный конечный член: {w.get('actual_end')}."]
+        for c in row.get('pair_audit',{}).get('claims',[]):
+            result={'pair_rejected':'Точное диофантово равенство не выполнено','orbit_repeat_verified':'Точный повтор из 1 подтверждён'}.get(c.get('status'),'Не подтверждено')
+            out+=[f"Пара {c.get('id','')}: префикс {c.get('prefix',[])}, цикл {c.get('cycle',[])}. {result}."]
         for c in row.get('invariant_audit',{}).get('claims',[]):
             state={'invariant_verified':'Индуктивность подтверждена','counterexample':'Найден контрпример'}.get(c.get('status'),'Не подтверждено')
             out+=[f"Инвариант {c.get('id','')}, модуль {c.get('modulus','?')}, классы {c.get('allowed',[])}: {state}."+(' Свидетель: '+str(c.get('witness')) if c.get('witness') else '')]

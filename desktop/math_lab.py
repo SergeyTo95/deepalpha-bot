@@ -19,8 +19,8 @@ from itertools import combinations
 from cryptography.fernet import Fernet
 from desktop.guest_store import GuestStore
 from desktop.math_invariants import search as invariant_search, audit_text as audit_invariant_text, PROTOCOL as INVARIANT_PROTOCOL
-from desktop.math_chains import audit_text as audit_chain_text, regression as chain_regression, PROTOCOL as CHAIN_PROTOCOL
-from desktop.math_claims import audit_text, audit_claim, audit_extrema, audit_inverse, audit_chain_theorem, CLAIM_PROTOCOL
+from desktop.math_chains import audit_text as audit_chain_text, regression as chain_regression, audit_pairs, PAIR_PROTOCOL, PROTOCOL as CHAIN_PROTOCOL
+from desktop.math_claims import audit_text, audit_claim, audit_extrema, audit_inverse, audit_chain_theorem, audit_word_theorem, audit_pair_theorem, CLAIM_PROTOCOL
 
 BRAND = 'Velia Math Labs | Siarhei Dudkin'
 ACTIVE = {'planning', 'running'}
@@ -391,7 +391,15 @@ def trusted_facts(job):
     if job['mode']=='collatz9' and 'lean_chain' in job['verification']:
         c=job['verification']['lean_chain']
         facts['chain_theorem']={k:c[k] for k in ('status','scope','claim') if k in c}
-        facts['chain_theorem']['explanation']='Для любого действительного пути длины d>0 из m в y имеем 9^d*m<2^W*y. Это не оценивает W и не доказывает расходимость. Для положительных нечётных m,y и положительного слова показателей, полное равенство 2^W*y=9^d*m+C_d также достаточно: из равенства 9^(d−1)(9m+1)=2^v0*(2^(W−v0)*y−Σ остальных слагаемых с вычетом v0) отношение справа после деления на 2^v0 нечётно (для d>1 первое слагаемое чётно, первое слагаемое суммы нечётно, остальные чётны; d=1 непосредственно). Множитель 9 нечётен, поэтому первый показатель точен; сокращаем и применяем индукцию к хвосту. Это математический аргумент, не отдельная машинно сертифицированная теорема.'
+        facts['chain_theorem']['explanation']='Для любого действительного пути длины d>0 из m в y имеем 9^d*m<2^W*y. Это не оценивает W и не доказывает расходимость. Для положительных нечётных m,y и положительного слова показателей, полное равенство 2^W*y=9^d*m+C_d также достаточно: из равенства 9^(d−1)(9m+1)=2^v0*(2^(W−v0)*y−Σ остальных слагаемых с вычетом v0) отношение справа после деления на 2^v0 нечётно (для d>1 первое слагаемое чётно, первое слагаемое суммы нечётно, остальные чётны; d=1 непосредственно). Множитель 9 нечётен, поэтому первый показатель точен; сокращаем и применяем индукцию к хвосту. Достаточность отдельно проверяется в word_sufficiency.'
+    if job['mode']=='collatz9' and 'lean_word' in job['verification']:
+        c=job['verification']['lean_word']
+        facts['word_sufficiency']={k:c[k] for k in ('status','claim','scope') if k in c}
+    if job['mode']=='collatz9' and 'lean_pair' in job['verification']:
+        c=job['verification']['lean_pair']
+        facts['pair_cancellation']={k:c[k] for k in ('status','claim','scope') if k in c}
+        if c.get('status')=='lean_verified' and job['verification'].get('lean_word',{}).get('status')=='lean_verified' and job['verification'].get('lean_chain',{}).get('status')=='lean_verified':
+            facts['reachable_cycle_criterion']='Для положительных слов u,w (w непустое), A=C(u), B=C(w), U=sum u, W=sum w, p=len u, k=len w, N=9^p+A, D=2^W−9^k. Орбита из 1 имеет повтор тогда и только тогда, когда для некоторой пары D*N=2^U*B. Необходимость из двух точных формул пути. Достаточность: B положительно и нечётно (C_1=1 и каждое последующее добавляемое 2^V чётно), N положительно, W>0 и равенство с положительной правой частью вынуждает D>0 и D нечётно. Сертифицированная лемма сокращения даёт положительное нечётное a=N/2^U=B/D. Обе формулы пути выполняются, обратная импликация подтверждает префикс 1→a и цикл a→a. Это эквивалентное диофантово условие, НЕ доказательство невозможности решения.'
     if job['mode']=='collatz9' and 'chain_regression' in job['verification']:
         facts['chain_regression']=job['verification']['chain_regression']
     if job['mode']=='collatz9' and 'invariant_search' in job['verification']:
@@ -520,9 +528,9 @@ def model_prompt(job,role):
     if job['mode']=='collatz9' and role in ('plan','solver','critic','synthesis'):
         system+='\nНовая стратегия: обратная динамика и достижимость произвольного цикла из 1. Используй точные классы показателей mod 18 и обратную формулу. Не считай отсутствие возврата к 1 доказательством отсутствия повторения после переходного участка. Попробуй доказать новый инвариант множества достижимых из 1 значений либо критерий несовместимости обратных ветвей произвольного цикла с этой орбитой. Если такой критерий не доказан, сформулируй точный открытый пробел. Проверяй обе импликации; не заменяй их эвристикой среднего показателя.'
     if job['mode']=='collatz9' and role in ('solver','critic'):
-        system+='\n'+INVARIANT_PROTOCOL+'\n'+CHAIN_PROTOCOL
+        system+='\n'+INVARIANT_PROTOCOL+'\n'+CHAIN_PROTOCOL+'\n'+PAIR_PROTOCOL
     if job['mode']=='collatz9' and role=='synthesis':
-        system+='\nОпирайся на машинную проверку цепочек. Не называй числовую критику доказанной, если соответствующий путь отсутствует в аудите или имеет invalid_path/not_counterexample. Если символьная лемма 9^d*m<2^W*y подтверждена, не отвергай её из-за неверного контрпримера. Не добавляй новые неподтверждённые числовые контрпримеры.'
+        system+='\nОпирайся на машинную проверку цепочек. Если word_sufficiency и pair_cancellation подтверждены, не называй достаточность равенства открытым пробелом: открыт вопрос невозможности пары слов, а не достаточность слова. Не называй числовую критику доказанной, если соответствующий путь отсутствует в аудите или имеет invalid_path/not_counterexample. Если символьная лемма 9^d*m<2^W*y подтверждена, не отвергай её из-за неверного контрпримера. Не добавляй новые неподтверждённые числовые контрпримеры.'
     if role=='solver' and job['mode']=='collatz9' and 'cycle_search' in job['verification']:
         system+='\nНе трать попытку на переписывание уже исключённых конечных периодов, известных контролей и символьных лемм. Используй их, чтобы выдвинуть новый критерий для произвольного периода или препятствие достижимости. Если нового строгого шага нет, так и напиши; не выдумывай формальную лемму.'
     def excerpt(text,cap):
@@ -545,6 +553,7 @@ def model_prompt(job,role):
           'machine_claim_audit':[{'role':h['role'],'claims':[{k:v for k,v in c.items() if k not in ('certificate','sha256','axioms')} for c in h.get('claim_audit',{}).get('claims',[])], 'omitted':h.get('claim_audit',{}).get('omitted',0)} for h in selected if h.get('claim_audit')],
           'invariant_candidate_audit':[{'role':h['role'],'claims':[{k:v for k,v in c.items() if k!='allowed'} for c in h.get('invariant_audit',{}).get('claims',[])]} for h in selected if h.get('invariant_audit')],
           'chain_candidate_audit':[{'role':h['role'],'claims':[{k:v for k,v in c.items() if k not in ('trace','valuations')} for c in h.get('chain_audit',{}).get('claims',[])], 'coverage':h.get('chain_audit',{}).get('coverage','')} for h in selected if h.get('chain_audit')],
+          'pair_candidate_audit':[{'role':h['role'],'claims':[{k:v for k,v in c.items() if k not in ('prefix','cycle','difference','denominator')} for c in h.get('pair_audit',{}).get('claims',[])]} for h in selected if h.get('pair_audit')],
           'exact_checker':{'status':job['verification']['status'],'method':job['verification']['method']} if job['mode']=='identity' else job['verification']['status']}
     if len(json.dumps(data,ensure_ascii=False))>26000:
         for row in data['recent']:row['text']=excerpt(row['text'],1800)
@@ -585,6 +594,21 @@ async def run_session(store,user,job,session,identity,generate,search=None):
             x['history'].append({'role':role,'route':observed.get('route',selected or 'unconfirmed'),'text':result,'at':store.clock(),'usage':observed})
             cost(x);x['notice']=''
         saved=await cp(save)  # bill receipt before starting optional local verification
+        if role in ('solver','critic','synthesis') and j['mode']=='collatz9':
+            remaining=j['minutes']*60-store.elapsed(saved)
+            if remaining>0:
+                stop=threading.Event()
+                try:
+                    pairs=await asyncio.wait_for(asyncio.to_thread(audit_pairs,result,stop),min(remaining,4))
+                except asyncio.TimeoutError:pairs={'claims':[],'omitted':0,'status':'timeout'}
+                finally:stop.set()
+                def save_pairs(x):
+                    x['history'][-1]['pair_audit']=pairs
+                    repeat=next((c for c in pairs['claims'] if c['status']=='orbit_repeat_verified'),None)
+                    if repeat:
+                        x['verification']['status']='disproved_orbit'
+                        x['verification']['pair_repeat']=repeat
+                saved=await cp(save_pairs)
         if role in ('solver','critic','synthesis') and j['mode']=='collatz9':
             remaining=j['minutes']*60-store.elapsed(saved)
             if remaining>0:
@@ -688,7 +712,7 @@ async def run_session(store,user,job,session,identity,generate,search=None):
                 finally:stop.set()
                 await cp(lambda x:x['verification'].update(lean_extrema=extrema))
         if job['mode']=='collatz9':
-            for key,fn,timeout in (('inverse_search',collatz9_inverse_search,8),('lean_inverse',audit_inverse,6),('invariant_search',invariant_search,8),('chain_regression',chain_regression,4),('lean_chain',audit_chain_theorem,6)):
+            for key,fn,timeout in (('inverse_search',collatz9_inverse_search,8),('lean_inverse',audit_inverse,6),('invariant_search',invariant_search,8),('chain_regression',chain_regression,4),('lean_chain',audit_chain_theorem,6),('lean_word',audit_word_theorem,6),('lean_pair',audit_pair_theorem,6)):
                 if key in job['verification']:continue
                 who=await identity(session);check(who and who.get('owner_console') is True and who.get('user_id')==user,'owner_required',403)
                 remaining=job['minutes']*60-store.elapsed(job)
@@ -753,6 +777,9 @@ def lean_certificates(job):
     if inverse:claims.insert(0,inverse)
     chain=job['verification'].get('lean_chain')
     if chain:claims.insert(0,chain)
+    for key in ('lean_word','lean_pair'):
+        proof=job['verification'].get(key)
+        if proof:claims.insert(0,proof)
     for c in claims:
         source=c.get('certificate')
         if not source or not source.startswith(HEADER):continue
@@ -766,7 +793,7 @@ def lean_certificates(job):
 
 def report(job):
     verdict=job['verification'];status=verdict['status'];label={'verified_identity':'Точное доказательство полиномиального тождества','disproved_identity':'Точное опровержение полиномиального тождества','not_formally_verified':'Промежуточный научный отчёт — формального доказательства нет','disproved_orbit':'Точное опровержение расходимости: повторение в заданной орбите'}[status]
-    out=[f'# {BRAND}',f'## {label}',f'Задача: {job["question"]}',f'Статус сессии: {job["status"]}; использовано запросов: {job["used"]}/{job["max_calls"]}.',f'Оценка расходов по полученным данным провайдеров: USD {job.get("estimated_cost_usd",0):.6f}. Не включает незавершённые вызовы и неизвестные расходы.','## Строгая проверка',json.dumps({k:v for k,v in verdict.items() if k not in ('lean_control','lean_extrema','cycle_search','inverse_search','lean_inverse','invariant_search','lean_chain','chain_regression')},ensure_ascii=False),'## План',job['plan'] or 'План не завершён.','## Материалы поиска (выдержки, не подтверждение содержания статей)']
+    out=[f'# {BRAND}',f'## {label}',f'Задача: {job["question"]}',f'Статус сессии: {job["status"]}; использовано запросов: {job["used"]}/{job["max_calls"]}.',f'Оценка расходов по полученным данным провайдеров: USD {job.get("estimated_cost_usd",0):.6f}. Не включает незавершённые вызовы и неизвестные расходы.','## Строгая проверка',json.dumps({k:v for k,v in verdict.items() if k not in ('lean_control','lean_extrema','cycle_search','inverse_search','lean_inverse','invariant_search','lean_chain','chain_regression','lean_word','lean_pair')},ensure_ascii=False),'## План',job['plan'] or 'План не завершён.','## Материалы поиска (выдержки, не подтверждение содержания статей)']
     if job['mode']=='collatz9':
         e=verdict['finite_computation'];c=verdict['short_cycle_enumeration']
         out[7:7]=['## Точные леммы и проверенный конечный эксперимент',ORBIT_LEMMA,
@@ -793,6 +820,9 @@ def report(job):
                    'Подробные случаи (k; W; верхняя граница минимума; проверено; состояние):']
             extra += [f"{r['period']}; {r['valuation_sum']}; {r.get('max_minimum','не установлена')}; {r.get('checked_minima',0)}; {r['status']}" for r in c['cases']]
             out[7:7]=extra
+        for key in ('lean_word','lean_pair'):
+            if key in verdict:
+                out[7:7]=['## Достаточность слова и сокращение',json.dumps({k:v for k,v in verdict[key].items() if k!='certificate'},ensure_ascii=False)]
         if 'lean_chain' in verdict:
             out[7:7]=['## Формальная лемма полной цепочки',json.dumps({k:v for k,v in verdict['lean_chain'].items() if k!='certificate'},ensure_ascii=False)]
         if 'chain_regression' in verdict:

@@ -152,3 +152,25 @@ suffices for a specified positive exponent word and positive odd endpoints
 by factoring out the head exponent (remaining factor odd) and induction;
 this explanatory lemma is not separately certified by the kernel.
 No new servers or model calls.
+
+### Sufficient word criterion and reachable-cycle equation
+The converse is now kernel-certified for *all* finite lengths: if m,y are
+positive odd, every supplied exponent v_i is positive and the exact
+integer equation 2^W*y=9^d*m+C_d holds, a positive odd intermediate
+sequence with every exact step exists. Proof inducts backwards: the
+equation implies 2^V*(2^v*y−1)=9*(9^(d−1)*m+C_(d−1)); cancel powers of
+2 modulo 9, obtaining z=(2^v*y−1)/9 as positive odd. Cancel the last
+step, apply the induction hypothesis to the prefix, append y.
+This is sufficient for the prescribed word, NOT unbounded nonreachability.
+
+For prefix u from 1, length p, sum U and correction A, and nonempty
+cycle word w, length k, sum W and correction B, set N=9^p+A and
+D=2^W−9^k. Reachable repetition is equivalent to existence of words
+satisfying D*N=2^U*B. Necessity follows from the two word identities.
+For sufficiency, B is positive odd, N positive, so equality forces D
+positive odd (W>0). A separate universal checked cancellation lemma
+gives a positive odd a=N/2^U=B/D; the checked word converse then gives
+1→a and a→a. The equation is an equivalent target, not its exclusion.
+The bounded math-cycle-pair proposal format checks exact integer identity
+and independently replays any proposed witness starting at 1. It never
+claims a cycle from an unrelated starting value. No extra model calls.
