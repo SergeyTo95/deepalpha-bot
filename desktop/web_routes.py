@@ -990,4 +990,6 @@ def setup_web_routes(app, *, origin, upstream, authenticate, allowed, valid_sess
         return session if session and session.owner_console else None
     from desktop.company_treasury import setup_company_treasury
     setup_company_treasury(app,store=workspace,owner_session=owner_session)
+    from desktop.math_lab_routes import setup_math_lab
+    setup_math_lab(app,owner_session=owner_session,same_origin=same_origin,session_identity=mission_identity,handlers=handlers,search=web_search,upstream=upstream,origin=origin)
     return owner_session

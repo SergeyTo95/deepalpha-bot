@@ -40,9 +40,9 @@ async def read_text(response, *, on_usage=None):
     return result
 
 
-async def generate_text(model,messages,*,max_tokens=4096,agent=False,paid=False,meter_owner=None):
+async def generate_text(model,messages,*,max_tokens=4096,agent=False,paid=False,meter_owner=None,strict_cloud=False,usage_callback=None):
     started=time.monotonic()
-    try:return await _generate_text(model,messages,max_tokens=max_tokens,agent=agent,paid=paid,meter_owner=meter_owner)
+    try:return await _generate_text(model,messages,max_tokens=max_tokens,agent=agent,paid=paid,meter_owner=meter_owner,strict_cloud=strict_cloud,usage_callback=usage_callback)
     except asyncio.TimeoutError:
         LOG.warning('VELIA_MISSION_MODEL_TIMEOUT model=%s elapsed_ms=%d',model,int((time.monotonic()-started)*1000))
         raise MissionError('mission_model_timeout',504) from None
@@ -52,7 +52,7 @@ async def generate_text(model,messages,*,max_tokens=4096,agent=False,paid=False,
         raise
 
 
-async def _generate_text(model,messages,*,max_tokens,agent=False,paid=False,meter_owner=None):
+async def _generate_text(model,messages,*,max_tokens,agent=False,paid=False,meter_owner=None,strict_cloud=False,usage_callback=None):
     if model==FLASH_ID:require(flash_enabled(),'flash_unavailable',503)
     # Use exactly the same payload builder, model IDs, credentials and limits as
     # ordinary gateway chat. In particular, free-tier misconfiguration fails closed.
@@ -62,6 +62,7 @@ async def _generate_text(model,messages,*,max_tokens,agent=False,paid=False,mete
     reserve_config=config
     cloud=free_models.cloud_flash_configuration(agent=True,paid=paid) if agent and model==FLASH_ID else None
     if cloud and not free_models.cloud_text_allowed(payload["messages"]):cloud=None
+    if strict_cloud:require(cloud is not None and cloud.provider in {"flash_deepinfra","flash_luna"},"mission_model_unavailable",503)
     if cloud:
         config=cloud
         payload=quantum.payload(config,payload["messages"],stream=True,max_tokens=max_tokens)
@@ -74,6 +75,7 @@ async def _generate_text(model,messages,*,max_tokens,agent=False,paid=False,mete
                 nonlocal selected
                 selected=actual
             def usage(raw):
+                if not isinstance(raw,dict):return
                 inp,out=raw.get("prompt_tokens"),raw.get("completion_tokens")
                 if selected.provider in free_models.CLOUD_FLASH_PROVIDERS and type(inp) is int and type(out) is int and inp>=0 and out>=0 and inp+out>0:
                     LOG.info("VELIA_MISSION_COST route=%s input=%d output=%d cost=%.9f",
@@ -91,7 +93,8 @@ async def _generate_text(model,messages,*,max_tokens,agent=False,paid=False,mete
                 def receive(raw):
                     nonlocal observed
                     usage(raw);observed=raw if selected.provider==config.provider else None
-                async with completion_async(client,config,payload,retry_overload=not cloud,backup=reserve_config if cloud else None,on_route=route) as response:
+                    if usage_callback is not None and isinstance(raw,dict) and type(raw.get("prompt_tokens")) is int and type(raw.get("completion_tokens")) is int:usage_callback(selected.provider,raw,free_models.cloud_flash_cost(selected,raw))
+                async with completion_async(client,config,payload,retry_overload=not cloud,backup=reserve_config if cloud and not strict_cloud else None,on_route=route) as response:
                     answer=await read_text(response,on_usage=receive)
                 if admission:await admission.observe(observed)
                 success=True
