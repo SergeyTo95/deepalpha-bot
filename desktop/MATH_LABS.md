@@ -104,3 +104,27 @@ are explicitly directed toward an invariant of reachability or a general
 obstruction, not repeating the previously excluded periods. No new model calls,
 service or permanent process. Structured integer claims accept common variable
 aliases but at most three unique variables per claim.
+
+### Exact synthesis and falsification of inductive invariants
+The CPU-only invariant engine builds complete abstract residue graphs for 23
+fixed odd moduli/powers of two from 3 to 256 on positive odds coprime to 3.
+For odd M, each exponent v>=1 is realizable by CRT on n mod M and
+n mod 2^(v+1); exponent periodicity modulo M reduces the infinite family.
+For M=2^k, if v<k, lifts of the residue yield all possible outputs by j mod
+2^v; if v>=k every odd output class is attainable already with v=k.
+Each edge has an independently evaluated positive odd integer witness.
+The least graph closure from residue 1 must be contained in any inductive
+residue set containing 1. All 23 local closures saturate the admissible
+domain: 33056 edges and 655 possible single-class omissions (other than
+the initial class) eliminated. This rules out strict inductive invariants
+depending solely on these residue classes, not other invariants nor
+actual reachability of individual integers. Model proposals in restricted
+math-invariant JSON (two per turn) independently check initial condition and
+all edges, with exact witnesses for failures. No execution of model code.
+
+PDF now uses a separate scientific report, preserving problem, exact results,
+proof candidates, criticism, limitations and brand. It omits engine names,
+billing, usage receipts, provider names and raw machine records. The private
+Web interface and formal certificate export remain intact. Cost reports stay
+in the owner console. Existing saved sessions are rendered by the same clean
+export path; no data migration.

@@ -242,3 +242,68 @@ def test_claim_variable_aliases_remain_bounded(lean):
     assert c.audit_claim(claim(assume=[rel('m','>=','0')],left='m+1',op='>',right='0'))['status']=='lean_verified'
     with pytest.raises(c.InvalidClaim):
         c.parse_claim(claim(left='x+y+z+m',right='0'))
+
+
+def test_complete_residue_invariants_and_candidate_refutation():
+    from desktop.math_invariants import MODULI,graph,search,audit,audit_text,forward
+    import threading
+    r=search()
+    assert r['status']=='complete' and r['moduli_checked']==23
+    assert r['edges_checked']==33056 and r['rejected_single_omissions']==655
+    assert r['strict_invariants']==0
+    assert r['sha256']=='6839de9256079d06912e70c7be98681ddb293a33548501c4278efe0bcc6ecfff'
+    for row in r['rows']:
+        M=row['modulus'];g=graph(M)
+        assert row['domain_classes']==len(row['closure'])==len(g)
+        for a,targets in g.items():
+            for b,(n,y,v) in targets.items():
+                assert n>0 and n%2 and n%3 and n%M==a and y%M==b and 9*n+1==2**v*y and y%2
+        # Independent direct evaluation over 2500 positive odds.
+        for n in range(1,5000,2):
+            if n%3:
+                y,v=forward(n);assert y%M in g[n%M]
+    case={'id':'I1','modulus':27,'allowed':[1,5,7]}
+    bad=audit(case)
+    assert bad['status']=='counterexample'
+    w=bad['witness'];assert int(w['n'])%27 in case['allowed'] and int(w['next'])%27 not in case['allowed']
+    good=audit({'id':'I2','modulus':27,'allowed':[r for r in range(27) if r%3]})
+    assert good['status']=='invariant_verified' and not good['nontrivial']
+    assert audit({'id':'I3','modulus':27,'allowed':[5]})['witness']=={'initial':1}
+    with pytest.raises(ValueError):audit({'id':'invalid','modulus':100000,'allowed':[1]})
+    block='```math-invariant\n'+json.dumps(case)+'\n```'
+    assert len(audit_text(block*3)['claims'])==2 and audit_text(block*3)['omitted']==1
+    stop=threading.Event();stop.set()
+    assert search(stop)['status']=='partial' and search(stop)['moduli_checked']==0
+
+
+def test_invariant_live_session_used_by_critic_and_clean_pdf(tmp_path,lean):
+    from desktop.math_lab_routes import pdf_bytes
+    from desktop.math_scientific_report import scientific_report
+    from pypdf import PdfReader
+    from io import BytesIO
+    async def scenario():
+        s=LabStore(sqlite_path=tmp_path/'inv.db',session_key='q'*48);s.initialize()
+        j=s.create(7,dict(question='ignored',mode='collatz9',left='',right='',calls=6,minutes=10,public_query='',request_id=str(uuid.uuid4())))
+        async def identity(session):return {'owner_console':True,'user_id':7}
+        prompts=[]
+        async def generate(model,messages,**kw):
+            prompts.append(json.loads(messages[1]['content']))
+            kw['usage_callback']('flash_luna' if kw['paid'] else 'flash_deepinfra',{'prompt_tokens':50,'completion_tokens':20},0.012345)
+            return 'Математическая лемма: Lean подтверждает частный факт.\nРасход ИИ — USD 0.012345.\n```math-invariant\n{"id":"I1","modulus":27,"allowed":[1,5,7]}\n```'
+        for phase in ('planning','running'):
+            await run_session(s,7,s.claim(7,j['id'],phase),object(),identity,generate)
+        j=s.detail(7,j['id'])
+        assert j['status']=='completed' and j['used']==6
+        assert j['verification']['invariant_search']['strict_invariants']==0
+        assert prompts[2]['invariant_candidate_audit'][0]['claims'][0]['status']=='counterexample'
+        assert j['history'][1]['invariant_audit']['claims'][0]['status']=='counterexample'
+        assert j['estimated_cost_usd']>0
+        assert j['verification']['lean_inverse']['status']=='lean_verified'
+        pdf=' '.join(' '.join(p.extract_text().split()) for p in PdfReader(BytesIO(pdf_bytes(j))).pages)
+        for term in ('Velia Math Labs | Siarhei Dudkin','33056','655','контрпример','формального доказательства нет'):
+            assert term in pdf
+        for term in ('lean','leam','usd','0.012345','0.074070','estimated_cost','flash_luna','расход ии','math-invariant'):
+            assert term not in pdf.lower(),term
+        assert 'Математическая лемма:' in pdf
+        assert 'Lean' in report(j) and 'estimated_cost_usd' not in scientific_report(j)
+    asyncio.run(scenario())

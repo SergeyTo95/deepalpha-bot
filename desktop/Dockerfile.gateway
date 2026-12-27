@@ -165,7 +165,7 @@ COPY tests/test_agentix_search_contract.py /app/tests/test_agentix_search_contra
 RUN python -m pytest -q -p no:cacheprovider tests/test_agentix_search_contract.py
 COPY tests/test_agentix_voice_contract.py /app/tests/test_agentix_voice_contract.py
 RUN python -m pytest -q -p no:cacheprovider tests/test_agentix_voice_contract.py
-COPY desktop/mineru_worker.py desktop/mineru_routes.py desktop/math_lab.py desktop/math_lab_routes.py desktop/math_claims.py /app/desktop/
+COPY desktop/mineru_worker.py desktop/mineru_routes.py desktop/math_lab.py desktop/math_lab_routes.py desktop/math_claims.py desktop/math_invariants.py desktop/math_scientific_report.py /app/desktop/
 COPY tests/test_velia_math_lab.py tests/test_velia_math_claims.py /app/tests/
 COPY --from=math-lean /opt/velia-lean /opt/velia-lean
 COPY tests/test_velia_mineru.py /app/tests/
