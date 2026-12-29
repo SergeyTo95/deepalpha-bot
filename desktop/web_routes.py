@@ -1014,4 +1014,6 @@ def setup_web_routes(app, *, origin, upstream, authenticate, allowed, valid_sess
     setup_company_treasury(app,store=workspace,owner_session=owner_session)
     from desktop.math_lab_routes import setup_math_lab
     setup_math_lab(app,owner_session=owner_session,same_origin=same_origin,session_identity=mission_identity,handlers=handlers,search=web_search,upstream=upstream,origin=origin)
+    from desktop.media_pilot import setup_media_pilot
+    setup_media_pilot(app,db=workspace,owner_session=owner_session,same_origin=same_origin)
     return owner_session

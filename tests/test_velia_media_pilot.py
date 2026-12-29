@@ -1,0 +1,131 @@
+import asyncio
+import base64
+from concurrent.futures import ThreadPoolExecutor
+from types import SimpleNamespace
+
+from aiohttp import web
+from aiohttp.test_utils import TestClient, TestServer
+import pytest
+
+from desktop.media_pilot import (
+    CASES, LIMIT, PATH, PilotError, PilotStore, actual_cost, image_data, safe_video_url,
+    setup_media_pilot, DeepInfraPilot,
+)
+from desktop.mission_store import MissionStore
+
+PNG = b"\x89PNG\r\n\x1a\n"+"fixture".encode()
+
+def db(tmp_path):
+    return MissionStore(sqlite_path=tmp_path/"pilot.sqlite",session_key="test-only")
+
+def test_fixed_case_budget_and_durable_reservation(tmp_path):
+    assert len(CASES)==12
+    assert sum(c[4] for c in CASES.values())==930_000 < LIMIT
+    store=PilotStore(db(tmp_path));store.initialize()
+    store.reserve(1,"pimage-product")
+    with pytest.raises(PilotError,match="pilot_busy"):
+        store.reserve(1,"ming-product")
+    store.finish(1,"pimage-product","failed",None,100,"provider_failed")
+    # Even failed requests remain reserved and cannot be repeated on reload/redeploy.
+    second=PilotStore(db(tmp_path));second.initialize()
+    with pytest.raises(PilotError,match="case_already_used"):
+        second.reserve(1,"pimage-product")
+    assert second.state(1)["reserved"]==30_000
+    assert second.state(2)["jobs"]==[]
+    assert second.state(1)["jobs"][0]["state"]=="failed"
+    second.reserve(1,"ming-product")
+    second.finish(1,"ming-product","ready",31_000,100)
+    assert second.state(1)["budget_closed"]
+    with pytest.raises(PilotError, match="budget_closed"):
+        second.reserve(1,"fastwan-nature")
+
+def test_atomic_duplicate(tmp_path):
+    store=PilotStore(db(tmp_path));store.initialize()
+    def reserve(_):
+        try:
+            store.reserve(1,"pvideo-nature")
+            return True
+        except PilotError:
+            return False
+    with ThreadPoolExecutor(max_workers=8) as executor:
+        assert sum(executor.map(reserve,range(8)))==1
+    assert store.state(1)["reserved"]==200_000
+
+def test_reject_invalid_media_and_ssrf():
+    assert image_data(base64.b64encode(PNG).decode())==(PNG,"image/png")
+    assert image_data("data:image/png;base64,"+base64.b64encode(PNG).decode())==(PNG,"image/png")
+    for value in ("data:text/html;base64,PGh0bWw+", "not-base64", base64.b64encode(b"<script>").decode()):
+        with pytest.raises(PilotError):
+            image_data(value)
+    assert safe_video_url("/model/inference/test.mp4")=="https://api.deepinfra.com/model/inference/test.mp4"
+    assert safe_video_url("https://api.pruna.ai/v1/predictions/delivery/a/output.mp4?sig=test")
+    for url in ["http://api.pruna.ai/v1/predictions/delivery/a/output.mp4","https://api.pruna.ai.evil.example/v1/predictions/delivery/a/output.mp4","https://api.pruna.ai@evil.example/v1/predictions/delivery/a/output.mp4","https://api.deepinfra.com/model/inference/../admin.mp4","https://127.0.0.1/file.mp4","//api.deepinfra.com/model/inference/x.mp4","https://api.deepinfra.com/model/inference/%2e%2e/admin.mp4"]:
+        with pytest.raises(PilotError):
+            safe_video_url(url)
+    assert actual_cost({"inference_status":{"cost":0.0225}})==22500
+    assert actual_cost({"inference_status":{"cost":"NaN"}}) is None
+    assert actual_cost({}) is None
+
+def test_owner_and_csrf_fixed_parameters(tmp_path):
+    async def run():
+        calls=[]
+        async def owner(request):
+            return SimpleNamespace(user_id=1,owner_console=True) if request.headers.get("Owner")=="yes" else None
+        class Provider:
+            async def generate(self, case_id):
+                calls.append(case_id)
+                return PNG,"image/png",8_000
+        app=web.Application()
+        setup_media_pilot(app,db=db(tmp_path),owner_session=owner,
+            same_origin=lambda r:r.headers.get("X-Velia-Request")=="1",provider=Provider())
+        async with TestClient(TestServer(app)) as client:
+            for path in ("/media-lab",PATH):
+                assert (await client.get(path)).status==404
+            assert (await client.post(PATH,json={"case_id":"pimage-product"})).status==404
+            headers={"Owner":"yes","X-Velia-Request":"1"}
+            assert (await client.get("/media-lab",headers=headers)).status==200
+            assert (await client.get(PATH,headers=headers)).status==200
+            assert (await client.post(PATH,headers={"Owner":"yes"},json={"case_id":"pimage-product"})).status==403
+            assert (await client.post(PATH,headers=headers,json={"case_id":"pimage-product","prompt":"custom"})).status==400
+            assert not calls
+            response=await client.post(PATH,headers=headers,json={"case_id":"pimage-product"})
+            assert response.status==200 and await response.read()==PNG
+            assert (await client.post(PATH,headers=headers,json={"case_id":"pimage-product"})).status==409
+            result=await (await client.get(PATH,headers=headers)).json()
+            assert result["jobs"][0]["actual"]==8000 and result["reserved"]==30000
+            assert calls==["pimage-product"]
+    asyncio.run(run())
+
+def test_fixed_provider_payloads_and_credentials():
+    class Response:
+        status=200;content_length=None
+        def __init__(self,body):
+            self.body=body;self.content=self
+        async def __aenter__(self):return self
+        async def __aexit__(self,*_):pass
+        async def iter_chunked(self,_):yield self.body
+    class Client:
+        def __init__(self):self.calls=[]
+        def post(self,url,**kwargs):
+            import json
+            self.calls.append(("POST",url,kwargs))
+            if "images/generations" in url:
+                return Response(json.dumps({"data":[{"b64_json":base64.b64encode(PNG).decode()}]}).encode())
+            if "Ming-Image" in url:
+                return Response(json.dumps({"images":["data:image/png;base64,"+base64.b64encode(PNG).decode()],"inference_status":{"cost":0.01}}).encode())
+            return Response(json.dumps({"video_url":"https://api.pruna.ai/v1/predictions/delivery/test/output.mp4","inference_status":{"cost":0.10}}).encode())
+        def get(self,url,**kwargs):
+            self.calls.append(("GET",url,kwargs))
+            return Response(b"\x00\x00\x00\x18ftypisom"+b"fixture")
+    async def run():
+        client=Client();provider=DeepInfraPilot(client,"fixture-secret")
+        assert (await provider.generate("pimage-product"))[1]=="image/png"
+        assert (await provider.generate("ming-product"))[2]==10000
+        assert (await provider.generate("pvideo-nature"))[1]=="video/mp4"
+        assert client.calls[0][2]["json"]["n"]==1
+        assert client.calls[1][2]["json"]["resolution"]=="1K"
+        assert client.calls[2][2]["json"]["duration"]==5
+        assert client.calls[2][2]["json"]["save_audio"] is False
+        assert client.calls[3][2]["headers"]=={}
+        assert all(x[2]["allow_redirects"] is False for x in client.calls)
+    asyncio.run(run())

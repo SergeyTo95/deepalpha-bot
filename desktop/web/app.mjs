@@ -2125,6 +2125,7 @@ async function applyProfile(value) {
   setAgentMode(restoreAgent && !!value.browser_agent);
   $("research-link").hidden = value.owner_console !== true;
   if ($("math-lab-link")) $("math-lab-link").hidden = value.owner_console !== true;
+  if ($("media-lab-link")) $("media-lab-link").hidden = value.owner_console !== true;
   if ($("voice-lab-link")) $("voice-lab-link").hidden = value.voice_lab !== true;
   storageKey = "velia-web-chats-v1:" + value.account;
   if (changed) {
@@ -2213,6 +2214,7 @@ function applyGuest(value) {
   webPush.disable().catch(()=>{});
   $("research-link").hidden = true;
   if ($("math-lab-link")) $("math-lab-link").hidden = true;
+  if ($("media-lab-link")) $("media-lab-link").hidden = true;
   if ($("voice-lab-link")) $("voice-lab-link").hidden = true;
   const changed = guest?.account !== value.account || storageKey !== "velia-web-guest-v1:" + value.account;
   if(changed){features.close();features.clearMedicalData();medicalDraftMode=false;voice.stop();clearFiles();fileTools.clear();}
@@ -3632,6 +3634,7 @@ $('logout-confirm').onclick = async () => {
     profile = null;
     $("research-link").hidden = true;
   if ($("math-lab-link")) $("math-lab-link").hidden = true;
+  if ($("media-lab-link")) $("media-lab-link").hidden = true;
   if ($("voice-lab-link")) $("voice-lab-link").hidden = true;
     storageKey = null;
     chats = [];
@@ -3650,6 +3653,7 @@ $('logout-confirm').onclick = async () => {
     $("account-label").textContent = "Войти в VELIA";
     $("research-link").hidden = true;
   if ($("math-lab-link")) $("math-lab-link").hidden = true;
+  if ($("media-lab-link")) $("media-lab-link").hidden = true;
   if ($("voice-lab-link")) $("voice-lab-link").hidden = true;
     toast("Локальная история заблокирована. Не удалось подтвердить выход на сервере; повтори вход и выход при восстановлении связи.");
     render();

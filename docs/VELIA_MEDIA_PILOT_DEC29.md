@@ -1,0 +1,19 @@
+# VELIA Media Lab — closed owner qualification
+
+A fixed, owner-only comparison using the existing Web gateway and DeepInfra credential. **No new service or model call until owner clicks a test.** Ordinary public Studio remains disabled; no customer token deduction. No personal image uploads or custom prompts. No audio generation during this qualification; video is tested without music. Music is a price-only comparison pending a separate decision.
+
+- 3 matching text-to-image prompts per model (product, fictional portrait, Cyrillic typography), 1024×1024; P-Image-2 quality default and Ming 12 steps.
+- 3 matching text-to-video prompts per model (nature, product, motion), 5 s 720p; FastWan 24 fps and P-Video 24 fps, no user source, no audio.
+- Reference list-cost total: 3 × ($0.008 + $0.01 + $0.0225 + $0.10) = **$0.4215**. Price at provider may vary, check billing. Conservative total reservation $0.93 for all 12, lifetime maximum $2; database atomic reservation, one case once even on failed/ambiguous delivery; no retry or paid fallback. If provider reports cost above reservation, further dispatch disabled. Some responses, including OpenAI Images endpoint, may not report actual cost.
+- No standalone GPU, no persistent media files; results may be downloaded in the browser before leaving page. Database records only bounded metadata and pseudonymous owner hash. Owner-only HTML and API, session revalidated, POST exact same-origin, fixed prompts/case IDs, no arbitrary URLs or model identifiers, no redirects, bounded media transfer, no provider bearer to partner downloads. Malformed or undisclosed provider result fails closed. Actual provider compatibility/quality require owner live test.
+- Acceptance: correct output format, subject fidelity and geometry, exact Cyrillic label, motion stability and 5s clip, actual latency/cost, review model rights and documented provider data handling (partner models not marked ZDR). No full release just from mocked tests.
+- Music budget estimates: DeepInfra ACE-Step 1.5 XL at $0.001/s ($0.03/30s, $0.06/min, $0.18/3min); fal ACE-Step (different version) at $0.0002/s ($0.006/30s, $0.012/min, $0.036/3min); fal MiniMax Music 2.0 $0.03/generation, variable duration. Model and output rights/quality must be evaluated before offering to users; don't promise ownership or lawful reproduction of existing work. No music provider is enabled.
+
+Official model/API refs checked Dec 29:
+- https://deepinfra.com/PrunaAI/p-image-2/api
+- https://deepinfra.com/inclusionAI/Ming-Image-0.2-Design
+- https://deepinfra.com/FastVideo/FastWan2.2-TI2V-5B-FullAttn-Diffusers/api
+- https://deepinfra.com/PrunaAI/p-video
+- https://deepinfra.com/ACE-Step/acestep-v15-xl-sft
+- https://fal.ai/models/fal-ai/ace-step
+- https://fal.ai/models/fal-ai/minimax-music/v2
