@@ -129,3 +129,85 @@ def test_fixed_provider_payloads_and_credentials():
         assert client.calls[3][2]["headers"]=={}
         assert all(x[2]["allow_redirects"] is False for x in client.calls)
     asyncio.run(run())
+
+def test_studio_custom_request_and_music_bounds_preserve_pilot(tmp_path):
+    from desktop.media_pilot import studio_spec
+    from uuid import uuid4
+    store=PilotStore(db(tmp_path));store.initialize()
+    store.reserve(1,"pimage-product")
+    store.finish(1,"pimage-product","ready",8000,1)
+    photo={"request_id":str(uuid4()),"model":"pimage","prompt":"A sunny garden"}
+    spec=studio_spec(photo)
+    assert spec["prompt"]=="A sunny garden" and spec["reserve"]==30000
+    store.reserve_studio(1,spec)
+    store.finish(1,spec["id"],"ready",8000,1)
+    assert store.state(1)["reserved"]==60000
+    with pytest.raises(PilotError,match="case_already_used"):
+        store.reserve_studio(1,spec)
+    music={"request_id":str(uuid4()),"model":"music","genre":"jazz","mood":"calm","theme":"nature","duration":30,"instrumental":True}
+    track=studio_spec(music)
+    assert track["reserve"]==60000 and track["estimate"]==30000
+    assert "original" in track["prompt"] and "soft jazz" in track["prompt"]
+    for bad in [{**music,"duration":500},{**music,"duration":True},{**music,"prompt":"cover a song"},
+                {**music,"genre":"arbitrary song or artist"},{**music,"genre":[]},{**photo,"model":"invalid"},
+                {**photo,"prompt":"x"},{**photo,"request_id":"abc"},{**photo,"duration":300}]:
+        with pytest.raises(PilotError):
+            studio_spec(bad)
+    assert "Silent video" in studio_spec({**photo,"model":"pvideo"})["prompt"]
+
+def test_music_provider_original_only_and_bounded_mp3():
+    import json
+    from uuid import uuid4
+    from desktop.media_pilot import studio_spec,audio_data
+    raw=b"ID3"+b"fixture-only-not-a-real-song"
+    class Response:
+        status=200;content_length=None
+        def __init__(self,body):self.body=body;self.content=self
+        async def __aenter__(self):return self
+        async def __aexit__(self,*_):pass
+        async def iter_chunked(self,_):yield self.body
+    class Client:
+        def post(self,url,**kw):
+            assert url.endswith("/ACE-Step/acestep-v15-xl-sft")
+            p=kw["json"]
+            assert p["duration"]==30 and p["instrumental"] is True and p["lyrics"]==""
+            assert "original" in p["prompt"] and p["response_format"]=="mp3"
+            assert "input_audio" not in p and kw["allow_redirects"] is False
+            return Response(json.dumps({"audio":"data:audio/mpeg;base64,"+base64.b64encode(raw).decode(),
+                "output_format":"mp3","duration_seconds":30,"inference_status":{"cost":0.03}}).encode())
+    async def run():
+        spec=studio_spec({"request_id":str(uuid4()),"model":"music","genre":"jazz","mood":"calm","theme":"nature","duration":30,"instrumental":True})
+        assert await DeepInfraPilot(Client(),"fake-secret").generate_studio(spec)==(raw,"audio/mpeg",30000)
+    asyncio.run(run())
+    for x in ("https://evil.example/test.mp3","data:text/html;base64,PGh0bWw+",None):
+        with pytest.raises(PilotError):
+            audio_data(x)
+
+def test_studio_owner_request_and_type_contract(tmp_path):
+    from uuid import uuid4
+    async def run():
+        calls=[]
+        async def owner(request):
+            return SimpleNamespace(user_id=1,owner_console=True) if request.headers.get("Owner")=="yes" else None
+        class Provider:
+            async def generate_studio(self,spec):
+                calls.append(spec)
+                return PNG,"image/png",8_000
+        app=web.Application()
+        setup_media_pilot(app,db=db(tmp_path),owner_session=owner,same_origin=lambda r:r.headers.get("X-Velia-Request")=="1",provider=Provider())
+        async with TestClient(TestServer(app)) as client:
+            headers={"Owner":"yes","X-Velia-Request":"1"}
+            payload={"request_id":str(uuid4()),"model":"ming","prompt":"A sunny garden"}
+            assert (await client.get("/media-lab")).status==404
+            page=await (await client.get("/media-lab",headers=headers)).text()
+            assert 'role="tablist"' in page and 'Картинки' in page and 'Музыка' in page and 'Запустить 1 тест' not in page
+            assert (await client.post(PATH,json=payload)).status==404
+            assert (await client.post(PATH,json=payload,headers={"Owner":"yes"})).status==403
+            response=await client.post(PATH,json=payload,headers=headers)
+            assert response.status==200 and await response.read()==PNG
+            assert (await client.post(PATH,json=payload,headers=headers)).status==409
+            assert len(calls)==1 and calls[0]["model"]=="inclusionAI/Ming-Image-0.2-Design"
+            data=await (await client.get(PATH,headers=headers)).json()
+            assert len(data["models"])==5 and data["reserved"]==30000
+            assert "A sunny garden" not in str(data)
+    asyncio.run(run())

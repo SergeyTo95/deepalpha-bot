@@ -17,3 +17,6 @@ Official model/API refs checked Dec 29:
 - https://deepinfra.com/ACE-Step/acestep-v15-xl-sft
 - https://fal.ai/models/fal-ai/ace-step
 - https://fal.ai/models/fal-ai/minimax-music/v2
+
+## Follow-up: user-facing design
+Owner asked to test the real workflow instead of a dozen fixed cards. The Media Studio now has top tabs for images, video, music, a normal composition form and a private downloadable preview. Image/video custom prompts are length-bounded, models/output sizes are allowlisted. Music is an owner-only original composition pilot using the previously selected ACE-Step 1.5 XL, with structured genre/mood/theme, instrumental or vocals, 30/60 seconds; no external reference audio, artist/track fields or lyric reproduction. Music is charged at the documented rate of $0.03/$0.06, and reserves $0.06/$0.12. Old fixed reservations remain in the same database; new UUID reservations are atomic, (no duplicate send), aggregate lifetime budget unchanged $2. Provider API media parsing and visual flow tested with synthetic fixtures; production model quality and actual output format still must be verified by owner.

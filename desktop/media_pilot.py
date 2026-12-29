@@ -1,4 +1,4 @@
-"""Owner-only fixed-cost media qualification. Never accepts arbitrary prompts or model IDs."""
+"""Owner-only Media Studio; bounded model allowlist and shared durable pilot budget."""
 import asyncio
 import base64
 import binascii
@@ -20,6 +20,7 @@ PATH = "/web-api/v1/media-pilot"
 LIMIT = 2_000_000  # USD micro-units, lifetime pilot (not reset on redeploy).
 MAX_IMAGE = 8 * 1024 * 1024
 MAX_VIDEO = 24 * 1024 * 1024
+MAX_AUDIO = 6 * 1024 * 1024
 MAX_JSON = 12 * 1024 * 1024
 HEADERS = {"Cache-Control": "private, no-store", "X-Content-Type-Options": "nosniff",
            "Referrer-Policy": "no-referrer", "X-Robots-Tag": "noindex, nofollow"}
@@ -51,6 +52,51 @@ class PilotError(Exception):
         self.code, self.status, self.cost = code, status, None
 
 
+MUSIC_MODEL = "ACE-Step/acestep-v15-xl-sft"
+# Fixed arrangement choices rather than reference tracks, artist/song names or copied lyrics.
+MUSIC_GENRES = {"pop":"modern pop", "ambient":"ambient", "electronic":"melodic electronic",
+                "cinematic":"cinematic orchestral", "acoustic":"acoustic folk", "jazz":"soft jazz",
+                "rock":"melodic rock", "lofi":"lo-fi beats"}
+MUSIC_MOODS = {"calm":"calm and warm", "uplifting":"uplifting and hopeful",
+               "energetic":"energetic and bright", "dreamy":"dreamy and atmospheric",
+               "dramatic":"dramatic and expansive", "melancholic":"gentle and reflective"}
+MUSIC_THEMES = {"journey":"a new journey", "nature":"the beauty of nature", "hope":"hope and new beginnings",
+                "work":"focus and creativity", "night":"a quiet night", "none":"no lyrical theme"}
+
+
+def studio_spec(data):
+    if not isinstance(data,dict) or not isinstance(data.get("request_id"),str) or not re.fullmatch(
+            r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}",data["request_id"]):
+        raise PilotError("invalid_request_id")
+    rid="studio-"+data["request_id"]
+    key=data.get("model")
+    if not isinstance(key,str):
+        raise PilotError("invalid_model")
+    if key=="music":
+        if set(data)!={"request_id","model","genre","mood","theme","duration","instrumental"}:
+            raise PilotError("invalid_music_settings")
+        secs=data["duration"]
+        if type(secs) is not int or secs not in (30,60) or type(data["instrumental"]) is not bool:
+            raise PilotError("invalid_music_settings")
+        genre,mood,theme=(data[x] for x in ("genre","mood","theme"))
+        if not all(isinstance(x,str) for x in (genre,mood,theme)) or genre not in MUSIC_GENRES or mood not in MUSIC_MOODS or theme not in MUSIC_THEMES:
+            raise PilotError("invalid_music_settings")
+        prompt=f"Create an original {MUSIC_GENRES[genre]} composition, {MUSIC_MOODS[mood]}. Theme: {MUSIC_THEMES[theme]}. Use newly composed melodies and arrangement, no reproduction of existing songs, hooks or artists."
+        return {"id":rid,"key":key,"model":MUSIC_MODEL,"kind":"music","estimate":secs*1000,
+                "reserve":secs*2000,"prompt":prompt,"duration":secs,"instrumental":data["instrumental"]}
+    if key not in MODELS or set(data)!={"request_id","model","prompt"}:
+        raise PilotError("invalid_model")
+    prompt=data["prompt"]
+    if not isinstance(prompt,str) or not 5<=len(prompt.strip())<=800 or any(ord(c)<32 and c not in "\n\t" for c in prompt):
+        raise PilotError("invalid_prompt")
+    model,kind,estimate,reserve=MODELS[key]
+    if kind=="video":
+        prompt=prompt.strip()+" Silent video; no music or dialogue."
+    return {"id":rid,"key":key,"model":model,"kind":kind,"estimate":estimate,
+            "reserve":reserve,"prompt":prompt.strip()}
+
+
+
 class PilotStore:
     def __init__(self, db, clock=time.time):
         self.db, self.clock = db, clock
@@ -67,6 +113,14 @@ class PilotStore:
         if case_id not in CASES:
             raise PilotError("invalid_case")
         _, _, _, _, units, _ = CASES[case_id]
+        self._reserve(user,case_id,units)
+
+    def reserve_studio(self,user,spec):
+        self._reserve(user,spec["id"],spec["reserve"])
+
+    def _reserve(self,user,case_id,units):
+        if not isinstance(units,int) or not 0<units<=LIMIT:
+            raise PilotError("invalid_budget")
         with closing(self.db.connect()) as conn, closing(conn.cursor()) as cur:
             if self.db.sqlite_path is not None:
                 cur.execute("BEGIN IMMEDIATE")
@@ -174,12 +228,35 @@ def safe_video_url(value):
     raise PilotError("invalid_video_url",502)
 
 
+def audio_data(value):
+    # Only inline base64 MP3 accepted; unknown URL/stream responses fail closed.
+    if not isinstance(value,str):
+        raise PilotError("invalid_music_result",502)
+    if value.startswith("data:"):
+        prefix,sep,value=value.partition(",")
+        if not sep or prefix not in ("data:audio/mpeg;base64","data:audio/mp3;base64"):
+            raise PilotError("invalid_music_result",502)
+    if len(value)>MAX_AUDIO*4//3+4:
+        raise PilotError("output_too_large",502)
+    try:
+        raw=base64.b64decode(value,validate=True)
+    except (ValueError,binascii.Error):
+        raise PilotError("invalid_music_result",502)
+    if len(raw)<16 or len(raw)>MAX_AUDIO or not (raw.startswith(b"ID3") or (raw[0]==255 and raw[1]&224==224)):
+        raise PilotError("invalid_music_result",502)
+    return raw
+
+
 class DeepInfraPilot:
     def __init__(self, client, key):
         self.client, self.key = client, key
 
     async def generate(self, case_id):
-        key,model,kind,_,_,prompt=CASES[case_id]
+        key,model,kind,estimate,reserve,prompt=CASES[case_id]
+        return await self.generate_studio({"key":key,"model":model,"kind":kind,"estimate":estimate,"reserve":reserve,"prompt":prompt})
+
+    async def generate_studio(self,spec):
+        key,model,kind,prompt=(spec[x] for x in ("key","model","kind","prompt"))
         if key=="pimage":
             # Exact public OpenAI Images example; no editing/extra references or arbitrary options.
             path="/v1/openai/images/generations"
@@ -187,7 +264,9 @@ class DeepInfraPilot:
         else:
             path="/v1/inference/"+model
             payload={"prompt":prompt}
-            if key=="ming":
+            if key=="music":
+                payload.update(duration=spec["duration"],think=True,instrumental=spec["instrumental"],response_format="mp3",lyrics="")
+            elif key=="ming":
                 payload.update(aspect_ratio="1:1",resolution="1K",num_inference_steps=12,guidance_scale=1.0,seed=42)
             elif key=="fastwan":
                 payload.update(seconds=5,resolution="720p",orientation="landscape",seed=42)
@@ -200,7 +279,7 @@ class DeepInfraPilot:
             raise PilotError("invalid_provider_response",502)
         cost=actual_cost(output)
         try:
-            if cost is not None and cost > CASES[case_id][4]:
+            if cost is not None and cost > spec["reserve"]:
                 raise PilotError("provider_price_exceeded",502)
             if kind=="image":
                 if key=="pimage":
@@ -213,6 +292,13 @@ class DeepInfraPilot:
                     value=rows[0] if isinstance(rows,list) and len(rows)==1 else None
                 raw,mime=image_data(value)
                 return raw,mime,cost
+            if kind=="music":
+                seconds=output.get("duration_seconds")
+                if type(seconds) not in (int,float) or not 0<seconds<=spec["duration"]+2 or output.get("output_format")!="mp3":
+                    raise PilotError("invalid_music_result",502)
+                value=output.get("audio")
+                raw=audio_data(value)
+                return raw,"audio/mpeg",cost
             url=safe_video_url(output.get("video_url"))
             headers={"Authorization":"Bearer "+self.key} if urlsplit(url).hostname=="api.deepinfra.com" else {}
             async with self.client.get(url,headers=headers,allow_redirects=False) as response:
@@ -230,20 +316,8 @@ class DeepInfraPilot:
 
 
 def page(nonce):
-    return """<!doctype html><html lang="ru"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>VELIA Media Lab</title><style>body{font:15px system-ui;background:#11151e;color:#eef1f7;margin:auto;max-width:1050px;padding:18px}a{color:#a4d2ff}h1{font-size:26px}header,section,article{border:1px solid #343d4a;background:#191f2a;padding:15px;border-radius:14px;margin-bottom:14px}small,p{color:#bac5d7}button{background:#334568;border:0;border-radius:9px;padding:11px;color:#fff;font:inherit;cursor:pointer}button:disabled{opacity:.45;cursor:default}.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,300px),1fr));gap:12px}img,video{max-width:100%;border-radius:10px;display:block;margin:10px 0}output{display:block;margin:10px 0}b{color:#b9e4cf}</style>
-<a href="/">← Велия</a><h1>VELIA Media Lab</h1><header>Закрытый тест · только владелец<p>12 фиксированных тестов. Лимит резервов $2; не повторяем запросы даже при ошибках. Цены ориентировочные; лимит резервов приложения не заменяет лимит платежей у провайдера. Фактическую стоимость показывает API, если вернул её. Никаких личных фотографий, произвольных промптов или фоновых генераций. Сохраняй результаты до обновления страницы.</p><output id="status" role="status">Загрузка…</output></header>
-<section><h2>Фото и видео: сравнение на одинаковых заданиях</h2><div class="grid" id="cases"></div></section>
-<section><h2>Музыка — расчёт, без генерации</h2><p>ACE-Step 1.5 XL: $0.001/сек, 30 сек = $0.03, 60 сек = $0.06, 180 сек = $0.18. У fal ACE-Step — $0.0002/сек, другие версия и условия. MiniMax Music 2.0 через fal — $0.03 за генерацию, длительность может отличаться. Качество не проверено. Для запуска музыки потребуется отдельная квалификация прав и тарифа.</p></section>
-<script nonce="NONCE">
-const api='/web-api/v1/media-pilot',status=document.getElementById('status'),root=document.getElementById('cases'),cards=new Map();let busy=false,ready=false,closed=false,rows={};
-const el=(tag,text)=>{const n=document.createElement(tag);if(text!==undefined)n.textContent=text;return n};
-const usd=n=>'$'+(n/1000000).toFixed(4);
-function controls(){for(const [id,c] of cards){const j=rows[id];c.button.disabled=busy||!ready||closed||Boolean(j);c.info.textContent=j?j.state+' · резерв '+usd(j.reserved)+(j.actual===null?' · факт неизвестен':' · API '+usd(j.actual))+(j.elapsed_ms===null?'':' · '+(j.elapsed_ms/1000).toFixed(1)+' с')+(j.error?' · '+j.error:''):'Оценка '+usd(c.data.estimate)+' · резерв '+usd(c.data.reserve);}}
-async function refresh(){const r=await fetch(api,{cache:'no-store'});if(!r.ok)throw Error('Нет доступа или хранилище недоступно');const d=await r.json();ready=d.available===true;closed=d.budget_closed===true;rows=Object.fromEntries(d.jobs.map(j=>[j.id,j]));status.textContent='Зарезервировано '+usd(d.reserved)+' из '+usd(d.limit)+(ready?'':' · API/хранилище недоступно')+(closed?' · бюджет закрыт':'');for(const t of d.cases){if(cards.has(t.id))continue;const card=el('article'),title=el('h3',t.model),desc=el('p',t.prompt),info=el('output'),button=el('button','Запустить 1 тест'),result=el('div');card.append(title,desc,info,button,result);root.append(card);cards.set(t.id,{button,info,result,data:t});button.onclick=()=>run(t.id)}controls();}
-async function run(id){if(busy||!ready||closed||rows[id])return;busy=true;controls();status.textContent='Генерация…';const c=cards.get(id);try{const r=await fetch(api,{method:'POST',headers:{'Content-Type':'application/json','X-Velia-Request':'1'},body:JSON.stringify({case_id:id})});if(!r.ok){const e=await r.json().catch(()=>({}));throw Error(e.error||'Запрос не завершён')}const blob=await r.blob();const type=blob.type;if(!['image/png','image/jpeg','image/webp','video/mp4'].includes(type))throw Error('Неизвестный формат');const url=URL.createObjectURL(blob),m=el(type==='video/mp4'?'video':'img');m.src=url;if(type==='video/mp4'){m.controls=true;m.playsInline=true;m.muted=true;}else m.alt='Результат теста';const a=el('a','Скачать результат');a.href=url;a.download=id+'.'+(type==='video/mp4'?'mp4':type.split('/')[1]);c.result.replaceChildren(m,a);}catch(e){c.result.textContent=e.message;}finally{busy=false;try{await refresh()}catch(e){ready=false;status.textContent=e.message;controls()}}}
-refresh().catch(e=>{status.textContent=e.message;ready=false;controls()});
-</script></html>""".replace("NONCE",nonce)
+    from pathlib import Path
+    return (Path(__file__).parent/"web"/"media-studio-owner.html").read_text(encoding="utf-8").replace("__VELIA_NONCE__",nonce)
 
 
 def setup_media_pilot(app, *, db, owner_session, same_origin, provider=None):
@@ -291,21 +365,28 @@ def setup_media_pilot(app, *, db, owner_session, same_origin, provider=None):
                 raise PilotError("storage_unavailable",503)
             if request.method=="GET":
                 result=await asyncio.to_thread(store.state,s.user_id)
-                result.update(available=provider is not None,cases=[{"id":i,"model":m,"kind":k,"estimate":e,"reserve":r,"prompt":p}
-                    for i,(_,m,k,e,r,p) in CASES.items()])
+                result.update(available=provider is not None,models=[{"id":i,"kind":k,"estimate":e,"reserve":r}
+                    for i,(_,k,e,r) in MODELS.items()]+[{"id":"music","kind":"music","estimate":30000,"reserve":60000}],
+                    music_durations=[30,60])
                 return web.json_response(result,headers=HEADERS)
             if not same_origin(request):
                 raise PilotError("invalid_origin",403)
             if provider is None:
                 raise PilotError("provider_unavailable",503)
-            data=await request.clone(client_max_size=1024).json()
-            if not isinstance(data,dict) or set(data)!={"case_id"} or not isinstance(data["case_id"],str) or data["case_id"] not in CASES:
-                raise PilotError("invalid_case")
-            case_id=data["case_id"]
-            await asyncio.to_thread(store.reserve,s.user_id,case_id)
+            data=await request.clone(client_max_size=8000).json()
+            legacy=isinstance(data,dict) and set(data)=={"case_id"}
+            if legacy:
+                if not isinstance(data["case_id"],str) or data["case_id"] not in CASES:
+                    raise PilotError("invalid_case")
+                case_id=data["case_id"]
+                await asyncio.to_thread(store.reserve,s.user_id,case_id)
+            else:
+                spec=studio_spec(data)
+                case_id=spec["id"]
+                await asyncio.to_thread(store.reserve_studio,s.user_id,spec)
             start=time.monotonic();state="uncertain";cost=None;error="request_interrupted"
             try:
-                raw,mime,cost=await asyncio.wait_for(provider.generate(case_id),210)
+                raw,mime,cost=await asyncio.wait_for(provider.generate(case_id) if legacy else provider.generate_studio(spec),210)
                 state="ready";error=None
                 return web.Response(body=raw,content_type=mime,headers=HEADERS)
             except PilotError as exc:
