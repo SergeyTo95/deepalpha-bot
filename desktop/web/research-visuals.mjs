@@ -23,10 +23,21 @@ function ids(text,sources){
  const valid=new Set(sources.map(s=>s.id));
  return [...new Set(Array.from(String(text||'').matchAll(/\[(\d{1,2})\]/gu),m=>Number(m[1])).filter(n=>valid.has(n)))];
 }
-const stripRefs=s=>clean(String(s||'').replace(/\[\d{1,2}\]/gu,''),180);
+// Unlike titles of external sources, findings and values must never be
+// shortened before rendering: a qualifier at the end can reverse a claim.
+function completeText(value,max=360){
+ if(typeof value!=='string')return '';
+ const text=value.replace(/\s+/gu,' ').trim();
+ return text.length<=max&&!/[\u0000-\u001f\u007f\u202a-\u202e\u2066-\u2069]/u.test(text)?text:'';
+}
+const stripRefs=(s,max=360)=>completeText(String(s||'').replace(/\[\d{1,2}\]/gu,''),max);
 function numeric(text){
- const raw=stripRefs(text).trim().replace(',','.');
- if(!/^[+-]?\d{1,12}(?:\.\d{1,6})?%?$/u.test(raw))return null;
+ const original=stripRefs(text,32);
+ // Without authoritative number locale, a single separator followed by
+ // three digits can mean either a decimal or a thousands separator.
+ if(/^[+-]?(?!0[.,])\d{1,3}[.,]\d{3}%?$/u.test(original))return null;
+ const raw=original.replace(',','.');
+ if(!/^[+-]?\d{1,12}(?:\.\d{1,6})?%?$/u.test(raw)||raw.replace(/[^\d]/gu,'').replace(/^0+/u,'').length>15)return null;
  const value=Number(raw.replace('%',''));
  return Number.isFinite(value)&&Math.abs(value)<=1e12?{value,suffix:raw.endsWith('%')?'%':''}:null;
 }
@@ -36,10 +47,10 @@ export function citedTableFigure(rows,sources){
  if(!Array.isArray(rows)||rows.length<3||rows.length>9||!Array.isArray(rows[0])||rows[0].length<2||rows[0].length>8)return null;
  const headers=rows[0],body=rows.slice(1);
  if(body.some(r=>!Array.isArray(r)||r.length!==headers.length))return null;
- const labels=body.map(r=>stripRefs(r[0]));
+ const labels=body.map(r=>stripRefs(r[0],100));
  if(labels.some(l=>!l)||new Set(labels).size!==labels.length)return null;
  for(let c=1;c<headers.length;c++){
-  const name=stripRefs(headers[c]);
+  const name=stripRefs(headers[c],100);
   if(!name||/^(?:источники?|ссылки?|sources?|references?|kaynak)$/iu.test(name))continue;
   const values=body.map(r=>numeric(r[c]));
   if(values.some(v=>!v)||values.some(v=>v.suffix!==values[0].suffix)||new Set(values.map(v=>v.value)).size<2)continue;
@@ -61,10 +72,12 @@ export function chatResearchFigures({prompt='',answer='',sources:raw=[],tables=[
  // This is an evidence-link diagram, not a claim of causation or agreement.
  const rows=[];
  let inCode=false;
- for(const line of String(answer).slice(0,24000).split(/\r?\n/u)){
+ if(String(answer).length>24000)return [];
+ for(const line of String(answer).split(/\r?\n/u)){
   if(/^\s*```/u.test(line)){inCode=!inCode;continue;}
   if(inCode||/^\s*[|#]/u.test(line))continue;
   const refs=ids(line,sources),label=stripRefs(line.replace(/^\s*(?:[-*•]|\d+[.)])\s+/u,'').replace(/\*\*/gu,''));
+  if(refs.length&&!label)return []; // suppress instead of cropping a cited finding
   if(refs.length&&label.length>=20&&!rows.some(r=>r.label===label))rows.push({label,refs});
   if(rows.length===4)break;
  }
@@ -86,7 +99,11 @@ export function reportResearchFigures(view){
  for(const claim of (view.checkable||[]).slice(0,8)){
   if(!Array.isArray(claim.refs))continue;
   const refs=[...new Set(claim.refs.filter(r=>typeof r.quote==='string'&&r.quote.trim()).map(r=>sources.find(s=>s.url===url(r.source?.url))?.id).filter(Boolean))];
-  if(clean(claim.statement)&&refs.length&&refs.length<=6)rows.push({label:clean(claim.statement),refs});
+  if(refs.length&&refs.length<=6){
+   const label=completeText(claim.statement);
+   if(!label)continue;
+   rows.push({label,refs});
+  }
   if(rows.length===4)break;
  }
  if(rows.length>=2)result.push({type:'evidence',rows,basis:'report',sources});
@@ -94,10 +111,29 @@ export function reportResearchFigures(view){
 }
 export function briefResearchFigures(brief){
  const sources=sourceList(brief?.sources);
- const rows=(brief?.claims||[]).slice(0,4).map(c=>({label:clean(c.text),refs:[...new Set((c.refs||[]).map(r=>sources.find(s=>s.url===url(r.url))?.id).filter(Boolean))]})).filter(r=>r.label&&r.refs.length);
+ const rows=(brief?.claims||[]).slice(0,4).map(c=>({label:completeText(c.text),refs:[...new Set((c.refs||[]).map(r=>sources.find(s=>s.url===url(r.url))?.id).filter(Boolean))]})).filter(r=>r.label&&r.refs.length);
  return rows.length>=2?[{type:'evidence',rows,sources,basis:'report'}]:[];
 }
-const copy={ru:{evidence:'Связь выводов с источниками',years:'Источники по годам публикации',answer:'Числа из ответа, независимо не проверены. Сверьте значения и контекст с источниками.',report:'Связи с цитатами, не доказательство причинности или истинности.',yearNote:'Число приложенных источников с известным годом. Не оценка качества или всей литературы.',sources:'Источники',claim:'Вывод',error:'Не удалось сохранить изображение.',print:'Печать / PDF'},en:{evidence:'Findings and their sources',years:'Sources by publication year',answer:'Answer values, not independently verified. Check values and context against original sources.',report:'Citation links, not proof of causation or correctness.',yearNote:'Attached sources with known publication year. Not a measure of quality or all literature.',sources:'Sources',claim:'Finding',error:'Unable to export image.',print:'Print / PDF'},tr:{evidence:'Bulgular ve kaynakları',years:'Yayın yılına göre kaynaklar',answer:'Yanıttaki sayılar ve bağlantılar. Değerleri özgün kaynaklardan kontrol edin.',report:'Atıf bağlantıları, nedensellik kanıtı değildir.',yearNote:'Yılı bilinen ekli kaynaklar; tüm literatür veya kalite ölçümü değildir.',sources:'Kaynaklar',claim:'Bulgu',error:'Görsel kaydedilemedi.',print:'Yazdır / PDF'}};
+const copy={ru:{evidence:'Связь отдельных выводов с источниками',years:'Источники по годам публикации',answer:'Числа из ответа, независимо не проверены. Сверьте значения и контекст с источниками.',report:'Связи с цитатами, не доказательство причинности или истинности.',yearNote:'Число приложенных источников с известным годом. Не оценка качества или всей литературы.',sources:'Источники',claim:'Вывод',error:'Не удалось сохранить изображение.',print:'Печать / PDF'},en:{evidence:'Selected findings and their sources',years:'Sources by publication year',answer:'Answer values, not independently verified. Check values and context against original sources.',report:'Citation links, not proof of causation or correctness.',yearNote:'Attached sources with known publication year. Not a measure of quality or all literature.',sources:'Sources',claim:'Finding',error:'Unable to export image.',print:'Print / PDF'},tr:{evidence:'Bulgular ve kaynakları',years:'Yayın yılına göre kaynaklar',answer:'Yanıttaki sayılar ve bağlantılar. Değerleri özgün kaynaklardan kontrol edin.',report:'Atıf bağlantıları, nedensellik kanıtı değildir.',yearNote:'Yılı bilinen ekli kaynaklar; tüm literatür veya kalite ölçümü değildir.',sources:'Kaynaklar',claim:'Bulgu',error:'Görsel kaydedilemedi.',print:'Yazdır / PDF'}};
+// Complete lines, using the same browser font as SVG. Conservative fallback
+// permits DOM-only tests and still leaves room for wide glyphs. No ellipsis.
+function fullLines(doc,text,width,size,weight=400){
+ let ctx;
+ try{ctx=doc.createElement('canvas').getContext('2d');if(ctx)ctx.font=weight+' '+size+'px Arial, sans-serif';}catch{}
+ const fits=s=>ctx?ctx.measureText(s).width<=width:Array.from(s).length*size<=width;
+ const lines=[];let line='';
+ for(const word of String(text).split(/\s+/u)){
+  if(line&&fits(line+' '+word)){line+=' '+word;continue;}
+  if(line){lines.push(line);line='';}
+  if(fits(word)){line=word;continue;}
+  for(const ch of Array.from(word)){
+   if(line&&!fits(line+ch)){lines.push(line);line='';}
+   line+=ch;
+  }
+ }
+ if(line)lines.push(line);
+ return lines;
+}
 const strings=lang=>copy[String(lang||'en').split('-')[0]]||copy.en;
 const numberFormat=(n,lang)=>new Intl.NumberFormat(lang||'en',{maximumFractionDigits:12}).format(n);
 function linesFor(text,limit=30,max=3){
@@ -119,9 +155,19 @@ function add(doc,parent,tag,attrs={},text){
 }
 export function renderResearchFigure(doc,figure,lang='en'){
  const t=strings(lang),title=figure.type==='evidence'?t.evidence:figure.basis==='years'?t.years:figure.title;
- const note=figure.basis==='years'?t.yearNote:figure.basis==='answer'?t.answer:t.report;
+ const note=figure.basis==='years'?t.yearNote:figure.type==='bar'&&figure.basis==='answer'?t.answer:t.report;
  const used=figure.sources.filter(s=>figure.rows.some(r=>r.refs.includes(s.id)));
- const w=520,top=72,rowH=figure.type==='evidence'?88:75,footer=top+figure.rows.length*rowH+12;
+ const w=520,titleLines=fullLines(doc,title,480,21,700),top=Math.max(72,titleLines.length*22+28);
+ // Compute a height for each row rather than hiding later lines. The canvas
+ // and printed/exported image therefore contain the same complete finding.
+ const layouts=figure.rows.map(r=>{
+  const bar=figure.type==='bar';
+  const labelLines=fullLines(doc,r.label,bar?146:310,bar?17:15);
+  const refLines=fullLines(doc,r.refs.map(id=>'['+id+']').join(' '),bar?323:118,bar?13:14,bar?400:700);
+  const height=bar?Math.max(75,labelLines.length*19+28,refLines.length*17+50):Math.max(88,labelLines.length*19+30,refLines.length*18+30);
+  return {labelLines,refLines,height};
+ });
+ const footer=top+layouts.reduce((sum,r)=>sum+r.height,0)+12;
  const sourceLines=used.map(s=>({title:linesFor('['+s.id+'] '+s.title,65,3),url:linesFor(s.url,72,8)}));
  const noteLines=linesFor(note,63,3);
  const h=footer+28+noteLines.length*17+sourceLines.reduce((n,s)=>n+16*(s.title.length+s.url.length)+12,0);
@@ -130,25 +176,28 @@ export function renderResearchFigure(doc,figure,lang='en'){
  add(doc,svg,'title',{},title);add(doc,svg,'desc',{},note);
  add(doc,svg,'rect',{width:w,height:h,fill:'#fff'});
  const txt=(x,y,v,attributes={})=>add(doc,svg,'text',{x,y,'font-family':'Arial, sans-serif','font-size':17,fill:'#171c24',...attributes},v);
- linesFor(title,35,2).forEach((line,i)=>txt(20,26+i*22,line,{'font-size':21,'font-weight':700}));
+ titleLines.forEach((line,i)=>txt(20,26+i*22,line,{'font-size':21,'font-weight':700}));
  if(figure.type==='bar'){
   const min=Math.min(0,...figure.rows.map(r=>r.value)),max=Math.max(0,...figure.rows.map(r=>r.value)),span=max-min||1;
   const x=v=>177+(v-min)/span*175,zero=x(0);
   add(doc,svg,'line',{x1:zero,x2:zero,y1:top-10,y2:footer-16,stroke:'#adb7c4','stroke-width':1});
+  let rowY=top;
   figure.rows.forEach((r,i)=>{
-   const y=top+i*rowH;
-   linesFor(r.label,15,2).forEach((l,j)=>txt(20,y+14+j*19,l));
+   const {labelLines,refLines,height}=layouts[i],y=rowY;rowY+=height;
+   labelLines.forEach((l,j)=>txt(20,y+14+j*19,l));
    add(doc,svg,'rect',{x:Math.min(x(r.value),zero),y:y-3,width:Math.abs(x(r.value)-zero),height:20,rx:2,fill:'#237d71'});
    txt(500,y+12,numberFormat(r.value,lang)+r.suffix,{'font-size':14,'font-weight':700,'text-anchor':'end'});
-   linesFor(r.refs.map(id=>'['+id+']').join(' '),38,2).forEach((l,j)=>txt(177,y+35+j*17,l,{'font-size':13,fill:'#596577'}));
+   refLines.forEach((l,j)=>txt(177,y+35+j*17,l,{'font-size':13,fill:'#596577'}));
   });
  }else{
+  let rowY=top;
   figure.rows.forEach((r,i)=>{
-   const y=top+i*rowH;
-   add(doc,svg,'rect',{x:20,y:y-8,width:330,height:72,rx:7,fill:'#f1f5f5',stroke:'#dbe5e5'});
-   linesFor(r.label,34,3).forEach((l,j)=>txt(30,y+12+j*19,l,{'font-size':15}));
-   add(doc,svg,'line',{x1:350,x2:375,y1:y+26,y2:y+26,stroke:'#829697','stroke-width':1.6});
-   linesFor(r.refs.map(id=>'['+id+']').join(' '),16,3).forEach((l,j)=>txt(382,y+12+j*18,l,{'font-size':14,'font-weight':700,fill:'#237d71'}));
+   const {labelLines,refLines,height}=layouts[i],y=rowY;rowY+=height;
+   add(doc,svg,'rect',{x:20,y:y-8,width:330,height:height-16,rx:7,fill:'#f1f5f5',stroke:'#dbe5e5'});
+   labelLines.forEach((l,j)=>txt(30,y+12+j*19,l,{'font-size':15}));
+   const mid=y+(height-32)/2;
+   add(doc,svg,'line',{x1:350,x2:375,y1:mid,y2:mid,stroke:'#829697','stroke-width':1.6});
+   refLines.forEach((l,j)=>txt(382,y+12+j*18,l,{'font-size':14,'font-weight':700,fill:'#237d71'}));
   });
  }
  add(doc,svg,'line',{x1:20,x2:500,y1:footer,y2:footer,stroke:'#d9e0e8'});
@@ -159,7 +208,7 @@ export function renderResearchFigure(doc,figure,lang='en'){
   s.url.forEach(line=>{txt(20,sourceY,line,{'font-size':11,fill:'#596577'});sourceY+=16;});
   sourceY+=12;
  });
- svg.querySelector('desc').textContent=note+'\n'+used.map(s=>'['+s.id+'] '+s.title+' '+s.url).join('\n');
+ svg.querySelector('desc').textContent=note+'\n'+figure.rows.map(r=>r.label+(figure.type==='bar'?': '+numberFormat(r.value,lang)+r.suffix:'')+' '+r.refs.map(id=>'['+id+']').join(' ')).join('\n')+'\n'+used.map(s=>'['+s.id+'] '+s.title+' '+s.url).join('\n');
  return {svg,used,title,note};
 }
 function download(doc,blob,name){

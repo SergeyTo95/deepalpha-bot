@@ -48,3 +48,31 @@ test('quick research brief preserves only links from its supplied source list',(
  const [map]=briefResearchFigures({sources,claims:[{text:'A finding',refs:[sources[0]]},{text:'B finding',refs:[sources[1]]},{text:'Unlinked',refs:[{url:'https://example.org/c'}]}]});
  assert.deepEqual(map.rows.map(r=>r.refs),[[1],[2]]);
 });
+
+test('do not guess decimal or thousands separators, and keep unambiguous values',()=>{
+ const input=(first,second='800')=>chatResearchFigures({prompt:'scientific studies',sources,tables:[[['Study','Participants','Source'],['A',first,'[1]'],['B',second,'[2]']]]});
+ for(const value of ['1,234','1.234','1 234','-12.345','12,345%','999999999999.123456'])assert.deepEqual(input(value),[],value);
+ assert.deepEqual(input('1234')[0].rows.map(r=>r.value),[1234,800]);
+ assert.deepEqual(input('0,123','2,5')[0].rows.map(r=>r.value),[0.123,2.5]);
+});
+
+test('full cited findings and qualifiers survive SVG rendering and accessible description',async()=>{
+ const {renderResearchFigure}=await import('../research-visuals.mjs');
+ class Element{
+  constructor(tag){this.tag=tag;this.children=[];this.attrs={};this.textContent='';}
+  setAttribute(k,v){this.attrs[k]=v;}
+  append(e){this.children.push(e);}
+  querySelector(tag){return this.children.find(e=>e.tag===tag);}
+ }
+ const doc={createElementNS:(_ns,tag)=>new Element(tag)};
+ const claim='The intervention lowered costs in the short follow-up period in a preliminary uncontrolled analysis, but the controlled comparison did not confirm this.';
+ const second='The second study had a considerably smaller sample and did not reproduce the observed effect.';
+ const [map]=chatResearchFigures({prompt:'scientific studies',sources,answer:claim+' [1]\n'+second+' [2]'});
+ assert.equal(map.rows[0].label,claim);
+ const {svg}=renderResearchFigure(doc,map,'en');
+ assert(svg.querySelector('desc').textContent.includes(claim));
+ const findingLines=svg.children.filter(e=>e.tag==='text'&&e.attrs.x==='30').map(e=>e.textContent).join(' ');
+ assert.equal(findingLines,claim+' '+second);
+ assert(!findingLines.includes('…'));
+ assert.deepEqual(chatResearchFigures({prompt:'scientific studies',sources,answer:'Long finding '+ 'x'.repeat(361)+' [1]\n'+second+' [2]'}),[]);
+});
