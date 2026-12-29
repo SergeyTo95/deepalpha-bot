@@ -663,7 +663,7 @@ def setup_web_routes(app, *, origin, upstream, authenticate, allowed, valid_sess
         "velia-mascot.mjs", "velia-ribbon-shape.mjs", "velia-pet.mjs", "velia-pet-costumes.mjs",
         "file-compare.mjs", "file-compare-evidence.mjs",
         "secretary-drafts.mjs", "secretary-draft-flow.mjs", "secretary-draft-card.mjs",
-        "researcher-intent.mjs", "researcher-brief.mjs", "project-coordinator.mjs", "velia-team.mjs", "voice-speakers.mjs",
+        "researcher-intent.mjs", "researcher-brief.mjs", "research-visuals.mjs", "project-coordinator.mjs", "velia-team.mjs", "voice-speakers.mjs",
     }
 
     async def company_visual_asset(request):

@@ -1,3 +1,4 @@
+import {chatResearchFigures,mountResearchVisuals,textOnlyResearch,wantsResearchVisuals} from './research-visuals.mjs';
 import {MAX_CHILDREN,NEW_CHILD_LIMIT,roomMode,eligibleFamily,familyRoot,childChats,organizeChats,applyCloudBranches,localFamilyContext} from './chat-rooms.mjs';
 import {applyLocale,guestLocale,mountLocalePicker,sectionLabel,uiText,uiLocale,normalizeLocale} from './site-locale.mjs';
 import {splitChatReaction,attachChatQuote,asksForChatReaction} from './chat-messenger.mjs';
@@ -1297,7 +1298,7 @@ function messageNode(message, index) {
       setTimeout(()=>target.classList.remove('message-quote-target'),1800);
     }});
   }
-  if(message.researcherResult)mountResearchBrief(content,message.researcherResult);
+  if(message.researcherResult)mountResearchBrief(content,message.researcherResult,{prompt:turns.slice(0,index).findLast(m=>m.role==='user')?.content,language:uiLocale()});
   if(message.coordinatorView&&!message.pending&&profile){
     const chat=current(),owner=profile.account;
     const active=()=>!busy&&profile?.account===owner&&current()===chat&&chat?.messages.includes(message);
@@ -1308,7 +1309,16 @@ function messageNode(message, index) {
   }
   if(message.role==="assistant"&&!message.pending&&!message.fileCompareTurn&&!message.secretaryTurn&&!message.researcherTurn&&!message.coordinatorTurn&&!message.speakerTranscript){
     const controller=new AbortController();mapViews.push(controller);
-    mountGenUI(content,message.content,{signal:controller.signal});
+    const prompt=turns.slice(0,index).findLast(m=>m.role==='user')?.content||'';
+    const searchSources=safeSearch(message.search).sources;
+    const researchTurn=wantsResearchVisuals(prompt)&&searchSources.length>0;
+    const onlyText=textOnlyResearch(prompt);
+    mountGenUI(content,message.content,{signal:controller.signal,tableCharts:!researchTurn&&!onlyText});
+    if(researchTurn&&!message.failed&&!message.stopped&&!message.agent&&!message.voiceTurn){
+      const tables=Array.from(content.querySelectorAll('table')).slice(0,3).map(table=>Array.from(table.rows).map(row=>Array.from(row.cells).map(cell=>cell.textContent)));
+      const figures=chatResearchFigures({prompt,answer:message.content,sources:searchSources,tables});
+      mountResearchVisuals(content,figures,{language:uiLocale()});
+    }
   }
   if(message.role==='assistant'&&!message.pending&&!message.failed&&profile&&message.googleDrivePreview){
     const {jpeg,name}=message.googleDrivePreview;
@@ -1316,7 +1326,7 @@ function messageNode(message, index) {
       const img=document.createElement('img');img.src='data:image/jpeg;base64,'+jpeg;img.alt=String(name||'Фото Google Drive').slice(0,200);img.style.maxWidth='100%';img.style.maxHeight='360px';img.style.objectFit='contain';article.append(img);
     }
   }
-  if(message.role==="assistant"&&!message.pending&&!message.fileCompareTurn&&!message.secretaryTurn&&!message.researcherTurn&&!message.coordinatorTurn&&!message.speakerTranscript)mountDiagramButtons(content,fileTools.downloadText);
+  if(message.role==="assistant"&&!message.pending&&!message.fileCompareTurn&&!message.secretaryTurn&&!message.researcherTurn&&!message.coordinatorTurn&&!message.speakerTranscript&&!textOnlyResearch(turns.slice(0,index).findLast(m=>m.role==='user')?.content))mountDiagramButtons(content,fileTools.downloadText);
   if(message.secretaryDraft&&!message.pending&&!message.failed&&profile){
     const owner=profile.account,chat=current();
     mountSecretaryDraft(article,{draft:message.secretaryDraft,owner,notebook,

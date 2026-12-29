@@ -1,3 +1,4 @@
+import {mountResearchVisuals,briefResearchFigures,textOnlyResearch} from './research-visuals.mjs';
 const labels=Object.freeze({supported:'Несколько источников',reported:'Сообщает один источник',disputed:'Источники расходятся'});
 const errors=Object.freeze({
  researcher_public_topic_required:'Перефразируй как открытый вопрос без личных данных, ссылок и вложений.',
@@ -46,7 +47,7 @@ export function exportResearchBrief(value){
  return text+(questions.length?'\n\nОткрытые вопросы:\n'+questions.join('\n'):'')+'\n\n'+summary;
 }
 
-export function mountResearchBrief(root,value){
+export function mountResearchBrief(root,value,{prompt='',language='ru'}={}){
  const {claims,questions,sources}=readResearchBrief(value),doc=root.ownerDocument;
  const el=(tag,text,cls)=>{const n=doc.createElement(tag);if(text!==undefined)n.textContent=text;if(cls)n.className=cls;return n;};
  const block=el('section',undefined,'researcher-brief');
@@ -70,5 +71,6 @@ export function mountResearchBrief(root,value){
   block.append(el('p',empty));
   if(sources.length){const list=el('ul');for(const source of sources){const li=el('li');li.append(link(source));list.append(li);}block.append(el('h4','Найденные ссылки, не подтверждение'),list);}
  }
+ if(!textOnlyResearch(prompt))mountResearchVisuals(block,briefResearchFigures({sources,claims}),{language});
  block.append(el('p',summary,'field-hint'));root.append(block);
 }

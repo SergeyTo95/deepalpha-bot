@@ -184,6 +184,16 @@ def augmented_question(question, result, *, marker=MARKER):
         "Числовые рекомендации допустимы только если видны в подходящем отрывке: "
         "сохраняй единицы и период, не подменяй фунты килограммами. Если подтверждения "
         "нет, дай полезные шаги без придуманной цифры. Пиши естественно и грамотно.")
+    # The browser can render cited numerical rows locally. Ask for a simple
+    # table only when the existing research question benefits from comparison.
+    # Do not request extra model calls, HTML, charts, or unsupported quantities.
+    if (re.search(r"исследован|научн|мета.?анализ|статистик|график|диаграмм|research|studies|scientific|meta.analysis|statistics|chart|diagram|araştırma|bilimsel|grafik|étude|recherche|studien|forschung|investigaci[oó]n|estudios|ricerca|pesquisa|研究|科学|연구|بحث علمي|досліджен", question, re.I)
+            and not re.search(r"только\s+текст|без\s+(?:график|схем|диаграмм|визуализац|иллюстрац)|text[- ]only|plain text only|(?:no|without)\s+(?:charts?|diagrams?|visuals?|illustrations?)|sadece\s+metin|grafik\s+olmasın|solo\s+texto|sin\s+(?:gráficos|diagramas)|texte\s+uniquement|sans\s+(?:graphique|diagramme)|nur\s+text|ohne\s+(?:grafiken|diagramme)|仅文本|只要文字|不要图表", question, re.I)):
+        lines.append("Если сравнение сопоставимых числовых данных действительно полезно, "
+                     "помести только числа из доступных источников в короткую Markdown-таблицу "
+                     "с единицей в заголовке и отдельным столбцом Source/Источники ([1], [2]). "
+                     "Не добавляй таблицу без сопоставимых данных; не превращай даты, цитаты или "
+                     "оценки качества в измерения. Сохрани условия исследования и ограничения.")
     if result.get("source_scope") == "official_health":
         lines.append("Дай общие практические шаги по основной задаче. "
             "Отдельно обозначь, какие личные условия пользователь сообщил, и "

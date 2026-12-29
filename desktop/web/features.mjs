@@ -1,3 +1,4 @@
+import {mountResearchVisuals,reportResearchFigures,textOnlyResearch} from './research-visuals.mjs';
 import {mountDietPlanner} from './diet-planner.mjs';
 import {personalSchedulePayload,scheduledReview,calendarScheduleSpec,calendarScheduleLabel} from './autoloop.mjs';
 import {mountMedicalConsult,formatMedicalRows} from './medical-consult.mjs';
@@ -274,6 +275,7 @@ export function renderResearchReport(item) {
     }
   }
   box.append(why);
+  if(!textOnlyResearch(view.goal))mountResearchVisuals(box,reportResearchFigures(view),{language:uiLocale()});
   const details=node('details',undefined,'research-details');
   details.append(node('summary',ru?'Ограничения и подробности':'Limitations and details'));
   for(const [title,value] of [[ru?'Ограничения':'Limitations',view.limitations],[ru?'Открытые вопросы':'Open questions',view.questions],[ru?'Границы выводов':'Evidence boundary',view.boundary]]){details.append(node('h4',title),display(value));}

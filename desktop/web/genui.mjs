@@ -147,9 +147,10 @@ function nutritionNode(spec,lang,signal){
  }
  return root;
 }
-export function mountGenUI(content,raw,{signal}={}){
+export function mountGenUI(content,raw,{signal,tableCharts=true}={}){
  const {text,spec}=splitGenUI(raw);const lang=locale(text);
  if(spec){content.append(nutritionNode(spec,lang,signal));return;}
+ if(!tableCharts)return;
  // Generic, local visualizations from already rendered numerical Markdown tables.
  // Original table remains visible; no fabricated numbers or claims of verification.
  for(const table of Array.from(content.querySelectorAll('table')).slice(0,2)){

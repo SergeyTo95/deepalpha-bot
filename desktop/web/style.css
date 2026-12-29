@@ -2887,3 +2887,21 @@ dialog::backdrop {
 .velia-mascot[data-pet-tone=violet] .velia-ribbon-shape{filter:hue-rotate(70deg)}
 .velia-mascot[data-pet-costume=forest-princess][data-pet-tone=original] .velia-ribbon-shape{filter:hue-rotate(310deg) saturate(1.05)}
 .velia-mascot[data-pet-costume]:not([data-pet-costume=classic]) .velia-pet-accessory{left:18%;top:auto;bottom:5%}
+
+/* Research illustrations are generated locally from bounded, cited data. */
+.research-visual{margin:1rem 0;max-width:100%;min-width:0;overflow:hidden;border:1px solid var(--line,#38434f);border-radius:12px;padding:10px}
+.research-visual-image{background:#fff;overflow:hidden;border-radius:8px}
+.research-visual-image svg{display:block;margin:auto;width:100%;max-width:520px;height:auto}
+.research-visual figcaption{font-size:.82rem;color:var(--muted,#8893a3);margin:.65rem 0}
+.research-visual-sources{font-size:.82rem;overflow-wrap:anywhere;margin:.4rem 0;padding-inline-start:1.4rem}
+.research-visual-controls{display:flex;flex-wrap:wrap;gap:.4rem;align-items:center;margin-top:.6rem}
+.research-visual-controls button{border:1px solid var(--line,#46525f);border-radius:7px;padding:.4rem .7rem;color:var(--text,#eef1f4);background:transparent;cursor:pointer}
+.research-print-layer{display:none}
+@media print{
+ body.research-printing>*:not(.research-print-layer){display:none!important}
+ body.research-printing{background:#fff!important;color:#111!important;overflow:visible!important;height:auto!important}
+ body.research-printing .research-print-layer{display:block!important;position:static!important;color:#111;background:#fff;padding:10mm}
+ body.research-printing .research-print-layer svg{width:100%;max-width:100%;height:auto}
+ body.research-printing .research-print-layer a{color:#111;text-decoration:underline}
+ body.research-printing .research-print-layer a::after{content:" (" attr(href) ")"}
+}
