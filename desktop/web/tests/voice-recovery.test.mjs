@@ -4,9 +4,9 @@ import {setupVoice} from '../voice.mjs';
 import {readCompletion} from '../core.mjs';
 const flush=()=>new Promise(resolve=>setImmediate(resolve));
 
-function fixture(t,{responder,speech=false,remote=false,signature=false,remoteProblem=()=>null,recognition='standard',recording=false,smart=false,smartPreference=null,model='VELIA FLASH',contextualHints=false,delayMicReady=false,interrupt=()=>{},busy=()=>false}={}) {
+function fixture(t,{responder,speech=false,remote=false,signature=false,remoteProblem=()=>null,recognition='standard',recording=false,smart=false,smartPreference=null,model='VELIA FLASH',contextualHints=false,delayMicReady=false,interrupt=()=>{},busy=()=>false,local=false,localManual=false,localFailure=false,draftOnly=false}={}) {
  t.mock.timers.enable({apis:['setTimeout']});
- const recognizers=[],sent=[],events=[],spoken=[],preparations=[],media=[],sockets=[],httpSpeech=[],recorders=[],tracks=[],transcriptions=[],turnWorkers=[],worklets=[],signatureRequests=[];let completion;
+ const drafts=[],localCalls=[],recognizers=[],sent=[],events=[],spoken=[],preparations=[],media=[],sockets=[],httpSpeech=[],recorders=[],tracks=[],transcriptions=[],turnWorkers=[],worklets=[],signatureRequests=[];let completion;
  class Element {
   constructor(tag){this.tag=tag;this.children=[];this.dataset={};this.listeners={};this.isConnected=true;}
   append(...nodes){this.children.push(...nodes);}
@@ -75,19 +75,22 @@ function fixture(t,{responder,speech=false,remote=false,signature=false,remotePr
   close(){return Promise.resolve();}
  }
  const globals={window:{...(recognition==='webkit'?{webkitSpeechRecognition:Recognition}:recognition==='standard'?{SpeechRecognition:Recognition}:{}),...(speech?{speechSynthesis:synth}:{})},document:doc,
-  ...(recording?{MediaRecorder:Recorder}:{}),...(smart?{Worker:TurnWorker,AudioWorkletNode:Worklet,AudioContext:Context}:{}),
+  ...(recording?{MediaRecorder:Recorder}:{}),...(smart?{Worker:TurnWorker,AudioWorkletNode:Worklet,AudioContext:Context,OfflineAudioContext:Context}:{}),
   ...(remote?{Audio,WebSocket:Socket,location:{href:'https://velia.example/'}}:{}),
   SpeechSynthesisUtterance:class {constructor(text){this.text=text;}},
-  navigator:{language:'ru-RU',...(recording?{mediaDevices:{getUserMedia:async()=>{const track={stopped:false,stop(){this.stopped=true;}};tracks.push(track);return {getTracks:()=>[track]};}}}:{})},localStorage:{getItem:key=>smart&&key==='velia-smart-pauses'?smartPreference:signature?({'velia-voice-mode':'manual','velia-voice-uri':'voxcpm2:velia-signature-01'}[key]||null):remote&&speech?({'velia-voice-mode':'manual','velia-voice-uri':'edge:ru-RU-SvetlanaNeural'}[key]||null):null},
+  navigator:{language:'ru-RU',...(recording?{mediaDevices:{getUserMedia:async()=>{const track={stopped:false,stop(){this.stopped=true;}};tracks.push(track);return {getTracks:()=>[track]};}}}:{})},localStorage:{getItem:key=>local&&key==='velia-tinyasr-local-v1'?'1':localManual&&key==='velia-tinyasr-manual-v1'?'1':smart&&key==='velia-smart-pauses'?smartPreference:signature?({'velia-voice-mode':'manual','velia-voice-uri':'voxcpm2:velia-signature-01'}[key]||null):remote&&speech?({'velia-voice-mode':'manual','velia-voice-uri':'edge:ru-RU-SvetlanaNeural'}[key]||null):null},
   fetch:async(url,options)=>{if(signature&&url.endsWith('/voice-lab/preview')){signatureRequests.push(JSON.parse(options.body));return {ok:true,json:async()=>({id:String(signatureRequests.length),state:'done',stream_pcm:false})};}if(signature&&url.includes('/voice-lab/audio?'))return {ok:true,blob:async()=>new Blob(['audio'],{type:'audio/wav'})};if(url.includes('/transcribe?')){transcriptions.push(options);return {ok:true,json:async()=>({text:'Не отправляй 125 рублей'})};}if(url.endsWith('/events'))events.push(JSON.parse(options.body));if(url.endsWith('/prepare'))preparations.push(JSON.parse(options.body));if(url.includes('/speech')){httpSpeech.push(url);throw Error('unexpected HTTP speech');}return {ok:true,json:async()=>remote?{voices:[{voiceURI:signature?'voxcpm2:velia-signature-01':'edge:ru-RU-SvetlanaNeural',lang:'ru-RU',name:'Светлана'}],channel:true}:{voices:[],transcription:recording,turn_preview:smart}};}};
  if(contextualHints)globals.window.SpeechRecognitionPhrase=class{constructor(phrase,boost){this.phrase=phrase;this.boost=boost;}};
  const previous=new Map();
  for(const [key,value] of Object.entries(globals)){previous.set(key,Object.getOwnPropertyDescriptor(globalThis,key));Object.defineProperty(globalThis,key,{configurable:true,writable:true,value});}
- const voice=setupVoice({send:text=>{sent.push(text);return completion=responder?responder(voice):Promise.resolve(voice.complete(''));},busy,interrupt,toast(){},accountLanguage:()=> 'ru',modelName:()=>model});
+ const voice=setupVoice({send:text=>{sent.push(text);return completion=responder?responder(voice):Promise.resolve(voice.complete(''));},busy,interrupt,toast(){},accountLanguage:()=> 'ru',modelName:()=>model,
+  localPilot:()=>local,insertDraft:text=>drafts.push(text),
+  localTranscribe:async(blob,options)=>{localCalls.push({blob,options});if(localFailure)throw Error('local_unavailable');return {text:'Локальная реплика'};}});
+
  t.after(()=>{voice.stop();for(const [key,descriptor] of previous){if(descriptor)Object.defineProperty(globalThis,key,descriptor);else delete globalThis[key];}});
- voice.open();
+ voice.open({draftOnly});
  const action=className=>body.children[0].children.find(n=>n.className==='voice-call-actions').children.find(n=>n.className===className);
- return {voice,recognizers,sent,events,spoken,preparations,media,sockets,httpSpeech,recorders,tracks,transcriptions,turnWorkers,worklets,signatureRequests,
+ return {voice,drafts,localCalls,recognizers,sent,events,spoken,preparations,media,sockets,httpSpeech,recorders,tracks,transcriptions,turnWorkers,worklets,signatureRequests,
   transcript:()=>body.children[0].children.find(n=>n.className==='voice-transcript'),
   record:()=>action('voice-record'),
   settings:()=>body.children[0].children.find(n=>n.className==='voice-call-settings'),
@@ -569,4 +572,44 @@ test('settings stay folded and first cloud disclosure is conditional on the acti
  assert.equal(s.notice().hidden,true);
  assert.equal(s.record().hidden,true);
  assert.equal(s.recognizers.length,1);
+});
+
+test('TinyASR automatic mode uses local endpoint without record button or browser/ cloud ASR',async t=>{
+ const s=fixture(t,{smart:true,recording:true,local:true,speech:true,responder:async voice=>{voice.complete('Ответ.');}});
+ await flush();assert.equal(s.recognizers.length,0);assert.equal(s.recorders.length,1);assert.equal(s.record().hidden,true);assert.equal(s.notice().hidden,true);
+ const worker=s.turnWorkers[0],turn=worker.sent.find(x=>x.type==='start').turn;
+ s.worklets[0].port.onmessage({data:new Float32Array(512)});
+ worker.onmessage({data:{type:'endpoint',turn,seq:1,quiet_ms:800}});
+ await flush();assert.equal(s.localCalls.length,1);assert.deepEqual(s.sent,['Локальная реплика']);assert.equal(s.transcriptions.length,0);
+ assert.equal(s.record().hidden,true);assert.equal(s.tracks[0].enabled,false);
+ s.spoken[0].onend();s.tick(1);await flush();assert.equal(s.recorders.length,2);assert.equal(s.record().hidden,true);
+});
+test('TinyASR automatic agent dictation inserts draft without sending',async t=>{
+ const s=fixture(t,{smart:true,recording:true,local:true,draftOnly:true});
+ await flush();assert.equal(s.record().hidden,true);
+ const worker=s.turnWorkers[0],turn=worker.sent.find(x=>x.type==='start').turn;
+ s.worklets[0].port.onmessage({data:new Float32Array(512)});
+ worker.onmessage({data:{type:'endpoint',turn,seq:1,quiet_ms:800}});
+ await flush();assert.deepEqual(s.drafts,['Локальная реплика']);assert.deepEqual(s.sent,[]);assert.equal(s.transcriptions.length,0);assert.equal(s.tracks[0].stopped,true);
+});
+test('TinyASR endpoint failure requires explicit manual or reconnect, never silently cloud',async t=>{
+ const s=fixture(t,{smart:true,recording:true,local:true});
+ await flush();assert.equal(s.recorders.length,1);
+ s.turnWorkers[0].onerror();await flush();
+ assert.equal(s.record().hidden,true);assert.equal(s.recognizers.length,0);assert.equal(s.transcriptions.length,0);assert.equal(s.localCalls.length,0);assert.equal(s.tracks[0].stopped,true);
+ assert.match(s.status(),/Автопаузы недоступны/);
+});
+test('TinyASR recognition failure does not expose manual buttons or start cloud recognition',async t=>{
+ const s=fixture(t,{smart:true,recording:true,local:true,localFailure:true});
+ await flush();
+ const worker=s.turnWorkers[0],turn=worker.sent.find(x=>x.type==='start').turn;
+ s.worklets[0].port.onmessage({data:new Float32Array(512)});
+ worker.onmessage({data:{type:'endpoint',turn,seq:1,quiet_ms:800}});
+ await flush();assert.equal(s.localCalls.length,1);assert.equal(s.record().hidden,true);assert.equal(s.recognizers.length,0);assert.equal(s.transcriptions.length,0);
+ assert.match(s.status(),/Локальное распознавание недоступно/);
+});
+test('explicit TinyASR manual reserve keeps record available and stays local',async t=>{
+ const s=fixture(t,{smart:true,recording:true,local:true,localManual:true,draftOnly:true});
+ await flush();assert.equal(s.record().hidden,false);assert.equal(s.recorders.length,0);assert.equal(s.turnWorkers.length,0);
+ s.record().onclick();await flush();s.record().onclick();await flush();assert.deepEqual(s.drafts,['Локальная реплика']);assert.equal(s.transcriptions.length,0);
 });
