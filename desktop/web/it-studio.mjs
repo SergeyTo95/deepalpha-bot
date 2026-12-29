@@ -4,12 +4,13 @@ import {mountScreenshotDraft} from './it-screenshot-draft.mjs';
 import {mountStudioPreview} from './it-studio-preview.mjs';
 import {mountStudioTeam} from './it-studio-team.mjs';
 import {mountDiffCompare} from './it-diff-compare.mjs';
+import {mountPublication} from './it-publication.mjs';
 /** Studio composes existing repository tools. No new runner, credentials, or background jobs. */
 const text = {
  ru: {pick:'Репозиторий', empty:'Добавь репозиторий, которому ты разрешил доступ в GitHub.', choose:'Выбери репозиторий',
    loading:'Загружаю…', reload:'Обновить репозитории', flow:'Задачи → тесты → ревью → решение о слиянии.',
    permissions:'Открытие студии не меняет код, не запускает агентов и не публикует изменения.',
-   branch:'Ветка', noBranch:'Ветка не выбрана', work:'Задачи', team:'ИИ-команда', preview:'Предпросмотр', tests:'Тесты', review:'Ревью PR', readiness:'Готово к слиянию?', compare:'Сравнение изменений', shell:'Cloud Shell',
+   branch:'Ветка', noBranch:'Ветка не выбрана', work:'Задачи', team:'ИИ-команда', preview:'Предпросмотр', publication:'Публикация', tests:'Тесты', review:'Ревью PR', readiness:'Готово к слиянию?', compare:'Сравнение изменений', shell:'Cloud Shell',
    loadError:'Не удалось загрузить раздел. Проверь подключение и повтори.', retry:'Повторить',
    roleHelp:'Это шаблоны задач для текущего агента. Они не запускают отдельные модели.',
    roleTitle:'Подготовить задачу по роли', role:'Роль', goal:'Что должно измениться', criteria:'Как проверить результат',
@@ -19,7 +20,7 @@ const text = {
  en: {pick:'Repository',empty:'Add a repository you have authorized in GitHub.',choose:'Select a repository',
    loading:'Loading…',reload:'Refresh repositories',flow:'Tasks → tests → review → merge decision.',
    permissions:'Opening the studio does not change code, start agents, or publish updates.',
-   branch:'Branch',noBranch:'No branch selected',work:'Tasks',team:'AI team',preview:'Preview',tests:'Tests',review:'PR review',readiness:'Ready to merge?',compare:'Compare changes',shell:'Cloud Shell',
+   branch:'Branch',noBranch:'No branch selected',work:'Tasks',team:'AI team',preview:'Preview',publication:'Publish',tests:'Tests',review:'PR review',readiness:'Ready to merge?',compare:'Compare changes',shell:'Cloud Shell',
    loadError:'Could not load this section. Check the connection and retry.',retry:'Retry',
    roleHelp:'These are task templates for the current agent. They do not start separate models.',
    roleTitle:'Draft a task by role',role:'Role',goal:'What should change',criteria:'How to verify the result',
@@ -57,7 +58,7 @@ export function visibleStudioTools(p,reviewEnabled){
  if(!/^[a-zA-Z0-9_.-]+\/[a-zA-Z0-9_.-]+$/u.test(p?.repository_full_name||''))return result;
  result.push('tests');
  if(reviewEnabled===true)result.push('review');
- result.push('readiness','compare','team','preview');
+ result.push('readiness','compare','team','preview','publication');
  if(p.private===false)result.push('shell');
  return result;
 }
@@ -116,6 +117,10 @@ export async function mountItStudio(root,{element,button,signal,request,mountGit
  junit.append(element('summary',locale==='ru'?'Локальные тесты · JUnit':'Local tests · JUnit'),junitBody);
  mountLocalJunit(junitBody,{element,button,locale,signal});
  intro.append(junit);
+ const publish=element('details',undefined,'feature-advanced'),publishBody=element('div');
+ publish.append(element('summary',locale==='ru'?'Создать сайт или приложение':'Create a website or app'),publishBody);
+ publish.addEventListener('toggle',()=>{if(publish.open&&!publishBody.childNodes.length&&!signal.aborted)mountPublication(publishBody,{element,button,locale,signal});});
+ intro.append(publish);
  chooser.append(label,status,button(t.reload,()=>load()));
  root.replaceChildren(intro,chooser,tools);
  let projects=[],review=false,activeId='',wantId=String(selectedId??''),activeController=null,loadStamp=0;
@@ -176,6 +181,7 @@ export async function mountItStudio(root,{element,button,signal,request,mountGit
     if(entry.key==='compare')mountDiffCompare(entry.region,{element,button,locale});
     else if(entry.key==='readiness')await mountMergeReadiness(entry.region,{project:p,element,button,locale,request,signal:privateSignal,reviewEnabled:review});
     else if(entry.key==='preview')mountStudioPreview(entry.region,{element,button,locale,signal:privateSignal});
+    else if(entry.key==='publication')mountPublication(entry.region,{element,button,locale,signal:privateSignal,project:p});
     else if(entry.key==='team')mountStudioTeam(entry.region,{element,button,locale,request,signal:privateSignal,projectId:id});
     else await handlers[entry.key](entry.region,p,privateSignal);
    }
