@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {recordingType,createVoiceCapture} from '../voice-capture.mjs';
-function fixture(t,{type='audio/mp4',pendingPermission=false,pendingUpload=false}={}) {
+function fixture(t,{type='audio/mp4',pendingPermission=false,pendingUpload=false,localTranscribe=null}={}) {
  t.mock.timers.enable({apis:['setTimeout']});
  const ready=[],errors=[],requests=[],recorders=[],tracks=[],constraints=[];let grant,reply;
  const stream=()=>{const track={stopped:false,stop(){this.stopped=true;}};tracks.push(track);return {getTracks:()=>[track]};};
@@ -11,7 +11,7 @@ function fixture(t,{type='audio/mp4',pendingPermission=false,pendingUpload=false
   start(){this.state='recording';}
   stop(){this.state='inactive';this.ondataavailable?.({data:new Blob(['audio'],{type:this.mimeType})});this.onstop?.();}
  }
- const capture=createVoiceCapture({ready:text=>ready.push(text),error:code=>errors.push(code),Recorder,
+ const capture=createVoiceCapture({ready:text=>ready.push(text),error:code=>errors.push(code),Recorder,localTranscribe,
   devices:{getUserMedia:async options=>{constraints.push(options);return pendingPermission?new Promise(resolve=>{grant=()=>resolve(stream());}):stream();}},
   send:async(url,options)=>{requests.push({url,...options});return pendingUpload?new Promise(resolve=>{reply=()=>resolve({ok:true,json:async()=>({text:'поздний ответ'})});}):{ok:true,json:async()=>({text:'Нет, 125,5 рублей'})};}});
  t.after(()=>capture.cancel());
@@ -49,4 +49,20 @@ test('oversized audio is discarded before upload',async t=>{
 test('permission denial reports a useful error without falling into an automatic retry loop',async()=>{
  const errors=[];const capture=createVoiceCapture({ready(){},error:code=>errors.push(code),devices:{getUserMedia:async()=>{throw Object.assign(Error(),{name:'NotAllowedError'});}}});
  await capture.start('ru');assert.deepEqual(errors,['permission']);assert.equal(capture.recording,false);
+});
+
+test('local capture processes a complete blob without invoking the cloud endpoint',async t=>{
+ const seen=[];const s=fixture(t,{localTranscribe:async(blob,options)=>{seen.push({blob,...options});return {text:'Локальный текст'};}});
+ await s.capture.start('ru-RU',{local:true});s.capture.finish();await new Promise(resolve=>queueMicrotask(resolve));
+ assert.equal(seen.length,1);assert.equal(seen[0].language,'ru-RU');assert.deepEqual(s.ready,['Локальный текст']);assert.deepEqual(s.requests,[]);
+});
+test('local recognition failure never retries with cloud',async t=>{
+ const s=fixture(t,{localTranscribe:async()=>{throw Error('local_unavailable');}});
+ await s.capture.start('ru',{local:true});s.capture.finish();await new Promise(resolve=>queueMicrotask(resolve));
+ assert.deepEqual(s.errors,['local_unavailable']);assert.deepEqual(s.requests,[]);assert.deepEqual(s.ready,[]);
+});
+test('muting aborts an in-flight local recognition and blocks late text',async t=>{
+ let finish,signal;const s=fixture(t,{localTranscribe:async(blob,options)=>{signal=options.signal;return new Promise(r=>finish=r);}});
+ await s.capture.start('en',{local:true});s.capture.finish();s.capture.cancel();finish({text:'late'});await new Promise(resolve=>queueMicrotask(resolve));
+ assert.ok(signal.aborted);assert.deepEqual(s.ready,[]);assert.deepEqual(s.requests,[]);
 });

@@ -9,12 +9,12 @@ export function canRecord() {
  return !!(globalThis.MediaRecorder&&globalThis.navigator?.mediaDevices?.getUserMedia);
 }
 export function createVoiceCapture({ready,error,changed=()=>{},observe=()=>{},streamOpened=()=>{},streamClosed=()=>{},devices=globalThis.navigator?.mediaDevices,
- Recorder=globalThis.MediaRecorder,send=globalThis.fetch,setTimer=setTimeout,clearTimer=clearTimeout}) {
+ Recorder=globalThis.MediaRecorder,send=globalThis.fetch,localTranscribe=null,setTimer=setTimeout,clearTimer=clearTimeout}) {
  let serial=0,stream=null,recorder=null,upload=null,timer=null,recording=false;
  function release(keep=false){clearTimer(timer);timer=null;if(stream){streamClosed();const tracks=stream.getTracks();if(keep&&tracks.length&&tracks.every(track=>track.readyState!=='ended')){tracks.forEach(track=>{track.enabled=false;});}else{tracks.forEach(track=>track.stop());stream=null;}}}
  function reset(keep=false){serial++;upload?.abort();upload=null;const old=recorder;recorder=null;recording=false;if(old?.state==='recording')old.stop();release(keep);changed(false);}
  function cancel(){reset(false);}
- async function start(language,{reuse=false}={}) {
+ async function start(language,{reuse=false,local=false}={}) {
   reset(reuse);const turn=serial;let chunks=[],size=0;
   try{
    const captured=stream||await devices.getUserMedia({audio:{echoCancellation:true,noiseSuppression:true,autoGainControl:true},video:false});
@@ -34,11 +34,17 @@ export function createVoiceCapture({ready,error,changed=()=>{},observe=()=>{},st
     recorder=null;recording=false;release(reuse);changed(false);
     if(!size){error('empty');return;}
     const controller=new AbortController();upload=controller;
-    timer=setTimer(()=>controller.abort(),20000);
+    timer=setTimer(()=>controller.abort(),local?65000:20000);
     try{
      const blob=new Blob(chunks,{type:current.mimeType||type});chunks=[];
      // The optional observer does not delay or change the existing upload.
      void Promise.resolve().then(()=>{if(turn===serial)return observe(blob);}).catch(()=>{});
+     if(local){
+      if(!localTranscribe)throw Error('local_unavailable');
+      const result=await localTranscribe(blob,{language,signal:controller.signal});
+      if(turn===serial)ready(String(result.text||''));
+      return;
+     }
      const response=await send('/web-api/v1/voice/transcribe?language='+encodeURIComponent(language.split('-')[0]),
       {method:'POST',credentials:'same-origin',headers:{'X-Velia-Request':'1','Content-Type':blob.type},body:blob,signal:controller.signal});
      if(!response.ok)throw Error(response.status===429?'limit':response.status===503?'unavailable':'transcribe');

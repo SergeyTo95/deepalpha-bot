@@ -1,3 +1,4 @@
+import {tinyAsrSupported,tinyAsrPreferred,setTinyAsrPreferred,tinyAsrError,TINYASR_NOTICE,transcribeTinyAudio,tinyLanguage} from './tinyasr-local.mjs';
 import {signaturePCMChannel} from './signature-pcm-channel.mjs';
 import {canStreamAudio,attachAudioStream,trackPlaybackStatus,createPreparedAudioPlayer,createAdaptivePCMPlayer,createSignatureContext,signatureContextRunning} from './speech-audio.mjs';
 import {createSpeechChannel,prefetchDepth} from './voice-channel.mjs';
@@ -205,9 +206,11 @@ export function voiceMascotPhase(phase,{dialogOpen=false,active=false,muted=fals
   return phase==='paused'||phase==='error'?phase:'idle';
 }
 
-export function setupVoice({send, busy, toast, onPresentation=()=>{}, mountPortrait=()=>{}, interrupt = () => {}, modelName = () => 'VELIA FLASH', accountLanguage = () => '', voiceReplyPrice = () => null}) {
+export function setupVoice({send, busy, toast, onPresentation=()=>{}, mountPortrait=()=>{}, interrupt = () => {}, modelName = () => 'VELIA FLASH', accountLanguage = () => '', voiceReplyPrice = () => null, insertDraft=()=>{}, localPilot=()=>false}) {
   const Recognition = window.SpeechRecognition || window.webkitSpeechRecognition;
   const synth = window.speechSynthesis;
+  const localInput=()=>localPilot()&&tinyAsrPreferred();
+  let draftOnly=false;
   let recognition = null, active = false, pending = false, epoch = 0, timer = null, speechEpoch = 0, recognitionFailures = 0, micMuted=false;
   let speechTimer = null, currentUtterance = null, deferredAnswer = null, waitingTimer = null, cancelRecognitionTurn=()=>{}, speechPaused = false, resumeWhenVisible=false;
   let catalogLoaded=false,catalogRequest=null,signatureOnly=false,signatureReady=false,remoteVoices=[],remoteAudio=null,remoteAbort=null,remoteURL=null,remoteStream=null,releasePlaybackStatus=null;
@@ -267,11 +270,11 @@ export function setupVoice({send, busy, toast, onPresentation=()=>{}, mountPortr
   const dialog = node('dialog', '', 'voice-dialog'); dialog.setAttribute('aria-labelledby','voice-title');
   const title = node('h2', 'Разговор с Велией'); title.id='voice-title';
   const modelLabel = node('p', '', 'voice-model');
-  const show = () => { syncLanguage(); if(effectiveURI()===SIGNATURE_VOICE){preparedPlayer.warm();warmSignature();} unlockSignature(); const fee=voiceReplyPrice();modelLabel.textContent = modelName()+((fee==='0.10'||fee==='0.20')?(document.documentElement.lang.startsWith('ru')?' · '+fee+' токена за ответ':' · '+fee+' credits / reply'):''); loadCatalog(); if(!dialog.open){setCallSettings(false);dialog.showModal();}if(!active)begin(); };
+  const show = (options={}) => { draftOnly=options.draftOnly===true;syncLanguage(); if(!(draftOnly&&localInput())){if(effectiveURI()===SIGNATURE_VOICE){preparedPlayer.warm();warmSignature();} unlockSignature();} const fee=voiceReplyPrice();modelLabel.textContent = modelName()+((fee==='0.10'||fee==='0.20')?(document.documentElement.lang.startsWith('ru')?' · '+fee+' токена за ответ':' · '+fee+' credits / reply'):''); loadCatalog(); if(!dialog.open){setCallSettings(false);dialog.showModal();}if(!active)begin(); };
   const state = node('p', 'Подключаю микрофон…', 'voice-status'); state.setAttribute('role','status');
   let cloudNoticeSeen=false;
   try{cloudNoticeSeen=localStorage.getItem('velia-call-cloud-notice')==='1';}catch{}
-  const cloudDisclosure='Умные паузы и ручная запись отправляют готовую реплику в облако для распознавания.';
+  const cloudDisclosure='В облачном режиме умные паузы и ручная запись отправляют готовую реплику для распознавания.';
   const callNotice=node('div','','voice-first-notice');callNotice.hidden=true;
   const dismissNotice=node('button','Понятно');
   function markNoticeSeen(){cloudNoticeSeen=true;callNotice.hidden=true;try{localStorage.setItem('velia-call-cloud-notice','1');}catch{}}
@@ -304,9 +307,10 @@ export function setupVoice({send, busy, toast, onPresentation=()=>{}, mountPortr
   const nativeInput=node('button','Автоматическое распознавание','voice-native');nativeInput.hidden=true;
   nativeInput.onclick=()=>{if(pending||currentUtterance)return;const muted=micMuted;stop();recordingMode=false;if(dialog.open)begin(true,muted);};
   const capture=createVoiceCapture({
+    localTranscribe:(blob,{language,signal})=>transcribeTinyAudio(blob,{language,signal,onProgress:(stage)=>{if(active&&!micMuted&&captureBusy)status(stage==='loading'?'Загружаю локальную модель…':'Распознаю на устройстве…','thinking');}}),
     streamOpened:stream=>smart?.attach(stream),
     streamClosed:()=>smart?.detach(),
-    changed:recording=>{syncInputControls();if(recording&&active&&!micMuted)status(smart?'Слушаю тебя…':'Говори. Нажми «Отправить реплику», когда закончишь.','listening');},
+    changed:recording=>{syncInputControls();if(recording&&active&&!micMuted)status(smart?'Слушаю тебя…':localInput()&&draftOnly?'Говори. Нажми «Вставить в сообщение», когда закончишь.':'Говори. Нажми «Отправить реплику», когда закончишь.','listening');},
     ready:text=>{
       captureBusy=false;const at=recordingStopAt;recordingStopAt=null;
       if(!active||micMuted)return;
@@ -316,9 +320,11 @@ export function setupVoice({send, busy, toast, onPresentation=()=>{}, mountPortr
         if(smart)later(epoch,350);
         return;
       }
-      showTranscript({final:text});acceptTurn(text,epoch,at===null?null:{kind:'record_stop',at});
+      showTranscript({final:text});
+      if(draftOnly&&localInput()){endCall();dialog.close();insertDraft(text);return;}
+      acceptTurn(text,epoch,at===null?null:{kind:'record_stop',at});
     },
-    error:code=>{captureBusy=false;if(!active)return;if(smart){fallBackSmart();return;}status(({permission:'Разреши микрофон в настройках сайта.',too_long:'Запись длиннее 45 секунд. Повтори реплику короче.',too_large:'Запись слишком большая. Повтори реплику короче.',limit:'Лимит распознавания исчерпан. Попробуй позже.',empty:'Запись пуста. Повтори реплику.',timeout:'Распознавание задержалось. Повтори запись.',unavailable:'Сервис распознавания сейчас недоступен.'})[code]||'Не удалось распознать запись. Повтори реплику.','listening');}
+    error:code=>{captureBusy=false;if(!active)return;if(smart){if(localInput()){closeSmart();recordingMode=true;}else{fallBackSmart();return;}}if(localInput()&&String(code).startsWith('local_')){status(tinyAsrError(code),'listening');return;}status(({permission:'Разреши микрофон в настройках сайта.',too_long:'Запись длиннее 45 секунд. Повтори реплику короче.',too_large:'Запись слишком большая. Повтори реплику короче.',limit:'Лимит распознавания исчерпан. Попробуй позже.',empty:'Запись пуста. Повтори реплику.',timeout:'Распознавание задержалось. Повтори запись.',unavailable:'Сервис распознавания сейчас недоступен.'})[code]||'Не удалось распознать запись. Повтори реплику.','listening');}
   });
   function finishCapturedTurn(){
     if(!active||micMuted||!capture.recording)return;
@@ -330,7 +336,7 @@ export function setupVoice({send, busy, toast, onPresentation=()=>{}, mountPortr
     if(captureBusy)return;
     recordingMode=true;if(!active)begin();if(!active)return;
     clearTimeout(timer);cancelRecognitionTurn();const old=recognition;recognition=null;old?.abort();
-    showTranscript({});recordingStopAt=null;captureBusy=true;status('Подключаю микрофон…','thinking');void capture.start(language,{reuse:!!smart});
+    showTranscript({});recordingStopAt=null;captureBusy=true;status('Подключаю микрофон…','thinking');void capture.start(language,{reuse:!!smart,local:localInput()});
   };
   const resumeSpeech=node('button','Продолжить озвучку','voice-resume');resumeSpeech.hidden=true;
   resumeSpeech.onclick=()=>{if(!active||!speechPaused)return;speechPaused=false;resumeSpeech.hidden=true;unlockSignature();speechEpoch++;pumpStream();};
@@ -643,16 +649,27 @@ export function setupVoice({send, busy, toast, onPresentation=()=>{}, mountPortr
   languageSelect.value=voiceLanguage;languageSelect.onchange=()=>{voiceLanguage=canonicalLanguage(languageSelect.value);try{localStorage.setItem('velia-voice-language',voiceLanguage);}catch{}syncLanguage();};languageLabel.append(languageSelect);
   const callActions=node('div','','voice-call-actions');
   callActions.append(mute,close,interruptButton,record,resumeSpeech,reconnect);
-  callSettings.append(languageLabel,nativeInput,node('p',cloudDisclosure,'feature-notice'));
+  const localControls=new Set();
+  function localControl(){
+    const panel=node('div','','feature-form'),label=node('label','Локальное распознавание (TinyASR, бета)'),checkbox=node('input');
+    checkbox.type='checkbox';checkbox.checked=localInput();label.append(checkbox);
+    panel.hidden=!localPilot();checkbox.disabled=!localInput()&&(!tinyAsrSupported()||!canRecord());
+    panel.append(label,node('p',TINYASR_NOTICE+' При ошибке запись не отправляется в облако автоматически.','feature-notice'));
+    checkbox.onchange=()=>{const reopen=dialog.open;const selected=checkbox.checked;stop();setTinyAsrPreferred(selected);recordingMode=!Recognition;for(const c of localControls)c.checkbox.checked=localInput();if(reopen)begin();};
+    localControls.add({panel,checkbox});return panel;
+  }
+  callSettings.append(languageLabel,localControl(),nativeInput,node('p',cloudDisclosure,'feature-notice'));
   dialog.append(callSettingsButton,title,modelLabel,orb,state,transcript,callActions,callNotice,callSettings);
   document.body.append(dialog);refreshVoices();synth?.addEventListener('voiceschanged',refreshVoices);
   function syncInputControls(){
-    callNotice.hidden=cloudNoticeSeen||!active||!recordingEnabled||!recordingMode;
-    record.textContent=capture.recording?'Отправить реплику':'Записать реплику';
-    record.hidden=!active||!recordingEnabled||!recordingMode||!!smart||micMuted;
+    for(const c of localControls){if(c.panel.isConnected===false){localControls.delete(c);continue;}c.panel.hidden=!localPilot();c.checkbox.checked=localInput();c.checkbox.disabled=!localInput()&&(!tinyAsrSupported()||!canRecord());}
+    const local=localInput(),canInput=recordingEnabled||local&&tinyAsrSupported()&&canRecord();
+    callNotice.hidden=local||cloudNoticeSeen||!active||!recordingEnabled||!recordingMode;
+    record.textContent=capture.recording?(local&&draftOnly?'Вставить в сообщение':'Отправить реплику'):(local&&draftOnly?'Диктовать сообщение':'Записать реплику');
+    record.hidden=!active||!canInput||!recordingMode||!!smart||micMuted;
     record.disabled=micMuted||pending||!!currentUtterance||captureBusy&&!capture.recording;
     nativeInput.textContent=smart?'Обычное распознавание':'Автоматическое распознавание';
-    nativeInput.hidden=!Recognition||!recordingMode;
+    nativeInput.hidden=local||!Recognition||!recordingMode;
     nativeInput.disabled=pending||!!currentUtterance||captureBusy&&!capture.recording;
   }
   const status = (text, phase='idle') => {if(active&&micMuted&&phase==='listening'){text='Микрофон выключен. Нажми «Включить микрофон», чтобы продолжить.';phase='paused';}state.textContent=text;dialog.dataset.phase=phase;reconnect.hidden=active||phase!=='error';mute.hidden=!active;interruptButton.hidden=!active||!(pending||currentSpeech||currentUtterance||speechPaused);syncInputControls();
@@ -673,9 +690,9 @@ export function setupVoice({send, busy, toast, onPresentation=()=>{}, mountPortr
     if(busy()){status('Подключаю микрофон…','thinking');later(epoch,50);return;}
     if(smart){
       if(!smart.ready){status('Подключаю микрофон…','thinking');return;}
-      showTranscript({});recordingStopAt=null;captureBusy=true;status('Подключаю микрофон…','thinking');void capture.start(language,{reuse:true});return;
+      showTranscript({});recordingStopAt=null;captureBusy=true;status('Подключаю микрофон…','thinking');void capture.start(language,{reuse:true,local:localInput()});return;
     }
-    if(recordingMode){status('Нажми «Записать реплику», чтобы продолжить.','listening');return;}
+    if(recordingMode){status(localInput()?(draftOnly?'Диктовка на устройстве. Нажми «Диктовать сообщение».':'Локальное распознавание. Нажми «Записать реплику».'):'Нажми «Записать реплику», чтобы продолжить.','listening');return;}
     if(!Recognition)return;
     showTranscript({});
     const token=epoch, r=new Recognition();recognition=r;r.lang=language;r.interimResults=true;r.continuous=false;r.maxAlternatives=3;
@@ -724,11 +741,13 @@ export function setupVoice({send, busy, toast, onPresentation=()=>{}, mountPortr
       if(token!==epoch)return;
       smartStarting=false;
       if(document.hidden){resumeWhenVisible=dialog.open;return;}
-      if(!Recognition&&!recordingEnabled){
+      if(localInput()&&(!tinyAsrSupported()||!canRecord()||!tinyLanguage(language))){status(tinyAsrError(tinyLanguage(language)?'local_unavailable':'local_language'),'error');return;}
+      if(!localInput()&&!Recognition&&!recordingEnabled){
         status(canRecord()?'Запись недоступна. Воспользуйся диктовкой клавиатуры.':'В этом браузере голосовой ввод недоступен.','error');
         return;
       }
-      active=true;prepareMedia();startSignatureKeepWarm();
+      active=true;if(!draftOnly||!localInput()){prepareMedia();startSignatureKeepWarm();}
+      if(localInput()){recordingMode=true;listen();return;}
       if(!forceNative&&smartPreferred&&smartAllowed&&recordingEnabled){
         recordingMode=true;
         smart=createLiveTurnCapture({onReady:listen,onEnd:finishCapturedTurn,onFailure:fallBackSmart});
@@ -736,7 +755,7 @@ export function setupVoice({send, busy, toast, onPresentation=()=>{}, mountPortr
         smart.warm();
       }else listen();
     };
-    if(!catalogLoaded&&canRecord()&&(!Recognition||!forceNative&&smartPreferred&&liveTurnSupported())){
+    if(!localInput()&&!catalogLoaded&&canRecord()&&(!Recognition||!forceNative&&smartPreferred&&liveTurnSupported())){
       smartStarting=true;status('Подключаю голосовой разговор…','thinking');
       void loadCatalog().then(enter);
     }else enter();
@@ -835,7 +854,8 @@ export function setupVoice({send, busy, toast, onPresentation=()=>{}, mountPortr
   function failure(force=false,detail=''){clearTimeout(waitingTimer);if(pending||force){reportFlow('error');pending=false;deferredAnswer=null;speechPaused=false;resumeSpeech.hidden=true;active=false;closeSmart();speechEpoch++;cancelAudio();clearTimeout(speechTimer);currentUtterance=null;synth?.cancel();status(typeof detail==='string'&&detail.trim()?detail.slice(0,500):'Ответ не получен. Проверь диалог и повтори подключение.','error');}}
   function settings(parent){
     syncLanguage();loadCatalog();
-    parent.append(node('p','Автоматическое распознавание работает через браузер. Ручная запись до 45 секунд отправляется в облачный сервис распознавания. Онлайн-озвучивание передаёт текст ответа сервису речи.','feature-notice'));
+    parent.append(localControl());
+    parent.append(node('p','В облачном режиме автоматическое распознавание работает через браузер, а ручная запись до 45 секунд отправляется в сервис распознавания. Онлайн-озвучивание передаёт текст ответа сервису речи.','feature-notice'));
     parent.append(node('p','Язык разговора можно выбрать в настройках окна голосового общения. Чтобы получить ответ на другом языке, попроси об этом в разговоре.','feature-notice'));
     const panel=node('div','','feature-form');parent.append(panel);panel.append(voiceControl());refreshVoices();
     const smartPanel=node('div','','feature-form');smartPanel.hidden=!smartAllowed;
@@ -848,7 +868,7 @@ export function setupVoice({send, busy, toast, onPresentation=()=>{}, mountPortr
       refreshSmartSettings();
     };
     smartLabel.append(smartCheckbox);
-    smartPanel.append(smartLabel,node('p','Включены по умолчанию. Велия сама отправляет законченную реплику. Паузы определяются на устройстве, а готовая запись отправляется в облако для распознавания.','feature-notice'));
+    smartPanel.append(smartLabel,node('p','В облачном режиме включены по умолчанию. Паузы определяются на устройстве, а готовая запись отправляется в облако. Локальный пилот использует ручное завершение реплики.','feature-notice'));
     parent.append(smartPanel);smartSettings.add({panel:smartPanel,checkbox:smartCheckbox});
     const speed=node('label','Скорость речи'), select=node('select');select.setAttribute('aria-label','Скорость речи');for(const [value,name] of [[.8,'Медленнее'],[1,'Обычная'],[1.2,'Быстрее']]){const o=node('option',name);o.value=value;select.append(o);}select.value=String(rate);select.onchange=()=>{const reopen=dialog.open;stop();rate=Number(select.value);save();if(reopen)begin();};speed.append(select);if(!signatureOnly&&!catalogLoaded){void loadCatalog().then(()=>{if(!signatureOnly)panel.append(speed);});}else if(!signatureOnly)panel.append(speed);
     const test=node('button','Послушать голос');speechTests.add(test);test.disabled=!canSpeak();test.onclick=()=>speak('Привет! Я Велия. Давай обсудим твою идею.');panel.append(test);

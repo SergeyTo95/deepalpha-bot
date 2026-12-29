@@ -1,3 +1,4 @@
+import {transcribeTinyAudio,tinyAsrError,TINYASR_MEETING_CONSENT} from './tinyasr-local.mjs';
 import {readCompletion} from './core.mjs';
 import {crmRequest,crmChange} from './crm.mjs';
 
@@ -144,9 +145,16 @@ export function meetingEmail(result){
 
 export const MEETING_AUDIO_CONSENT='Подтверди, что участники встречи согласились на запись и обработку аудио Велией и её сервисом распознавания. Запись будет отправлена на распознавание; текст нужно проверить. Продолжить?';
 const AUDIO_ERRORS={meeting_consent_required:'Нужно подтверждение согласия участников на обработку аудио.',meeting_audio_too_large:'Запись должна быть не больше 15 МБ.',meeting_audio_too_long:'Запись длиннее 20 минут. Раздели её на части или прикрепи готовую расшифровку.',meeting_rate_limit:'Лимит распознавания сейчас исчерпан. Прикрепи готовую расшифровку или попробуй позже.',meeting_transcription_unavailable:'Распознавание записей сейчас недоступно. Можно прикрепить текстовую расшифровку.',meeting_invalid_audio:'Не удалось прочитать аудиозапись. Проверь файл или прикрепи готовую расшифровку.'};
-export async function transcribeMeeting(file,{signal,language='',speakers=false,consent=false}){
+export function meetingAudioConsent(local=false){return local?TINYASR_MEETING_CONSENT:MEETING_AUDIO_CONSENT;}
+export async function transcribeMeeting(file,{signal,language='',speakers=false,consent=false,local=false,onProgress}){
+
   if(consent!==true)throw Error(AUDIO_ERRORS.meeting_consent_required);
-  if(!file.type.startsWith('audio/')||file.size>15*1024*1024)throw Error(AUDIO_ERRORS.meeting_audio_too_large);
+  if((!file.type.startsWith('audio/')&&!(local&&file.type.startsWith('video/')))||file.size>15*1024*1024)throw Error(AUDIO_ERRORS.meeting_audio_too_large);
+  if(local){
+    let chosen=language;try{chosen=chosen||localStorage.getItem('velia-voice-language')||'';}catch{}
+    try{const data=await transcribeTinyAudio(file,{signal,language:chosen,maxSeconds:300,onProgress});meetingChunks(data.text);return data;}
+    catch(e){if(e.name==='AbortError')throw e;if(String(e.message).startsWith('local_'))throw Error(tinyAsrError(e.message));throw e;}
+  }
   const lang=/^[a-z]{2}$/u.test(language)?language:'';
   const params=new URLSearchParams();if(lang)params.set('language',lang);if(speakers)params.set('speakers','1');
   const response=await fetch('/web-api/v1/meetings/transcribe'+(params.size?'?'+params:''),{method:'POST',credentials:'same-origin',signal,headers:{'Content-Type':file.type,'X-Velia-Request':'1','X-Velia-Meeting-Consent':'1'},body:file});

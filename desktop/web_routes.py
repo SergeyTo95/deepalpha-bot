@@ -637,6 +637,15 @@ def setup_web_routes(app, *, origin, upstream, authenticate, allowed, valid_sess
         "voice-turn-LICENSES.txt": "text/plain",
     }
 
+    tinyasr_assets = {
+        "tinyasr-worker.mjs": "text/javascript",
+        "tinyasr-local.mjs": "text/javascript",
+        "tinyasr-LICENSES.txt": "text/plain",
+        **{"tinyasr-ded454fb-"+name: "application/wasm" for name in ("relaxed.wasm", "baseline.wasm")},
+        **{"tinyasr-ded454fb-"+name: "application/octet-stream" for name in (
+            "silero_vad.onnx.bin", "tinypar.tpar.bin", "tinylid.bin", "en-ru-uk.tzf.bin",
+            "tr-az.tzf.bin", "fr-de.tzf.bin", "en-es-it-pt.tzf.bin")},
+    }
     document_assets = {
         "document-form-engine.mjs": "text/javascript", "document-ocr-core.wasm.js": "text/javascript",
         "document-ocr-worker.js": "text/javascript", "document-form-font.ttf": "font/ttf",
@@ -723,8 +732,17 @@ def setup_web_routes(app, *, origin, upstream, authenticate, allowed, valid_sess
                 "Cache-Control": "no-store", "Referrer-Policy": "no-referrer"})
         name = {"/privacy":"privacy.html", "/terms":"terms.html", "/pricing":"pricing.html", "/content-policy":"content-policy.html", "/thanks":"thanks.html", "/check":"check.html"}.get(
             request.path, request.match_info.get("name", "index.html"))
-        if name not in {"check.html", "check-page.mjs", "project-checks.mjs", "collaboration.mjs", "company.mjs", "company-team-chat.mjs", "research-article.mjs", "medical-consult.mjs", "diet-planner.mjs", "research-readability-vendor.mjs", "research-readability-NOTICE.txt", "research-readability-LICENSE.txt", "chat-messenger.mjs", "chat-rooms.mjs", "tutor.mjs", "tutor-copy.mjs", "tutor-materials.mjs", "studio-video.mjs", "studio-image.mjs", "thanks.html", "thanks.css", "privacy.html", "terms.html", "pricing.html", "content-policy.html", "legal.css", "index.html", "site-locale.mjs", "velia-sw.js", "manifest.webmanifest", "icon-192.png", "icon-512.png", "badge-96.png", "web-push.mjs", "app.mjs", "external-models.mjs", "starter.mjs", "intelligence-home.mjs", "workbench.mjs", "artifacts.mjs", "autoloop.mjs", "core.mjs", "syntax.mjs", "syntax-vendor.mjs", "local-history.mjs", "notebook.mjs", "notebook-ui.mjs", "pulse.mjs", "pulse-ui.mjs", "pulse-agent.mjs", "place-history.mjs", "place-card.mjs", "notebook-materials.mjs", "place-agent.mjs", "map.mjs", "map-agent.mjs", "map-result.mjs", "map-routing.mjs", "route-planner.mjs", "memory.mjs", "memory-schema.mjs", "memory-ui.mjs", "mini-app-core.mjs", "mini-apps.mjs", "mini-app-ui.mjs", "game-preview.mjs", "missions.mjs", "mission-ui.mjs", "shopping-offers.mjs", "hotel-gallery.mjs", "secretary.mjs", "task-results.mjs", "client-updates.mjs", "visits.mjs", "visit-ui.mjs", "visit-agent.mjs", "leaflet-vendor.js", "leaflet-vendor.css", "leaflet-LICENSE.txt", "document-recognition-license.txt", "pr-review.mjs", "project-tools.mjs", "table-tools.mjs", "file-table-preview.mjs", "pdf-preview.mjs", "history-search.mjs", "document-tools.mjs", "document-advanced-ui.mjs", "mineru-ui.mjs", "document-pdf-form.mjs", "document-ocr.mjs", "diagram-preview.mjs", "genui-echarts.mjs", "genui-echarts-LICENSE.txt", "diagram-engine.mjs", "diagram-engine.mjs.LEGAL.txt", "diagram-LICENSE.txt", "table-worker.mjs", "table-worker.mjs.LEGAL.txt", "productivity-index.mjs", "productivity-index.mjs.LEGAL.txt", "pdf-engine.mjs", "pdf-worker.mjs", "pdf-LICENSE.txt", "productivity-LICENSES.txt", "features.mjs", "token-purchase.mjs", "subscription-plans.mjs", "sandbox-billing.mjs", "balance-overview.mjs", "figma.mjs", "connections.mjs", "travel-plugin.mjs", "connection-ui.mjs", "service-icons.mjs", "document-exports.mjs", "agentix.mjs", "agentix-catalog.mjs", "agentix-private.mjs", "agentix-developer.mjs", "agentix-teams.mjs", "agentix-lobe-LICENSE.txt", "agentix-business-builder.mjs", "work.mjs", "income-planner.mjs", "finance.mjs", "finance-center.mjs", "finance-overview.mjs", "finance.css", "finance-missions.mjs", "finance-plans.mjs", "finance-autopilot.mjs", "finance-research.mjs", "finance-terminal.mjs", "finance-trading-engine.mjs", "finance-trading-lab.mjs", "finance-paper.mjs", "crm.mjs", "meetings.mjs", "meeting-ui.mjs", "voice.mjs", "voice-channel.mjs", "voice-capture.mjs", "voice-text.mjs", "speech-audio.mjs", "background-tasks.mjs", "files.mjs", "style.css", "favicon.svg", "voice-turn-preview.mjs"} and name not in voice_turn_assets and name not in deepalpha_assets and name not in shell_assets and name not in document_assets:
+        if name not in {"check.html", "check-page.mjs", "project-checks.mjs", "collaboration.mjs", "company.mjs", "company-team-chat.mjs", "research-article.mjs", "medical-consult.mjs", "diet-planner.mjs", "research-readability-vendor.mjs", "research-readability-NOTICE.txt", "research-readability-LICENSE.txt", "chat-messenger.mjs", "chat-rooms.mjs", "tutor.mjs", "tutor-copy.mjs", "tutor-materials.mjs", "studio-video.mjs", "studio-image.mjs", "thanks.html", "thanks.css", "privacy.html", "terms.html", "pricing.html", "content-policy.html", "legal.css", "index.html", "site-locale.mjs", "velia-sw.js", "manifest.webmanifest", "icon-192.png", "icon-512.png", "badge-96.png", "web-push.mjs", "app.mjs", "external-models.mjs", "starter.mjs", "intelligence-home.mjs", "workbench.mjs", "artifacts.mjs", "autoloop.mjs", "core.mjs", "syntax.mjs", "syntax-vendor.mjs", "local-history.mjs", "notebook.mjs", "notebook-ui.mjs", "pulse.mjs", "pulse-ui.mjs", "pulse-agent.mjs", "place-history.mjs", "place-card.mjs", "notebook-materials.mjs", "place-agent.mjs", "map.mjs", "map-agent.mjs", "map-result.mjs", "map-routing.mjs", "route-planner.mjs", "memory.mjs", "memory-schema.mjs", "memory-ui.mjs", "mini-app-core.mjs", "mini-apps.mjs", "mini-app-ui.mjs", "game-preview.mjs", "missions.mjs", "mission-ui.mjs", "shopping-offers.mjs", "hotel-gallery.mjs", "secretary.mjs", "task-results.mjs", "client-updates.mjs", "visits.mjs", "visit-ui.mjs", "visit-agent.mjs", "leaflet-vendor.js", "leaflet-vendor.css", "leaflet-LICENSE.txt", "document-recognition-license.txt", "pr-review.mjs", "project-tools.mjs", "table-tools.mjs", "file-table-preview.mjs", "pdf-preview.mjs", "history-search.mjs", "document-tools.mjs", "document-advanced-ui.mjs", "mineru-ui.mjs", "document-pdf-form.mjs", "document-ocr.mjs", "diagram-preview.mjs", "genui-echarts.mjs", "genui-echarts-LICENSE.txt", "diagram-engine.mjs", "diagram-engine.mjs.LEGAL.txt", "diagram-LICENSE.txt", "table-worker.mjs", "table-worker.mjs.LEGAL.txt", "productivity-index.mjs", "productivity-index.mjs.LEGAL.txt", "pdf-engine.mjs", "pdf-worker.mjs", "pdf-LICENSE.txt", "productivity-LICENSES.txt", "features.mjs", "token-purchase.mjs", "subscription-plans.mjs", "sandbox-billing.mjs", "balance-overview.mjs", "figma.mjs", "connections.mjs", "travel-plugin.mjs", "connection-ui.mjs", "service-icons.mjs", "document-exports.mjs", "agentix.mjs", "agentix-catalog.mjs", "agentix-private.mjs", "agentix-developer.mjs", "agentix-teams.mjs", "agentix-lobe-LICENSE.txt", "agentix-business-builder.mjs", "work.mjs", "income-planner.mjs", "finance.mjs", "finance-center.mjs", "finance-overview.mjs", "finance.css", "finance-missions.mjs", "finance-plans.mjs", "finance-autopilot.mjs", "finance-research.mjs", "finance-terminal.mjs", "finance-trading-engine.mjs", "finance-trading-lab.mjs", "finance-paper.mjs", "crm.mjs", "meetings.mjs", "meeting-ui.mjs", "voice.mjs", "voice-channel.mjs", "voice-capture.mjs", "voice-text.mjs", "speech-audio.mjs", "background-tasks.mjs", "files.mjs", "style.css", "favicon.svg", "voice-turn-preview.mjs"} and name not in voice_turn_assets and name not in deepalpha_assets and name not in shell_assets and name not in document_assets and name not in tinyasr_assets:
             raise web.HTTPNotFound()
+        if name in tinyasr_assets and name.startswith("tinyasr-ded454fb-"):
+            # Pilot downloads are owner-only; no large public unauthenticated
+            # model-asset endpoint. The cached payload is public model data.
+            try:
+                session = await session_for(request)
+            except AuthenticationUnavailable:
+                raise web.HTTPServiceUnavailable()
+            if not session or not session.owner_console:
+                raise web.HTTPNotFound()
         if name=='index.html':
             html=(STATIC/name).read_text().replace('<html ', '<html data-client-version="'+client_version+'" ',1).replace('/web/app.mjs"','/web/app.mjs?v='+client_version+'"',1).replace('/web/style.css"','/web/style.css?v='+client_version+'"',1)
             response=web.Response(text=html,content_type='text/html',headers={'Cache-Control':'no-store'})
@@ -736,6 +754,10 @@ def setup_web_routes(app, *, origin, upstream, authenticate, allowed, valid_sess
         if name in voice_turn_assets:response.content_type=voice_turn_assets[name]
         if name in deepalpha_assets:response.content_type=deepalpha_assets[name]
         if name in document_assets:response.content_type=document_assets[name]
+        if name in tinyasr_assets:
+            response.content_type=tinyasr_assets[name]
+            if name.startswith("tinyasr-ded454fb-"):
+                response.headers["Cache-Control"]="private, max-age=31536000, immutable"
         response.headers.update({"X-Content-Type-Options": "nosniff", "Referrer-Policy": "no-referrer",
             "Content-Security-Policy": "default-src 'self'; script-src 'self'; style-src 'self'; "
                 "img-src 'self' data: blob: https://tile.openstreetmap.org https://upload.wikimedia.org https://thumb.wikimedia.org"
@@ -743,7 +765,7 @@ def setup_web_routes(app, *, origin, upstream, authenticate, allowed, valid_sess
                 f"connect-src 'self' {origin.replace('https://', 'wss://', 1)} https://www.wikidata.org https://commons.wikimedia.org; font-src 'self'; object-src 'none'; "
                 "base-uri 'none'; frame-ancestors 'none'; form-action 'self'",
             "Permissions-Policy": "camera=(), microphone=(self), geolocation=(self)"})
-        if name in {"voice-turn-worker.mjs", "voice-speaker-worker.mjs", "document-ocr-worker.js"}:
+        if name in {"voice-turn-worker.mjs", "voice-speaker-worker.mjs", "document-ocr-worker.js", "tinyasr-worker.mjs"}:
             # Authorize WebAssembly only inside this scoped worker, not the page.
             response.headers["Content-Security-Policy"] = (
                 "default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; connect-src 'self'; "

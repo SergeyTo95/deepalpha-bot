@@ -944,6 +944,36 @@ def test_unauthenticated_browser_cannot_use_models_or_read_assets(monkeypatch):
     asyncio.run(run())
 
 
+def test_tinyasr_asset_pilot_is_owner_only_and_worker_scoped(monkeypatch, tmp_path):
+    from desktop import web_routes
+    for name in ("index.html", "style.css", "tinyasr-worker.mjs"):
+        (tmp_path/name).write_bytes((web_routes.STATIC/name).read_bytes())
+    asset = "tinyasr-ded454fb-en-ru-uk.tzf.bin"
+    (tmp_path/asset).write_bytes(b"fixture model")
+    monkeypatch.setattr(web_routes, "STATIC", tmp_path)
+    async def run():
+        async with fixture(monkeypatch, features={"owner_console": False}) as (server, client, state):
+            url = server.make_url("/web/"+asset)
+            async with client.get(url) as r:
+                assert r.status == 404
+            cookie, _, _ = await login(server, client)
+            async with client.get(url, headers=headers(cookie)) as r:
+                assert r.status == 404
+            state["features"]["owner_console"] = True
+            async with client.get(url, headers=headers(cookie)) as r:
+                assert r.status == 200 and await r.read() == b"fixture model"
+                assert r.headers["Content-Type"] == "application/octet-stream"
+                assert r.headers["Cache-Control"] == "private, max-age=31536000, immutable"
+            async with client.get(server.make_url("/web/tinyasr-worker.mjs")) as r:
+                assert r.status == 200
+                assert "'wasm-unsafe-eval'" in r.headers["Content-Security-Policy"]
+                assert "connect-src 'self'" in r.headers["Content-Security-Policy"]
+            async with client.get(server.make_url("/")) as r:
+                assert "'wasm-unsafe-eval'" not in r.headers["Content-Security-Policy"]
+            assert not state["payloads"]
+    asyncio.run(run())
+
+
 def test_rotated_encrypted_cookie_survives_a_gateway_restart(monkeypatch):
     async def run():
         async with fixture(monkeypatch, expires=30) as (server, client, state):

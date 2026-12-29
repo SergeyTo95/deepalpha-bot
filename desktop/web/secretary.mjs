@@ -1,6 +1,6 @@
 import {readCompletion} from './core.mjs';
 import {missionError, missionRequest} from './missions.mjs';
-import {transcribeMeeting,MEETING_AUDIO_CONSENT} from './meetings.mjs';
+import {transcribeMeeting,meetingAudioConsent} from './meetings.mjs';
 
 const sectors = [
   ['general','Своя сфера'], ['studio','Веб-студия / разработка'], ['shop','Интернет-магазин'],
@@ -120,7 +120,7 @@ export function parseSecretaryDraft(raw, source) {
   };
 }
 
-export async function mountSecretary(parent, {signal, account, requestModel, currentAccount, toast, projects, id, itemId, initialSource='', open, pulse}) {
+export async function mountSecretary(parent, {signal, account, requestModel, currentAccount, toast, projects, id, itemId, initialSource='', open, pulse,localAsr=()=>false}) {
   const selected = input(parent,'Проект',{options:[['','Выбери проект'],...projects.map(p=>[p.id,p.passport?.title||p.title||'Проект'])],value:id||''});
   selected.onchange = () => open('secretary',{projectId:selected.value,source:initialSource});
   if (!id) {
@@ -278,17 +278,17 @@ export async function mountSecretary(parent, {signal, account, requestModel, cur
     sourceText.rows = 5;
     const attach = node('input');
     attach.type='file';
-    attach.accept='audio/*';
+    attach.accept=localAsr()?'audio/*,video/*':'audio/*';
     attach.setAttribute('aria-label','Загрузить аудиозапись');
     const attachLabel=node('label',undefined,'feature-input');
-    attachLabel.append(node('span','Расшифровать аудиозапись'),attach);
+    attachLabel.append(node('span',localAsr()?'Локальная расшифровка аудио / видео (до 5 мин)':'Расшифровать аудиозапись'),attach);
     analysis.append(attachLabel);
     attach.onchange = () => run(attach,async()=>{
       if (!attach.files[0]) return;
-      if(!window.confirm(MEETING_AUDIO_CONSENT)){attach.value='';status.textContent='Запись не отправлена.';return;}
+      const local=localAsr();if(!window.confirm(meetingAudioConsent(local))){attach.value='';status.textContent='Запись не отправлена.';return;}
       guard();status.textContent='Распознаю запись…';
       try {
-        const audio=await transcribeMeeting(attach.files[0],{signal,consent:true});
+        const audio=await transcribeMeeting(attach.files[0],{signal,consent:true,local,onProgress:(stage,p)=>{guard();status.textContent=stage==='loading'?'Загружаю локальную модель…':stage==='language'?'Определяю язык на устройстве…':'Распознаю на устройстве · '+p+'%';}});
         guard();
         if (audio.text.length>9500) throw Error('Расшифровка длинная. Раздели её на части до 9 500 символов.');
         sourceText.value=audio.text;

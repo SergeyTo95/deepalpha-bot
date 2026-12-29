@@ -380,7 +380,7 @@ const SECTION_EXAMPLES = Object.freeze({
   memory: 'Сохрани то, что Велии стоит учитывать в будущем, например предпочтительный формат отчётов.',
   voice: 'Чтобы начать разговор, нажми микрофон в чате. Здесь можно настроить голос.',
 });
-export function setupFeatures({planAccess=()=>null,editSiteLanguage=()=>{},notebook,pulse,webPush,openPulseResource=()=>{},openMemorySource=()=>{},openSavedMiniApp=()=>{},previewFile=async()=>{},discussNote=()=>{},signedIn, openAuth, openIncomePlanner, toast, isBusy, voiceSettings, openConversation, prepareMedicalChat, openNutritionCenter, openTopic, prepareAgentixChat=()=>{}, prepareFigmaChat=()=>{}, prepareConnectionChat=()=>{}, missionClient=null,workModels=()=>[],collab,openLinkedChat,collectLocalHistory,closeInvite,secretaryAccount=()=>null,secretaryModel,tutorReminder,tutorLanguage,prepareMissionChat=()=>{}, remindMission,productEvent,taskState=()=>null, prepareTask=()=>{}, prepareTeamCommand=()=>{}, externalModelSettings=()=>{}, onUnauthorized = () => {}}) {
+export function setupFeatures({planAccess=()=>null,editSiteLanguage=()=>{},notebook,pulse,webPush,openPulseResource=()=>{},openMemorySource=()=>{},openSavedMiniApp=()=>{},previewFile=async()=>{},discussNote=()=>{},signedIn, openAuth, openIncomePlanner, toast, isBusy, voiceSettings, localAsr=()=>false, openConversation, prepareMedicalChat, openNutritionCenter, openTopic, prepareAgentixChat=()=>{}, prepareFigmaChat=()=>{}, prepareConnectionChat=()=>{}, missionClient=null,workModels=()=>[],collab,openLinkedChat,collectLocalHistory,closeInvite,secretaryAccount=()=>null,secretaryModel,tutorReminder,tutorLanguage,prepareMissionChat=()=>{}, remindMission,productEvent,taskState=()=>null, prepareTask=()=>{}, prepareTeamCommand=()=>{}, externalModelSettings=()=>{}, onUnauthorized = () => {}}) {
   const root = document.getElementById('feature-view'), nav = document.getElementById('feature-nav');
   let epoch = 0, section = null, controller = null, inlineBody = null, cleanup=()=>{};
   const close = () => {epoch++; cleanup();cleanup=()=>{};controller?.abort(); inlineBody?.remove(); inlineBody=null; root.replaceChildren(); root.hidden = true; section = null; nav.querySelectorAll('button').forEach(b=>b.removeAttribute('aria-current')); document.getElementById('conversation-scroll').hidden = false; document.querySelector('.composer-area').hidden = false;};
@@ -550,7 +550,7 @@ export function setupFeatures({planAccess=()=>null,editSiteLanguage=()=>{},noteb
         if (secretaryAccount()!==account) return;
         body.replaceChildren();
         const id=projects.some(p=>p.id===draft.projectId)?draft.projectId:projects.length===1?projects[0].id:'';
-        await mountSecretary(body,{signal:active,account,currentAccount:secretaryAccount,requestModel:secretaryModel,
+        await mountSecretary(body,{signal:active,account,currentAccount:secretaryAccount,requestModel:secretaryModel,localAsr,
           toast,projects,id,itemId:draft.itemId,initialSource:draft.source,open,pulse});
         return;
       }

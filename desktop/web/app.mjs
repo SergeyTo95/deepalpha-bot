@@ -1,3 +1,4 @@
+import {tinyAsrPreferred} from './tinyasr-local.mjs';
 import {chatResearchFigures,mountResearchVisuals,textOnlyResearch,wantsResearchVisuals} from './research-visuals.mjs';
 import {MAX_CHILDREN,NEW_CHILD_LIMIT,roomMode,eligibleFamily,familyRoot,childChats,organizeChats,applyCloudBranches,localFamilyContext} from './chat-rooms.mjs';
 import {applyLocale,guestLocale,mountLocalePicker,sectionLabel,uiText,uiLocale,normalizeLocale} from './site-locale.mjs';
@@ -63,7 +64,7 @@ import {documentExportControl} from "./document-exports.mjs";
 import {openArtifact,closeInvalidArtifact} from "./artifacts.mjs";
 import {wantsFinance,financeFollowup,financeRangeFollowup,runFinanceAgent} from './finance.mjs';
 import {wantsCrm,crmFollowup,runCrmAgent} from './crm.mjs';
-import {wantsMeeting,prepareMeeting,meetingReport,meetingChunks,transcribeMeeting,MEETING_AUDIO_CONSENT,meetingTimeline,subtitleTimeline} from './meetings.mjs';
+import {wantsMeeting,prepareMeeting,meetingReport,meetingChunks,transcribeMeeting,meetingAudioConsent,meetingTimeline,subtitleTimeline} from './meetings.mjs';
 import {diarizeRecording,labelSpeakerSegments,wantsSpeakerSplit} from './voice-speakers.mjs';
 import {meetingControls} from './meeting-ui.mjs';
 import {memoryCommand,memorySource,memoryDraft,recallMemoryAnswer} from './memory.mjs';
@@ -348,7 +349,9 @@ async function saveIncomePlan(plan) {
 const mascot=mountVeliaMascot({bar:document.querySelector('.topbar-left'),featureView:$('feature-view'),onNavigate:()=>siteNavigator.show()});
 const voice = setupVoice({
   onPresentation:mascot.voice,mountPortrait:mascot.mountVoice,
-  accountLanguage:()=>profile?.language||'', busy:()=>busy, toast, modelName:()=>MODELS[model],
+  accountLanguage:()=>profile?.language||'', localPilot:()=>profile?.owner_console===true,
+  insertDraft:text=>{const prompt=$('prompt');prompt.value=[prompt.value.trim(),text].filter(Boolean).join('\n').slice(0,32000);resizePrompt();prompt.focus();toast('Диктовка готова. Проверь и отправь сообщение.');},
+  busy:()=>busy, toast, modelName:()=>MODELS[model],
   voiceReplyPrice:()=>model==='velia-flash'?profile?.plan_access?.voice_reply_credits:null,
   interrupt:()=>{if(interruptibleVoiceRequest===abort)abort?.abort();},
   send:text=>{if(agentMode&&model==='velia-flash')setAgentMode(false);$("prompt").value=text;return generate(false, true);},
@@ -544,7 +547,7 @@ secretaryModel:(messages,signal)=>{
   toast('Черновик проекта открыт. Проверь и отправь его Велии.');
 },taskState:()=>profile?.background_tasks?background:null,
   prepareTask:()=>{const selected=['velia-quantum','velia-pro'].includes(model)?model:profile?.models?.find(id=>['velia-quantum','velia-pro'].includes(id));if(!selected){toast('Фоновые поручения сейчас недоступны.');return;}features.close();setAgentMode(false,true);setModel(selected);background.prepare(selected);$('prompt').focus();toast('Напиши задачу — результат появится в этом диалоге и в разделе «Задачи».');},
-  onUnauthorized:()=>{lockHistory();profile=null;guest=null;notifyAuthChange('lock');render();openAuth();},signedIn:()=>!!profile,openAuth,toast,isBusy:()=>busy,voiceSettings:voice.settings,openImage:fileTools.openImage,openNutritionCenter,prepareMedicalChat:async (prompt,photo)=>{if(busy)throw new Error('Дождись завершения ответа.');if(!profile?.models?.includes(model))throw new Error('Выбранная модель сейчас недоступна.');if(selectedFiles.length||$('prompt').value.trim())throw new Error('Сначала сохрани или отправь текущий черновик в чате.');
+  onUnauthorized:()=>{lockHistory();profile=null;guest=null;notifyAuthChange('lock');render();openAuth();},signedIn:()=>!!profile,openAuth,toast,isBusy:()=>busy,voiceSettings:voice.settings,localAsr:()=>profile?.owner_console===true&&tinyAsrPreferred(),openImage:fileTools.openImage,openNutritionCenter,prepareMedicalChat:async (prompt,photo)=>{if(busy)throw new Error('Дождись завершения ответа.');if(!profile?.models?.includes(model))throw new Error('Выбранная модель сейчас недоступна.');if(selectedFiles.length||$('prompt').value.trim())throw new Error('Сначала сохрани или отправь текущий черновик в чате.');
     if(photo&&((model!=='velia-pro'&&!profile.selected_model_inputs)||(model==='velia-quantum'&&!profile.quantum_attachments)))throw new Error('Выбери модель Велии, которая принимает фото.');
     const file=photo?prepareFile(photo):null;
     newChat();setAgentMode(false,true);medicalDraftMode=file?'diet-photo':true;
@@ -2429,10 +2432,10 @@ async function runMeetingChat(text,voiceTurn,retryInput=null){
       if(files.length!==1)throw Error('Для одного протокола прикрепи одну аудиозапись или одну расшифровку TXT, MD, SRT, VTT.');
       const file=files[0];title=file.name;
       if(file.type.startsWith('audio/')){
-        const split=wantsSpeakerSplit(text,files);
-        if(!window.confirm(MEETING_AUDIO_CONSENT))throw Error('Распознавание не начато. Запись не отправлялась.');
+        const split=wantsSpeakerSplit(text,files),local=profile?.owner_console===true&&tinyAsrPreferred();
+        if(!window.confirm(meetingAudioConsent(local)))throw Error('Распознавание не начато. Запись не отправлялась.');
         guard();answer.content='Распознаю запись встречи…';render();
-        const result=await transcribeMeeting(file,{signal,speakers:split,consent:true});guard();source=result.text;audio=true;timeline=meetingTimeline(source,result.segments,result.duration_seconds);
+        const result=await transcribeMeeting(file,{signal,speakers:split,consent:true,local,onProgress:(stage,p)=>{guard();answer.content=stage==='loading'?'Загружаю локальную модель…':stage==='language'?'Определяю язык на устройстве…':'Распознаю на устройстве · '+p+'%';render();}});guard();source=result.text;audio=true;timeline=meetingTimeline(source,result.segments,result.duration_seconds);
         if(split){
           let labeled=null;
           if(result.duration_seconds>=2&&result.duration_seconds<=75&&result.segments?.some(row=>!row.needs_review)){
@@ -3757,8 +3760,8 @@ if(connectionReturn.searchParams.has('connection')){
   if(outcome==='error')toast('Подключение не завершилось. Попробуй войти ещё раз.');
 }
 
-$("voice-open").onclick=()=>voice.open();
-$("home-voice-open").onclick=()=>{if(!busy)voice.open();};
+$("voice-open").onclick=()=>voice.open({draftOnly:agentMode});
+$("home-voice-open").onclick=()=>{if(!busy)voice.open({draftOnly:agentMode});};
 $("attach").onclick=()=>{if(!profile){openAuth();return;}$("attachment-input").click();};
 $("attachment-input").onchange=()=>{addFiles([...$("attachment-input").files]);$("attachment-input").value='';};
 $('composer').addEventListener('dragover',e=>{if([...e.dataTransfer.types].includes('Files')){e.preventDefault();$('composer').classList.add('file-drag');}});
