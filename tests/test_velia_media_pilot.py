@@ -301,3 +301,43 @@ def test_pvideo_image_conditioned_provider_payload():
         spec=studio_spec({"request_id":str(uuid4()),"model":"pvideo","prompt":"Animate clouds","source_image":source_fixture()})
         assert (await DeepInfraPilot(Client(),"fake-secret").generate_studio(spec))[1:]==("video/mp4",100000)
     asyncio.run(run())
+
+def test_scene_sound_is_opt_in_pvideo_only():
+    from uuid import uuid4
+    from desktop.media_pilot import studio_spec
+    p={"request_id":str(uuid4()),"model":"pvideo","prompt":"A waterfall cascades beside the glass bridge"}
+    silent=studio_spec(p)
+    loud=studio_spec({**p,"scene_audio":True,"source_image":source_fixture()})
+    assert silent["scene_audio"] is False and "Silent video" in silent["prompt"]
+    assert loud["scene_audio"] is True and "non-musical" in loud["prompt"] and "No music" in loud["prompt"]
+    assert loud["reserve"]==silent["reserve"]==200000
+    assert loud["source_image"].startswith("data:image/png;base64,")
+    for bad in ({**p,"scene_audio":"true"},{**p,"scene_audio":1},{**p,"scene_audio":None},
+                {**p,"model":"fastwan","scene_audio":True},{**p,"model":"ming","scene_audio":True}):
+        with pytest.raises(PilotError):
+            studio_spec(bad)
+
+def test_scene_sound_provider_payload():
+    import json
+    from uuid import uuid4
+    from desktop.media_pilot import studio_spec
+    class Response:
+        status=200;content_length=None
+        def __init__(self,body):self.body=body;self.content=self
+        async def __aenter__(self):return self
+        async def __aexit__(self,*_):pass
+        async def iter_chunked(self,_):yield self.body
+    class Client:
+        def post(self,url,**kw):
+            assert url.endswith("/PrunaAI/p-video")
+            p=kw["json"]
+            assert p["save_audio"] is True and p["duration"]==5 and p["resolution"]=="720p"
+            assert "audio" not in p and "No music" in p["prompt"]
+            assert "image" in p
+            return Response(json.dumps({"video_url":"https://api.pruna.ai/v1/predictions/delivery/test/output.mp4","inference_status":{"cost":0.10}}).encode())
+        def get(self,url,**kw):
+            return Response(b"\x00\x00\x00\x18ftypisomfixture")
+    async def run():
+        spec=studio_spec({"request_id":str(uuid4()),"model":"pvideo","prompt":"Clouds and waterfall","scene_audio":True,"source_image":source_fixture()})
+        assert (await DeepInfraPilot(Client(),"test-key").generate_studio(spec))[1:]==("video/mp4",100000)
+    asyncio.run(run())

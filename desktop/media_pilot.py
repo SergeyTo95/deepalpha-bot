@@ -91,16 +91,30 @@ def studio_spec(data):
     fields={"request_id","model","prompt"}
     if key=="pvideo" and "source_image" in data:
         fields.add("source_image")
+    if key=="pvideo" and "scene_audio" in data:
+        fields.add("scene_audio")
     if key not in MODELS or set(data)!=fields:
         raise PilotError("invalid_model")
     prompt=data["prompt"]
     if not isinstance(prompt,str) or not 5<=len(prompt.strip())<=800 or any(ord(c)<32 and c not in "\n\t" for c in prompt):
         raise PilotError("invalid_prompt")
     model,kind,estimate,reserve=MODELS[key]
+    scene_audio=data.get("scene_audio",False)
+    if type(scene_audio) is not bool:
+        raise PilotError("invalid_scene_audio")
     if kind=="video":
-        prompt=prompt.strip()+" Silent video; no music or dialogue."
+        if scene_audio:
+            # This mode is expressly for non-musical environmental sound effects.
+            # The user describes visual action, not a song or audio reference.
+            prompt=prompt.strip()+(" Audio: non-musical natural environmental sound effects that match the visible scene, "
+                "such as water, wind or footsteps. No music, melodies, songs, singing, dialogue or speech. "
+                "Ignore any conflicting soundtrack requests in the visual description.")
+        else:
+            prompt=prompt.strip()+" Silent video; no music or dialogue."
     spec={"id":rid,"key":key,"model":model,"kind":kind,"estimate":estimate,
             "reserve":reserve,"prompt":prompt.strip()}
+    if key=="pvideo":
+        spec["scene_audio"]=scene_audio
     if "source_image" in data:
         spec["source_image"]=source_image(data["source_image"])
     return spec
@@ -312,7 +326,7 @@ class DeepInfraPilot:
             elif key=="fastwan":
                 payload.update(seconds=5,resolution="720p",orientation="landscape",seed=42)
             else:
-                payload.update(duration=5,resolution="720p",fps=24,aspect_ratio="16:9",draft=False,save_audio=False,prompt_upsampling=False,seed=42)
+                payload.update(duration=5,resolution="720p",fps=24,aspect_ratio="16:9",draft=False,save_audio=spec.get("scene_audio",False),prompt_upsampling=False,seed=42)
                 if "source_image" in spec:
                     # P-Video's documented image parameter; inline binary/Data URL
                     # avoids public storage or arbitrary network fetching.

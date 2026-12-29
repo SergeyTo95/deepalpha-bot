@@ -26,3 +26,7 @@ Owner asked to test the real workflow instead of a dozen fixed cards. The Media 
 - DeepInfra's P-Video exposes an `image` first-frame input and the API's transport documentation permits inline binary Data URLs. FastWan's hosted schema is text-only, so choosing a source frame automatically selects P-Video; text-only video still offers both.
 - 5 seconds, 720p, 24 fps, source aspect preserved by provider, no audio. Estimate $0.10, existing conservative $0.20 reservation; no reset, no automatic retry. Inline data URL adapter needs first real provider verification.
 - Owner authentication and origin checks precede decoding. Input limited to 4 MiB after local preparation; verified raster formats, <=2048 per dimension, one frame, metadata stripped. No arbitrary URLs, no stored image/prompt, and no extra server.
+
+### Optional scene sound (owner only)
+- The video checkbox is off by default; opt-in selects P-Video and sends its documented `save_audio: true`. The prompt requests only natural, non-musical scene effects (no songs, speech or user audio reference). Preview plays with sound unmuted only for the sound-enabled result, with no autoplay.
+- The five-second 720p estimate/reservation is unchanged on the published provider tariff; real sound output, quality and billed price still need owner verification. No second inference, no retries or new service. Native SFX quality may vary.
