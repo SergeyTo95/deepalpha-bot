@@ -5,6 +5,7 @@ import binascii
 from contextlib import closing
 from decimal import Decimal, InvalidOperation
 import json
+from io import BytesIO
 import logging
 import os
 import re
@@ -12,6 +13,7 @@ import secrets
 import time
 from urllib.parse import urlsplit
 
+from PIL import Image, ImageOps, UnidentifiedImageError
 from aiohttp import ClientSession, ClientTimeout, ClientError, DummyCookieJar, web
 from velia_desktop_routes import AuthenticationUnavailable
 
@@ -19,6 +21,8 @@ API = "https://api.deepinfra.com"
 PATH = "/web-api/v1/media-pilot"
 LIMIT = 2_000_000  # USD micro-units, lifetime pilot (not reset on redeploy).
 MAX_IMAGE = 8 * 1024 * 1024
+MAX_SOURCE = 4 * 1024 * 1024
+MAX_SOURCE_JSON = MAX_SOURCE * 4 // 3 + 8192
 MAX_VIDEO = 24 * 1024 * 1024
 MAX_AUDIO = 6 * 1024 * 1024
 MAX_JSON = 12 * 1024 * 1024
@@ -84,7 +88,10 @@ def studio_spec(data):
         prompt=f"Create an original {MUSIC_GENRES[genre]} composition, {MUSIC_MOODS[mood]}. Theme: {MUSIC_THEMES[theme]}. Use newly composed melodies and arrangement, no reproduction of existing songs, hooks or artists."
         return {"id":rid,"key":key,"model":MUSIC_MODEL,"kind":"music","estimate":secs*1000,
                 "reserve":secs*2000,"prompt":prompt,"duration":secs,"instrumental":data["instrumental"]}
-    if key not in MODELS or set(data)!={"request_id","model","prompt"}:
+    fields={"request_id","model","prompt"}
+    if key=="pvideo" and "source_image" in data:
+        fields.add("source_image")
+    if key not in MODELS or set(data)!=fields:
         raise PilotError("invalid_model")
     prompt=data["prompt"]
     if not isinstance(prompt,str) or not 5<=len(prompt.strip())<=800 or any(ord(c)<32 and c not in "\n\t" for c in prompt):
@@ -92,8 +99,11 @@ def studio_spec(data):
     model,kind,estimate,reserve=MODELS[key]
     if kind=="video":
         prompt=prompt.strip()+" Silent video; no music or dialogue."
-    return {"id":rid,"key":key,"model":model,"kind":kind,"estimate":estimate,
+    spec={"id":rid,"key":key,"model":model,"kind":kind,"estimate":estimate,
             "reserve":reserve,"prompt":prompt.strip()}
+    if "source_image" in data:
+        spec["source_image"]=source_image(data["source_image"])
+    return spec
 
 
 
@@ -210,6 +220,37 @@ def image_data(value):
     raise PilotError("invalid_image", 502)
 
 
+def source_image(value):
+    """Only bounded inline images. Re-encode pixels without metadata; no URL retrieval."""
+    if not isinstance(value,str) or len(value)>MAX_SOURCE*4//3+64 or not value.startswith(
+            ("data:image/png;base64,","data:image/jpeg;base64,","data:image/webp;base64,")):
+        raise PilotError("invalid_source_image")
+    try:
+        raw,mime=image_data(value)
+        if len(raw)>MAX_SOURCE or not value.startswith("data:"+mime+";base64,"):
+            raise PilotError("invalid_source_image")
+        with Image.open(BytesIO(raw),formats=["PNG","JPEG","WEBP"]) as im:
+            if im.width<16 or im.height<16 or max(im.size)>2048 or getattr(im,"n_frames",1)!=1:
+                raise PilotError("invalid_source_image")
+            im.load()
+            oriented=ImageOps.exif_transpose(im).convert("RGB")
+            pixels=Image.new("RGB",oriented.size)
+            pixels.paste(oriented)
+            out=BytesIO()
+            # Preserve the generated frame as lossless pixels when practical.
+            if mime=="image/png":
+                pixels.save(out,format="PNG")
+            if mime!="image/png" or out.tell()>MAX_SOURCE:
+                out=BytesIO()
+                pixels.save(out,format="JPEG",quality=95)
+                mime="image/jpeg"
+            if out.tell()>MAX_SOURCE:
+                raise PilotError("invalid_source_image")
+            return "data:"+mime+";base64,"+base64.b64encode(out.getvalue()).decode("ascii")
+    except (PilotError,UnidentifiedImageError,Image.DecompressionBombError,OSError,ValueError,TypeError):
+        raise PilotError("invalid_source_image") from None
+
+
 def safe_video_url(value):
     if not isinstance(value,str) or len(value)>4096 or any(x.isspace() or ord(x)<32 or x=="\\" for x in value):
         raise PilotError("invalid_video_url",502)
@@ -272,6 +313,11 @@ class DeepInfraPilot:
                 payload.update(seconds=5,resolution="720p",orientation="landscape",seed=42)
             else:
                 payload.update(duration=5,resolution="720p",fps=24,aspect_ratio="16:9",draft=False,save_audio=False,prompt_upsampling=False,seed=42)
+                if "source_image" in spec:
+                    # P-Video's documented image parameter; inline binary/Data URL
+                    # avoids public storage or arbitrary network fetching.
+                    payload.pop("aspect_ratio")
+                    payload["image"]=spec["source_image"]
         async with self.client.post(API+path,json=payload,allow_redirects=False,
             headers={"Authorization":"Bearer "+self.key}) as response:
             output=json.loads(await bounded(response,MAX_JSON))
@@ -373,7 +419,7 @@ def setup_media_pilot(app, *, db, owner_session, same_origin, provider=None):
                 raise PilotError("invalid_origin",403)
             if provider is None:
                 raise PilotError("provider_unavailable",503)
-            data=await request.clone(client_max_size=8000).json()
+            data=await asyncio.wait_for(request.clone(client_max_size=MAX_SOURCE_JSON).json(),20)
             legacy=isinstance(data,dict) and set(data)=={"case_id"}
             if legacy:
                 if not isinstance(data["case_id"],str) or data["case_id"] not in CASES:
@@ -381,7 +427,7 @@ def setup_media_pilot(app, *, db, owner_session, same_origin, provider=None):
                 case_id=data["case_id"]
                 await asyncio.to_thread(store.reserve,s.user_id,case_id)
             else:
-                spec=studio_spec(data)
+                spec=await asyncio.to_thread(studio_spec,data)
                 case_id=spec["id"]
                 await asyncio.to_thread(store.reserve_studio,s.user_id,spec)
             start=time.monotonic();state="uncertain";cost=None;error="request_interrupted"
@@ -402,7 +448,7 @@ def setup_media_pilot(app, *, db, owner_session, same_origin, provider=None):
                     LOG.error("VELIA_MEDIA_PILOT_SETTLEMENT_UNAVAILABLE")
         except PilotError as exc:
             return web.json_response({"error":exc.code},status=exc.status,headers=HEADERS)
-        except (ValueError,TypeError,web.HTTPRequestEntityTooLarge):
+        except (ValueError,TypeError,TimeoutError,web.HTTPRequestEntityTooLarge):
             return web.json_response({"error":"invalid_request"},status=400,headers=HEADERS)
         except Exception:
             LOG.error("VELIA_MEDIA_PILOT_INTERNAL")

@@ -211,3 +211,93 @@ def test_studio_owner_request_and_type_contract(tmp_path):
             assert len(data["models"])==5 and data["reserved"]==30000
             assert "A sunny garden" not in str(data)
     asyncio.run(run())
+
+def source_fixture():
+    from io import BytesIO
+    from PIL import Image, PngImagePlugin
+    out=BytesIO()
+    meta=PngImagePlugin.PngInfo();meta.add_text("metadata","private metadata")
+    Image.new("RGB",(48,32),(120,80,40)).save(out,format="PNG",pnginfo=meta)
+    return "data:image/png;base64,"+base64.b64encode(out.getvalue()).decode()
+
+def test_image_to_video_validates_and_strips_metadata():
+    from io import BytesIO
+    from uuid import uuid4
+    from PIL import Image
+    from desktop.media_pilot import studio_spec
+    payload={"request_id":str(uuid4()),"model":"pvideo","prompt":"Clouds move gently","source_image":source_fixture()}
+    spec=studio_spec(payload)
+    assert spec["estimate"]==100000 and spec["reserve"]==200000
+    raw,mime=image_data(spec["source_image"])
+    assert mime=="image/png" and b"private metadata" not in raw
+    with Image.open(BytesIO(raw)) as im:
+        assert im.size==(48,32) and im.getpixel((1,1))==(120,80,40)
+    for bad in ({**payload,"model":"fastwan"},{**payload,"model":"ming"},
+                {**payload,"source_image":"https://example.com/image.png"},
+                {**payload,"source_image":"data:image/png;base64,"+base64.b64encode(PNG).decode()},
+                {**payload,"source_image":source_fixture().replace("image/png","image/jpeg")},
+                {**payload,"source_image":None},{**payload,"source_image":"data:image/svg+xml;base64,PHN2Zz4="},
+                {**payload,"source_image":"data:image/png;base64,"+"A"*6_000_000}):
+        with pytest.raises(PilotError):
+            studio_spec(bad)
+
+def test_image_to_video_real_route_validates_before_reserving(tmp_path):
+    from uuid import uuid4
+    async def run():
+        calls=[]
+        async def owner(request):
+            return SimpleNamespace(user_id=1,owner_console=True) if request.headers.get("Owner")=="yes" else None
+        class Provider:
+            async def generate_studio(self,spec):
+                calls.append(spec)
+                return b"\x00\x00\x00\x18ftypisomfixture","video/mp4",100000
+        app=web.Application(client_max_size=16384)
+        setup_media_pilot(app,db=db(tmp_path),owner_session=owner,same_origin=lambda r:r.headers.get("X-Velia-Request")=="1",provider=Provider())
+        from io import BytesIO
+        import random
+        from PIL import Image
+        out=BytesIO()
+        Image.frombytes("RGB",(256,256),random.Random(42).randbytes(256*256*3)).save(out,format="PNG")
+        data={"request_id":str(uuid4()),"model":"pvideo","prompt":"Smooth motion","source_image":"data:image/png;base64,"+base64.b64encode(out.getvalue()).decode()}
+        headers={"Owner":"yes","X-Velia-Request":"1"}
+        async with TestClient(TestServer(app)) as client:
+            assert (await client.post(PATH,json=data)).status==404
+            assert (await client.post(PATH,json=data,headers={"Owner":"yes"})).status==403
+            assert (await client.post(PATH,json={**data,"source_image":"https://example.com/foo.png"},headers=headers)).status==400
+            state=await (await client.get(PATH,headers=headers)).json()
+            assert state["reserved"]==0 and not calls
+            response=await client.post(PATH,json=data,headers=headers)
+            assert response.status==200 and response.content_type=="video/mp4"
+            assert (await client.post(PATH,json=data,headers=headers)).status==409
+            state=await (await client.get(PATH,headers=headers)).json()
+            assert state["reserved"]==200000 and len(calls)==1
+            assert "source_image" not in str(state)
+    asyncio.run(run())
+
+def test_pvideo_image_conditioned_provider_payload():
+    import json
+    from uuid import uuid4
+    from desktop.media_pilot import studio_spec
+    class Response:
+        status=200;content_length=None
+        def __init__(self,body):
+            self.body=body;self.content=self
+        async def __aenter__(self):return self
+        async def __aexit__(self,*_):pass
+        async def iter_chunked(self,_):yield self.body
+    class Client:
+        def post(self,url,**kw):
+            assert url.endswith("/PrunaAI/p-video")
+            p=kw["json"]
+            assert p["image"].startswith("data:image/png;base64,")
+            assert p["duration"]==5 and p["resolution"]=="720p" and p["save_audio"] is False
+            assert "audio" not in p and "aspect_ratio" not in p
+            assert kw["allow_redirects"] is False
+            return Response(json.dumps({"video_url":"https://api.pruna.ai/v1/predictions/delivery/test/output.mp4","inference_status":{"cost":0.10}}).encode())
+        def get(self,url,**kw):
+            assert kw["headers"]=={} and kw["allow_redirects"] is False
+            return Response(b"\x00\x00\x00\x18ftypisomfixture")
+    async def run():
+        spec=studio_spec({"request_id":str(uuid4()),"model":"pvideo","prompt":"Animate clouds","source_image":source_fixture()})
+        assert (await DeepInfraPilot(Client(),"fake-secret").generate_studio(spec))[1:]==("video/mp4",100000)
+    asyncio.run(run())
