@@ -533,3 +533,58 @@ def test_provider_error_body_is_bounded_and_download_stage_separate(caplog):
         e=await provider_failure(r,{"key":"pvideo"},"download")
         assert e.code=="provider_download_http_400" and r.chunks==0
     asyncio.run(run())
+
+
+def test_owner_studio_unlimited_preserves_history_and_access(tmp_path):
+    from uuid import uuid4
+
+    async def run():
+        database = db(tmp_path)
+        old = PilotStore(database)
+        old.initialize()
+        old.reserve_studio(1, {"id": "earlier", "reserve": LIMIT})
+        old.finish(1, "earlier", "failed", None, 10, "provider_http_400")
+        calls = []
+
+        async def owner(request):
+            if request.headers.get("Owner") == "yes":
+                return SimpleNamespace(user_id=1, owner_console=True)
+            return SimpleNamespace(user_id=2, owner_console=False)
+
+        class Provider:
+            async def generate_studio(self, spec):
+                calls.append(spec["id"])
+                return b"fixture", "video/mp4", 400_000
+
+        app = web.Application()
+        setup_media_pilot(app, db=database, owner_session=owner,
+                          same_origin=lambda r: r.headers.get("X-Velia-Request") == "1",
+                          provider=Provider())
+        async with TestClient(TestServer(app)) as client:
+            headers = {"Owner": "yes", "X-Velia-Request": "1"}
+            payload = {"request_id": str(uuid4()), "model": "pvideo",
+                       "prompt": "Animate the scene", "duration": 10,
+                       "resolution": "1080p", "fps": 24}
+            before = await (await client.get(PATH, headers=headers)).json()
+            assert before["limit"] is None and not before["budget_closed"]
+            assert before["reserved"] == LIMIT and before["jobs"][0]["id"] == "earlier"
+            assert (await client.get(PATH)).status == 404
+            assert (await client.post(PATH, json=payload)).status == 404
+            assert (await client.post(PATH, headers={"Owner": "yes"}, json=payload)).status == 403
+            assert not calls
+            assert (await client.post(PATH, headers=headers, json=payload)).status == 200
+            assert (await client.post(PATH, headers=headers, json=payload)).status == 409
+            after = await (await client.get(PATH, headers=headers)).json()
+            assert after["limit"] is None and after["reserved"] == LIMIT + 800_000
+            assert next(job for job in after["jobs"] if job["id"] == calls[0])["actual"] == 400_000
+            assert len(calls) == 1
+            # Unexpected provider price still trips the independent safety stop.
+            unlimited = PilotStore(database, unlimited=True)
+            unlimited.reserve_studio(1, {"id": "price-anomaly", "reserve": 100_000})
+            unlimited.finish(1, "price-anomaly", "failed", 100_001, 10, "provider_price_exceeded")
+            after = await (await client.get(PATH, headers=headers)).json()
+            assert after["limit"] is None and after["budget_closed"]
+            payload["request_id"] = str(uuid4())
+            assert (await client.post(PATH, headers=headers, json=payload)).status == 429
+            assert len(calls) == 1
+    asyncio.run(run())

@@ -1,4 +1,4 @@
-"""Owner-only Media Studio; bounded model allowlist and shared durable pilot budget."""
+"""Owner-only Media Studio; bounded model allowlist and durable cost accounting."""
 import asyncio
 import base64
 import binascii
@@ -19,7 +19,7 @@ from velia_desktop_routes import AuthenticationUnavailable
 
 API = "https://api.deepinfra.com"
 PATH = "/web-api/v1/media-pilot"
-LIMIT = 5_000_000  # USD micro-units, lifetime pilot (not reset on redeploy).
+LIMIT = 5_000_000  # USD micro-units, legacy capped pilot and reservation sanity bound.
 MAX_IMAGE = 8 * 1024 * 1024
 MAX_SOURCE = 4 * 1024 * 1024
 # Conservative provider transport target, not a claimed DeepInfra limit.
@@ -152,8 +152,9 @@ def studio_spec(data):
 
 
 class PilotStore:
-    def __init__(self, db, clock=time.time):
+    def __init__(self, db, clock=time.time, *, unlimited=False):
         self.db, self.clock = db, clock
+        self.unlimited = unlimited
 
     def initialize(self):
         with closing(self.db.connect()) as conn, closing(conn.cursor()) as cur:
@@ -186,7 +187,7 @@ class PilotStore:
             # All reservations, including timeouts and failures, remain permanently counted.
             cur.execute("SELECT COALESCE(SUM(reserved),0), COUNT(CASE WHEN actual>reserved THEN 1 END) FROM velia_media_pilot_v1")
             spent, exceeded = cur.fetchone()
-            if exceeded or spent + units > LIMIT:
+            if exceeded or (not self.unlimited and spent + units > LIMIT):
                 raise PilotError("budget_closed", 429)
             self.db.execute(cur, "SELECT 1 FROM velia_media_pilot_v1 WHERE state='running' AND created>?", (int(self.clock())-240,))
             if cur.fetchone():
@@ -213,7 +214,8 @@ class PilotStore:
         jobs = [{"id":i, "state":"uncertain" if s=="running" and c<=int(self.clock())-240 else s,
                  "reserved":r, "actual":a, "elapsed_ms":e, "error":err}
                 for i,s,r,a,e,err,c in rows]
-        return {"limit":LIMIT, "reserved":reserved, "budget_closed":bool(exceeded), "jobs":jobs}
+        return {"limit":None if self.unlimited else LIMIT, "reserved":reserved,
+                "budget_closed":bool(exceeded), "jobs":jobs}
 
 
 def actual_cost(output):
@@ -499,7 +501,9 @@ def page(nonce):
 
 
 def setup_media_pilot(app, *, db, owner_session, same_origin, provider=None):
-    store=PilotStore(db) if db is not None else None
+    # This route revalidates owner_console on every request; only that private
+    # authenticated Studio is exempt from the lifetime reservation ceiling.
+    store=PilotStore(db, unlimited=True) if db is not None else None
     # Existing credential is reused server-side only. No credential is exposed or copied.
     key=os.getenv("VELIA_FLASH_DEEPINFRA_API_KEY","").strip()
     ready=False

@@ -41,3 +41,7 @@ Lifetime reservation limit raised from $2 to $5 by owner approval. Existing rese
 ### Dec 30: source preparation and diagnostic errors
 
 One owner request returned provider HTTP 400, though a previous $0.40 render succeeded. The precise original rejection body was unavailable; source size/format is a hypothesis, not a confirmed cause. Conservatively target <=1 MiB of prepared source pixels before base64; keep small PNGs lossless, otherwise use high-quality JPEG, preserving dimensions when practical, with bounded proportional downscaling only if needed. The chosen output duration, resolution, FPS, price, reserve and previous reservations remain unchanged. For provider rejection, classify a bounded response into fixed, user-readable categories when possible; log only status, stage, model and numeric/allowlisted settings, never request/response content, credentials, URLs, or prompt. No automatic retry, no new paid requests.
+
+### Dec 30: owner's unlimited lifetime budget
+
+The owner requested removal of the aggregate lifetime reservation ceiling in Media Studio. The authenticated owner-only route now returns `limit: null`; the UI keeps generation enabled when the prior $5 total is reached. All past and future reservations and reported costs remain recorded. The provider continues charging its normal prices. No public access, concurrent generation, automatic retry, model or parameter changes; unexpected provider charges above the per-request reserve still trigger the independent safety stop. The legacy capped storage mode remains available.
