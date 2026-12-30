@@ -114,3 +114,12 @@ test('long tracks offer six durations and obtain matching costs from server', ()
   assert.equal(evaluate.runInContext(ctx),null);
   assert.match(script,/musicOptions=Array.isArray\(d.music_options\)/);
 });
+
+test('music structure and ending are explicit choices included in generation', () => {
+  const a=html.slice(html.indexOf('id="music-fields"'),html.indexOf('id="prompt-helper"'));
+  assert.match(a,/id="music-structure".*value="emotional" selected/);
+  assert.match(a,/id="music-ending".*value="fade" selected/);
+  assert.match(script,/structure:\$\('music-structure'\).value,ending:\$\('music-ending'\).value/);
+  const submit=script.match(/^form.onsubmit=.*$/m)[0];
+  assert.match(submit,/structure:\$\('music-structure'\).value,ending:\$\('music-ending'\).value/);
+});

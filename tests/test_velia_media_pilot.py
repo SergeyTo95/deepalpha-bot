@@ -800,3 +800,34 @@ def test_extended_music_provider_and_owner_route(tmp_path):
             assert meta["jobs"][0]["reserved"]==600000 and meta["jobs"][0]["actual"]==300000
             assert (await client.post(PATH,json=req,headers=headers)).status==409
     asyncio.run(run())
+
+def test_emotional_music_arc_reaches_payoff_before_ending():
+    from uuid import uuid4
+    from desktop.media_pilot import studio_spec
+    req={"request_id":str(uuid4()),"model":"music","genre":"rock","mood":"dramatic",
+         "theme":"hope","duration":180,"instrumental":False,"language":"en","arrangement":"western",
+         "structure":"emotional","ending":"fade",
+         "description":"Dark electronic rock, punchy drums, distorted electric guitars, expressive male English vocals, climax, bridge, gentle outro, layered harmonies."}
+    spec=studio_spec(req)
+    prompt=spec["prompt"]
+    assert "by the first third" in prompt and "final quarter" in prompt
+    assert "Do not spend the entire track building up" in prompt
+    assert "approximately 15 seconds" in prompt and "decay naturally into silence" in prompt
+    assert "only in English" in prompt and "expressive male vocal" in prompt
+    assert "powerful overdriven guitar textures" in prompt and "punchy drums with a strong backbeat" in prompt
+    assert "calm gentle mood" not in prompt
+    assert (spec["estimate"],spec["reserve"])==(180000,360000)
+    instr=studio_spec({**req,"instrumental":True})
+    assert "instrumental main theme" in instr["prompt"] and "expanded main theme" in instr["prompt"]
+    assert "male vocal" not in instr["prompt"] and "layered vocal harmonies" not in instr["prompt"]
+    short=studio_spec({**req,"duration":30})
+    assert "Compact emotional arc" in short["prompt"] and "approximately 4 seconds" in short["prompt"]
+    drive=studio_spec({**req,"structure":"driving","ending":"resolved"})
+    assert "strong rhythmic groove" in drive["prompt"] and "resolved final phrase" in drive["prompt"]
+    for bad in ({"structure":"random arbitrary melody"},{"structure":[]},{"ending":False},{"ending":"random"}):
+        with pytest.raises(PilotError,match="invalid_music_settings"):
+            studio_spec({**req,**bad})
+    assert "Structure and ending take priority" not in studio_spec({**req,"structure":"auto","ending":"auto"})["prompt"]
+    # A selected arc is not a route to accepting requests to copy an existing melody.
+    with pytest.raises(PilotError,match="original_music_only"):
+        studio_spec({**req,"description":"Copy the same melody, dark bass"})

@@ -102,6 +102,32 @@ MUSIC_LANGUAGES = {"en":"English","ru":"Russian","uk":"Ukrainian","tr":"Turkish"
                    "unknown":"automatic"}
 MUSIC_ARRANGEMENTS = {"auto":"","western":"Contemporary Western pop/rock and electronic studio production, clean rhythm section, modern harmonies, restrained melodic ornaments and expressive phrasing."}
 
+# Original composition structure presets. Relative sections fit the selected
+# duration; they are directions for the provider's planner, not timed guarantees.
+MUSIC_STRUCTURES = {"auto", "emotional", "driving"}
+MUSIC_ENDINGS = {"auto", "fade", "resolved"}
+
+
+def music_arc(structure, ending, duration, instrumental):
+    main = "instrumental main theme" if instrumental else "original chorus"
+    peak = "expanded main theme" if instrumental else "final chorus"
+    bridge = "contrasting instrumental bridge" if instrumental else "vulnerable vocal bridge"
+    sections = []
+    if structure == "emotional":
+        if duration <= 60:
+            sections.append(f"Compact emotional arc: brief intimate opening, then a fully developed {main} within the first third. Contrast quieter passages with a clearly audible emotional climax before the ending.")
+        else:
+            sections.append(f"Complete emotional arc across the requested {duration} seconds: brief intro (first 10%), intimate verse or quiet theme, rising pre-chorus, a fully developed {main} by the first third, contrasting second section, then {bridge} and a powerful {peak} around the final quarter. Use clear, musical transitions and dynamic contrast. Do not spend the entire track building up: establish the memorable original theme early and deliver the emotional payoff before the outro.")
+    if structure == "driving":
+        sections.append(f"Driving structure: establish a strong rhythmic groove and the {main} early; keep momentum with contrasting sections, a short dramatic break, and an energetic {peak} before the outro. Avoid long repetitive buildup.")
+    if ending == "fade":
+        fade_seconds = min(15, max(4, duration // 10))
+        sections.append(f"After the final musical payoff, reserve the last approximately {fade_seconds} seconds for an instrumental outro. Resolve the harmony, reduce arrangement density and let the sound decay naturally into silence. Do not cut off mid-phrase or fade before the climax.")
+    elif ending == "resolved":
+        sections.append("End only after the final musical payoff, with a clearly resolved final phrase and a natural decay; no sudden cut.")
+    return " ".join(sections)
+
+
 # Fixed arrangement choices rather than reference tracks, artist/song names or copied lyrics.
 MUSIC_GENRES = {"pop":"modern pop", "ambient":"ambient", "electronic":"melodic electronic",
                 "cinematic":"cinematic orchestral", "acoustic":"acoustic folk", "jazz":"soft jazz",
@@ -143,12 +169,17 @@ MUSIC_DESCRIPTORS = (
     (r"\b(?:drums|percussion)\b|ударн|барабан", "defined percussion"),
     (r"\b(?:shimmering|glowing|sparkling|airy)\b|мерца|воздушн|сияющ", "shimmering airy textures"),
     (r"\b(?:guitar|guitars)\b|гитар", "textural guitar"),
+    (r"\b(?:distorted|soaring|heavy) (?:electric )?guitars?\b|перегруженн\w*\s+гитар", "powerful overdriven guitar textures"),
+    (r"\b(?:heavy|punchy|powerful) drums\b|мощн\w*\s+(?:ударн|барабан)", "punchy drums with a strong backbeat"),
     (r"\b(?:piano|keys|keyboard)\b|фортепиано|пианино|клавиш", "expressive keys"),
     (r"\b(?:strings|orchestra|orchestral)\b|струнн|оркестр", "layered string textures"),
-    (r"\b(?:male vocals|male voice|male singer)\b|мужск\w*\s+(?:вокал|голос)", "expressive male vocal"),
-    (r"\b(?:female vocals|female voice|female singer)\b|женск\w*\s+(?:вокал|голос)", "expressive female vocal"),
+    (r"\b(?:male vocals|male English vocals|male voice|male singer)\b|мужск\w*\s+(?:вокал|голос)", "expressive male vocal"),
+    (r"\b(?:female vocals|female English vocals|female voice|female singer)\b|женск\w*\s+(?:вокал|голос)", "expressive female vocal"),
     (r"\b(?:gradually|building|build[- ]?up|crescendo)\b|постепенн|нараста|крешендо", "gradually building dynamics"),
     (r"\b(?:chorus|refrain)\b|припев", "expansive original chorus"),
+    (r"\b(?:climax|culmination|emotional payoff|explosive chorus|final chorus)\b|кульминац", "strong emotional payoff with a completed musical climax"),
+    (r"\b(?:bridge|pre[- ]chorus|transitions|transition)\b|бридж|переход", "contrasting middle section and seamless transitions"),
+    (r"\b(?:layered harmonies|vocal harmonies|backing vocals)\b|бэк[- ]?вокал", "layered vocal harmonies"),
     (r"\b(?:cinematic|film score)\b|кинематограф", "cinematic production"),
     (r"\b(?:modern|polished|rich dynamics|wide dynamics)\b|современн|динамик", "polished modern production with dynamic contrast"),
     (r"\b(?:slow|downtempo)\b|медленн", "unhurried tempo"),
@@ -175,6 +206,9 @@ def music_description(value, instrumental):
         matches=list(re.finditer(pattern,value,re.I))
         if not matches or all(re.search(r"(?:\b(?:no|without|not)\s+|(?:без|не)\s+)$",value[max(0,m.start()-24):m.start()],re.I) for m in matches):
             continue
+        if tag == "calm gentle mood" and re.search(r"\b(?:fade[- ]?out|outro|finale|ending)\b|затухан|концовк|финал", value, re.I) and any(t in tags for t in ("expressive emotional intensity","pulsing rhythmic energy","strong emotional payoff with a completed musical climax")):
+            # A gentle outro should not turn an energetic entire composition into a ballad.
+            continue
         if tag in {"melodic rock","melodic electronic"} and "electronic rock" in tags:
             continue
         if tag=="modern pop" and "synth pop" in tags:
@@ -198,7 +232,7 @@ def studio_spec(data):
     if not isinstance(key,str):
         raise PilotError("invalid_model")
     if key=="music":
-        if set(data)-{"description","language","arrangement"}!={"request_id","model","genre","mood","theme","duration","instrumental"}:
+        if set(data)-{"description","language","arrangement","structure","ending"}!={"request_id","model","genre","mood","theme","duration","instrumental"}:
             raise PilotError("invalid_music_settings")
         secs=data["duration"]
         if type(secs) is not int or secs not in MUSIC_DURATIONS or type(data["instrumental"]) is not bool:
@@ -210,6 +244,10 @@ def studio_spec(data):
         arrangement=data.get("arrangement","auto")
         if not isinstance(language,str) or language not in MUSIC_LANGUAGES or not isinstance(arrangement,str) or arrangement not in MUSIC_ARRANGEMENTS:
             raise PilotError("invalid_music_settings")
+        structure=data.get("structure","auto")
+        ending=data.get("ending","auto")
+        if not isinstance(structure,str) or structure not in MUSIC_STRUCTURES or not isinstance(ending,str) or ending not in MUSIC_ENDINGS:
+            raise PilotError("invalid_music_settings")
         tags=music_description(data.get("description",""),data["instrumental"])
         # User-selected presets are the fallback; recognized idea descriptors
         # take precedence over generic mood/theme presets when present.
@@ -219,7 +257,9 @@ def studio_spec(data):
                " Original vocal composition." if language=="unknown" else
                f" Original vocal composition; write and sing lyrics only in {MUSIC_LANGUAGES[language]}.")
         production=(" Arrangement direction: "+MUSIC_ARRANGEMENTS[arrangement]) if arrangement!="auto" else ""
-        prompt=base+production+voice+" Use newly composed melodies and arrangement, no reproduction of existing songs, hooks or artists."
+        arc=music_arc(structure,ending,secs,data["instrumental"])
+        direction=(" Structure and ending take priority over general production mood: "+arc) if arc else ""
+        prompt=base+production+voice+direction+" Use newly composed melodies and arrangement, no reproduction of existing songs, hooks or artists."
         return {"id":rid,"key":key,"model":MUSIC_MODEL,"kind":"music","estimate":secs*MUSIC_RATE,
                 "reserve":secs*MUSIC_RATE*2,"prompt":prompt,"duration":secs,"instrumental":data["instrumental"],
                 "language_code":language,"guidance_scale":10 if arrangement=="western" else 7}
@@ -771,7 +811,7 @@ def setup_media_pilot(app, *, db, owner_session, same_origin, provider=None):
                 result=await asyncio.to_thread(store.state,s.user_id)
                 result.update(available=provider is not None,models=[{"id":i,"kind":k,"estimate":e,"reserve":r}
                     for i,(_,k,e,r) in MODELS.items()]+[{"id":"music","kind":"music","estimate":30000,"reserve":60000}],
-                    music_durations=list(MUSIC_DURATIONS),music_options=MUSIC_OPTIONS,music_languages=list(MUSIC_LANGUAGES),video_options=VIDEO_OPTIONS,
+                    music_durations=list(MUSIC_DURATIONS),music_options=MUSIC_OPTIONS,music_languages=list(MUSIC_LANGUAGES),music_structures=sorted(MUSIC_STRUCTURES),music_endings=sorted(MUSIC_ENDINGS),video_options=VIDEO_OPTIONS,
                     prompt_available=prompt_available(),prompt_reserve=PROMPT_RESERVE)
                 return web.json_response(result,headers=HEADERS)
             if not same_origin(request):
