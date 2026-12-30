@@ -96,6 +96,82 @@ MUSIC_THEMES = {"journey":"a new journey", "nature":"the beauty of nature", "hop
                 "work":"focus and creativity", "night":"a quiet night", "none":"no lyrical theme"}
 
 
+
+# Free-form idea is compiled to generic production descriptors only. Never
+# forward song titles, artist names, written notes, lyrics or melody references.
+# The same original-composition guard applies with and without an idea.
+MUSIC_DESCRIPTORS = (
+    (r"\belectronic rock\b|\belectro[- ]?rock\b|электронн\w*\s+рок", "electronic rock"),
+    (r"\bsynth[- ]?pop\b|синти[- ]?поп", "synth pop"),
+    (r"\b(?:jazz|swing)\b|джаз|свинг", "jazz"),
+    (r"\b(?:ambient|soundscape)\b|эмбиент|амбиент", "ambient"),
+    (r"\b(?:acoustic|folk)\b|акустичес|фолк", "acoustic folk"),
+    (r"\b(?:hip[- ]?hop|rap)\b|хип[- ]?хоп|рэп", "hip hop"),
+    (r"\b(?:lo[- ]?fi)\b|ло[- ]?фай", "lo-fi beats"),
+    (r"\b(?:metal|hard rock)\b|метал|хард[- ]?рок", "heavy rock"),
+    (r"\b(?:dance|house|techno)\b|танцеваль|хаус|техно", "electronic dance"),
+    (r"\b(?:classical|chamber music)\b|классичес|камерн", "classical instrumental textures"),
+    (r"\b(?:rock)\b|рок", "melodic rock"),
+    (r"\b(?:pop)\b|поп", "modern pop"),
+    (r"\b(?:electronic)\b|электрон", "melodic electronic"),
+    (r"\b(?:dark|nocturnal|moody)\b|мрачн|ночн|тёмн|темн", "dark nocturnal atmosphere"),
+    (r"\b(?:seductive|sensual|intimate)\b|чувствен|интим|соблазн", "sensual intimate atmosphere"),
+    (r"\b(?:mysterious|mystery)\b|загадоч|таинствен", "mysterious atmosphere"),
+    (r"\b(?:emotional|expressive|intensity|powerful)\b|эмоциональ|выразитель|интенсив", "expressive emotional intensity"),
+    (r"\b(?:attraction|desire|vulnerability|longing)\b|влечен|влечён|желани|уязвим|тоск", "themes of attraction, vulnerability and longing"),
+    (r"\b(?:bass|sub[- ]?bass)\b|бас", "deep rounded bass"),
+    (r"\b(?:pulsing|pulsating|pulse)\b|пульс", "pulsing rhythmic energy"),
+    (r"\b(?:synth|synths|synthesizer|synthesizers)\b|синтезатор", "layered synthesizers"),
+    (r"\b(?:electronic drums|drum machine|electronic percussion)\b|электронн\w*\s+ударн|драм[- ]?машин", "crisp electronic percussion"),
+    (r"\b(?:drums|percussion)\b|ударн|барабан", "defined percussion"),
+    (r"\b(?:shimmering|glowing|sparkling|airy)\b|мерца|воздушн|сияющ", "shimmering airy textures"),
+    (r"\b(?:guitar|guitars)\b|гитар", "textural guitar"),
+    (r"\b(?:piano|keys|keyboard)\b|фортепиано|пианино|клавиш", "expressive keys"),
+    (r"\b(?:strings|orchestra|orchestral)\b|струнн|оркестр", "layered string textures"),
+    (r"\b(?:male vocals|male voice|male singer)\b|мужск\w*\s+(?:вокал|голос)", "expressive male vocal"),
+    (r"\b(?:female vocals|female voice|female singer)\b|женск\w*\s+(?:вокал|голос)", "expressive female vocal"),
+    (r"\b(?:gradually|building|build[- ]?up|crescendo)\b|постепенн|нараста|крешендо", "gradually building dynamics"),
+    (r"\b(?:chorus|refrain)\b|припев", "expansive original chorus"),
+    (r"\b(?:cinematic|film score)\b|кинематограф", "cinematic production"),
+    (r"\b(?:modern|polished|rich dynamics|wide dynamics)\b|современн|динамик", "polished modern production with dynamic contrast"),
+    (r"\b(?:slow|downtempo)\b|медленн", "unhurried tempo"),
+    (r"\b(?:fast|uptempo|upbeat)\b|быстр|бодр", "upbeat tempo"),
+    (r"\b(?:calm|peaceful|gentle|relaxing)\b|спокойн|расслаб|нежн", "calm gentle mood"),
+    (r"\b(?:uplifting|hopeful|inspiring)\b|вдохнов|надежд", "uplifting hopeful mood"),
+    (r"\b(?:dreamy|atmospheric)\b|мечтат|атмосфер", "dreamlike atmosphere"),
+    (r"\b(?:dramatic|epic)\b|драмат|эпичес", "dramatic expansive mood"),
+    (r"\b(?:melancholic|nostalgic|sad)\b|меланхол|ностальг|груст", "reflective melancholic mood"),
+    (r"\b(?:energetic|driving)\b|энергич|драйв", "energetic drive"),
+)
+
+
+def music_description(value, instrumental):
+    if not isinstance(value,str) or len(value)>1800 or any(ord(c)<32 and c not in "\n\t" for c in value):
+        raise PilotError("invalid_music_description")
+    if not value.strip():
+        return []
+    # Do not transform identifiable existing music into a reproduction request.
+    if re.search(r"\b(?:copy|recreate|replicate|cover version|same melody|same hook|same tune|exact melody|sound exactly like|clone)\b|скопир|воссозда|та же мелод|ту же мелод|тот же мотив|тот же припев|клон|кавер",value,re.I):
+        raise PilotError("original_music_only")
+    tags=[]
+    for pattern,tag in MUSIC_DESCRIPTORS:
+        matches=list(re.finditer(pattern,value,re.I))
+        if not matches or all(re.search(r"(?:\b(?:no|without|not)\s+|(?:без|не)\s+)$",value[max(0,m.start()-24):m.start()],re.I) for m in matches):
+            continue
+        if tag in {"melodic rock","melodic electronic"} and "electronic rock" in tags:
+            continue
+        if tag=="modern pop" and "synth pop" in tags:
+            continue
+        if instrumental and " vocal" in tag:
+            continue
+        if tag not in tags:
+            tags.append(tag)
+    if not tags:
+        raise PilotError("invalid_music_description")
+    return tags
+
+
+
 def studio_spec(data):
     if not isinstance(data,dict) or not isinstance(data.get("request_id"),str) or not re.fullmatch(
             r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}",data["request_id"]):
@@ -105,7 +181,7 @@ def studio_spec(data):
     if not isinstance(key,str):
         raise PilotError("invalid_model")
     if key=="music":
-        if set(data)!={"request_id","model","genre","mood","theme","duration","instrumental"}:
+        if set(data)-{"description"}!={"request_id","model","genre","mood","theme","duration","instrumental"}:
             raise PilotError("invalid_music_settings")
         secs=data["duration"]
         if type(secs) is not int or secs not in (30,60) or type(data["instrumental"]) is not bool:
@@ -113,7 +189,13 @@ def studio_spec(data):
         genre,mood,theme=(data[x] for x in ("genre","mood","theme"))
         if not all(isinstance(x,str) for x in (genre,mood,theme)) or genre not in MUSIC_GENRES or mood not in MUSIC_MOODS or theme not in MUSIC_THEMES:
             raise PilotError("invalid_music_settings")
-        prompt=f"Create an original {MUSIC_GENRES[genre]} composition, {MUSIC_MOODS[mood]}. Theme: {MUSIC_THEMES[theme]}. Use newly composed melodies and arrangement, no reproduction of existing songs, hooks or artists."
+        tags=music_description(data.get("description",""),data["instrumental"])
+        # User-selected presets are the fallback; recognized idea descriptors
+        # take precedence over generic mood/theme presets when present.
+        base=(f"Create an original composition. Creative direction takes priority: "+", ".join(tags)+f". Supplement only where compatible with these general presets: {MUSIC_GENRES[genre]}, {MUSIC_MOODS[mood]}, {MUSIC_THEMES[theme]}."
+              if tags else f"Create an original {MUSIC_GENRES[genre]} composition, {MUSIC_MOODS[mood]}. Theme: {MUSIC_THEMES[theme]}.")
+        voice=" Instrumental only." if data["instrumental"] else " Original vocal composition."
+        prompt=base+voice+" Use newly composed melodies and arrangement, no reproduction of existing songs, hooks or artists."
         return {"id":rid,"key":key,"model":MUSIC_MODEL,"kind":"music","estimate":secs*1000,
                 "reserve":secs*2000,"prompt":prompt,"duration":secs,"instrumental":data["instrumental"]}
     fields={"request_id","model","prompt"}

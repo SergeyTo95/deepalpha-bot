@@ -79,3 +79,12 @@ test('prompt assistance previews without replacing the idea or submitting media'
   $('helper-undo').onclick();
   assert.equal($('prompt').value,'Еноты, робот и сварка');
 });
+
+test('music description is always in music editor, not dependent on Flash availability', () => {
+  const musicArea=html.slice(html.indexOf('id="music-fields"'),html.indexOf('id="prompt-helper"'));
+  assert.match(musicArea,/id="music-idea" maxlength="1800"/);
+  assert.equal((html.match(/id="music-idea"/g)||[]).length,1);
+  assert.match(script,/description:\$\('music-idea'\).value.trim\(\)/);
+  assert.match(script,/\$\('prompt-helper'\).hidden=false/);
+  assert.match(script,/\$\('helper-availability'\).hidden=helperAvailable/);
+});

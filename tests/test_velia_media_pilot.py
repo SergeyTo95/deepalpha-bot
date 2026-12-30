@@ -680,3 +680,24 @@ def test_prompt_helper_uses_one_normal_flash_text_request(monkeypatch):
         assert result["estimated_cost"]==26 and result["actual_cost"] is None
         assert len(calls)==1
     asyncio.run(run())
+
+
+def test_music_prompt_original_descriptors_only():
+    from uuid import uuid4
+    from desktop.media_pilot import studio_spec
+    request={"request_id":str(uuid4()),"model":"music","genre":"electronic","mood":"dreamy",
+             "theme":"night","duration":60,"instrumental":False}
+    idea="Dark atmospheric electronic rock, seductive nocturnal mood, deep pulsing synth bass, crisp electronic drums, shimmering textures and expressive male vocals. Gradually building into an emotionally powerful chorus. Themes of attraction, vulnerability and desire. Modern cinematic production."
+    spec=studio_spec({**request,"description":idea})
+    assert spec["estimate"]==60000 and spec["reserve"]==120000
+    assert all(t in spec["prompt"] for t in ("electronic rock","dark nocturnal","sensual intimate","deep rounded bass","layered synthesizers","crisp electronic percussion","expressive male vocal","expansive original chorus","cinematic production","newly composed melodies"))
+    assert idea not in spec["prompt"]
+    rus=studio_spec({**request,"description":"Мрачный электронный рок, синтезаторы, пульсирующий бас, мужской вокал, нарастающая динамика, мощный припев"})
+    assert "electronic rock" in rus["prompt"] and "expressive male vocal" in rus["prompt"]
+    instrumental=studio_spec({**request,"instrumental":True,"description":idea})
+    assert "male vocal" not in instrumental["prompt"] and "Instrumental only" in instrumental["prompt"]
+    for invalid in ("copy the same melody, synth bass", "Скопируй припев, бас", "x"*1801, "unknown", None):
+        with pytest.raises(PilotError):
+            studio_spec({**request,"description":invalid})
+    assert "madeup_title_and_artist" not in studio_spec({**request,"description":"Dark bass madeup_title_and_artist"})["prompt"]
+    assert studio_spec(request)["estimate"]==spec["estimate"]
