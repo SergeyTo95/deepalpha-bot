@@ -405,7 +405,35 @@ def test_extended_video_provider_and_budget(tmp_path):
         other=studio_spec({**request,"request_id":str(uuid4())})
         store.reserve_studio(1,other)
         store.finish(1,other["id"],"failed",None,1)
+        for _ in range(4):
+            extra=studio_spec({**request,"request_id":str(uuid4())})
+            store.reserve_studio(1,extra)
+            store.finish(1,extra["id"],"failed",None,1)
         with pytest.raises(PilotError,match="budget_closed"):
             store.reserve_studio(1,studio_spec({**request,"request_id":str(uuid4())}))
-        assert store.state(1)["reserved"]==1600000
+        assert store.state(1)["reserved"]==4800000
     asyncio.run(run())
+
+
+def test_lifetime_budget_increase_preserves_old_reservations(tmp_path, monkeypatch):
+    import desktop.media_pilot as pilot
+    assert pilot.LIMIT == 5_000_000
+    original = pilot.LIMIT
+    monkeypatch.setattr(pilot, "LIMIT", 2_000_000)
+    store = PilotStore(db(tmp_path)); store.initialize()
+    store.reserve_studio(1, {"id": "old-reservation", "reserve": 1_600_000})
+    store.finish(1, "old-reservation", "failed", None, 100)
+    with pytest.raises(PilotError, match="budget_closed"):
+        store.reserve_studio(1, {"id": "new-full-hd", "reserve": 800_000})
+    monkeypatch.setattr(pilot, "LIMIT", original)
+    store = PilotStore(db(tmp_path)); store.initialize()
+    assert store.state(1)["limit"] == 5_000_000
+    assert store.state(1)["reserved"] == 1_600_000
+    store.reserve_studio(1, {"id": "new-full-hd", "reserve": 800_000})
+    store.finish(1, "new-full-hd", "ready", 400_000, 100)
+    assert store.state(1)["reserved"] == 2_400_000
+    store.reserve_studio(1, {"id": "remaining", "reserve": 2_600_000})
+    store.finish(1, "remaining", "failed", None, 100)
+    with pytest.raises(PilotError, match="budget_closed"):
+        store.reserve_studio(1, {"id": "over-limit", "reserve": 1})
+    assert store.state(1)["reserved"] == 5_000_000

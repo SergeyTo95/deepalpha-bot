@@ -33,3 +33,7 @@ Owner asked to test the real workflow instead of a dozen fixed cards. The Media 
 
 ## Dec 30: video options
 P-Video supports 5/10 seconds, 720p/1080p, and 24/48 fps; FastWan remains 5 s, 720p, 24 fps (text only). Changing any extended setting, enabling scene sounds or attaching a starting frame selects P-Video. Same existing DeepInfra endpoint and native non-musical sound. Published non-draft 720p/1080p rates are $0.02/$0.04 per second; actual billing may differ. Server returns the explicit option/estimate/reserve catalog to the owner interface; validation precedes reservation, and the reserve is twice the published estimate. Existing $2 lifetime cap is untouched. Larger results remain bounded (48 MiB only for extended P-Video, original 24 MiB otherwise). No paid requests from tests; verify real extended output and actual billing in owner pilot.
+
+### Dec 30: owner-approved budget adjustment
+
+Lifetime reservation limit raised from $2 to $5 by owner approval. Existing reservations, including failures and timeouts, remain counted; overspend freeze, owner-only access, and per-request prices/reserves are unchanged. No new inference is triggered by this change.

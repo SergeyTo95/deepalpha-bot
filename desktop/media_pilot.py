@@ -19,7 +19,7 @@ from velia_desktop_routes import AuthenticationUnavailable
 
 API = "https://api.deepinfra.com"
 PATH = "/web-api/v1/media-pilot"
-LIMIT = 2_000_000  # USD micro-units, lifetime pilot (not reset on redeploy).
+LIMIT = 5_000_000  # USD micro-units, lifetime pilot (not reset on redeploy).
 MAX_IMAGE = 8 * 1024 * 1024
 MAX_SOURCE = 4 * 1024 * 1024
 MAX_SOURCE_JSON = MAX_SOURCE * 4 // 3 + 8192
