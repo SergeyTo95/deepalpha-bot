@@ -62,16 +62,17 @@
 
   function init() {
     if(!document.getElementById('studio-workspaces'))return;
-    let projectApi=null,editorApi=null,directorApi=null,active='create';
+    let projectApi=null,editorApi=null,directorApi=null,maskApi=null,active='create';
     const notice=document.getElementById('workspace-notice');
     const display=(message,error=false)=>{notice.textContent=message;notice.classList.toggle('error',error);};
     const buttons=Array.from(document.querySelectorAll('[data-studio-pane]'));
     const open=(pane)=>{
-      if(!['create','projects','director','montage'].includes(pane))return;
+      if(!['create','projects','director','montage','mask'].includes(pane))return;
       active=pane;
-      for(const id of ['create','projects','director','montage'])document.getElementById('studio-pane-'+id).hidden=id!==pane;
+      for(const id of ['create','projects','director','montage','mask'])document.getElementById('studio-pane-'+id).hidden=id!==pane;
       for(const button of buttons)button.setAttribute('aria-pressed',String(button.dataset.studioPane===pane));
       if(pane==='montage')Promise.resolve(editorApi?.refreshAssets?.()).catch(e=>display(e.message,true));
+      if(pane==='mask')Promise.resolve(maskApi?.refreshAssets?.()).catch(e=>display(e.message,true));
     };
     for(const button of buttons)button.addEventListener('click',()=>open(button.dataset.studioPane));
     function assetOf(k,r) {
@@ -79,7 +80,7 @@
       return {id:r.id,kind:k,name:r.name||'VELIA '+({image:'картинка',video:'видео',music:'музыка'})[k],blob:r.blob,meta:r.meta||{}};
     }
     const getAssets=async()=>{let saved=[];try{if(projectApi)saved=await projectApi.getAssets();}catch(e){display(e.message,true);}return mergeAssets(Object.entries(results).map(([k,r])=>assetOf(k,r)).filter(Boolean),saved);};
-    const changed=()=>{if(active==='montage')Promise.resolve(editorApi?.refreshAssets?.()).catch(e=>display(e.message,true));};
+    const changed=()=>{if(active==='montage')Promise.resolve(editorApi?.refreshAssets?.()).catch(e=>display(e.message,true));if(active==='mask')Promise.resolve(maskApi?.refreshAssets?.()).catch(e=>display(e.message,true));};
     const saveResult=async (asset)=>{
       if(!projectApi)throw Error('Локальные проекты пока недоступны; можно скачать файл.');
       const saved=await projectApi.saveResult({...asset,id:asset.id||crypto.randomUUID()});
@@ -160,6 +161,53 @@
         sync();display('Последний кадр загружен. Продолжение будет создано только после нажатия «Создать видео».');
       }finally{sourceLoading=false;sync();}
     }
+    let repaintUrl=null;
+    async function openRepaint(original){
+      if(!idle())throw Error('Подожди завершения текущего запроса.');
+      if(!crypto.subtle||!original.blob||original.ext!=='mp3')throw Error('Нужна оригинальная MP3 из Велии.');
+      const host=$('result'), panel=node('div',undefined,'helper');
+      host.querySelector('[data-music-repaint]')?.remove();
+      if(repaintUrl){URL.revokeObjectURL(repaintUrl);repaintUrl=null;}
+      panel.dataset.musicRepaint='1';host.append(panel);
+      panel.append(node('strong','Редактирование фрагмента'),node('p','Меняется выбранный участок оригинальной песни; остальная часть сохраняется по запросу модели, но точное совпадение не гарантируется. Старый вариант не заменяется.','notice'));
+      const status=node('p','Проверяю оригинал…','notice');panel.append(status);
+      const digest=Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',await original.blob.arrayBuffer()))).map(x=>x.toString(16).padStart(2,'0')).join('');
+      const response=await fetch('/web-api/v1/media-pilot/music-repaint?digest='+digest,{cache:'no-store'});
+      if(!response.ok){status.textContent='Репейнт доступен только для музыки, созданной Велией после включения этой функции. Старый файл не отправлен.';return;}
+      const cost=await response.json();
+      if(!Number.isInteger(cost.duration)||cost.duration<30||!Number.isInteger(cost.reserve))throw Error('Не удалось проверить цену.');
+      const label=(title,input)=>{const l=node('label',title);l.append(input);return l;};
+      const number=(value)=>{const x=node('input');x.type='number';x.min='0';x.max=String(cost.duration);x.step='1';x.value=String(value);return x;};
+      const from=number(0),to=number(Math.min(15,cost.duration-1));
+      const desired=node('textarea');desired.maxLength=1800;desired.placeholder='Например, мягкие струнные, выразительный бас и более мощная динамика';
+      const consent=node('input');consent.type='checkbox';
+      const confirmation=label('Подтверждаю: это моя оригинальная композиция. Разрешаю отправить файл на редактирование.',consent);confirmation.className='toggle-row';
+      const go=node('button','Создать новый вариант','download');go.type='button';
+      const check=()=>{const a=Number(from.value),b=Number(to.value);go.disabled=!idle()||!available||closed||running||!consent.checked||!desired.value.trim()||!Number.isInteger(a)||!Number.isInteger(b)||a<0||b-a<2||b>cost.duration||(a===0&&b===cost.duration)||(limit!==null&&reserved+cost.reserve>limit);};
+      status.textContent='Весь трек: '+cost.duration+' сек · расчёт '+usd(cost.estimate)+' · резерв '+usd(cost.reserve)+'. Списания за участок отдельно не подтверждены, оценка консервативно за весь трек.';
+      panel.append(label('От, сек',from),label('До, сек',to),label('Характер изменения',desired),confirmation,go);
+      for(const el of [from,to,desired,consent])el.addEventListener('input',check);
+      check();
+      go.onclick=async()=>{
+        check();if(go.disabled)return;
+        busy=true;go.disabled=true;for(const el of [from,to,desired,consent])el.disabled=true;sync();status.textContent='Модель редактирует фрагмент…';
+        const requestId=crypto.randomUUID(),change=desired.value.trim();
+        try{
+          const input_audio=await readDataUrl(original.blob);
+          const r=await fetch('/web-api/v1/media-pilot/music-repaint',{method:'POST',headers:{'Content-Type':'application/json','X-Velia-Request':'1'},body:JSON.stringify({request_id:requestId,input_audio,confirmed:true,confirmed_reserve:cost.reserve,start:Number(from.value),end:Number(to.value),description:change})});
+          if(!r.ok){const err=await r.json().catch(()=>({}));throw Error(friendlyError(err.error));}
+          const blob=await r.blob();
+          if(blob.type!=='audio/mpeg'||!blob.size)throw Error('Получен неожиданный формат.');
+          if(repaintUrl)URL.revokeObjectURL(repaintUrl);repaintUrl=URL.createObjectURL(blob);
+          const result=node('audio');result.controls=true;result.src=repaintUrl;
+          const download=node('a','Скачать новый вариант','download');download.href=repaintUrl;download.download='velia-edited.mp3';
+          const save=node('button','Сохранить новый вариант в проект','download');save.type='button';
+          save.onclick=async()=>{try{await saveResult({id:requestId,kind:'music',name:'VELIA · отредактированный фрагмент',blob,meta:{edited:true,settings:{model:'music',duration:cost.duration,description:change}}});display('Новый вариант сохранён.');}catch(e){display(e.message,true);}};
+          panel.append(node('strong','Новый вариант'),result,download,save);consent.checked=false;status.textContent='Готово. Сравни с оригиналом выше; старый вариант сохранён без изменений.';
+        }catch(e){status.textContent=e.message||'Редактирование не завершилось.';consent.checked=false;}
+        finally{busy=false;for(const el of [from,to,desired,consent])el.disabled=false;try{await refresh();}catch(e){available=false;sync();}check();}
+      };
+    }
     const originalRender=renderPreview;
     renderPreview=function(){
       originalRender();
@@ -173,6 +221,8 @@
       };
       button('Сохранить в проект',async()=>{await saveResult(asset);display('Результат сохранён локально в выбранном проекте.');});
       if(kind==='video')button('Продолжить сцену',()=>continueVideo(r));
+      if(kind==='music'&&r.ext==='mp3')button('Изменить фрагмент',()=>openRepaint(r));
+      if(kind==='image')button('Редактировать область',async()=>{if(!maskApi)throw Error('Редактор недоступен.');open('mask');await maskApi.openAsset(asset);});
       button('В монтаж',async()=>{open('montage');await editorApi?.refreshAssets?.();});
     };
     try{
@@ -186,8 +236,19 @@
       if(globalThis.VeliaMediaEditor)
         editorApi=VeliaMediaEditor.mount($('montage-mount'),{getAssets,saveResult});
       else display('Редактор недоступен.',true);
+      if(globalThis.VeliaMediaMask)
+        maskApi=VeliaMediaMask.mount($('mask-mount'),{getAssets,saveResult,getBudget:()=>({imageMaskOption,available,reserved,limit,closed,running,busy:!idle()}),onRefresh:refresh,
+          runEdit:async data=>{
+            if(!idle()||running||!available||closed)throw Error('Подожди завершения текущего запроса или проверь баланс.');
+            busy=true;sync();
+            try {
+              const response=await fetch('/web-api/v1/media-pilot',{method:'POST',headers:{'Content-Type':'application/json','X-Velia-Request':'1'},body:JSON.stringify(data)});
+              if(!response.ok){const err=await response.json().catch(()=>({}));throw Error(({invalid_image_edit:'Проверь размер исходника и маску.',invalid_image_edit_result:'Провайдер вернул изображение другого размера или повреждённый файл. Исходник сохранён.'})[err.error]||friendlyError(err.error));}
+              return await response.blob();
+            }finally{busy=false;try{await refresh();}catch{available=false;}sync();}
+          }});
     }catch(e){display(e.message||'Медиапроекты недоступны.',true);}
-    window.addEventListener('pagehide',()=>{editorApi?.cancel?.();projectApi?.destroy?.();},{once:true});open('create');renderPreview();
+    window.addEventListener('pagehide',()=>{if(repaintUrl)URL.revokeObjectURL(repaintUrl);editorApi?.cancel?.();projectApi?.destroy?.();},{once:true});open('create');renderPreview();
   }
   if(document.readyState==='loading')document.addEventListener('DOMContentLoaded',init,{once:true});else init();
 })();

@@ -6,6 +6,7 @@ import hashlib
 from contextlib import closing
 from decimal import Decimal, InvalidOperation
 import json
+import math
 from io import BytesIO
 import logging
 import os
@@ -15,7 +16,7 @@ import time
 from urllib.parse import urlsplit
 
 from PIL import Image, ImageOps, UnidentifiedImageError
-from aiohttp import ClientSession, ClientTimeout, ClientError, DummyCookieJar, web
+from aiohttp import ClientSession, ClientTimeout, ClientError, DummyCookieJar, FormData, web
 from velia_desktop_routes import AuthenticationUnavailable
 
 API = "https://api.deepinfra.com"
@@ -33,6 +34,12 @@ MAX_SOURCE = 4 * 1024 * 1024
 MAX_PROVIDER_SOURCE = 1024 * 1024
 MAX_PROVIDER_ERROR = 8192
 MAX_SOURCE_JSON = MAX_SOURCE * 4 // 3 + 8192
+# P-Image-2 precise/quality edit is billed at least the 1 MP tier;
+# that tier includes up to 1.2 MP. Never resize the selected source.
+IMAGE_MASK_MAX_PIXELS = 1_200_000
+IMAGE_MASK_ESTIMATE = 8000
+IMAGE_MASK_RESERVE = 30000
+IMAGE_MASK_MAX_BYTES = 512 * 1024
 MAX_VIDEO = 24 * 1024 * 1024
 MAX_EXTENDED_VIDEO = 48 * 1024 * 1024  # Bounded larger Full HD / longer clips.
 MAX_AUDIO = 6 * 1024 * 1024
@@ -276,6 +283,15 @@ def studio_spec(data):
     key=data.get("model")
     if not isinstance(key,str):
         raise PilotError("invalid_model")
+    if key=="pimage-mask":
+        if set(data)!={"request_id","model","prompt","source_image","mask_image"}:
+            raise PilotError("invalid_image_edit")
+        prompt=data["prompt"]
+        if not isinstance(prompt,str) or not 5<=len(prompt.strip())<=800 or any(ord(c)<32 and c not in "\n\t" for c in prompt):
+            raise PilotError("invalid_prompt")
+        original,mask=masked_image_inputs(data["source_image"],data["mask_image"])
+        return {"id":rid,"key":key,"model":MODELS["pimage"][0],"kind":"image","estimate":IMAGE_MASK_ESTIMATE,
+                "reserve":IMAGE_MASK_RESERVE,"prompt":prompt.strip(),"source_image":original,"mask_image":mask}
     if key=="music":
         if set(data)-{"description","language","arrangement","structure","ending","tempo","vocal","instruments","lyrics","lyrics_original"}!={"request_id","model","genre","mood","theme","duration","instrumental"}:
             raise PilotError("invalid_music_settings")
@@ -372,7 +388,33 @@ class PilotStore:
                 case_id TEXT PRIMARY KEY, owner TEXT NOT NULL, reserved INTEGER NOT NULL,
                 actual INTEGER, state TEXT NOT NULL, created BIGINT NOT NULL, elapsed_ms INTEGER,
                 error TEXT)""")
+            cur.execute("""CREATE TABLE IF NOT EXISTS velia_media_original_audio_v1 (
+                owner TEXT NOT NULL, digest TEXT NOT NULL, duration INTEGER NOT NULL,
+                instrumental INTEGER NOT NULL, PRIMARY KEY(owner,digest))""")
             conn.commit()
+
+    def record_music(self,user,raw,duration,instrumental):
+        digest=hashlib.sha256(raw).hexdigest()
+        seconds=math.ceil(duration)
+        if not 30<=seconds<=302:
+            return
+        with closing(self.db.connect()) as conn, closing(conn.cursor()) as cur:
+            self.db.execute(cur,"""INSERT INTO velia_media_original_audio_v1(owner,digest,duration,instrumental)
+                VALUES(?,?,?,?) ON CONFLICT(owner,digest) DO NOTHING""",
+                (self.db.owner(user),digest,seconds,int(instrumental)))
+            conn.commit()
+
+    def music_source(self,user,digest):
+        if not isinstance(digest,str) or not re.fullmatch(r"[a-f0-9]{64}",digest):
+            raise PilotError("invalid_music_source")
+        with closing(self.db.connect()) as conn, closing(conn.cursor()) as cur:
+            self.db.execute(cur,"SELECT duration,instrumental FROM velia_media_original_audio_v1 WHERE owner=? AND digest=?",
+                            (self.db.owner(user),digest))
+            row=cur.fetchone()
+        if not row:
+            raise PilotError("music_source_not_verified",404)
+        duration,instrumental=row
+        return {"duration":duration,"instrumental":bool(instrumental),"estimate":duration*MUSIC_RATE,"reserve":duration*MUSIC_RATE*2}
 
     def reserve(self, user, case_id):
         if case_id not in CASES:
@@ -590,6 +632,53 @@ def source_image(value):
         raise PilotError("invalid_source_image") from None
 
 
+def masked_image_inputs(source, mask):
+    """Strictly bounded, single-frame lossless PNG pair; no URL or EXIF transforms."""
+    try:
+        if not isinstance(source,str) or not isinstance(mask,str) or not source.startswith("data:image/png;base64,") or not mask.startswith("data:image/png;base64,"):
+            raise PilotError("invalid_image_edit")
+        if len(source)+len(mask)>MAX_SOURCE_JSON-4096 or len(mask)>IMAGE_MASK_MAX_BYTES*4//3+64:
+            raise PilotError("invalid_image_edit")
+        raw,kind=image_data(source)
+        mask_raw,mask_kind=image_data(mask)
+        if kind!="image/png" or mask_kind!="image/png" or len(mask_raw)>IMAGE_MASK_MAX_BYTES:
+            raise PilotError("invalid_image_edit")
+        with Image.open(BytesIO(raw),formats=["PNG"]) as src, Image.open(BytesIO(mask_raw),formats=["PNG"]) as m:
+            if min(src.size)<256 or max(src.size)>3584 or src.width*src.height>IMAGE_MASK_MAX_PIXELS or src.size!=m.size or getattr(src,"n_frames",1)!=1 or getattr(m,"n_frames",1)!=1:
+                raise PilotError("invalid_image_edit")
+            src.load();m.load()
+            # Mask must be truly black/white and opaque (not transparent or grey).
+            mr=m.convert("RGBA"); red,green,blue,alpha=mr.split()
+            if red.tobytes()!=green.tobytes() or red.tobytes()!=blue.tobytes() or alpha.getextrema()!=(255,255) or red.getextrema()!=(0,255) or any(red.histogram()[1:255]):
+                raise PilotError("invalid_image_edit")
+            def png_url(image):
+                output=BytesIO();image.save(output,format="PNG",optimize=True)
+                return "data:image/png;base64,"+base64.b64encode(output.getvalue()).decode("ascii")
+            clean_source=png_url(src.convert("RGBA") if "A" in src.getbands() or "transparency" in src.info else src.convert("RGB"))
+            clean_mask=png_url(red.convert("1"))
+            if len(clean_source)+len(clean_mask)>MAX_SOURCE_JSON-4096:
+                raise PilotError("invalid_image_edit")
+            return clean_source,clean_mask
+    except (PilotError,UnidentifiedImageError,Image.DecompressionBombError,OSError,ValueError,TypeError):
+        raise PilotError("invalid_image_edit") from None
+
+
+def compose_masked_image(raw, spec):
+    """Fail closed on shape mismatch. Guarantee exact untouched source pixels."""
+    try:
+        source,_=image_data(spec["source_image"]);mask,_=image_data(spec["mask_image"])
+        with Image.open(BytesIO(source),formats=["PNG"]) as original, Image.open(BytesIO(mask),formats=["PNG"]) as m, Image.open(BytesIO(raw),formats=["PNG","JPEG","WEBP"]) as edited:
+            if edited.size!=original.size or getattr(edited,"n_frames",1)!=1:
+                raise PilotError("invalid_image_edit_result",502)
+            original.load();m.load();edited.load()
+            composed=Image.composite(edited.convert("RGBA"),original.convert("RGBA"),m.convert("L"))
+            out=BytesIO();composed.save(out,format="PNG",optimize=True)
+            if out.tell()>MAX_IMAGE: raise PilotError("output_too_large",502)
+            return out.getvalue()
+    except (UnidentifiedImageError,Image.DecompressionBombError,OSError,ValueError,TypeError):
+        raise PilotError("invalid_image_edit_result",502) from None
+
+
 def safe_video_url(value):
     if not isinstance(value,str) or len(value)>4096 or any(x.isspace() or ord(x)<32 or x=="\\" for x in value):
         raise PilotError("invalid_video_url",502)
@@ -788,7 +877,11 @@ class DeepInfraPilot:
         else:
             path="/v1/inference/"+model
             payload={"prompt":prompt}
-            if key=="music":
+            if key=="pimage-mask":
+                payload.update(images=[spec["source_image"]],mask_image=spec["mask_image"],mode="quality",
+                               precision="high",output_format="png",prompt_upsampling=False,
+                               enable_safety_filter=True,enable_copyright_filter=True)
+            elif key=="music":
                 payload.update(duration=spec["duration"],think=True,instrumental=spec["instrumental"],response_format="mp3",lyrics=spec.get("lyrics",""),
                                guidance_scale=spec.get("guidance_scale",7))
                 if spec.get("tempo") is not None:
@@ -808,8 +901,18 @@ class DeepInfraPilot:
                     payload["image"]=spec["source_image"]
         long_music = kind == "music" and spec["duration"] > 60
         timeout_args = {"timeout": ClientTimeout(total=LONG_MUSIC_TIMEOUT, connect=8, sock_read=LONG_MUSIC_TIMEOUT-10)} if long_music else {}
-        async with self.client.post(API+path,json=payload,allow_redirects=False,
-            headers={"Authorization":"Bearer "+self.key}, **timeout_args) as response:
+        request_body={"json":payload}
+        if spec.get("repaint"):
+            # DeepInfra's native inference binary input uses multipart/form-data.
+            payload.update(task="repaint",repaint_start=spec["start"],repaint_end=spec["end"],
+                           repaint_mode="balanced",repaint_strength=0.75)
+            fields=FormData()
+            for field,value in payload.items():
+                fields.add_field(field,str(value).lower() if isinstance(value,bool) else str(value))
+            fields.add_field("input_audio",spec["input_audio"],filename="original.mp3",content_type="audio/mpeg")
+            request_body={"data":fields}
+        async with self.client.post(API+path,allow_redirects=False,
+            headers={"Authorization":"Bearer "+self.key}, **request_body, **timeout_args) as response:
             if response.status!=200:
                 raise await provider_failure(response,spec,"generation")
             output=json.loads(await bounded(response,MAX_LONG_MUSIC_JSON if long_music else MAX_JSON))
@@ -829,6 +932,10 @@ class DeepInfraPilot:
                         raise PilotError("provider_blocked",502)
                     value=rows[0] if isinstance(rows,list) and len(rows)==1 else None
                 raw,mime=image_data(value)
+                if key=="pimage-mask":
+                    if output.get("nsfw_content_detected") != [False]:
+                        raise PilotError("provider_result_unavailable",502)
+                    raw,mime=await asyncio.to_thread(compose_masked_image,raw,spec),"image/png"
                 return raw,mime,cost
             if kind=="music":
                 seconds=output.get("duration_seconds")
@@ -836,6 +943,9 @@ class DeepInfraPilot:
                     raise PilotError("invalid_music_result",502)
                 value=output.get("audio")
                 raw=audio_data(value, MAX_LONG_AUDIO if long_music else MAX_AUDIO)
+                if spec.get("repaint") and abs(seconds-spec["duration"])>2:
+                    raise PilotError("invalid_music_result",502)
+                spec["_rendered_duration"]=seconds
                 return raw,"audio/mpeg",cost
             url=safe_video_url(output.get("video_url"))
             headers={"Authorization":"Bearer "+self.key} if urlsplit(url).hostname=="api.deepinfra.com" else {}
@@ -856,7 +966,7 @@ class DeepInfraPilot:
             raise exc
 
 
-STUDIO_SCRIPTS = frozenset(("media-projects-owner.js", "media-director-owner.js", "media-editor-owner.js", "media-workspace-owner.js"))
+STUDIO_SCRIPTS = frozenset(("media-projects-owner.js", "media-director-owner.js", "media-editor-owner.js", "media-mask-owner.js", "media-workspace-owner.js"))
 
 
 def page(nonce, namespace=""):
@@ -931,7 +1041,8 @@ def setup_media_pilot(app, *, db, owner_session, same_origin, provider=None):
                 result.update(available=provider is not None,models=[{"id":i,"kind":k,"estimate":e,"reserve":r}
                     for i,(_,k,e,r) in MODELS.items()]+[{"id":"music","kind":"music","estimate":30000,"reserve":60000}],
                     music_durations=list(MUSIC_DURATIONS),music_options=MUSIC_OPTIONS,music_languages=list(MUSIC_LANGUAGES),music_structures=sorted(MUSIC_STRUCTURES),music_endings=sorted(MUSIC_ENDINGS),video_options=VIDEO_OPTIONS,
-                    prompt_available=prompt_available(),prompt_reserve=PROMPT_RESERVE,director_reserve=DIRECTOR_RESERVE)
+                    prompt_available=prompt_available(),prompt_reserve=PROMPT_RESERVE,director_reserve=DIRECTOR_RESERVE,
+                    image_mask_option={"estimate":IMAGE_MASK_ESTIMATE,"reserve":IMAGE_MASK_RESERVE,"max_pixels":IMAGE_MASK_MAX_PIXELS})
                 return web.json_response(result,headers=HEADERS)
             if not same_origin(request):
                 raise PilotError("invalid_origin",403)
@@ -952,6 +1063,12 @@ def setup_media_pilot(app, *, db, owner_session, same_origin, provider=None):
             try:
                 timeout = LONG_MUSIC_ROUTE_TIMEOUT if not legacy and spec["kind"] == "music" and spec["duration"] > 60 else 210
                 raw,mime,cost=await asyncio.wait_for(provider.generate(case_id) if legacy else provider.generate_studio(spec),timeout)
+                if not legacy and spec["kind"]=="music" and mime=="audio/mpeg":
+                    try:
+                        await asyncio.to_thread(store.record_music,s.user_id,raw,spec.get("_rendered_duration",spec["duration"]),spec["instrumental"])
+                    except Exception:
+                        # Provenance is optional for playback; if storage fails, editing fails closed.
+                        LOG.error("VELIA_MEDIA_MUSIC_PROVENANCE_UNAVAILABLE")
                 state="ready";error=None
                 return web.Response(body=raw,content_type=mime,headers=HEADERS)
             except PilotError as exc:
@@ -972,6 +1089,64 @@ def setup_media_pilot(app, *, db, owner_session, same_origin, provider=None):
         except Exception:
             LOG.error("VELIA_MEDIA_PILOT_INTERNAL")
             return web.json_response({"error":"pilot_unavailable"},status=503,headers=HEADERS)
+    async def repaint(request):
+        try:
+            s=await auth(request)
+            if not ready:
+                raise PilotError("storage_unavailable",503)
+            if request.method=="GET":
+                return web.json_response(await asyncio.to_thread(store.music_source,s.user_id,request.query.get("digest")),headers=HEADERS)
+            if not same_origin(request):
+                raise PilotError("invalid_origin",403)
+            if provider is None:
+                raise PilotError("provider_unavailable",503)
+            data=await asyncio.wait_for(request.clone(client_max_size=MAX_LONG_MUSIC_JSON).json(),30)
+            if (not isinstance(data,dict) or set(data)!={"request_id","input_audio","confirmed","confirmed_reserve","start","end","description"}
+                or not isinstance(data["request_id"],str) or not re.fullmatch(r"[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}",data["request_id"])
+                or data["confirmed"] is not True):
+                raise PilotError("invalid_music_settings")
+            raw=await asyncio.to_thread(audio_data,data["input_audio"],MAX_LONG_AUDIO)
+            spec=await asyncio.to_thread(store.music_source,s.user_id,hashlib.sha256(raw).hexdigest())
+            lo,hi=data["start"],data["end"]
+            if (type(lo) is not int or type(hi) is not int or not 0<=lo<hi<=spec["duration"]
+                or hi-lo<2 or (lo==0 and hi==spec["duration"])
+                or type(data["confirmed_reserve"]) is not int or data["confirmed_reserve"]!=spec["reserve"]):
+                raise PilotError("invalid_music_settings")
+            tags=music_description(data["description"],spec["instrumental"])
+            if not tags:
+                raise PilotError("invalid_music_description")
+            spec.update(id="studio-"+data["request_id"],key="music",kind="music",model=MUSIC_MODEL,
+                        repaint=True,input_audio=raw,start=lo,end=hi,
+                        prompt="Edit only the selected region of this verified original song. Keep the rest of the user's original track and make smooth transitions. Musical direction: "+", ".join(tags)+". New original arrangement only; no copying existing songs or named artists.")
+            await asyncio.to_thread(store.reserve_studio,s.user_id,spec)
+            start=time.monotonic();state="uncertain";cost=None;error="request_interrupted"
+            try:
+                edited,mime,cost=await asyncio.wait_for(provider.generate_studio(spec),LONG_MUSIC_ROUTE_TIMEOUT)
+                if mime!="audio/mpeg":
+                    raise PilotError("invalid_music_result",502)
+                try:
+                    await asyncio.to_thread(store.record_music,s.user_id,edited,spec.get("_rendered_duration",spec["duration"]),spec["instrumental"])
+                except Exception:
+                    LOG.error("VELIA_MEDIA_MUSIC_PROVENANCE_UNAVAILABLE")
+                state="ready";error=None
+                return web.Response(body=edited,content_type=mime,headers=HEADERS)
+            except PilotError as exc:
+                state="failed";error=exc.code;cost=exc.cost;raise
+            except (ClientError,TimeoutError,ValueError,TypeError,KeyError,AttributeError):
+                error="provider_result_unavailable";raise PilotError(error,502)
+            finally:
+                try:
+                    await asyncio.shield(asyncio.to_thread(store.finish,s.user_id,spec["id"],state,cost,int((time.monotonic()-start)*1000),error))
+                except Exception:
+                    LOG.error("VELIA_MEDIA_REPAINT_SETTLEMENT_UNAVAILABLE")
+        except PilotError as exc:
+            return web.json_response({"error":exc.code},status=exc.status,headers=HEADERS)
+        except (ValueError,TypeError,TimeoutError,web.HTTPRequestEntityTooLarge):
+            return web.json_response({"error":"invalid_request"},status=400,headers=HEADERS)
+        except Exception:
+            LOG.error("VELIA_MEDIA_REPAINT_INTERNAL")
+            return web.json_response({"error":"pilot_unavailable"},status=503,headers=HEADERS)
+
     def prompt_available():
         return provider is not None and callable(getattr(provider,"improve_prompt",None)) and (
             not isinstance(provider,DeepInfraPilot) or provider.prompt_config() is not None)
@@ -1014,3 +1189,5 @@ def setup_media_pilot(app, *, db, owner_session, same_origin, provider=None):
     app.router.add_get(PATH,route)
     app.router.add_post(PATH,route)
     app.router.add_post(PROMPT_PATH,improve)
+    app.router.add_get(PATH+"/music-repaint",repaint)
+    app.router.add_post(PATH+"/music-repaint",repaint)

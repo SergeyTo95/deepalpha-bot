@@ -26,15 +26,26 @@ test('workspace filters compatible media and merges current with saved assets',(
   assert.equal(api.extFor(mp4,'video'),'mp4');assert.equal(api.extFor(mp4,'music'),null);
   assert.equal(api.extFor(new Blob(['fixture'],{type:'video/webm;codecs=vp8'}),'video'),'webm');
 });
-test('main page keeps three creation tabs and four workspace destinations without automatic generation',()=>{
+test('main page keeps three creation tabs and five workspace destinations without automatic generation',()=>{
   assert.equal((html.match(/role="tab" /g)||[]).length,3);
-  for(const pane of ['create','projects','director','montage']){
+  for(const pane of ['create','projects','director','montage','mask']){
     assert.match(html,new RegExp('data-studio-pane="'+pane+'"'));
     assert.match(html,new RegExp('id="studio-pane-'+pane+'"'));
   }
-  for(const module of ['projects','director','editor','workspace'])
+  for(const module of ['projects','director','editor','mask','workspace'])
     assert.match(html,new RegExp('/assets/media-'+module+'-owner\\.js" defer'));
   assert.match(html,/meta:globalThis\.VeliaMediaWorkspace\?\.metadata\(data\)/);
   assert.match(js,/lastFrame\(r.blob\)/);
-  assert.doesNotMatch(js,/fetch\(|\.submit\(|requestSubmit\(/);
+  const repaint=js.slice(js.indexOf('    async function openRepaint('),js.indexOf('    const originalRender='));
+  const mask=js.slice(js.indexOf('          runEdit:async data=>'),js.indexOf('    }catch(e){display(e.message')) ;
+  assert.match(mask,/fetch\('\/web-api\/v1\/media-pilot',\{method:'POST'/);
+  assert.equal((mask.match(/fetch\(/g)||[]).length,1);
+  assert.doesNotMatch(js.replace(repaint,'').replace(mask,''),/fetch\(|\.submit\(|requestSubmit\(/);
+  assert.match(repaint,/fetch\('\/web-api\/v1\/media-pilot\/music-repaint\?digest=/);
+  assert.match(repaint,/go.onclick=async/);
+  assert.match(repaint,/consent.checked/);
+  assert.match(repaint,/confirmed_reserve:cost.reserve/);
+  assert.match(repaint,/saveResult\(/);
+  assert.doesNotMatch(repaint,/results\.music\s*=/);
+  assert.equal((repaint.match(/fetch\(/g)||[]).length,2);
 });

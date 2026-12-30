@@ -18,6 +18,79 @@ PNG = b"\x89PNG\r\n\x1a\n"+"fixture".encode()
 def db(tmp_path):
     return MissionStore(sqlite_path=tmp_path/"pilot.sqlite",session_key="test-only")
 
+def mask_fixture(size=(256,256), mask=False, fill=None):
+    from PIL import Image
+    from io import BytesIO
+    im=Image.new("RGB",size,fill or ("black" if mask else (10,90,130)))
+    if mask and fill is None:
+        im.paste("white",(0,0,size[0]//2,size[1]))
+    out=BytesIO(); im.save(out,format="PNG")
+    return "data:image/png;base64,"+base64.b64encode(out.getvalue()).decode()
+
+
+def test_image_mask_owner_route_exact_pixels_and_native_payload(tmp_path):
+    import json
+    from uuid import uuid4
+    from PIL import Image
+    from io import BytesIO
+    from desktop.media_pilot import studio_spec
+    class Response:
+        status=200; content_length=None
+        content=None
+        def __init__(self,payload): self.payload=payload; self.content=self
+        async def __aenter__(self): return self
+        async def __aexit__(self,*_): pass
+        async def iter_chunked(self,_): yield self.payload
+    class Client:
+        def __init__(self): self.calls=[]
+        def post(self,url,**kw):
+            self.calls.append((url,kw))
+            result=mask_fixture((256,256),fill=(255,0,0))
+            return Response(json.dumps({"images":[result],"nsfw_content_detected":[False],"seed":1,"inference_status":{"cost":0.008}}).encode())
+    async def run():
+        async def owner(r):
+            return SimpleNamespace(user_id=1,owner_console=True) if r.headers.get("Owner")=="yes" else None
+        fake=Client()
+        app=web.Application()
+        setup_media_pilot(app,db=db(tmp_path),owner_session=owner,same_origin=lambda r:True,provider=DeepInfraPilot(fake,"test-only"))
+        async with TestClient(TestServer(app)) as client:
+            headers={"Owner":"yes"}
+            data={"request_id":str(uuid4()),"model":"pimage-mask","prompt":"Change left side to red", "source_image":mask_fixture(),"mask_image":mask_fixture(mask=True)}
+            assert (await client.post(PATH,json=data)).status==404
+            meta=await (await client.get(PATH,headers=headers)).json()
+            assert meta["image_mask_option"]=={"estimate":8000,"reserve":30000,"max_pixels":1200000}
+            response=await client.post(PATH,headers=headers,json=data)
+            assert response.status==200 and response.content_type=="image/png"
+            with Image.open(BytesIO(await response.read())) as im:
+                assert im.size==(256,256)
+                assert im.getpixel((1,1))==(255,0,0,255)
+                assert im.getpixel((200,1))==(10,90,130,255)
+            url,call=fake.calls[0]
+            assert url=="https://api.deepinfra.com/v1/inference/PrunaAI/p-image-2"
+            payload=call["json"]
+            assert payload["mode"]=="quality" and payload["precision"]=="high" and payload["output_format"]=="png"
+            assert len(payload["images"])==1 and payload["images"][0].startswith("data:image/png;base64,")
+            assert payload["mask_image"].startswith("data:image/png;base64,") and payload["enable_safety_filter"] and payload["enable_copyright_filter"]
+            assert "megapixels" not in payload and "width" not in payload and call["allow_redirects"] is False
+            status=await (await client.get(PATH,headers=headers)).json()
+            assert status["reserved"]==30000 and status["jobs"][0]["actual"]==8000
+            assert (await client.post(PATH,headers=headers,json=data)).status==409
+            assert len(fake.calls)==1
+            for bad in [{"source_image":"https://example.com/image.png"},{"mask_image":mask_fixture(fill="black")},{"mask_image":mask_fixture((257,256),mask=True)},{"mask_image":mask_fixture(fill="grey")},{"mask_image":mask_fixture(fill="white")},{"source_image":mask_fixture((1200,1100))}]:
+                with pytest.raises(PilotError,match="invalid_image_edit"):
+                    studio_spec({**data,**bad})
+    asyncio.run(run())
+
+
+def test_masked_result_dimension_mismatch_and_malformed_fail_closed():
+    from desktop.media_pilot import studio_spec,compose_masked_image,image_data
+    from uuid import uuid4
+    spec=studio_spec({"request_id":str(uuid4()),"model":"pimage-mask","prompt":"Change hue", "source_image":mask_fixture(),"mask_image":mask_fixture(mask=True)})
+    for malformed in (b"not an image", image_data(mask_fixture((257,256)))[0]):
+        with pytest.raises(PilotError,match="invalid_image_edit_result"):
+            compose_masked_image(malformed,spec)
+
+
 def test_fixed_case_budget_and_durable_reservation(tmp_path):
     assert len(CASES)==12
     assert sum(c[4] for c in CASES.values())==930_000 < LIMIT
@@ -928,4 +1001,76 @@ def test_private_studio_workspace_assets_and_owner_namespace(tmp_path):
             for name in STUDIO_SCRIPTS:
                 assert (await client.get(PATH+"/assets/"+name)).status==404
             assert (await client.get(PATH+"/assets/index.html",headers={"Owner":"1"})).status==404
+    asyncio.run(run())
+
+
+def test_music_repaint_owner_provenance_reserve_and_variants(tmp_path):
+    import hashlib
+    from uuid import uuid4
+    original=b"ID3"+b"fixture original media only"
+    edited=b"ID3"+b"fixture changed media only"
+    digest=hashlib.sha256(original).hexdigest()
+    endpoint=PATH+"/music-repaint"
+    class Provider:
+        calls=[]
+        async def generate_studio(self,spec):
+            self.calls.append(spec)
+            return (edited if spec.get("repaint") else original),"audio/mpeg",60000
+    async def run():
+        async def owner(request):
+            return SimpleNamespace(user_id=int(request.headers["Owner"]),owner_console=True) if "Owner" in request.headers else None
+        app=web.Application(); provider=Provider()
+        setup_media_pilot(app,db=db(tmp_path),owner_session=owner,same_origin=lambda r:r.headers.get("X-Velia-Request")=="1",provider=provider)
+        async with TestClient(TestServer(app)) as client:
+            h={"Owner":"1","X-Velia-Request":"1"}
+            q=endpoint+"?digest="+digest
+            assert (await client.get(q)).status==404
+            assert (await client.get(q,headers=h)).status==404
+            generation={"request_id":str(uuid4()),"model":"music","genre":"rock","mood":"dramatic","theme":"hope","duration":60,"instrumental":True}
+            r=await client.post(PATH,json=generation,headers=h)
+            assert r.status==200 and await r.read()==original
+            quote=await (await client.get(q,headers=h)).json()
+            assert quote=={"duration":60,"instrumental":True,"estimate":60000,"reserve":120000}
+            assert (await client.get(q,headers={"Owner":"2"})).status==404
+            data={"request_id":str(uuid4()),"confirmed":True,"confirmed_reserve":120000,"start":5,"end":20,"description":"expressive piano, deep bass",
+                  "input_audio":"data:audio/mpeg;base64,"+base64.b64encode(original).decode()}
+            assert (await client.post(endpoint,json=data,headers={"Owner":"1"})).status==403
+            for patch in ({"confirmed":False},{"confirmed_reserve":15000},{"end":61},{"start":True},{"start":0,"end":60},{"description":"copy exact melody"},
+                          {"input_audio":"https://example.com/audio.mp3"},{"input_audio":base64.b64encode(b"ID3"+b"unregistered fake media").decode()}):
+                assert (await client.post(endpoint,json={**data,**patch},headers=h)).status>=400
+            assert len(provider.calls)==1
+            r=await client.post(endpoint,json=data,headers=h)
+            assert r.status==200 and await r.read()==edited
+            spec=provider.calls[-1]
+            assert spec["repaint"] is True and spec["input_audio"]==original and (spec["start"],spec["end"])==(5,20)
+            assert spec["estimate"]==60000 and spec["reserve"]==120000
+            assert (await client.get(q,headers=h)).status==200
+            assert (await client.get(endpoint+"?digest="+hashlib.sha256(edited).hexdigest(),headers=h)).status==200
+    asyncio.run(run())
+
+
+def test_music_repaint_provider_multipart_binary():
+    import json
+    raw=b"ID3"+b"fixture original media"
+    out=b"ID3"+b"fixture changed media"
+    class Response:
+        status=200;content_length=None
+        def __init__(self,body):self.body=body;self.content=self
+        async def __aenter__(self):return self
+        async def __aexit__(self,*_):pass
+        async def iter_chunked(self,_):yield self.body
+    class Client:
+        def post(self,url,**kw):
+            assert "json" not in kw
+            fields={field[0]["name"]:field[2] for field in kw["data"]._fields}
+            assert fields["input_audio"]==raw and fields["task"]=="repaint"
+            assert fields["repaint_start"]=="5" and fields["repaint_end"]=="20"
+            assert fields["duration"]=="60" and "reference_audio" not in fields
+            assert kw["allow_redirects"] is False
+            return Response(json.dumps({"audio":"data:audio/mpeg;base64,"+base64.b64encode(out).decode(),
+                "output_format":"mp3","duration_seconds":60,"inference_status":{"cost":0.06}}).encode())
+    async def run():
+        spec={"key":"music","model":"ACE-Step/acestep-v15-xl-sft","kind":"music","duration":60,"prompt":"original music",
+              "instrumental":True,"reserve":120000,"repaint":True,"input_audio":raw,"start":5,"end":20}
+        assert await DeepInfraPilot(Client(),"fixture").generate_studio(spec)==(out,"audio/mpeg",60000)
     asyncio.run(run())
