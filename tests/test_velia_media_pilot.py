@@ -148,7 +148,7 @@ def test_studio_custom_request_and_music_bounds_preserve_pilot(tmp_path):
     track=studio_spec(music)
     assert track["reserve"]==60000 and track["estimate"]==30000
     assert "original" in track["prompt"] and "soft jazz" in track["prompt"]
-    for bad in [{**music,"duration":500},{**music,"duration":True},{**music,"prompt":"cover a song"},
+    for bad in [{**music,"duration":500},{**music,"duration":90},{**music,"duration":300.0},{**music,"duration":True},{**music,"prompt":"cover a song"},
                 {**music,"genre":"arbitrary song or artist"},{**music,"genre":[]},{**photo,"model":"invalid"},
                 {**photo,"prompt":"x"},{**photo,"request_id":"abc"},{**photo,"duration":300}]:
         with pytest.raises(PilotError):
@@ -742,4 +742,61 @@ def test_music_vocal_language_and_western_production():
         assert "input_audio" not in calls[0] and "negative_prompt" not in calls[0]
         await p.generate_studio(studio_spec({**request,"instrumental":True}))
         assert "language_code" not in calls[1] and calls[1]["instrumental"] is True
+    asyncio.run(run())
+
+@pytest.mark.parametrize("seconds", [30,60,120,180,240,300])
+def test_music_duration_cost_and_prompt_helper(seconds):
+    from uuid import uuid4
+    from desktop.media_pilot import studio_spec, prompt_spec, MUSIC_OPTIONS
+    req={"request_id":str(uuid4()),"model":"music","genre":"rock","mood":"dramatic",
+         "theme":"night","duration":seconds,"instrumental":False,"language":"en","arrangement":"western"}
+    spec=studio_spec(req)
+    expected={"duration":seconds,"estimate":seconds*1000,"reserve":seconds*2000}
+    assert expected in MUSIC_OPTIONS
+    assert {k:spec[k] for k in expected}==expected
+    assert spec["language_code"]=="en" and spec["guidance_scale"]==10
+    assert prompt_spec({"request_id":str(uuid4()),"model":"music","idea":"Electronic rock",
+        "settings":{"duration":seconds,"instrumental":False}})["model"]=="music"
+
+def test_extended_music_provider_and_owner_route(tmp_path):
+    import json
+    from uuid import uuid4
+    from desktop.media_pilot import MAX_AUDIO, MAX_LONG_AUDIO, LONG_MUSIC_TIMEOUT, audio_data, MUSIC_OPTIONS
+    # Mock MP3-shaped data exercises the old size cap without any actual musical material.
+    raw=b"ID3"+b"x"*(MAX_AUDIO+1)
+    encoded=base64.b64encode(raw).decode()
+    with pytest.raises(PilotError):
+        audio_data(encoded)
+    assert audio_data(encoded,MAX_LONG_AUDIO)==raw
+    class Response:
+        status=200;content_length=None
+        def __init__(self,body):self.body=body;self.content=self
+        async def __aenter__(self):return self
+        async def __aexit__(self,*_):pass
+        async def iter_chunked(self,_):yield self.body
+    class Client:
+        def post(self,url,**kw):
+            assert kw["json"]["duration"]==300
+            assert kw["json"]["language_code"]=="en" and kw["json"]["guidance_scale"]==10
+            assert kw["timeout"].total==LONG_MUSIC_TIMEOUT
+            return Response(json.dumps({"audio":encoded,"output_format":"mp3",
+                "duration_seconds":300,"inference_status":{"cost":0.3}}).encode())
+    async def run():
+        async def owner(request):
+            return SimpleNamespace(user_id=1,owner_console=True) if request.headers.get("Owner")=="yes" else None
+        app=web.Application()
+        setup_media_pilot(app,db=db(tmp_path),owner_session=owner,
+            same_origin=lambda r:True,provider=DeepInfraPilot(Client(),"fixture"))
+        async with TestClient(TestServer(app)) as client:
+            headers={"Owner":"yes"}
+            meta=await (await client.get(PATH,headers=headers)).json()
+            assert meta["music_durations"]==[30,60,120,180,240,300]
+            assert meta["music_options"]==MUSIC_OPTIONS
+            req={"request_id":str(uuid4()),"model":"music","genre":"rock","mood":"dramatic",
+                 "theme":"night","duration":300,"instrumental":False,"language":"en","arrangement":"western"}
+            result=await client.post(PATH,json=req,headers=headers)
+            assert result.status==200 and await result.read()==raw
+            meta=await (await client.get(PATH,headers=headers)).json()
+            assert meta["jobs"][0]["reserved"]==600000 and meta["jobs"][0]["actual"]==300000
+            assert (await client.post(PATH,json=req,headers=headers)).status==409
     asyncio.run(run())

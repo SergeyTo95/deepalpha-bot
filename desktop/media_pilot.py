@@ -33,6 +33,11 @@ MAX_SOURCE_JSON = MAX_SOURCE * 4 // 3 + 8192
 MAX_VIDEO = 24 * 1024 * 1024
 MAX_EXTENDED_VIDEO = 48 * 1024 * 1024  # Bounded larger Full HD / longer clips.
 MAX_AUDIO = 6 * 1024 * 1024
+MAX_LONG_AUDIO = 16 * 1024 * 1024  # Covers five minutes at 320 kbps with room for metadata.
+MAX_LONG_MUSIC_JSON = MAX_LONG_AUDIO * 4 // 3 + 65536
+LONG_MUSIC_TIMEOUT = 280
+LONG_MUSIC_ROUTE_TIMEOUT = 310
+RUNNING_LEASE_SECONDS = 360  # Must exceed the longest generation timeout.
 MAX_JSON = 12 * 1024 * 1024
 HEADERS = {"Cache-Control": "private, no-store", "X-Content-Type-Options": "nosniff",
            "Referrer-Policy": "no-referrer", "X-Robots-Tag": "noindex, nofollow"}
@@ -85,6 +90,10 @@ class PilotError(Exception):
 
 
 MUSIC_MODEL = "ACE-Step/acestep-v15-xl-sft"
+MUSIC_DURATIONS = (30, 60, 120, 180, 240, 300)
+MUSIC_RATE = 1000  # micro USD per second; DeepInfra published rate.
+MUSIC_OPTIONS = [{"duration": secs, "estimate": secs * MUSIC_RATE, "reserve": secs * MUSIC_RATE * 2}
+                 for secs in MUSIC_DURATIONS]
 # DeepInfra's published ACE-Step schema names the auto-lyric language parameter
 # language_code (not vocal_language, which is the upstream local CLI parameter).
 MUSIC_LANGUAGES = {"en":"English","ru":"Russian","uk":"Ukrainian","tr":"Turkish",
@@ -192,7 +201,7 @@ def studio_spec(data):
         if set(data)-{"description","language","arrangement"}!={"request_id","model","genre","mood","theme","duration","instrumental"}:
             raise PilotError("invalid_music_settings")
         secs=data["duration"]
-        if type(secs) is not int or secs not in (30,60) or type(data["instrumental"]) is not bool:
+        if type(secs) is not int or secs not in MUSIC_DURATIONS or type(data["instrumental"]) is not bool:
             raise PilotError("invalid_music_settings")
         genre,mood,theme=(data[x] for x in ("genre","mood","theme"))
         if not all(isinstance(x,str) for x in (genre,mood,theme)) or genre not in MUSIC_GENRES or mood not in MUSIC_MOODS or theme not in MUSIC_THEMES:
@@ -211,8 +220,8 @@ def studio_spec(data):
                f" Original vocal composition; write and sing lyrics only in {MUSIC_LANGUAGES[language]}.")
         production=(" Arrangement direction: "+MUSIC_ARRANGEMENTS[arrangement]) if arrangement!="auto" else ""
         prompt=base+production+voice+" Use newly composed melodies and arrangement, no reproduction of existing songs, hooks or artists."
-        return {"id":rid,"key":key,"model":MUSIC_MODEL,"kind":"music","estimate":secs*1000,
-                "reserve":secs*2000,"prompt":prompt,"duration":secs,"instrumental":data["instrumental"],
+        return {"id":rid,"key":key,"model":MUSIC_MODEL,"kind":"music","estimate":secs*MUSIC_RATE,
+                "reserve":secs*MUSIC_RATE*2,"prompt":prompt,"duration":secs,"instrumental":data["instrumental"],
                 "language_code":language,"guidance_scale":10 if arrangement=="western" else 7}
     fields={"request_id","model","prompt"}
     if key in ("pvideo", "fastwan"):
@@ -291,7 +300,7 @@ class PilotStore:
             spent, exceeded = cur.fetchone()
             if exceeded or (not self.unlimited and spent + units > LIMIT):
                 raise PilotError("budget_closed", 429)
-            self.db.execute(cur, "SELECT 1 FROM velia_media_pilot_v1 WHERE state='running' AND created>?", (int(self.clock())-240,))
+            self.db.execute(cur, "SELECT 1 FROM velia_media_pilot_v1 WHERE state='running' AND created>?", (int(self.clock())-RUNNING_LEASE_SECONDS,))
             if cur.fetchone():
                 raise PilotError("pilot_busy", 409)
             self.db.execute(cur, """INSERT INTO velia_media_pilot_v1
@@ -313,7 +322,7 @@ class PilotStore:
             self.db.execute(cur, """SELECT case_id,state,reserved,actual,elapsed_ms,error,created
                 FROM velia_media_pilot_v1 WHERE owner=? ORDER BY case_id""", (self.db.owner(user),))
             rows = cur.fetchall()
-        jobs = [{"id":i, "state":"uncertain" if s=="running" and c<=int(self.clock())-240 else s,
+        jobs = [{"id":i, "state":"uncertain" if s=="running" and c<=int(self.clock())-RUNNING_LEASE_SECONDS else s,
                  "reserved":r, "actual":a, "elapsed_ms":e, "error":err}
                 for i,s,r,a,e,err,c in rows]
         return {"limit":None if self.unlimited else LIMIT, "reserved":reserved,
@@ -500,7 +509,7 @@ def safe_video_url(value):
     raise PilotError("invalid_video_url",502)
 
 
-def audio_data(value):
+def audio_data(value, max_audio=MAX_AUDIO):
     # Only inline base64 MP3 accepted; unknown URL/stream responses fail closed.
     if not isinstance(value,str):
         raise PilotError("invalid_music_result",502)
@@ -508,13 +517,13 @@ def audio_data(value):
         prefix,sep,value=value.partition(",")
         if not sep or prefix not in ("data:audio/mpeg;base64","data:audio/mp3;base64"):
             raise PilotError("invalid_music_result",502)
-    if len(value)>MAX_AUDIO*4//3+4:
+    if len(value)>max_audio*4//3+4:
         raise PilotError("output_too_large",502)
     try:
         raw=base64.b64decode(value,validate=True)
     except (ValueError,binascii.Error):
         raise PilotError("invalid_music_result",502)
-    if len(raw)<16 or len(raw)>MAX_AUDIO or not (raw.startswith(b"ID3") or (raw[0]==255 and raw[1]&224==224)):
+    if len(raw)<16 or len(raw)>max_audio or not (raw.startswith(b"ID3") or (raw[0]==255 and raw[1]&224==224)):
         raise PilotError("invalid_music_result",502)
     return raw
 
@@ -530,7 +539,7 @@ def prompt_spec(data):
     if not isinstance(model, str) or not isinstance(settings, dict):
         raise PilotError("invalid_prompt_helper")
     if model == "music":
-        if set(settings) != {"duration", "instrumental"} or type(settings["duration"]) is not int or settings["duration"] not in (30,60) or type(settings["instrumental"]) is not bool:
+        if set(settings) != {"duration", "instrumental"} or type(settings["duration"]) is not int or settings["duration"] not in MUSIC_DURATIONS or type(settings["instrumental"]) is not bool:
             raise PilotError("invalid_music_settings")
         guide = (
             "Select settings for an ORIGINAL composition from these exact keys. "
@@ -658,11 +667,13 @@ class DeepInfraPilot:
                     # avoids public storage or arbitrary network fetching.
                     payload.pop("aspect_ratio")
                     payload["image"]=spec["source_image"]
+        long_music = kind == "music" and spec["duration"] > 60
+        timeout_args = {"timeout": ClientTimeout(total=LONG_MUSIC_TIMEOUT, connect=8, sock_read=LONG_MUSIC_TIMEOUT-10)} if long_music else {}
         async with self.client.post(API+path,json=payload,allow_redirects=False,
-            headers={"Authorization":"Bearer "+self.key}) as response:
+            headers={"Authorization":"Bearer "+self.key}, **timeout_args) as response:
             if response.status!=200:
                 raise await provider_failure(response,spec,"generation")
-            output=json.loads(await bounded(response,MAX_JSON))
+            output=json.loads(await bounded(response,MAX_LONG_MUSIC_JSON if long_music else MAX_JSON))
         if not isinstance(output,dict) or output.get("error"):
             raise PilotError("invalid_provider_response",502)
         cost=actual_cost(output)
@@ -685,7 +696,7 @@ class DeepInfraPilot:
                 if type(seconds) not in (int,float) or not 0<seconds<=spec["duration"]+2 or output.get("output_format")!="mp3":
                     raise PilotError("invalid_music_result",502)
                 value=output.get("audio")
-                raw=audio_data(value)
+                raw=audio_data(value, MAX_LONG_AUDIO if long_music else MAX_AUDIO)
                 return raw,"audio/mpeg",cost
             url=safe_video_url(output.get("video_url"))
             headers={"Authorization":"Bearer "+self.key} if urlsplit(url).hostname=="api.deepinfra.com" else {}
@@ -760,7 +771,7 @@ def setup_media_pilot(app, *, db, owner_session, same_origin, provider=None):
                 result=await asyncio.to_thread(store.state,s.user_id)
                 result.update(available=provider is not None,models=[{"id":i,"kind":k,"estimate":e,"reserve":r}
                     for i,(_,k,e,r) in MODELS.items()]+[{"id":"music","kind":"music","estimate":30000,"reserve":60000}],
-                    music_durations=[30,60],music_languages=list(MUSIC_LANGUAGES),video_options=VIDEO_OPTIONS,
+                    music_durations=list(MUSIC_DURATIONS),music_options=MUSIC_OPTIONS,music_languages=list(MUSIC_LANGUAGES),video_options=VIDEO_OPTIONS,
                     prompt_available=prompt_available(),prompt_reserve=PROMPT_RESERVE)
                 return web.json_response(result,headers=HEADERS)
             if not same_origin(request):
@@ -780,7 +791,8 @@ def setup_media_pilot(app, *, db, owner_session, same_origin, provider=None):
                 await asyncio.to_thread(store.reserve_studio,s.user_id,spec)
             start=time.monotonic();state="uncertain";cost=None;error="request_interrupted"
             try:
-                raw,mime,cost=await asyncio.wait_for(provider.generate(case_id) if legacy else provider.generate_studio(spec),210)
+                timeout = LONG_MUSIC_ROUTE_TIMEOUT if not legacy and spec["kind"] == "music" and spec["duration"] > 60 else 210
+                raw,mime,cost=await asyncio.wait_for(provider.generate(case_id) if legacy else provider.generate_studio(spec),timeout)
                 state="ready";error=None
                 return web.Response(body=raw,content_type=mime,headers=HEADERS)
             except PilotError as exc:

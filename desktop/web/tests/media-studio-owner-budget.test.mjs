@@ -96,3 +96,21 @@ test('vocal language and arrangement are explicit and sent with music generation
   assert.match(script,/language:\$\('music-language'\).value,arrangement:\$\('music-arrangement'\).value/);
   assert.match(script,/\$\('music-language'\).disabled=\$\('instrumental'\).checked/);
 });
+
+test('long tracks offer six durations and obtain matching costs from server', () => {
+  const durations=[30,60,120,180,240,300];
+  const select=html.match(/<select id="duration">([\s\S]*?)<\/select>/)[1];
+  assert.deepEqual([...select.matchAll(/value="(\d+)"/g)].map(x=>Number(x[1])),durations);
+  const quote=script.match(/^function quote\(\).*$/m)[0];
+  const musicOptions=durations.map(duration=>({duration,estimate:duration*1000,reserve:duration*2000}));
+  const selected={value:'300'};
+  const ctx=vm.createContext({$:()=>selected,kind:'music',catalog:{music:{}},activeModel:()=> 'music',musicOptions});
+  const evaluate=new vm.Script(quote+'\nquote();');
+  for (const option of musicOptions) {
+    selected.value=String(option.duration);
+    assert.equal(evaluate.runInContext(ctx),option);
+  }
+  selected.value='500';
+  assert.equal(evaluate.runInContext(ctx),null);
+  assert.match(script,/musicOptions=Array.isArray\(d.music_options\)/);
+});
