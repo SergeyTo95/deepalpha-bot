@@ -24,6 +24,7 @@ MAX_IMAGE = 8 * 1024 * 1024
 MAX_SOURCE = 4 * 1024 * 1024
 MAX_SOURCE_JSON = MAX_SOURCE * 4 // 3 + 8192
 MAX_VIDEO = 24 * 1024 * 1024
+MAX_EXTENDED_VIDEO = 48 * 1024 * 1024  # Bounded larger Full HD / longer clips.
 MAX_AUDIO = 6 * 1024 * 1024
 MAX_JSON = 12 * 1024 * 1024
 HEADERS = {"Cache-Control": "private, no-store", "X-Content-Type-Options": "nosniff",
@@ -46,6 +47,26 @@ MODELS = {
     "fastwan": ("FastVideo/FastWan2.2-TI2V-5B-FullAttn-Diffusers", "video", 22_500, 50_000),
     "pvideo": ("PrunaAI/p-video", "video", 100_000, 200_000),
 }
+# Integer micro-dollar prices per second from DeepInfra P-Video's published
+# non-draft resolution tariff. Same listed rate at 24/48 fps. No audio surcharge.
+PVIDEO_RATES = {"720p": 20_000, "1080p": 40_000}
+VIDEO_OPTIONS = [
+    {"model": "pvideo", "duration": d, "resolution": r, "fps": f,
+     "estimate": d * rate, "reserve": 2 * d * rate}
+    for d in (5, 10) for r, rate in PVIDEO_RATES.items() for f in (24, 48)
+] + [{"model": "fastwan", "duration": 5, "resolution": "720p", "fps": 24,
+      "estimate": 22_500, "reserve": 50_000}]
+
+
+def video_option(key, duration, resolution, fps):
+    if type(duration) is not int or type(fps) is not int or not isinstance(resolution, str):
+        raise PilotError("invalid_video_settings")
+    for option in VIDEO_OPTIONS:
+        if (option["model"], option["duration"], option["resolution"], option["fps"]) == (key, duration, resolution, fps):
+            return option
+    raise PilotError("invalid_video_settings")
+
+
 CASES = {f"{key}-{case}": (key, model, kind, estimate, reserve, prompt)
          for key, (model, kind, estimate, reserve) in MODELS.items()
          for case, prompt in (IMAGES if kind == "image" else VIDEOS).items()}
@@ -89,6 +110,8 @@ def studio_spec(data):
         return {"id":rid,"key":key,"model":MUSIC_MODEL,"kind":"music","estimate":secs*1000,
                 "reserve":secs*2000,"prompt":prompt,"duration":secs,"instrumental":data["instrumental"]}
     fields={"request_id","model","prompt"}
+    if key in ("pvideo", "fastwan"):
+        fields.update(data.keys() & {"duration", "resolution", "fps"})
     if key=="pvideo" and "source_image" in data:
         fields.add("source_image")
     if key=="pvideo" and "scene_audio" in data:
@@ -103,6 +126,8 @@ def studio_spec(data):
     if type(scene_audio) is not bool:
         raise PilotError("invalid_scene_audio")
     if kind=="video":
+        option=video_option(key,data.get("duration",5),data.get("resolution","720p"),data.get("fps",24))
+        estimate,reserve=option["estimate"],option["reserve"]
         if scene_audio:
             # This mode is expressly for non-musical environmental sound effects.
             # The user describes visual action, not a song or audio reference.
@@ -113,6 +138,8 @@ def studio_spec(data):
             prompt=prompt.strip()+" Silent video; no music or dialogue."
     spec={"id":rid,"key":key,"model":model,"kind":kind,"estimate":estimate,
             "reserve":reserve,"prompt":prompt.strip()}
+    if kind=="video":
+        spec.update(duration=option["duration"],resolution=option["resolution"],fps=option["fps"])
     if key=="pvideo":
         spec["scene_audio"]=scene_audio
     if "source_image" in data:
@@ -326,7 +353,7 @@ class DeepInfraPilot:
             elif key=="fastwan":
                 payload.update(seconds=5,resolution="720p",orientation="landscape",seed=42)
             else:
-                payload.update(duration=5,resolution="720p",fps=24,aspect_ratio="16:9",draft=False,save_audio=spec.get("scene_audio",False),prompt_upsampling=False,seed=42)
+                payload.update(duration=spec.get("duration",5),resolution=spec.get("resolution","720p"),fps=spec.get("fps",24),aspect_ratio="16:9",draft=False,save_audio=spec.get("scene_audio",False),prompt_upsampling=False,seed=42)
                 if "source_image" in spec:
                     # P-Video's documented image parameter; inline binary/Data URL
                     # avoids public storage or arbitrary network fetching.
@@ -362,7 +389,8 @@ class DeepInfraPilot:
             url=safe_video_url(output.get("video_url"))
             headers={"Authorization":"Bearer "+self.key} if urlsplit(url).hostname=="api.deepinfra.com" else {}
             async with self.client.get(url,headers=headers,allow_redirects=False) as response:
-                video=await bounded(response,MAX_VIDEO)
+                extended=key=="pvideo" and (spec.get("duration",5)>5 or spec.get("resolution","720p")!="720p" or spec.get("fps",24)>24)
+                video=await bounded(response,MAX_EXTENDED_VIDEO if extended else MAX_VIDEO)
             if len(video)<12 or video[4:8]!=b"ftyp":
                 raise PilotError("invalid_video_file",502)
             return video,"video/mp4",cost
@@ -427,7 +455,7 @@ def setup_media_pilot(app, *, db, owner_session, same_origin, provider=None):
                 result=await asyncio.to_thread(store.state,s.user_id)
                 result.update(available=provider is not None,models=[{"id":i,"kind":k,"estimate":e,"reserve":r}
                     for i,(_,k,e,r) in MODELS.items()]+[{"id":"music","kind":"music","estimate":30000,"reserve":60000}],
-                    music_durations=[30,60])
+                    music_durations=[30,60],video_options=VIDEO_OPTIONS)
                 return web.json_response(result,headers=HEADERS)
             if not same_origin(request):
                 raise PilotError("invalid_origin",403)

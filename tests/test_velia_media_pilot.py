@@ -341,3 +341,71 @@ def test_scene_sound_provider_payload():
         spec=studio_spec({"request_id":str(uuid4()),"model":"pvideo","prompt":"Clouds and waterfall","scene_audio":True,"source_image":source_fixture()})
         assert (await DeepInfraPilot(Client(),"test-key").generate_studio(spec))[1:]==("video/mp4",100000)
     asyncio.run(run())
+
+
+@pytest.mark.parametrize("duration,resolution,fps,estimate", [
+    (5,"720p",24,100000),(5,"720p",48,100000),
+    (10,"720p",24,200000),(10,"720p",48,200000),
+    (5,"1080p",24,200000),(5,"1080p",48,200000),
+    (10,"1080p",24,400000),(10,"1080p",48,400000),
+])
+def test_pvideo_options_match_public_quote(duration,resolution,fps,estimate):
+    from uuid import uuid4
+    from desktop.media_pilot import studio_spec, VIDEO_OPTIONS
+    spec=studio_spec({"request_id":str(uuid4()),"model":"pvideo","prompt":"Gentle waves",
+        "duration":duration,"resolution":resolution,"fps":fps})
+    assert (spec["duration"],spec["resolution"],spec["fps"],spec["estimate"],spec["reserve"]) == (
+        duration,resolution,fps,estimate,estimate*2)
+    assert {"model":"pvideo","duration":duration,"resolution":resolution,"fps":fps,
+            "estimate":estimate,"reserve":estimate*2} in VIDEO_OPTIONS
+
+
+def test_video_options_fail_closed():
+    from uuid import uuid4
+    from desktop.media_pilot import studio_spec
+    p={"request_id":str(uuid4()),"model":"pvideo","prompt":"Gentle waves"}
+    for extra in ({"duration":20},{"duration":5.0},{"duration":True},{"resolution":[]},
+                  {"resolution":"4k"},{"fps":"48"},{"fps":60},{"estimate":1},
+                  {"model":"fastwan","duration":10},{"model":"fastwan","resolution":"1080p"},
+                  {"model":"fastwan","fps":48},{"model":"ming","duration":5}):
+        with pytest.raises(PilotError):
+            studio_spec({**p,**extra})
+    assert studio_spec({**p,"model":"fastwan","duration":5,"resolution":"720p","fps":24})["estimate"]==22500
+
+
+def test_extended_video_provider_and_budget(tmp_path):
+    import json
+    from uuid import uuid4
+    from desktop.media_pilot import studio_spec
+    class Response:
+        status=200;content_length=None
+        def __init__(self,body):self.body=body;self.content=self
+        async def __aenter__(self):return self
+        async def __aexit__(self,*_):pass
+        async def iter_chunked(self,_):yield self.body
+    class Client:
+        def post(self,url,**kw):
+            p=kw["json"]
+            assert url.endswith("/PrunaAI/p-video")
+            assert (p["duration"],p["resolution"],p["fps"],p["save_audio"])==(10,"1080p",48,True)
+            assert "image" in p and "aspect_ratio" not in p and "No music" in p["prompt"]
+            return Response(json.dumps({"video_url":"/model/inference/fixture.mp4","inference_status":{"cost":0.40}}).encode())
+        def get(self,url,**kw):
+            return Response(b"\x00\x00\x00\x18ftypisomfixture")
+    async def run():
+        request={"request_id":str(uuid4()),"model":"pvideo","prompt":"Animate waves",
+                 "source_image":source_fixture(),"scene_audio":True,"duration":10,"resolution":"1080p","fps":48}
+        spec=studio_spec(request)
+        store=PilotStore(db(tmp_path));store.initialize()
+        store.reserve_studio(1,spec)
+        raw,mime,cost=await DeepInfraPilot(Client(),"fake-secret").generate_studio(spec)
+        assert mime=="video/mp4" and cost==400000
+        store.finish(1,spec["id"],"ready",cost,1)
+        assert store.state(1)["reserved"]==800000
+        other=studio_spec({**request,"request_id":str(uuid4())})
+        store.reserve_studio(1,other)
+        store.finish(1,other["id"],"failed",None,1)
+        with pytest.raises(PilotError,match="budget_closed"):
+            store.reserve_studio(1,studio_spec({**request,"request_id":str(uuid4())}))
+        assert store.state(1)["reserved"]==1600000
+    asyncio.run(run())
