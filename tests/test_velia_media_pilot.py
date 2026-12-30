@@ -588,3 +588,95 @@ def test_owner_studio_unlimited_preserves_history_and_access(tmp_path):
             assert (await client.post(PATH, headers=headers, json=payload)).status == 429
             assert len(calls) == 1
     asyncio.run(run())
+
+
+def test_prompt_helper_idea_and_settings():
+    from uuid import uuid4
+    from desktop.media_pilot import prompt_spec,prompt_answer
+    request={"request_id":str(uuid4()),"model":"pvideo","idea":"Енот сварщик, робот VELIA ROBOTICS, реалистично",
+             "settings":{"duration":10,"resolution":"1080p","fps":24,"source":True,"scene_audio":True}}
+    spec=prompt_spec(request)
+    assert spec["id"].startswith("prompt-") and spec["reserve"]==2000
+    assert "unseen first frame" in spec["messages"][0]["content"]
+    assert "VELIA ROBOTICS" in spec["messages"][1]["content"]
+    assert "image" not in request["settings"]
+    assert prompt_answer("pvideo","A raccoon naturally welding a robot.")=={"prompt":"A raccoon naturally welding a robot."}
+    for bad in ({**request,"idea":"my key sk-abcdefghijklmnopqrstuvwxyz012345"}, {**request,"model":"fastwan"},
+                {**request,"settings":{**request["settings"],"duration":20}},
+                {**request,"settings":{**request["settings"],"source_image":"abc"}}, {**request,"idea":"a"*1801}):
+        with pytest.raises(PilotError):
+            prompt_spec(bad)
+    music={**request,"model":"music","settings":{"duration":30,"instrumental":True}}
+    assert "ORIGINAL composition" in prompt_spec(music)["messages"][0]["content"]
+    assert prompt_answer("music",'{"genre":"jazz","mood":"calm","theme":"nature"}')["genre"]=="jazz"
+    for out in ('{"genre":"unknown","mood":"calm","theme":"nature"}','{"genre":"jazz","mood":"calm","theme":"nature","lyrics":"x"}'):
+        with pytest.raises(PilotError):
+            prompt_answer("music",out)
+    with pytest.raises(PilotError):
+        prompt_answer("pvideo","x"*801)
+
+
+def test_prompt_helper_owner_request_only(tmp_path):
+    from uuid import uuid4
+    from desktop.media_pilot import PROMPT_PATH
+    async def run():
+        calls=[]
+        async def owner(request):
+            return SimpleNamespace(user_id=1,owner_console=True) if request.headers.get("Owner")=="yes" else None
+        class Provider:
+            async def improve_prompt(self,spec):
+                calls.append(spec)
+                return {"prompt":"A natural raccoon in a robotics workshop.","actual_cost":100,"estimated_cost":None},100
+            async def generate_studio(self,spec):
+                raise AssertionError("Prompt help must not generate media.")
+        app=web.Application()
+        setup_media_pilot(app,db=db(tmp_path),owner_session=owner,same_origin=lambda r:r.headers.get("X-Velia-Request")=="1",provider=Provider())
+        async with TestClient(TestServer(app)) as client:
+            h={"Owner":"yes","X-Velia-Request":"1"}
+            request={"request_id":str(uuid4()),"model":"ming","idea":"Енот, завод роботов", "settings":{}}
+            assert (await client.post(PROMPT_PATH,json=request)).status==404
+            assert (await client.post(PROMPT_PATH,headers={"Owner":"yes"},json=request)).status==403
+            assert not calls
+            state=await (await client.get(PATH,headers=h)).json()
+            assert state["prompt_available"] is True
+            response=await client.post(PROMPT_PATH,headers=h,json=request)
+            assert response.status==200 and "raccoon" in (await response.json())["prompt"]
+            assert (await client.post(PROMPT_PATH,headers=h,json=request)).status==409
+            state=await (await client.get(PATH,headers=h)).json()
+            assert len(calls)==1 and state["jobs"][0]["actual"]==100 and state["reserved"]==2000
+    asyncio.run(run())
+
+
+def test_prompt_helper_uses_one_normal_flash_text_request(monkeypatch):
+    import json
+    from uuid import uuid4
+    from desktop.media_pilot import prompt_spec
+    for k,v in {"VELIA_FREE_API_TIERS_ENABLED":"1","VELIA_FLASH_TIER_ROUTING_ENABLED":"1",
+                "VELIA_FLASH_TEXT_PROVIDER":"deepinfra","VELIA_FLASH_DEEPINFRA_API_KEY":"fake-prompt-api-key"}.items():
+        monkeypatch.setenv(k,v)
+    calls=[]
+    class Response:
+        status=200;content_length=None
+        def __init__(self):self.content=self
+        async def __aenter__(self):return self
+        async def __aexit__(self,*_):pass
+        async def iter_chunked(self,_):
+            yield json.dumps({"choices":[{"finish_reason":"stop","message":{"content":"A lifelike raccoon beside a robot."}}],
+                              "usage":{"prompt_tokens":200,"completion_tokens":20}}).encode()
+    class Client:
+        def post(self,url,**kw):
+            calls.append(url)
+            assert url=="https://api.deepinfra.com/v1/openai/chat/completions"
+            assert kw["allow_redirects"] is False
+            body=kw["json"]
+            assert body["model"]=="deepseek-ai/DeepSeek-V4.1-Flash-1214"
+            assert body["reasoning_effort"]=="none" and body["max_tokens"]==600 and body["stream"] is False
+            assert "tools" not in body
+            return Response()
+    async def run():
+        spec=prompt_spec({"request_id":str(uuid4()),"model":"ming","idea":"Raccoon robot factory","settings":{}})
+        result,cost=await DeepInfraPilot(Client(),"unused").improve_prompt(spec)
+        assert result["prompt"]=="A lifelike raccoon beside a robot." and cost is None
+        assert result["estimated_cost"]==26 and result["actual_cost"] is None
+        assert len(calls)==1
+    asyncio.run(run())

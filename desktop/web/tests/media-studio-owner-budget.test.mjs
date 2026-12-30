@@ -17,7 +17,7 @@ test('owner UI accepts a request after the old lifetime cap, but retains safety 
     $, quote: () => ({estimate: 400000, reserve: 800000}),
     node: () => ({}), usd: n => '$' + n / 1000000,
     document: {createTextNode: s => s}, tabs: [], errors: {},
-    kind: 'video', busy: false, sourceLoading: false, running: false,
+    kind: 'video', helperBusy: false, syncHelper() {}, busy: false, sourceLoading: false, running: false,
     available: true, closed: false, reserved: 5000000, limit: null,
     needsPVideo: () => true, activeModel: () => 'pvideo',
     videoFormat: () => '1080p',
@@ -41,4 +41,41 @@ test('owner UI accepts a request after the old lifetime cap, but retains safety 
   state.running = true;
   draw.runInContext(ctx);
   assert.equal(elements.create.disabled, true);
+});
+
+test('prompt assistance previews without replacing the idea or submitting media', async () => {
+  const elements = {};
+  const $ = id => elements[id] ||= {
+    value: '', textContent: '', hidden: true, disabled: false, options: [],
+    addEventListener() {},
+  };
+  $('prompt').value = 'Еноты, робот и сварка';
+  const ops = [];
+  const context = vm.createContext({
+    $, kind: 'video', activeModel: () => 'pvideo', videoSettings: () => ({duration:10,resolution:'1080p',fps:24}),
+    source: {}, sceneAudio: () => true, helperBusy:false, helperAvailable:true,
+    helperSuggestion:null, helperUndo:null, helperReserve:2000, busy:false, sourceLoading:false,
+    running:false, closed:false, reserved:6000000, limit:null, tabs:[],
+    api:'/web-api/v1/media-pilot', crypto:{randomUUID:()=> 'fake-id'},
+    usd: n => '$'+n/1000000, sync() {}, refresh: async()=>{},
+    friendlyError: code=>code,
+    fetch: async (url,options) => {
+      ops.push({url,body:JSON.parse(options.body)});
+      return {ok:true,json:async()=>({prompt:'Real raccoon with natural paw motion and welding sparks.',estimated_cost:25,actual_cost:null})};
+    },
+  });
+  const start=script.indexOf('function helperInput()');
+  const end=script.indexOf('async function refresh()',start);
+  new vm.Script(script.slice(start,end)).runInContext(context);
+  await $('improve').onclick();
+  assert.equal(ops.length,1);
+  assert.equal(ops[0].url,'/web-api/v1/media-pilot/prompt');
+  assert.deepEqual(ops[0].body.settings,{duration:10,resolution:'1080p',fps:24,source:true,scene_audio:true});
+  assert.equal($('prompt').value,'Еноты, робот и сварка');
+  assert.equal($('helper-result').hidden,false);
+  $('helper-apply').onclick();
+  assert.match($('prompt').value,/Real raccoon/);
+  assert.equal(ops.length,1);
+  $('helper-undo').onclick();
+  assert.equal($('prompt').value,'Еноты, робот и сварка');
 });
