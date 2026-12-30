@@ -22,6 +22,9 @@ PATH = "/web-api/v1/media-pilot"
 LIMIT = 5_000_000  # USD micro-units, lifetime pilot (not reset on redeploy).
 MAX_IMAGE = 8 * 1024 * 1024
 MAX_SOURCE = 4 * 1024 * 1024
+# Conservative provider transport target, not a claimed DeepInfra limit.
+MAX_PROVIDER_SOURCE = 1024 * 1024
+MAX_PROVIDER_ERROR = 8192
 MAX_SOURCE_JSON = MAX_SOURCE * 4 // 3 + 8192
 MAX_VIDEO = 24 * 1024 * 1024
 MAX_EXTENDED_VIDEO = 48 * 1024 * 1024  # Bounded larger Full HD / longer clips.
@@ -226,6 +229,79 @@ def actual_cost(output):
         return None
 
 
+PROVIDER_DIAGNOSTIC_FIELDS = {"image", "source_image", "duration", "resolution", "fps",
+                              "aspect_ratio", "save_audio", "prompt", "audio"}
+
+def provider_error_reason(body):
+    """Map explicit provider error text to a finite safe category; never return raw content."""
+    try:
+        value=json.loads(body)
+    except (ValueError, UnicodeError, RecursionError):
+        value=body.decode("utf-8",errors="replace")
+    texts=[]
+    fields=set()
+    def visit(v, depth=0):
+        if depth>4:
+            return
+        if isinstance(v,str):
+            texts.append(v[:512].lower())
+        elif isinstance(v,list):
+            for child in v[:12]:
+                visit(child,depth+1)
+        elif isinstance(v,dict):
+            loc=v.get("loc")
+            if isinstance(loc,list):
+                fields.update(x for x in loc if isinstance(x,str) and x in PROVIDER_DIAGNOSTIC_FIELDS)
+            for k in ("error","message","detail","msg","type","code"):
+                if k in v:
+                    visit(v[k],depth+1)
+    visit(value)
+    msg=" ".join(texts)
+    if re.search(r"moderation|safety filter|content policy|nsfw|unsafe content",msg):
+        return "blocked"
+    image=bool(fields&{"image","source_image"}) or bool(re.search(r"\b(image|first frame|input frame|base64|data uri)\b",msg))
+    if image:
+        if re.search(r"too large|too big|file size|payload size|max.*(?:bytes|mb|mib)|(?:bytes|mb|mib).*limit|size.*exceed",msg):
+            return "image_size"
+        if re.search(r"width|height|dimensions|aspect ratio|aspect_ratio|pixels",msg):
+            return "image_dimensions"
+        if re.search(r"unsupported.*format|invalid.*format|decode|invalid.*base64|mime|file type|not a valid image|image format",msg):
+            return "image_format"
+        if re.search(r"url|uri|download|fetch",msg):
+            return "image_url"
+        return "image"
+    if fields&{"duration","resolution","fps","aspect_ratio","save_audio","audio"} or re.search(r"\b(duration|resolution|fps|frame rate|aspect_ratio|save_audio)\b",msg):
+        return "video_settings"
+    if "prompt" in fields or re.search(r"\bprompt\b",msg):
+        return "prompt"
+    return None
+
+
+async def provider_failure(response, spec, stage):
+    """Read at most an 8KiB error body, log only safe categories and request metadata."""
+    reason=None
+    if stage=="generation" and response.status in (400,422):
+        try:
+            if response.content_length is None or response.content_length<=MAX_PROVIDER_ERROR:
+                data=bytearray()
+                async for chunk in response.content.iter_chunked(4096):
+                    if len(data)+len(chunk)>MAX_PROVIDER_ERROR:
+                        break
+                    data.extend(chunk)
+                else:
+                    reason=provider_error_reason(bytes(data))
+        except (ClientError,TimeoutError,ValueError,TypeError,AttributeError):
+            pass
+    code=("provider_http_" if stage=="generation" else "provider_download_http_")+str(response.status)
+    if reason:
+        code+="_"+reason
+    # No provider response body, URL, prompt, source pixels or credentials in logs.
+    LOG.warning("VELIA_MEDIA_PILOT_PROVIDER_ERROR stage=%s model=%s status=%s category=%s duration=%s resolution=%s fps=%s input_encoded_bytes=%s",
+                stage,spec["key"],response.status,reason or "unknown",spec.get("duration"),
+                spec.get("resolution"),spec.get("fps"),len(spec.get("source_image","")))
+    return PilotError(code,502)
+
+
 async def bounded(response, limit):
     if response.status != 200 or (response.content_length is not None and response.content_length > limit):
         raise PilotError(f"provider_http_{response.status}" if response.status != 200 else "output_too_large", 502)
@@ -278,17 +354,27 @@ def source_image(value):
             pixels=Image.new("RGB",oriented.size)
             pixels.paste(oriented)
             out=BytesIO()
-            # Preserve the generated frame as lossless pixels when practical.
+            # Keep a small PNG lossless. For large photos, first try high-quality
+            # JPEG at the original pixel dimensions, without cropping or upscaling.
             if mime=="image/png":
-                pixels.save(out,format="PNG")
-            if mime!="image/png" or out.tell()>MAX_SOURCE:
-                out=BytesIO()
-                pixels.save(out,format="JPEG",quality=95)
-                mime="image/jpeg"
-            if out.tell()>MAX_SOURCE:
-                raise PilotError("invalid_source_image")
-            return "data:"+mime+";base64,"+base64.b64encode(out.getvalue()).decode("ascii")
-    except (PilotError,UnidentifiedImageError,Image.DecompressionBombError,OSError,ValueError,TypeError):
+                pixels.save(out,format="PNG",optimize=True)
+                if out.tell()<=MAX_PROVIDER_SOURCE:
+                    return "data:image/png;base64,"+base64.b64encode(out.getvalue()).decode("ascii")
+            for max_side in (max(pixels.size),1600,1280):
+                if max_side < max(pixels.size):
+                    pixels.thumbnail((max_side,max_side),Image.Resampling.LANCZOS)
+                if min(pixels.size)<16:
+                    break
+                for quality in (95,92,88,85):
+                    out=BytesIO()
+                    pixels.save(out,format="JPEG",quality=quality,
+                                subsampling=0 if quality>=92 else 2)
+                    if out.tell()<=MAX_PROVIDER_SOURCE:
+                        return "data:image/jpeg;base64,"+base64.b64encode(out.getvalue()).decode("ascii")
+            raise PilotError("source_optimization_failed")
+    except PilotError as exc:
+        raise PilotError(exc.code if exc.code=="source_optimization_failed" else "invalid_source_image") from None
+    except (UnidentifiedImageError,Image.DecompressionBombError,OSError,ValueError,TypeError):
         raise PilotError("invalid_source_image") from None
 
 
@@ -361,6 +447,8 @@ class DeepInfraPilot:
                     payload["image"]=spec["source_image"]
         async with self.client.post(API+path,json=payload,allow_redirects=False,
             headers={"Authorization":"Bearer "+self.key}) as response:
+            if response.status!=200:
+                raise await provider_failure(response,spec,"generation")
             output=json.loads(await bounded(response,MAX_JSON))
         if not isinstance(output,dict) or output.get("error"):
             raise PilotError("invalid_provider_response",502)
@@ -390,6 +478,8 @@ class DeepInfraPilot:
             headers={"Authorization":"Bearer "+self.key} if urlsplit(url).hostname=="api.deepinfra.com" else {}
             async with self.client.get(url,headers=headers,allow_redirects=False) as response:
                 extended=key=="pvideo" and (spec.get("duration",5)>5 or spec.get("resolution","720p")!="720p" or spec.get("fps",24)>24)
+                if response.status!=200:
+                    raise await provider_failure(response,spec,"download")
                 video=await bounded(response,MAX_EXTENDED_VIDEO if extended else MAX_VIDEO)
             if len(video)<12 or video[4:8]!=b"ftyp":
                 raise PilotError("invalid_video_file",502)

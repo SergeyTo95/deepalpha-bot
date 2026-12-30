@@ -37,3 +37,7 @@ P-Video supports 5/10 seconds, 720p/1080p, and 24/48 fps; FastWan remains 5 s, 7
 ### Dec 30: owner-approved budget adjustment
 
 Lifetime reservation limit raised from $2 to $5 by owner approval. Existing reservations, including failures and timeouts, remain counted; overspend freeze, owner-only access, and per-request prices/reserves are unchanged. No new inference is triggered by this change.
+
+### Dec 30: source preparation and diagnostic errors
+
+One owner request returned provider HTTP 400, though a previous $0.40 render succeeded. The precise original rejection body was unavailable; source size/format is a hypothesis, not a confirmed cause. Conservatively target <=1 MiB of prepared source pixels before base64; keep small PNGs lossless, otherwise use high-quality JPEG, preserving dimensions when practical, with bounded proportional downscaling only if needed. The chosen output duration, resolution, FPS, price, reserve and previous reservations remain unchanged. For provider rejection, classify a bounded response into fixed, user-readable categories when possible; log only status, stage, model and numeric/allowlisted settings, never request/response content, credentials, URLs, or prompt. No automatic retry, no new paid requests.

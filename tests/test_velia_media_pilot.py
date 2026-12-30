@@ -437,3 +437,99 @@ def test_lifetime_budget_increase_preserves_old_reservations(tmp_path, monkeypat
     with pytest.raises(PilotError, match="budget_closed"):
         store.reserve_studio(1, {"id": "over-limit", "reserve": 1})
     assert store.state(1)["reserved"] == 5_000_000
+
+
+def test_large_reference_is_bounded_without_changing_video_settings():
+    from io import BytesIO
+    from random import Random
+    from uuid import uuid4
+    from PIL import Image, PngImagePlugin
+    from desktop.media_pilot import studio_spec, MAX_PROVIDER_SOURCE
+    # Realistic worst-case entropy: a PNG that passes upload validation but is heavy.
+    im=Image.frombytes("RGB",(1024,1024),Random(12).randbytes(1024*1024*3))
+    meta=PngImagePlugin.PngInfo();meta.add_text("private","do-not-send")
+    out=BytesIO();im.save(out,format="PNG",pnginfo=meta)
+    assert MAX_PROVIDER_SOURCE < out.tell() < 4*1024*1024
+    source="data:image/png;base64,"+base64.b64encode(out.getvalue()).decode()
+    spec=studio_spec({"request_id":str(uuid4()),"model":"pvideo","prompt":"Move slowly",
+        "source_image":source,"duration":10,"resolution":"1080p","fps":48,"scene_audio":True})
+    content,mime=image_data(spec["source_image"])
+    assert mime=="image/jpeg" and len(content)<=MAX_PROVIDER_SOURCE
+    with Image.open(BytesIO(content)) as prepared:
+        assert prepared.size==(1024,1024) and prepared.mode=="RGB"
+        assert "private" not in prepared.info and "exif" not in prepared.info
+    assert (spec["duration"],spec["resolution"],spec["fps"],spec["scene_audio"],spec["estimate"],spec["reserve"])==(10,"1080p",48,True,400000,800000)
+
+
+@pytest.mark.parametrize("body,reason",[
+    (b'{"error":"Input image too large"}',"image_size"),
+    (b'{"detail":[{"loc":["body","image"],"msg":"Width must be even","input":"secret-pixel-data"}]}',"image_dimensions"),
+    (b'{"error":{"message":"Cannot decode image"}}',"image_format"),
+    (b'{"error":"Failed to fetch image URL"}',"image_url"),
+    (b'{"detail":[{"loc":["body","fps"],"msg":"unsupported selection"}]}',"video_settings"),
+    (b'{"error":"Content policy violation"}',"blocked"),
+    (b'{"error":"Unknown provider condition"}',None),
+    (b'{"input":"image too large","error":"Unknown"}',None),
+])
+def test_safe_provider_error_categories(body,reason):
+    from desktop.media_pilot import provider_error_reason
+    assert provider_error_reason(body)==reason
+
+
+def test_provider_400_diagnosis_visible_and_no_retry(tmp_path,caplog):
+    import json
+    from uuid import uuid4
+    secret="PRIVATE-PROMPT-OR-BASE64"
+    class Response:
+        status=400;content_length=None
+        def __init__(self,body): self.body=body;self.content=self
+        async def __aenter__(self): return self
+        async def __aexit__(self,*_): pass
+        async def iter_chunked(self,_): yield self.body
+    class Client:
+        def __init__(self):self.calls=0
+        def post(self,url,**kw):
+            self.calls+=1
+            return Response(json.dumps({"detail":[{"loc":["body","image"],"msg":"image too large","input":secret}]}).encode())
+    async def run():
+        async def owner(request):
+            return SimpleNamespace(user_id=1,owner_console=True) if request.headers.get("Owner")=="yes" else None
+        fake=Client()
+        app=web.Application()
+        setup_media_pilot(app,db=db(tmp_path),owner_session=owner,same_origin=lambda r:True,provider=DeepInfraPilot(fake,"TEST-SECRET-KEY"))
+        async with TestClient(TestServer(app)) as client:
+            headers={"Owner":"yes"}
+            payload={"request_id":str(uuid4()),"model":"pvideo","prompt":secret,
+                     "source_image":source_fixture(),"duration":10,"resolution":"1080p","fps":48}
+            r=await client.post(PATH,headers=headers,json=payload)
+            assert r.status==502 and await r.json()=={"error":"provider_http_400_image_size"}
+            status=await (await client.get(PATH,headers=headers)).json()
+            assert status["reserved"]==800000 and status["jobs"][0]["actual"] is None
+            assert status["jobs"][0]["error"]=="provider_http_400_image_size"
+            assert (await client.post(PATH,headers=headers,json=payload)).status==409
+            assert fake.calls==1
+            assert secret not in str(status)
+    asyncio.run(run())
+    assert "VELIA_MEDIA_PILOT_PROVIDER_ERROR" in caplog.text
+    assert "category=image_size" in caplog.text
+    assert secret not in caplog.text and "TEST-SECRET-KEY" not in caplog.text
+
+
+def test_provider_error_body_is_bounded_and_download_stage_separate(caplog):
+    from desktop.media_pilot import provider_failure, MAX_PROVIDER_ERROR
+    class Response:
+        status=400;content_length=None
+        def __init__(self):self.content=self;self.chunks=0
+        async def iter_chunked(self,_):
+            for _ in range(100):
+                self.chunks+=1
+                yield b"x"*4096
+    async def run():
+        r=Response()
+        e=await provider_failure(r,{"key":"pvideo"},"generation")
+        assert e.code=="provider_http_400"
+        assert r.chunks==MAX_PROVIDER_ERROR//4096+1
+        r=Response()
+        e=await provider_failure(r,{"key":"pvideo"},"download")
+        assert e.code=="provider_download_http_400" and r.chunks==0
+    asyncio.run(run())
