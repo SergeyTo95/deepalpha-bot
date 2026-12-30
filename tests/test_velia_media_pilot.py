@@ -701,3 +701,45 @@ def test_music_prompt_original_descriptors_only():
             studio_spec({**request,"description":invalid})
     assert "madeup_title_and_artist" not in studio_spec({**request,"description":"Dark bass madeup_title_and_artist"})["prompt"]
     assert studio_spec(request)["estimate"]==spec["estimate"]
+
+
+def test_music_vocal_language_and_western_production():
+    import json
+    from uuid import uuid4
+    from desktop.media_pilot import studio_spec
+    raw=b"ID3"+b"fixture-only-not-a-real-song"
+    request={"request_id":str(uuid4()),"model":"music","genre":"electronic","mood":"dreamy",
+             "theme":"night","duration":60,"instrumental":False,"description":"Dark electronic rock, bass, expressive male vocals",
+             "language":"en","arrangement":"western"}
+    spec=studio_spec(request)
+    assert spec["language_code"]=="en" and spec["guidance_scale"]==10
+    assert "only in English" in spec["prompt"] and "Contemporary Western" in spec["prompt"]
+    assert spec["estimate"]==60000 and spec["reserve"]==120000
+    other=studio_spec({**request,"language":"ru","arrangement":"auto"})
+    assert other["language_code"]=="ru" and other["guidance_scale"]==7 and "only in Russian" in other["prompt"]
+    for patch in ({"language":"nonexistent"},{"language":[]},{"arrangement":"arbitrary"},{"arrangement":None}):
+        with pytest.raises(PilotError):
+            studio_spec({**request,**patch})
+    class Response:
+        status=200;content_length=None
+        def __init__(self,body):self.body=body;self.content=self
+        async def __aenter__(self):return self
+        async def __aexit__(self,*_):pass
+        async def iter_chunked(self,_):yield self.body
+    calls=[]
+    class Client:
+        def post(self,url,**kw):
+            assert url.endswith("/ACE-Step/acestep-v15-xl-sft")
+            calls.append(kw["json"])
+            assert kw["allow_redirects"] is False
+            return Response(json.dumps({"audio":"data:audio/mpeg;base64,"+base64.b64encode(raw).decode(),
+                "output_format":"mp3","duration_seconds":60,"inference_status":{"cost":0.06}}).encode())
+    async def run():
+        p=DeepInfraPilot(Client(),"fixture-key")
+        assert await p.generate_studio(spec)==(raw,"audio/mpeg",60000)
+        assert calls[0]["language_code"]=="en" and calls[0]["guidance_scale"]==10
+        assert calls[0]["lyrics"]=="" and calls[0]["instrumental"] is False and calls[0]["think"] is True
+        assert "input_audio" not in calls[0] and "negative_prompt" not in calls[0]
+        await p.generate_studio(studio_spec({**request,"instrumental":True}))
+        assert "language_code" not in calls[1] and calls[1]["instrumental"] is True
+    asyncio.run(run())

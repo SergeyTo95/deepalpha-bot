@@ -88,3 +88,11 @@ test('music description is always in music editor, not dependent on Flash availa
   assert.match(script,/\$\('prompt-helper'\).hidden=false/);
   assert.match(script,/\$\('helper-availability'\).hidden=helperAvailable/);
 });
+
+test('vocal language and arrangement are explicit and sent with music generation', () => {
+  const musicArea=html.slice(html.indexOf('id="music-fields"'),html.indexOf('id="prompt-helper"'));
+  assert.match(musicArea,/id="music-language"><option value="en">English/);
+  assert.match(musicArea,/id="music-arrangement"><option value="western">/);
+  assert.match(script,/language:\$\('music-language'\).value,arrangement:\$\('music-arrangement'\).value/);
+  assert.match(script,/\$\('music-language'\).disabled=\$\('instrumental'\).checked/);
+});

@@ -85,6 +85,14 @@ class PilotError(Exception):
 
 
 MUSIC_MODEL = "ACE-Step/acestep-v15-xl-sft"
+# DeepInfra's published ACE-Step schema names the auto-lyric language parameter
+# language_code (not vocal_language, which is the upstream local CLI parameter).
+MUSIC_LANGUAGES = {"en":"English","ru":"Russian","uk":"Ukrainian","tr":"Turkish",
+                   "es":"Spanish","fr":"French","de":"German","it":"Italian","pt":"Portuguese",
+                   "ar":"Arabic","hi":"Hindi","zh":"Chinese","ja":"Japanese","ko":"Korean",
+                   "unknown":"automatic"}
+MUSIC_ARRANGEMENTS = {"auto":"","western":"Contemporary Western pop/rock and electronic studio production, clean rhythm section, modern harmonies, restrained melodic ornaments and expressive phrasing."}
+
 # Fixed arrangement choices rather than reference tracks, artist/song names or copied lyrics.
 MUSIC_GENRES = {"pop":"modern pop", "ambient":"ambient", "electronic":"melodic electronic",
                 "cinematic":"cinematic orchestral", "acoustic":"acoustic folk", "jazz":"soft jazz",
@@ -181,7 +189,7 @@ def studio_spec(data):
     if not isinstance(key,str):
         raise PilotError("invalid_model")
     if key=="music":
-        if set(data)-{"description"}!={"request_id","model","genre","mood","theme","duration","instrumental"}:
+        if set(data)-{"description","language","arrangement"}!={"request_id","model","genre","mood","theme","duration","instrumental"}:
             raise PilotError("invalid_music_settings")
         secs=data["duration"]
         if type(secs) is not int or secs not in (30,60) or type(data["instrumental"]) is not bool:
@@ -189,15 +197,23 @@ def studio_spec(data):
         genre,mood,theme=(data[x] for x in ("genre","mood","theme"))
         if not all(isinstance(x,str) for x in (genre,mood,theme)) or genre not in MUSIC_GENRES or mood not in MUSIC_MOODS or theme not in MUSIC_THEMES:
             raise PilotError("invalid_music_settings")
+        language=data.get("language","en")
+        arrangement=data.get("arrangement","auto")
+        if not isinstance(language,str) or language not in MUSIC_LANGUAGES or not isinstance(arrangement,str) or arrangement not in MUSIC_ARRANGEMENTS:
+            raise PilotError("invalid_music_settings")
         tags=music_description(data.get("description",""),data["instrumental"])
         # User-selected presets are the fallback; recognized idea descriptors
         # take precedence over generic mood/theme presets when present.
         base=(f"Create an original composition. Creative direction takes priority: "+", ".join(tags)+f". Supplement only where compatible with these general presets: {MUSIC_GENRES[genre]}, {MUSIC_MOODS[mood]}, {MUSIC_THEMES[theme]}."
               if tags else f"Create an original {MUSIC_GENRES[genre]} composition, {MUSIC_MOODS[mood]}. Theme: {MUSIC_THEMES[theme]}.")
-        voice=" Instrumental only." if data["instrumental"] else " Original vocal composition."
-        prompt=base+voice+" Use newly composed melodies and arrangement, no reproduction of existing songs, hooks or artists."
+        voice=(" Instrumental only." if data["instrumental"] else
+               " Original vocal composition." if language=="unknown" else
+               f" Original vocal composition; write and sing lyrics only in {MUSIC_LANGUAGES[language]}.")
+        production=(" Arrangement direction: "+MUSIC_ARRANGEMENTS[arrangement]) if arrangement!="auto" else ""
+        prompt=base+production+voice+" Use newly composed melodies and arrangement, no reproduction of existing songs, hooks or artists."
         return {"id":rid,"key":key,"model":MUSIC_MODEL,"kind":"music","estimate":secs*1000,
-                "reserve":secs*2000,"prompt":prompt,"duration":secs,"instrumental":data["instrumental"]}
+                "reserve":secs*2000,"prompt":prompt,"duration":secs,"instrumental":data["instrumental"],
+                "language_code":language,"guidance_scale":10 if arrangement=="western" else 7}
     fields={"request_id","model","prompt"}
     if key in ("pvideo", "fastwan"):
         fields.update(data.keys() & {"duration", "resolution", "fps"})
@@ -627,7 +643,10 @@ class DeepInfraPilot:
             path="/v1/inference/"+model
             payload={"prompt":prompt}
             if key=="music":
-                payload.update(duration=spec["duration"],think=True,instrumental=spec["instrumental"],response_format="mp3",lyrics="")
+                payload.update(duration=spec["duration"],think=True,instrumental=spec["instrumental"],response_format="mp3",lyrics="",
+                               guidance_scale=spec.get("guidance_scale",7))
+                if not spec["instrumental"]:
+                    payload["language_code"]=spec.get("language_code","en")
             elif key=="ming":
                 payload.update(aspect_ratio="1:1",resolution="1K",num_inference_steps=12,guidance_scale=1.0,seed=42)
             elif key=="fastwan":
@@ -741,7 +760,7 @@ def setup_media_pilot(app, *, db, owner_session, same_origin, provider=None):
                 result=await asyncio.to_thread(store.state,s.user_id)
                 result.update(available=provider is not None,models=[{"id":i,"kind":k,"estimate":e,"reserve":r}
                     for i,(_,k,e,r) in MODELS.items()]+[{"id":"music","kind":"music","estimate":30000,"reserve":60000}],
-                    music_durations=[30,60],video_options=VIDEO_OPTIONS,
+                    music_durations=[30,60],music_languages=list(MUSIC_LANGUAGES),video_options=VIDEO_OPTIONS,
                     prompt_available=prompt_available(),prompt_reserve=PROMPT_RESERVE)
                 return web.json_response(result,headers=HEADERS)
             if not same_origin(request):
