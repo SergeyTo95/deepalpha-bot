@@ -8,7 +8,7 @@ RUN npm ci --prefix /opt/velia-qualification/harness --ignore-scripts --no-audit
     && node /opt/velia-qualification/harness/node_modules/@deepseek-ai/dsh/lib/bin.js --version
 COPY desktop/web/*.mjs desktop/web/velia-sw.js desktop/web/it-preview-frame.js desktop/web/style.css desktop/web/index.html /opt/velia-web/
 # Owner-only HTML is needed by its regression test; not included in public dist.
-COPY desktop/web/media-studio-owner.html /opt/velia-web/media-studio-owner.html
+COPY desktop/web/media-studio-owner.html desktop/web/media-*-owner.js /opt/velia-web/
 COPY desktop/web/tests /opt/velia-web/tests
 COPY desktop/web_routes.py /opt/web_routes.py
 RUN node --check /opt/velia-web/app.mjs && node --check /opt/velia-web/velia-sw.js \
@@ -168,7 +168,7 @@ RUN python -m pytest -q -p no:cacheprovider tests/test_agentix_search_contract.p
 COPY tests/test_agentix_voice_contract.py /app/tests/test_agentix_voice_contract.py
 RUN python -m pytest -q -p no:cacheprovider tests/test_agentix_voice_contract.py
 COPY desktop/mineru_worker.py desktop/mineru_routes.py desktop/math_lab.py desktop/math_lab_routes.py desktop/math_claims.py desktop/math_invariants.py desktop/math_scientific_report.py desktop/math_chains.py desktop/math_growth.py /app/desktop/
-COPY desktop/web/media-studio-owner.html /app/desktop/web/media-studio-owner.html
+COPY desktop/web/media-studio-owner.html desktop/web/media-*-owner.js /app/desktop/web/
 COPY tests/test_velia_math_lab.py tests/test_velia_math_claims.py tests/test_velia_media_pilot.py /app/tests/
 RUN python -m pytest -q -p no:cacheprovider tests/test_velia_media_pilot.py
 COPY --from=math-lean /opt/velia-lean /opt/velia-lean

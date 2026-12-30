@@ -831,3 +831,101 @@ def test_emotional_music_arc_reaches_payoff_before_ending():
     # A selected arc is not a route to accepting requests to copy an existing melody.
     with pytest.raises(PilotError,match="original_music_only"):
         studio_spec({**req,"description":"Copy the same melody, dark bass"})
+
+def test_director_requires_fixed_count_and_valid_storyboard():
+    from uuid import uuid4
+    import json
+    from desktop.media_pilot import prompt_spec,prompt_answer,PilotError,DIRECTOR_RESERVE,DIRECTOR_MAX_TOKENS
+    req={"request_id":str(uuid4()),"model":"director","idea":"A cinematic sunrise over a peaceful lake","settings":{"shot_count":2}}
+    result=prompt_spec(req)
+    assert result["reserve"]==DIRECTOR_RESERVE and result["max_tokens"]==DIRECTOR_MAX_TOKENS
+    assert result["shot_count"]==2
+    assert "ORIGINAL" in result["messages"][0]["content"]
+    for bad in ({"shot_count":1},{"shot_count":6},{"shot_count":True},{"shot_count":2,"url":"https://evil.example"}):
+        with pytest.raises(PilotError): prompt_spec({**req,"settings":bad})
+    plan={"title":"A quiet sunrise","script":"The camera moves across a quiet lake with reflections.","shots":[{"title":"Opening shot","image_prompt":"Sunrise above a peaceful lake","video_prompt":"Slow dolly towards the lake","duration":5},{"title":"Final shot","image_prompt":"Warm orange sky and trees","video_prompt":"Pull back gently into wide view","duration":10}],"music":{"description":"Ambient piano, strings and gentle mood","genre":"ambient","mood":"calm","theme":"nature"}}
+    assert prompt_answer("director",json.dumps(plan))==plan
+    for bad in ({**plan,"url":"https://evil.example"},{**plan,"shots":[]},{**plan,"music":{**plan["music"],"genre":[]}}, {**plan,"shots":[{**plan["shots"][0],"duration":30},plan["shots"][1]]}):
+        with pytest.raises(PilotError): prompt_answer("director",json.dumps(bad))
+
+
+def test_music_advanced_controls_and_original_lyrics():
+    import json
+    from uuid import uuid4
+    from desktop.media_pilot import studio_spec
+    raw=b"ID3"+b"original-mock-audio-data"
+    lyrics="[verse]\nMorning finds my empty windows\n[chorus]\nI will rise into the day"
+    request={"request_id":str(uuid4()),"model":"music","genre":"electronic","mood":"dramatic",
+             "theme":"hope","duration":180,"instrumental":False,"language":"ru",
+             "description":"Original electronic rock, male vocals, hopeful mood.",
+             "tempo":112,"vocal":"powerful_female","instruments":["bass","synth"],
+             "lyrics":lyrics,"lyrics_original":True}
+    spec=studio_spec(request)
+    assert "112 BPM" in spec["prompt"] and "powerful female vocals" in spec["prompt"]
+    assert "expressive male vocal" not in spec["prompt"]
+    assert "Featured instruments: deep bass, layered synthesizers" in spec["prompt"]
+    assert lyrics not in spec["prompt"] and spec["lyrics"]==lyrics
+    assert "only in Russian" not in spec["prompt"]
+    assert (spec["estimate"],spec["reserve"])==(180000,360000)
+    for patch in ({"tempo":True},{"tempo":301},{"tempo":"120"},{"vocal":"artist"},
+                  {"instruments":["artist"]},{"instruments":["bass","bass"]},
+                  {"instruments":["bass","guitar","drums","piano","strings"]},
+                  {"lyrics_original":False},{"lyrics":"[imitate artist]\nWords"},
+                  {"lyrics":"[verse]\n[chorus]"},{"lyrics":"x"*4001},
+                  {"lyrics":""},{"instrumental":True}):
+        with pytest.raises(PilotError,match="invalid_music_settings"):
+            studio_spec({**request,**patch})
+    class Response:
+        status=200;content_length=None
+        def __init__(self,body):self.body=body;self.content=self
+        async def __aenter__(self):return self
+        async def __aexit__(self,*_):pass
+        async def iter_chunked(self,_):yield self.body
+    calls=[]
+    class Client:
+        def post(self,url,**kw):
+            calls.append(kw["json"])
+            return Response(json.dumps({"audio":"data:audio/mpeg;base64,"+base64.b64encode(raw).decode(),
+                "output_format":"mp3","duration_seconds":180,"inference_status":{"cost":0.18}}).encode())
+    async def run():
+        p=DeepInfraPilot(Client(),"fixture-key")
+        assert await p.generate_studio(spec)==(raw,"audio/mpeg",180000)
+        assert calls[0]["lyrics"]==lyrics and calls[0]["bpm"]==112
+        assert "language_code" not in calls[0] and calls[0]["think"] is True
+        assert "input_audio" not in calls[0]
+        automatic=studio_spec({**request,"lyrics":"","lyrics_original":False,"tempo":None})
+        await p.generate_studio(automatic)
+        assert calls[1]["lyrics"]=="" and calls[1]["language_code"]=="ru" and "bpm" not in calls[1]
+    asyncio.run(run())
+
+
+def test_private_studio_workspace_assets_and_owner_namespace(tmp_path):
+    import re
+    from desktop.media_pilot import STUDIO_SCRIPTS
+    async def run():
+        async def owner(request):
+            uid=request.headers.get("Owner")
+            return SimpleNamespace(user_id=int(uid),owner_console=True) if uid in ("1","2") else None
+        app=web.Application()
+        setup_media_pilot(app,db=db(tmp_path),owner_session=owner,same_origin=lambda r:True,provider=None)
+        async with TestClient(TestServer(app)) as client:
+            scopes=[]
+            for uid in ("1","2"):
+                response=await client.get("/media-lab",headers={"Owner":uid})
+                assert response.status==200
+                body=await response.text()
+                nonce=re.search(r"script-src 'nonce-([^']+)'",response.headers["Content-Security-Policy"]).group(1)
+                scope=re.search(r'data-namespace="([a-f0-9]{64})"',body).group(1)
+                scopes.append(scope)
+                for name in STUDIO_SCRIPTS:
+                    assert f'<script nonce="{nonce}" src="{PATH}/assets/{name}" defer></script>' in body
+                    page_asset=await client.get(PATH+"/assets/"+name,headers={"Owner":uid})
+                    assert page_asset.status==200 and "application/javascript" in page_asset.headers["Content-Type"]
+                    assert "no-store" in page_asset.headers["Cache-Control"]
+                    assert len(await page_asset.read())>100
+            assert scopes[0]!=scopes[1]
+            assert (await client.get("/media-lab")).status==404
+            for name in STUDIO_SCRIPTS:
+                assert (await client.get(PATH+"/assets/"+name)).status==404
+            assert (await client.get(PATH+"/assets/index.html",headers={"Owner":"1"})).status==404
+    asyncio.run(run())

@@ -1,0 +1,193 @@
+/* VELIA private Studio workspace: local assets and explicit handoffs only. */
+(() => {
+  'use strict';
+  const allowed = new Set(['image','video','music']);
+  const mimeToExt = {'image/png':'png','image/jpeg':'jpg','image/webp':'webp','video/mp4':'mp4','video/webm':'webm','audio/mpeg':'mp3','audio/mp3':'mp3','audio/wav':'wav','audio/webm':'webm','audio/mp4':'m4a','audio/ogg':'ogg'};
+  // No secrets, transport payloads or base64 source images in project history.
+  function metadata(data) {
+    const fields = ['model','prompt','genre','mood','theme','duration','instrumental','description','language','arrangement','structure','ending','resolution','fps','scene_audio','bpm','tempo','vocal','vocal_character','instruments','lyrics','lyrics_mode','original_lyrics','lyrics_original','lyrics_own','lyrics_confirmed'];
+    const settings={};
+    for (const k of fields) {
+      const v=data[k];
+      if (typeof v==='string' && v.length<=8000) settings[k]=v;
+      else if (typeof v==='boolean' || (typeof v==='number' && Number.isFinite(v))) settings[k]=v;
+      else if(Array.isArray(v) && v.length<=12 && v.every(x=>typeof x==='string' && x.length<=64)) settings[k]=v.slice();
+    }
+    return {settings,sourceRequired:typeof data.source_image==='string',createdAt:Date.now()};
+  }
+  function extFor(blob, kind) {
+    const mime=typeof blob?.type==='string'?blob.type.split(';')[0].toLowerCase():'';
+    if(!allowed.has(kind)||!mimeToExt[mime] || (kind==='music'?!mime.startsWith('audio/'):!mime.startsWith(kind+'/')))return null;
+    return mimeToExt[mime];
+  }
+  function validChoice(el,value) {
+    return el && Array.from(el.options||[]).some(o=>o.value===String(value));
+  }
+  function setChoice(el,value) {if(validChoice(el,value))el.value=String(value);}
+  function mergeAssets(current,saved) {
+    const out=new Map();
+    for(const a of [...saved,...current])if(a && allowed.has(a.kind)&&typeof a.id==='string'&&a.blob instanceof Blob&&extFor(a.blob,a.kind))out.set(a.id,a);
+    return [...out.values()];
+  }
+  function waitEvent(el,success,error,timeout=12000) {
+    return new Promise((resolve,reject)=>{
+      let timer;
+      const clear=()=>{clearTimeout(timer);el.removeEventListener(success,ok);el.removeEventListener(error,fail);};
+      const ok=()=>{clear();resolve();},fail=()=>{clear();reject(Error('Не удалось прочитать локальный файл.'));};
+      el.addEventListener(success,ok,{once:true});el.addEventListener(error,fail,{once:true});
+      timer=setTimeout(fail,timeout);
+    });
+  }
+  async function lastFrame(blob) {
+    if(!extFor(blob,'video'))throw Error('Нужен совместимый видеофайл.');
+    const v=document.createElement('video'),url=URL.createObjectURL(blob);
+    try {
+      v.preload='auto';v.muted=true;v.playsInline=true;
+      const loaded=waitEvent(v,'loadeddata','error');v.src=url;await loaded;
+      if(!Number.isFinite(v.duration)||v.duration<=0||!v.videoWidth||!v.videoHeight)throw Error('Не удалось определить параметры видео.');
+      const t=Math.max(0,v.duration-.12);
+      if(t>.02){const seeking=waitEvent(v,'seeked','error');v.currentTime=t;await seeking;}
+      const scale=Math.min(1,1600/Math.max(v.videoWidth,v.videoHeight));
+      const canvas=document.createElement('canvas');canvas.width=Math.max(1,Math.round(v.videoWidth*scale));canvas.height=Math.max(1,Math.round(v.videoHeight*scale));
+      const context=canvas.getContext('2d');if(!context)throw Error('Редактор кадров недоступен.');
+      context.drawImage(v,0,0,canvas.width,canvas.height);
+      const image=await new Promise(resolve=>canvas.toBlob(resolve,'image/jpeg',.9));
+      if(!image||image.size>4*1024*1024)throw Error('Не удалось подготовить последний кадр.');
+      return image;
+    } finally {v.pause();v.removeAttribute('src');v.load();URL.revokeObjectURL(url);}
+  }
+  const api={metadata,extFor,mergeAssets,lastFrame};
+  globalThis.VeliaMediaWorkspace=api;
+  if(typeof document==='undefined')return;
+
+  function init() {
+    if(!document.getElementById('studio-workspaces'))return;
+    let projectApi=null,editorApi=null,directorApi=null,active='create';
+    const notice=document.getElementById('workspace-notice');
+    const display=(message,error=false)=>{notice.textContent=message;notice.classList.toggle('error',error);};
+    const buttons=Array.from(document.querySelectorAll('[data-studio-pane]'));
+    const open=(pane)=>{
+      if(!['create','projects','director','montage'].includes(pane))return;
+      active=pane;
+      for(const id of ['create','projects','director','montage'])document.getElementById('studio-pane-'+id).hidden=id!==pane;
+      for(const button of buttons)button.setAttribute('aria-pressed',String(button.dataset.studioPane===pane));
+      if(pane==='montage')Promise.resolve(editorApi?.refreshAssets?.()).catch(e=>display(e.message,true));
+    };
+    for(const button of buttons)button.addEventListener('click',()=>open(button.dataset.studioPane));
+    function assetOf(k,r) {
+      if(!r?.blob||!extFor(r.blob,k))return null;
+      return {id:r.id,kind:k,name:r.name||'VELIA '+({image:'картинка',video:'видео',music:'музыка'})[k],blob:r.blob,meta:r.meta||{}};
+    }
+    const getAssets=async()=>{let saved=[];try{if(projectApi)saved=await projectApi.getAssets();}catch(e){display(e.message,true);}return mergeAssets(Object.entries(results).map(([k,r])=>assetOf(k,r)).filter(Boolean),saved);};
+    const changed=()=>{if(active==='montage')Promise.resolve(editorApi?.refreshAssets?.()).catch(e=>display(e.message,true));};
+    const saveResult=async (asset)=>{
+      if(!projectApi)throw Error('Локальные проекты пока недоступны; можно скачать файл.');
+      const saved=await projectApi.saveResult({...asset,id:asset.id||crypto.randomUUID()});
+      changed();return saved;
+    };
+    const idle=()=>!(busy||sourceLoading||helperBusy);
+    function prepareMode(mode) {
+      if(!idle())throw Error('Подожди завершения текущего запроса.');
+      if(!allowed.has(mode))throw Error('Неизвестный формат.');
+      open('create');switchMode(mode);
+    }
+    async function onUseScene(input) {
+      if(!input||!['image','video'].includes(input.kind)||typeof input.prompt!=='string'||input.prompt.length<5||input.prompt.length>800)throw Error('Проверь описание сцены.');
+      const currentImage=input.animateCurrent?results.image?.blob:null;
+      if(input.animateCurrent&&!currentImage)throw Error('Сначала создай или открой картинку для этой сцены.');
+      prepareMode(input.kind);
+      if(input.kind==='video') {
+        if(source)removeSource();
+        if(currentImage){await selectSource(currentImage,'Текущая картинка раскадровки',false);if(!source)throw Error('Не удалось подготовить картинку.');}
+        $('scene-audio').checked=false;
+        if(input.duration!=null)setChoice($('video-duration'),input.duration);
+        if(input.resolution)setChoice($('video-resolution'),input.resolution);
+        if(input.fps!=null)setChoice($('video-fps'),input.fps);
+        if(validChoice($('model'),input.model))choices.video=input.model;
+        else if(needsPVideo())choices.video='pvideo';
+      }else if(validChoice($('model'),input.model))choices.image=input.model;
+      $('model').value=activeModel();$('prompt').value=input.prompt;
+      sync();display('Сцена перенесена в редактор. Проверь цену и нажми «Создать», когда будешь готов.');
+      $('editor').scrollIntoView({block:'nearest'});
+    }
+    function onUseMusic(input) {
+      if(!input||typeof input.description!=='string'||input.description.length>1800)throw Error('Проверь музыкальную идею.');
+      prepareMode('music');$('music-idea').value=input.description;if(typeof input.instrumental==='boolean')$('instrumental').checked=input.instrumental;
+      for(const k of ['genre','mood','theme','duration'])if(input[k]!=null)setChoice($(k),input[k]);
+      sync();display('Музыкальная идея перенесена. Проверь параметры и запусти генерацию вручную.');
+      $('editor').scrollIntoView({block:'nearest'});
+    }
+    function restore(asset) {
+      if(!asset?.blob||!extFor(asset.blob,asset.kind))throw Error('Не удалось открыть сохранённый результат.');
+      prepareMode(asset.kind);
+      const data=asset.meta?.settings||{};
+      if(asset.kind==='music'){
+        const fieldMap={genre:'genre',mood:'mood',theme:'theme',duration:'duration',language:'music-language',arrangement:'music-arrangement',structure:'music-structure',ending:'music-ending',bpm:'music-bpm',tempo:'music-bpm',vocal:'music-vocal',vocal_character:'music-vocal',lyrics_mode:'music-lyrics-mode'};
+        for(const [key,id] of Object.entries(fieldMap))setChoice($(id),data[key]);
+        if(typeof data.description==='string')$('music-idea').value=data.description;
+        if(typeof data.instrumental==='boolean')$('instrumental').checked=data.instrumental;
+        // Advanced controls may have their own reset/sync callback.
+        const tempo=$('music-tempo');if(tempo)tempo.value=Number.isInteger(data.tempo)&&data.tempo>=30&&data.tempo<=300?String(data.tempo):'';
+        const instruments=$('music-instruments');if(instruments)for(const option of instruments.options)option.selected=Array.isArray(data.instruments)&&data.instruments.includes(option.value);
+        const lyrics=$('music-lyrics'),manual=$('music-lyrics-use'),attestation=$('music-lyrics-original');
+        if(lyrics)lyrics.value=typeof data.lyrics==='string'?data.lyrics:'';
+        if(manual)manual.checked=Boolean(lyrics?.value)&&!$('instrumental').checked;
+        if(attestation)attestation.checked=false;
+      } else {
+        if(typeof data.prompt==='string')$('prompt').value=data.prompt;
+        if(validChoice($('model'),data.model))choices[asset.kind]=data.model;
+        if(asset.kind==='video') {
+          if(source)removeSource();
+          for(const key of ['duration','resolution','fps'])setChoice($('video-'+key),data[key]);
+          $('scene-audio').checked=data.scene_audio===true;
+        }
+        $('model').value=activeModel();
+      }
+      const old=results[asset.kind];if(old?.url)URL.revokeObjectURL(old.url);
+      results[asset.kind]={id:asset.id,url:URL.createObjectURL(asset.blob),ext:extFor(asset.blob,asset.kind),blob:asset.blob,name:asset.name,meta:asset.meta||{},sceneAudio:data.scene_audio===true || asset.meta?.local===true,videoSettings:asset.kind==='video'&&data.duration&&data.resolution&&data.fps?{duration:data.duration,resolution:data.resolution,fps:data.fps}:null};
+      sync();renderPreview();
+      display(asset.meta?.local?'Локальный монтаж открыт. Его можно скачать или снова использовать в монтаже.':asset.meta?.sourceRequired?'Результат открыт. Для повторной генерации из изображения добавь исходную картинку вручную.':'Сохранённый вариант открыт. Повторная генерация только вручную.');
+    }
+    async function continueVideo(r) {
+      if(!idle())throw Error('Подожди завершения текущего запроса.');
+      sourceLoading=true;sync();
+      try{
+        const image=await lastFrame(r.blob);sourceLoading=false;
+        open('create');switchMode('video');
+        if(source)removeSource();
+        await selectSource(image,'Последний кадр ролика',true);
+        $('prompt').value='Продолжи изображённую сцену естественным движением. Сохрани внешний вид персонажей, окружение, свет и композицию. Плавно развивай действие, без резких скачков.';
+        sync();display('Последний кадр загружен. Продолжение будет создано только после нажатия «Создать видео».');
+      }finally{sourceLoading=false;sync();}
+    }
+    const originalRender=renderPreview;
+    renderPreview=function(){
+      originalRender();
+      const r=results[kind];if(!r)return;
+      const actions=$('result').querySelector('.result-actions');if(!actions)return;
+      const asset=assetOf(kind,r);if(!asset)return;if(r.meta?.local)$('result-meta').textContent='Локальный монтаж · без платной генерации';
+      const button=(label,handler)=>{
+        const el=node('button',label,'download');el.type='button';el.onclick=async()=>{
+          el.disabled=true;try{await handler();}catch(e){display(e.message||'Действие недоступно.',true);}finally{el.disabled=false;}
+        };actions.append(el);
+      };
+      button('Сохранить в проект',async()=>{await saveResult(asset);display('Результат сохранён локально в выбранном проекте.');});
+      if(kind==='video')button('Продолжить сцену',()=>continueVideo(r));
+      button('В монтаж',async()=>{open('montage');await editorApi?.refreshAssets?.();});
+    };
+    try{
+      const namespace=document.getElementById('studio-workspaces').dataset.namespace;
+      if(globalThis.VeliaMediaProjects){
+        Promise.resolve(VeliaMediaProjects.mount($('project-mount'),{namespace,onRestore:restore,onChange:changed,onRestorePlan:plan=>{if(!directorApi)throw Error('Режиссёр недоступен.');open('director');directorApi.restorePlan(plan);}})).then(api=>{projectApi=api;changed();}).catch(e=>display(e.message||'Локальная история недоступна.',true));
+      } else display('Локальная история недоступна.',true);
+      if(globalThis.VeliaMediaDirector)
+        directorApi=VeliaMediaDirector.mount($('director-mount'),{onUseScene,onUseMusic,onSavePlan:async plan=>{if(!projectApi)throw Error('Локальные проекты недоступны.');return projectApi.savePlan(plan);},getBudget:()=>({catalog,videoOptions,musicOptions,available,helperAvailable,reserved,limit,closed,running}),onRefresh:refresh});
+      else display('Режиссёр недоступен.',true);
+      if(globalThis.VeliaMediaEditor)
+        editorApi=VeliaMediaEditor.mount($('montage-mount'),{getAssets,saveResult});
+      else display('Редактор недоступен.',true);
+    }catch(e){display(e.message||'Медиапроекты недоступны.',true);}
+    window.addEventListener('pagehide',()=>{editorApi?.cancel?.();projectApi?.destroy?.();},{once:true});open('create');renderPreview();
+  }
+  if(document.readyState==='loading')document.addEventListener('DOMContentLoaded',init,{once:true});else init();
+})();

@@ -47,7 +47,7 @@ test('prompt assistance previews without replacing the idea or submitting media'
   const elements = {};
   const $ = id => elements[id] ||= {
     value: '', textContent: '', hidden: true, disabled: false, options: [],
-    addEventListener() {},
+    addEventListener() {}, querySelectorAll() {return []},
   };
   $('prompt').value = 'Еноты, робот и сварка';
   const ops = [];
@@ -122,4 +122,30 @@ test('music structure and ending are explicit choices included in generation', (
   assert.match(script,/structure:\$\('music-structure'\).value,ending:\$\('music-ending'\).value/);
   const submit=script.match(/^form.onsubmit=.*$/m)[0];
   assert.match(submit,/structure:\$\('music-structure'\).value,ending:\$\('music-ending'\).value/);
+});
+
+test('music advanced input validates tempo, instruments and opt-in original lyrics; instrumental omits vocals', () => {
+  const elements={};
+  const $=id=>elements[id]||=( {value:'',checked:false,selectedOptions:[],textContent:''} );
+  $('music-vocal').value='powerful_female';
+  $('music-instruments').selectedOptions=[{value:'bass'},{value:'synth'}];
+  $('music-tempo').value='112';
+  $('music-lyrics-use').checked=true;
+  $('music-lyrics').value='[verse]\nMy own song\n[chorus]\nMy own refrain';
+  const start=script.indexOf('function musicAdvancedInput()'),end=script.indexOf('function syncMusicAdvanced()',start);
+  const ctx=vm.createContext({$});
+  new vm.Script(script.slice(start,end)).runInContext(ctx);
+  const valid=()=>vm.runInContext('musicAdvancedValid()',ctx), input=()=>JSON.parse(vm.runInContext('JSON.stringify(musicAdvancedInput())',ctx));
+  assert.equal(valid(),false);
+  $('music-lyrics-original').checked=true;
+  assert.equal(valid(),true);
+  assert.deepEqual(input(),{tempo:112,vocal:'powerful_female',instruments:['bass','synth'],lyrics:'[verse]\nMy own song\n[chorus]\nMy own refrain',lyrics_original:true});
+  $('music-tempo').value='301';assert.equal(valid(),false);
+  $('music-tempo').value='';assert.equal(valid(),true);
+  $('music-lyrics').value='[invalid tag]\nWords';assert.equal(valid(),false);
+  $('instrumental').checked=true;
+  assert.equal(valid(),true);
+  assert.equal(input().lyrics,'');assert.equal(input().vocal,'auto');
+  assert.match(script,/\.\.\.musicAdvancedInput\(\)/);
+  assert.match(script,/if\(id==='music-lyrics'\)\$\('music-lyrics-original'\)\.checked=false/);
 });

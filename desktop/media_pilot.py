@@ -2,6 +2,7 @@
 import asyncio
 import base64
 import binascii
+import hashlib
 from contextlib import closing
 from decimal import Decimal, InvalidOperation
 import json
@@ -22,6 +23,8 @@ PATH = "/web-api/v1/media-pilot"
 PROMPT_PATH = PATH + "/prompt"
 PROMPT_RESERVE = 2_000  # conservative per-request micro-dollar reserve, not a quoted charge
 PROMPT_MAX_TOKENS = 600
+DIRECTOR_RESERVE = 5000
+DIRECTOR_MAX_TOKENS = 1800
 PROMPT_MAX_IDEA = 1800
 LIMIT = 5_000_000  # USD micro-units, legacy capped pilot and reservation sanity bound.
 MAX_IMAGE = 8 * 1024 * 1024
@@ -106,6 +109,48 @@ MUSIC_ARRANGEMENTS = {"auto":"","western":"Contemporary Western pop/rock and ele
 # duration; they are directions for the provider's planner, not timed guarantees.
 MUSIC_STRUCTURES = {"auto", "emotional", "driving"}
 MUSIC_ENDINGS = {"auto", "fade", "resolved"}
+MUSIC_VOCALS = {"auto": "", "warm_male": "warm expressive male vocals",
+                "airy_female": "airy expressive female vocals", "powerful_male": "powerful male vocals",
+                "powerful_female": "powerful female vocals", "duet": "contrasting duet vocals",
+                "choir": "layered choir harmonies"}
+MUSIC_INSTRUMENTS = {"piano": "expressive piano", "guitar": "electric guitar", "acoustic": "acoustic guitar",
+                     "bass": "deep bass", "drums": "live drums", "synth": "layered synthesizers",
+                     "strings": "orchestral strings", "percussion": "electronic percussion"}
+MUSIC_LYRICS_MAX = 4000
+MUSIC_LYRIC_SECTION = re.compile(r"\[(?:verse(?: [1-9])?|chorus(?: [1-9])?|pre-chorus|bridge|intro|outro|instrumental)\]", re.I)
+
+
+def music_advanced(data):
+    instrumental = data["instrumental"]
+    tempo = data.get("tempo")
+    vocal = data.get("vocal", "auto")
+    instruments = data.get("instruments", [])
+    lyrics = data.get("lyrics", "")
+    original = data.get("lyrics_original", False)
+    if tempo is not None and (type(tempo) is not int or not 30 <= tempo <= 300):
+        raise PilotError("invalid_music_settings")
+    if not isinstance(vocal, str) or vocal not in MUSIC_VOCALS or (instrumental and vocal != "auto"):
+        raise PilotError("invalid_music_settings")
+    if (not isinstance(instruments, list) or len(instruments) > 4
+            or any(not isinstance(i, str) or i not in MUSIC_INSTRUMENTS for i in instruments)
+            or len(set(instruments)) != len(instruments)):
+        raise PilotError("invalid_music_settings")
+    if type(original) is not bool or not isinstance(lyrics, str) or len(lyrics) > MUSIC_LYRICS_MAX:
+        raise PilotError("invalid_music_settings")
+    lyrics = lyrics.strip()
+    if lyrics:
+        # Only opt-in user-authored lyrics. Bracketed controls are restricted to original song section labels.
+        if instrumental or not original or any(ord(c) < 32 and c not in "\n\t\r" for c in lyrics):
+            raise PilotError("invalid_music_settings")
+        for line in lyrics.splitlines():
+            if ("[" in line or "]" in line) and not MUSIC_LYRIC_SECTION.fullmatch(line.strip()):
+                raise PilotError("invalid_music_settings")
+        if not any(line.strip() and not MUSIC_LYRIC_SECTION.fullmatch(line.strip()) for line in lyrics.splitlines()):
+            raise PilotError("invalid_music_settings")
+    elif original:
+        raise PilotError("invalid_music_settings")
+    return tempo, vocal, instruments, lyrics
+
 
 
 def music_arc(structure, ending, duration, instrumental):
@@ -232,7 +277,7 @@ def studio_spec(data):
     if not isinstance(key,str):
         raise PilotError("invalid_model")
     if key=="music":
-        if set(data)-{"description","language","arrangement","structure","ending"}!={"request_id","model","genre","mood","theme","duration","instrumental"}:
+        if set(data)-{"description","language","arrangement","structure","ending","tempo","vocal","instruments","lyrics","lyrics_original"}!={"request_id","model","genre","mood","theme","duration","instrumental"}:
             raise PilotError("invalid_music_settings")
         secs=data["duration"]
         if type(secs) is not int or secs not in MUSIC_DURATIONS or type(data["instrumental"]) is not bool:
@@ -248,21 +293,35 @@ def studio_spec(data):
         ending=data.get("ending","auto")
         if not isinstance(structure,str) or structure not in MUSIC_STRUCTURES or not isinstance(ending,str) or ending not in MUSIC_ENDINGS:
             raise PilotError("invalid_music_settings")
+        tempo,vocal,instruments,lyrics=music_advanced(data)
         tags=music_description(data.get("description",""),data["instrumental"])
+        if vocal != "auto":
+            tags=[tag for tag in tags if " vocal" not in tag]
         # User-selected presets are the fallback; recognized idea descriptors
         # take precedence over generic mood/theme presets when present.
         base=(f"Create an original composition. Creative direction takes priority: "+", ".join(tags)+f". Supplement only where compatible with these general presets: {MUSIC_GENRES[genre]}, {MUSIC_MOODS[mood]}, {MUSIC_THEMES[theme]}."
               if tags else f"Create an original {MUSIC_GENRES[genre]} composition, {MUSIC_MOODS[mood]}. Theme: {MUSIC_THEMES[theme]}.")
         voice=(" Instrumental only." if data["instrumental"] else
+               " Original vocal composition using the supplied original lyrics; keep their wording and language, follow their section markers where present." if lyrics else
                " Original vocal composition." if language=="unknown" else
                f" Original vocal composition; write and sing lyrics only in {MUSIC_LANGUAGES[language]}.")
         production=(" Arrangement direction: "+MUSIC_ARRANGEMENTS[arrangement]) if arrangement!="auto" else ""
         arc=music_arc(structure,ending,secs,data["instrumental"])
         direction=(" Structure and ending take priority over general production mood: "+arc) if arc else ""
-        prompt=base+production+voice+direction+" Use newly composed melodies and arrangement, no reproduction of existing songs, hooks or artists."
+        advanced=[]
+        if tempo is not None:
+            advanced.append(f"Target tempo {tempo} BPM.")
+        if vocal != "auto":
+            advanced.append(f"Vocal character: {MUSIC_VOCALS[vocal]}.")
+        if instruments:
+            advanced.append("Featured instruments: "+", ".join(MUSIC_INSTRUMENTS[i] for i in instruments)+".")
+        if lyrics:
+            advanced.append("Prioritize the supplied lyric section order; adapt the instrument arrangement rather than adding new words.")
+        prompt=base+production+voice+direction+(" "+" ".join(advanced) if advanced else "")+" Use newly composed melodies and arrangement, no reproduction of existing songs, hooks or artists."
         return {"id":rid,"key":key,"model":MUSIC_MODEL,"kind":"music","estimate":secs*MUSIC_RATE,
                 "reserve":secs*MUSIC_RATE*2,"prompt":prompt,"duration":secs,"instrumental":data["instrumental"],
-                "language_code":language,"guidance_scale":10 if arrangement=="western" else 7}
+                "language_code":language,"guidance_scale":10 if arrangement=="western" else 7,
+                "tempo":tempo,"lyrics":lyrics}
     fields={"request_id","model","prompt"}
     if key in ("pvideo", "fastwan"):
         fields.update(data.keys() & {"duration", "resolution", "fps"})
@@ -578,7 +637,20 @@ def prompt_spec(data):
         raise PilotError("invalid_prompt")
     if not isinstance(model, str) or not isinstance(settings, dict):
         raise PilotError("invalid_prompt_helper")
-    if model == "music":
+    if model == "director":
+        if set(settings)!={"shot_count"} or type(settings["shot_count"]) is not int or not 2<=settings["shot_count"]<=5:
+            raise PilotError("invalid_prompt_helper")
+        guide = (
+            "Develop a short ORIGINAL film concept as a shot-by-shot storyboard. Return only JSON with title (max 100 characters), "
+            "script (max 650 characters), shots (exactly the requested count), music (object). Each shot contains title (max 80 characters), "
+            "image_prompt and video_prompt (each 5-400 characters), and duration (integer 5 or 10 seconds). "
+            "Prompts use clear English. Preserve character and scene continuity. Make the ending satisfying. "
+            "Music contains description (max 300 characters; general production style and mood only), genre, mood, theme. "
+            "Music is an original composition: never give existing lyrics, named songs, artists, hooks, or specific melodies. "
+            f"Allowed genre: {json.dumps(MUSIC_GENRES)}; mood: {json.dumps(MUSIC_MOODS)}; theme: {json.dumps(MUSIC_THEMES)}. "
+            "Do not include URLs, reference media, costs or any other keys. Do not issue tool calls."
+        )
+    elif model == "music":
         if set(settings) != {"duration", "instrumental"} or type(settings["duration"]) is not int or settings["duration"] not in MUSIC_DURATIONS or type(settings["instrumental"]) is not bool:
             raise PilotError("invalid_music_settings")
         guide = (
@@ -618,13 +690,36 @@ def prompt_spec(data):
     from velia_free_models import cloud_text_allowed
     if not cloud_text_allowed(messages):
         raise PilotError("prompt_privacy_blocked",403)
-    return {"id":"prompt-"+rid,"model":model,"messages":messages,"reserve":PROMPT_RESERVE}
+    return {"id":"prompt-"+rid,"model":model,"messages":messages,"reserve":DIRECTOR_RESERVE if model=="director" else PROMPT_RESERVE,**({"max_tokens":DIRECTOR_MAX_TOKENS,"shot_count":settings["shot_count"]} if model=="director" else {})}
 
 
 def prompt_answer(model, content):
     if not isinstance(content,str):
         raise PilotError("invalid_prompt_result",502)
     content=content.strip()
+    if model == "director":
+        try:
+            v=json.loads(content)
+        except ValueError:
+            raise PilotError("invalid_prompt_result",502) from None
+        def valid_text(x, maximum):
+            return isinstance(x,str) and 5<=len(x.strip())<=maximum and not re.search(r"https?://|www\.",x,re.I) and not any(ord(c)<32 and c not in "\n\t" for c in x)
+        if not isinstance(v,dict) or set(v)!={"title","script","shots","music"} or not valid_text(v["title"],100) or not valid_text(v["script"],650):
+            raise PilotError("invalid_prompt_result",502)
+        if not isinstance(v["shots"],list) or not 2<=len(v["shots"])<=5:
+            raise PilotError("invalid_prompt_result",502)
+        for shot in v["shots"]:
+            if not isinstance(shot,dict) or set(shot)!={"title","image_prompt","video_prompt","duration"} or not valid_text(shot["title"],80) or not valid_text(shot["image_prompt"],400) or not valid_text(shot["video_prompt"],400) or type(shot["duration"]) is not int or shot["duration"] not in (5,10):
+                raise PilotError("invalid_prompt_result",502)
+        music=v["music"]
+        if not isinstance(music,dict) or set(music)!={"description","genre","mood","theme"} or not valid_text(music["description"],300) or not all(isinstance(music[k],str) for k in ("genre","mood","theme")) or music["genre"] not in MUSIC_GENRES or music["mood"] not in MUSIC_MOODS or music["theme"] not in MUSIC_THEMES:
+            raise PilotError("invalid_prompt_result",502)
+        # Validate using the same original-composition descriptor gate as actual music generation.
+        try:
+            music_description(music["description"],True)
+        except PilotError:
+            raise PilotError("invalid_prompt_result",502) from None
+        return v
     if model == "music":
         try:
             v=json.loads(content)
@@ -654,7 +749,7 @@ class DeepInfraPilot:
         config=self.prompt_config()
         if config is None:
             raise PilotError("prompt_unavailable",503)
-        body=payload(config,spec["messages"],stream=False,max_tokens=PROMPT_MAX_TOKENS)
+        body=payload(config,spec["messages"],stream=False,max_tokens=spec.get("max_tokens",PROMPT_MAX_TOKENS))
         async with self.client.post(config.base_url+"/chat/completions",json=body,allow_redirects=False,
                 headers={"Authorization":"Bearer "+config.api_key},timeout=ClientTimeout(total=25,connect=8,sock_read=20)) as response:
             if response.status!=200:
@@ -662,12 +757,14 @@ class DeepInfraPilot:
             output=json.loads(await bounded(response,32*1024))
         cost=actual_cost(output) if isinstance(output,dict) else None
         try:
-            if cost is not None and cost>PROMPT_RESERVE:
+            if cost is not None and cost>spec["reserve"]:
                 raise PilotError("provider_price_exceeded",502)
             choices=output.get("choices")
             if not isinstance(choices,list) or len(choices)!=1 or choices[0].get("finish_reason")!="stop":
                 raise PilotError("invalid_prompt_result",502)
             result=prompt_answer(spec["model"],choices[0]["message"]["content"])
+            if spec["model"]=="director" and len(result["shots"])!=spec["shot_count"]:
+                raise PilotError("invalid_prompt_result",502)
             usage=output.get("usage")
             estimate=None
             if isinstance(usage,dict) and all(type(usage.get(k)) is int and 0<=usage[k]<=100000 for k in ("prompt_tokens","completion_tokens")):
@@ -692,9 +789,11 @@ class DeepInfraPilot:
             path="/v1/inference/"+model
             payload={"prompt":prompt}
             if key=="music":
-                payload.update(duration=spec["duration"],think=True,instrumental=spec["instrumental"],response_format="mp3",lyrics="",
+                payload.update(duration=spec["duration"],think=True,instrumental=spec["instrumental"],response_format="mp3",lyrics=spec.get("lyrics",""),
                                guidance_scale=spec.get("guidance_scale",7))
-                if not spec["instrumental"]:
+                if spec.get("tempo") is not None:
+                    payload["bpm"]=spec["tempo"]
+                if not spec["instrumental"] and not spec.get("lyrics"):
                     payload["language_code"]=spec.get("language_code","en")
             elif key=="ming":
                 payload.update(aspect_ratio="1:1",resolution="1K",num_inference_steps=12,guidance_scale=1.0,seed=42)
@@ -757,9 +856,14 @@ class DeepInfraPilot:
             raise exc
 
 
-def page(nonce):
+STUDIO_SCRIPTS = frozenset(("media-projects-owner.js", "media-director-owner.js", "media-editor-owner.js", "media-workspace-owner.js"))
+
+
+def page(nonce, namespace=""):
     from pathlib import Path
-    return (Path(__file__).parent/"web"/"media-studio-owner.html").read_text(encoding="utf-8").replace("__VELIA_NONCE__",nonce)
+    # Only a studio-specific account pseudonym; no user ID, cookie or session key.
+    scope = namespace if re.fullmatch(r"[a-f0-9]{64}", namespace) else ""
+    return (Path(__file__).parent/"web"/"media-studio-owner.html").read_text(encoding="utf-8").replace("__VELIA_NONCE__",nonce).replace("__VELIA_STUDIO_SCOPE__",scope)
 
 
 def setup_media_pilot(app, *, db, owner_session, same_origin, provider=None):
@@ -795,12 +899,27 @@ def setup_media_pilot(app, *, db, owner_session, same_origin, provider=None):
 
     async def home(request):
         try:
-            await auth(request)
+            s=await auth(request)
         except PilotError as exc:
             return web.Response(status=exc.status,text="Not found",headers=HEADERS)
         nonce=secrets.token_urlsafe(24)
-        return web.Response(text=page(nonce),content_type="text/html",headers={**HEADERS,
+        scope=hashlib.sha256(("velia-media-projects-v1:"+db.owner(s.user_id)).encode()).hexdigest() if db is not None else ""
+        return web.Response(text=page(nonce,scope),content_type="text/html",headers={**HEADERS,
             "Content-Security-Policy":f"default-src 'none'; style-src 'unsafe-inline'; script-src 'nonce-{nonce}'; connect-src 'self'; img-src blob:; media-src blob:; base-uri 'none'; form-action 'none'; frame-ancestors 'none'"})
+
+    async def studio_script(request):
+        from pathlib import Path
+        try:
+            await auth(request)
+            name=request.match_info["name"]
+            if name not in STUDIO_SCRIPTS:
+                raise PilotError("not_found",404)
+            body=(Path(__file__).parent/"web"/name).read_bytes()
+            return web.Response(body=body,content_type="application/javascript",headers=HEADERS)
+        except PilotError as exc:
+            return web.Response(status=exc.status,text="Not found",headers=HEADERS)
+        except OSError:
+            return web.Response(status=503,text="Studio asset unavailable",headers=HEADERS)
 
     async def route(request):
         try:
@@ -812,7 +931,7 @@ def setup_media_pilot(app, *, db, owner_session, same_origin, provider=None):
                 result.update(available=provider is not None,models=[{"id":i,"kind":k,"estimate":e,"reserve":r}
                     for i,(_,k,e,r) in MODELS.items()]+[{"id":"music","kind":"music","estimate":30000,"reserve":60000}],
                     music_durations=list(MUSIC_DURATIONS),music_options=MUSIC_OPTIONS,music_languages=list(MUSIC_LANGUAGES),music_structures=sorted(MUSIC_STRUCTURES),music_endings=sorted(MUSIC_ENDINGS),video_options=VIDEO_OPTIONS,
-                    prompt_available=prompt_available(),prompt_reserve=PROMPT_RESERVE)
+                    prompt_available=prompt_available(),prompt_reserve=PROMPT_RESERVE,director_reserve=DIRECTOR_RESERVE)
                 return web.json_response(result,headers=HEADERS)
             if not same_origin(request):
                 raise PilotError("invalid_origin",403)
@@ -891,6 +1010,7 @@ def setup_media_pilot(app, *, db, owner_session, same_origin, provider=None):
             return web.json_response({"error":"prompt_unavailable"},status=503,headers=HEADERS)
 
     app.router.add_get("/media-lab",home)
+    app.router.add_get(PATH+"/assets/{name}",studio_script)
     app.router.add_get(PATH,route)
     app.router.add_post(PATH,route)
     app.router.add_post(PROMPT_PATH,improve)
