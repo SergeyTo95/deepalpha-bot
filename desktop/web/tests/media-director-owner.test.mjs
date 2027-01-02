@@ -63,3 +63,67 @@ test('provider failure and invalid blob stop with no retry',async()=>{
  await assert.rejects(executeFilm({...mock,plan,approved,getCatalog:async()=>tariff(),generate:async data=>{if(++tries===2)throw Error('provider_failed');return mock.generate(data);}}),/provider_failed/);
  assert.equal(tries,2);assert.equal(mock.assets.length,1);
 });
+
+test('complete five-minute storyboard can quote 34 unique shots; 36 rejected',()=>{
+ const plan=sample();plan.shots=Array.from({length:34},(_,i)=>({...plan.shots[0],title:'Scene '+i}));
+ const q=filmQuote(plan,tariff());
+ assert.equal(q.ops.length,68);assert.equal(q.reserve,34*230000);
+ assert.throws(()=>globalThis.VeliaMediaDirector.normalizedPlan({...plan,shots:Array(36).fill(plan.shots[0])}));
+});
+test('resume exact successful prefix skips paid requests already completed',async()=>{
+ const plan=sample(),approved=filmQuote(plan,tariff()),first=simulate();
+ const partial=await executeFilm({...first,plan,approved,getCatalog:async()=>tariff(),stopped:()=>first.assets.length>=3});
+ assert.equal(partial.assets.length,3);
+ const second=simulate();
+ const done=await executeFilm({...second,plan,approved,getCatalog:async()=>tariff(),completedAssets:partial.assets});
+ assert.equal(done.assets.length,4);assert.equal(second.sent.length,1);assert.equal(second.sent[0].model,'pvideo');
+ assert.equal(second.sent[0].prompt,'Camera moves gently 2');
+ const bad=[{...partial.assets[0],meta:{...partial.assets[0].meta,scene:9}}];
+ await assert.rejects(executeFilm({...second,plan,approved,getCatalog:async()=>tariff(),completedAssets:bad}),/invalid_resume/);
+});
+
+test('full music clip UI sends bounded chapter plans and the complete user idea; no media request before approval',async()=>{
+ class Element{
+  constructor(tag){this.tag=tag;this.children=[];this.dataset={};this.style={};this.events={};this.value='';this.hidden=false;this.textContent='';}
+  append(...kids){for(const x of kids){this.children.push(x);if(x&&typeof x==='object')x.parentElement=this;}}
+  replaceChildren(...kids){this.children=[];this.append(...kids);}
+  setAttribute(k,v){this[k]=v;}
+  removeAttribute(k){delete this[k];}
+  addEventListener(k,f){this.events[k]=f;}
+  querySelectorAll(query){const flat=[];const visit=n=>{if(typeof n!=='object')return;flat.push(n);n.children?.forEach(visit);};this.children.forEach(visit);if(query==='[data-handoff]')return flat.filter(n=>n.dataset?.handoff);return flat;}
+ }
+ const document={createElement:t=>new Element(t)};
+ const Option=function(text,value){const n=new Element('option');n.textContent=text;n.value=value;return n;};
+ const requests=[],confirms=[];
+ const cat={...tariff(),prompt_available:true,director_reserve:5000,music_options:[],video_options:[{model:'pvideo',duration:10,resolution:'720p',fps:24,estimate:200000,reserve:400000}]};
+ const original='A detailed cinematic story about a city at night. '+ 'A further scene of the city waking to a new day. '.repeat(35);
+ assert.ok(original.length<1800&&original.length>1050);
+ const shot=i=>({title:'Chapter shot '+i,image_prompt:'A specific forest scene '+i,video_prompt:'Slow camera move '+i,duration:10});
+ const old={document:globalThis.document,Option:globalThis.Option,window:globalThis.window,fetch:globalThis.fetch};
+ Object.assign(globalThis,{document,Option,window:{confirm:s=>{confirms.push(s);return true;}},fetch:async(path,opts)=>{
+  if(!opts?.method)return {ok:true,json:async()=>cat};
+  assert.match(path,/\/prompt$/);const req=JSON.parse(opts.body);requests.push(req);
+  return {ok:true,json:async()=>({title:'A journey',script:'Chapter summary '+requests.length,shots:Array.from({length:req.settings.shot_count},(_,i)=>shot(i)),music:{description:'Original ambient mood',genre:'ambient',mood:'calm',theme:'none'},actual_cost:1000})};
+ }});
+ try{
+  const root=new Element('div'),api=globalThis.VeliaMediaDirector.mount(root,{getMusicAssets:async()=>[],analyzeMusic:async(asset,target)=>{
+   assert.equal(target,'full');return {length:300,start:0,duration:300,beats:[],energy:['low','high','medium'],full:true,chapters:Array.from({length:7},(_,i)=>({start:i*300/7,end:(i+1)*300/7,shots:i===6?4:5,energy:['low','high','medium'],onsets:12}))};
+  },runFilm:async()=>{throw Error('Unexpected paid media');}});
+  await new Promise(r=>setImmediate(r));
+  await api.openClip({id:'own',kind:'music',name:'Own audio',blob:new Blob(['fixture'],{type:'audio/wav'})});
+  const flat=root.querySelectorAll('*'),idea=flat.find(n=>n.tag==='textarea');
+  idea.value=original;
+  const button=flat.find(n=>n.tag==='button'&&n.textContent==='Сценарий под музыку');
+  assert.ok(button&&!button.disabled);
+  await button.events.click();
+  assert.equal(requests.length,7);assert.equal(api.getPlan().shots.length,34);assert.equal(confirms.length,1);
+  assert.match(confirms[0],/\$0\.035/);
+  for(let i=0;i<requests.length;i++){
+   assert.equal(requests[i].idea,original.trim());
+   assert.equal(requests[i].settings.chapter.index,i+1);
+   assert.ok(requests[i].settings.clip.seconds<=45);
+   assert.equal(requests[i].settings.chapter.total,7);
+   assert.equal(Object.keys(requests[i].settings.clip).sort().join(','),'energy,onsets,seconds');
+  }
+ }finally{Object.assign(globalThis,old);}
+});

@@ -2,6 +2,7 @@
 (function (root) {
   "use strict";
   const PATH = "/web-api/v1/media-pilot";
+  const MAX_SCENES=35, MAX_FULL_RESERVE=30000000;
   const money = n => "$" + (n/1000000).toFixed(3);
   function estimate(plan, catalog) {
     if (!plan || !Array.isArray(plan.shots) || !catalog || !Array.isArray(catalog.models) || !Array.isArray(catalog.video_options) || !Array.isArray(catalog.music_options)) return null;
@@ -24,7 +25,7 @@
     const shape=(x,keys)=>isPlain(x)&&Object.keys(x).sort().join("|")===keys.slice().sort().join("|");
     const text=(x,max)=>typeof x==="string"&&x.trim().length>0&&x.length<=max&&!/[\u0000-\u0008\u000b-\u001f]/.test(x)&&!/(?:https?:\/\/|www\.)/i.test(x);
     const fail=()=>{throw Error("invalid_local_director_plan")};
-    if(!shape(v,["title","script","shots","music"])||!text(v.title,100)||!text(v.script,650)||!Array.isArray(v.shots)||v.shots.length<2||v.shots.length>5)fail();
+    if(!shape(v,["title","script","shots","music"])||!text(v.title,100)||!text(v.script,6000)||!Array.isArray(v.shots)||v.shots.length<2||v.shots.length>MAX_SCENES)fail();
     const shots=v.shots.map(s=>{
       if(!shape(s,["title","image_prompt","video_prompt","duration","image","video","resolution"])||!text(s.title,80)||!text(s.image_prompt,400)||!text(s.video_prompt,400)||![5,10].includes(s.duration)||!["720p","1080p"].includes(s.resolution)||typeof s.image!=="boolean"||typeof s.video!=="boolean")fail();
       return {...s};
@@ -49,12 +50,22 @@
     }catch{return null;}
   }
   // Run only the frozen approved plan. Re-fetch before every POST; no replay or implicit fallback.
-  async function executeFilm({plan,approved,getCatalog,generate,prepare,stopped=()=>false,onAsset=()=>{},onStep=()=>{}}){
+  async function executeFilm({plan,approved,getCatalog,generate,prepare,stopped=()=>false,onAsset=()=>{},onStep=()=>{},completedAssets=[]}){
     const frozen=normalizedPlan(plan),quote=structuredClone(approved),assets=[],images=new Map();
     let anchor=null,totalBytes=0;
     if(!quote||!Array.isArray(quote.ops))throw Error("no_approval");
     const same=(a,b)=>JSON.stringify(a)===JSON.stringify(b);
-    for(let j=0;j<quote.ops.length;j++){
+    // Only resume from an exact successful prefix retained in this tab.
+    if(!Array.isArray(completedAssets)||completedAssets.length>quote.ops.length)throw Error("invalid_resume");
+    for(const [j,asset] of completedAssets.entries()){
+      const op=quote.ops[j],settings=asset?.meta?.settings;
+      if(asset?.kind!==op.kind||asset.meta?.scene!==op.scene||!asset.blob?.size||settings?.model!==op.model||settings?.prompt!==op.prompt||settings?.aspect_ratio!==quote.format||op.kind==="video"&&(settings.duration!==op.duration||settings.resolution!==op.resolution||settings.draft!==op.draft))throw Error("invalid_resume");
+      totalBytes+=asset.blob.size;assets.push(asset);
+      if(op.kind==="image"){images.set(op.scene,asset.blob);if(!anchor)anchor=asset.blob;}
+    }
+    const memoryCap=(frozen.shots.length>5?640:160)*1024*1024;
+    if(totalBytes>memoryCap)throw Error("film_memory_limit");
+    for(let j=completedAssets.length;j<quote.ops.length;j++){
       if(stopped())return {state:"stopped",assets};
       const op=quote.ops[j],data={model:op.model,prompt:op.prompt,aspect_ratio:quote.format};
       if(op.kind==="image"&&anchor)data.reference_images=[await prepare(anchor,null)];
@@ -78,7 +89,7 @@
       const asset={id,kind:op.kind,name:frozen.shots[op.scene].title,blob,qualitySource:op.kind==='video'?images.get(op.scene):anchor,meta:{assetId:id,settings:{model:op.model,prompt:op.prompt,aspect_ratio:quote.format,...(op.kind==="video"?{duration:op.duration,resolution:op.resolution,fps:op.fps,draft:op.draft,scene_audio:false}:{})},scene:op.scene,sourceRequired:op.kind==="video"||Boolean(anchor)}};
       if(op.kind==="image"){images.set(op.scene,blob);if(!anchor)anchor=blob;}
       assets.push(asset);onAsset(asset);
-      if(totalBytes>160*1024*1024)throw Error("film_memory_limit");
+      if(totalBytes>memoryCap)throw Error("film_memory_limit");
     }
     return {state:stopped()?"stopped":"ready",assets};
   }
@@ -94,19 +105,19 @@
     const heading=el("h2","Фильм из одной идеи"), intro=el("p","Создай сценарий, проверь сцены, затем запусти создание фильма. До подтверждения общего резерва медиа не заказываются.","notice");
     const idea=el("textarea");idea.maxLength=1800;idea.placeholder="Например, короткий рекламный фильм о кофе в космосе";
     let catalog=null, plan=null, busy=false, approval=null, filmBusy=false, stopRequested=false, filmAssets=[], urls=[];
-    let track=null,analysis=null,analysisBusy=false,trackRevision=0,clipPlan=null,planMode="film",runClip=null,musicAssets=[];
+    let track=null,analysis=null,analysisBusy=false,trackRevision=0,clipPlan=null,planMode="film",runClip=null,musicAssets=[],runRecord=null,restoredFull=false;
     const clipEnabled=typeof analyzeMusic==="function"&&typeof getMusicAssets==="function";
     const mode=select({film:"Фильм",clip:"Музыкальный клип"},"film",()=>{updateMode();});
-    const clipTarget=select({15:"15 секунд",30:"30 секунд",45:"45 секунд"},"15",()=>{if(track)void setTrack(track,analysis?.start||0);});
+    const clipTarget=select({full:"Вся песня (до 5 минут)",15:"15 секунд",30:"30 секунд",45:"45 секунд"},"full",()=>{if(track)void setTrack(track,analysis?.start||0);});
     const clipPanel=el("section",undefined,"card"),clipStatus=el("p","Выбери музыку.","notice"),trackLabel=el("p","Музыка не выбрана.","notice");
     const trackPick=select({"":"Выбрать трек из студии"},"",id=>{const a=musicAssets.find(x=>String(x.id)===id);if(a)void setTrack(a);else void setTrack(null);});
     const trackFile=el("input");trackFile.type="file";trackFile.accept="audio/mpeg,audio/wav,audio/x-wav,audio/mp4,audio/ogg,audio/webm,.mp3,.wav,.m4a,.ogg,.webm";trackFile.hidden=true;
     const upload=button("Загрузить свою музыку",()=>trackFile.click());
-    const makeMusic=button("Создать оригинальную музыку",async()=>{try{await onCreateMusic?.({description:"",duration:Number(clipTarget.value)<=30?30:60,instrumental:true,genre:"cinematic",mood:"uplifting",theme:"none"});}catch(e){clipStatus.textContent=e.message||"Музыка пока недоступна.";}});
+    const makeMusic=button("Создать оригинальную музыку",async()=>{try{await onCreateMusic?.({description:"",duration:clipTarget.value==="full"?180:Number(clipTarget.value)<=30?30:60,instrumental:true,genre:"cinematic",mood:"uplifting",theme:"none"});}catch(e){clipStatus.textContent=e.message||"Музыка пока недоступна.";}});
     const refreshMusic=button("Обновить список",()=>refreshTracks());
     const previewMusic=el("audio");previewMusic.controls=true;previewMusic.hidden=true;previewMusic.style.cssText="display:block;width:100%;max-width:100%;";trackLabel.style.overflowWrap="anywhere";
     let musicUrl=null;
-    const usePosition=button("Начать клип с позиции плеера",()=>{if(track&&analysis)void setTrack(track,Math.min(295,previewMusic.currentTime||0));});
+    const usePosition=button("Начать клип с позиции плеера",()=>{if(track&&analysis&&clipTarget.value!=="full")void setTrack(track,Math.min(295,previewMusic.currentTime||0));});
     usePosition.hidden=true;
 
     trackFile.addEventListener("change",()=>{const f=trackFile.files?.[0];trackFile.value="";if(f){const ext=f.name.split(".").pop().toLowerCase(),mime=({"mp3":"audio/mpeg","wav":"audio/wav","m4a":"audio/mp4","ogg":"audio/ogg","webm":"audio/webm"})[ext];const blob=(!f.type||f.type==="audio/mp3")&&mime?f.slice(0,f.size,mime):f;void setTrack({id:crypto.randomUUID(),kind:"music",name:f.name,blob});}});
@@ -122,8 +133,8 @@
       const c=isClip();approval=null;clipPanel.hidden=!c;count.parentElement.hidden=c;
       heading.textContent=c?"Музыкальный клип":"Фильм из одной идеи";
       intro.textContent=c?"Выбери трек или создай оригинальную музыку, опиши идею клипа. Велия анализирует ритм локально и предлагает сцены.":"Создай сценарий, проверь сцены, затем запусти создание фильма. До подтверждения общего резерва медиа не заказываются.";
-      idea.placeholder=c?"Например, ночной город, светящиеся машины, кинематографичная история": "Например, короткий рекламный фильм о кофе в космосе";
-      if(c){filmFormat.value="9:16";if(!plan||planMode!=="clip")budget.value="5";void refreshTracks();}
+      idea.placeholder=c?"Опиши историю клипа: героев, сюжет, вступление, кульминацию и финал. Например, ночной город, светящиеся машины, кинематографичная история": "Например, короткий рекламный фильм о кофе в космосе";
+      if(c){filmFormat.value="9:16";if(!plan||planMode!=="clip")budget.value="5";budget.max="30";void refreshTracks();}else{budget.max="10";if(Number(budget.value)>10)budget.value="10";}
       if(plan)renderPlan();else renderTotals();
     }
     async function setTrack(asset,start=0){
@@ -135,15 +146,16 @@
       clipStatus.textContent=asset?"Анализирую ритм и динамику на устройстве…":"Выбери музыку.";
       renderTotals();
       if(!asset)return;
-      try{const result=await analyzeMusic(asset,Number(clipTarget.value),start);if(revision!==trackRevision)return;
+      try{const result=await analyzeMusic(asset,clipTarget.value==="full"?"full":Number(clipTarget.value),start);if(revision!==trackRevision)return;
         analysis=result;musicUrl=URL.createObjectURL(asset.blob);previewMusic.addEventListener("loadedmetadata",()=>{if(revision===trackRevision&&result.start>0)previewMusic.currentTime=result.start;},{once:true});
-        previewMusic.src=musicUrl;previewMusic.hidden=false;usePosition.hidden=false;
-        clipStatus.textContent="Фрагмент "+result.start.toFixed(1)+"–"+(result.start+result.length).toFixed(1)+" сек · "+result.beats.length+" ритмических акцентов. В Flash передаются только общие характеристики, не аудио.";
+        previewMusic.src=musicUrl;previewMusic.hidden=false;usePosition.hidden=result.full;
+        clipStatus.textContent=(result.full?"Весь трек · "+result.length.toFixed(1)+" сек · "+result.chapters.length+" частей сценария":"Фрагмент "+result.start.toFixed(1)+"–"+(result.start+result.length).toFixed(1)+" сек")+" · "+result.beats.length+" ритмических акцентов. В Flash передаются только общие характеристики, не аудио.";
       }catch(e){if(revision===trackRevision)clipStatus.textContent=e.message||"Не удалось анализировать музыку.";}
       finally{if(revision===trackRevision){analysisBusy=false;renderTotals();}}
     }
     function clipValid(){return !isClip()||!!track&&!!analysis&&!analysisBusy&&clipPlan?.revision===trackRevision;}
     function sceneCount(){return Math.min(5,Math.max(2,Math.ceil(analysis.length/9)));}
+    function budgetLimit(){return isClip()&&analysis?.full?MAX_FULL_RESERVE:10000000;}
 
     const count=select({2:"2 сцены",3:"3 сцены",4:"4 сцены",5:"5 сцен"},3,()=>{});
     const status=el("p","Проверяем доступность Flash…","notice"), panel=el("div"), totals=el("p","", "notice"), budget=el("input");budget.type="number";budget.min="0";budget.max="10";budget.step="0.01";budget.inputMode="decimal";budget.value="1";
@@ -161,8 +173,8 @@
     function showAsset(asset){
       filmAssets.push(asset);
       const card=el("section",undefined,"card"),url=URL.createObjectURL(asset.blob);urls.push(url);
-      const media=el(asset.kind==="video"?"video":"img");media.src=url;media.style.cssText="display:block;max-width:100%;max-height:280px;object-fit:contain;margin:8px auto;border-radius:12px;";
-      if(asset.kind==="video"){media.controls=true;media.playsInline=true;}else media.alt=asset.name;
+      const media=el(asset.kind==="video"?"video":"img");if(asset.kind==="video")media.preload="none";else media.loading="lazy";media.src=url;media.style.cssText="display:block;max-width:100%;max-height:280px;object-fit:contain;margin:8px auto;border-radius:12px;";
+      if(asset.kind==="video"){media.controls=true;media.playsInline=true;media.preload="none";}else {media.alt=asset.name;media.loading="lazy";}
       const dl=el("a","Скачать","download");dl.href=url;dl.download="velia-scene-"+(asset.meta.scene+1)+"-"+asset.kind+"."+({"image/png":"png","image/jpeg":"jpg","image/webp":"webp","video/mp4":"mp4"}[asset.blob.type]);
       card.append(el("h3",(asset.meta.scene+1)+". "+asset.name+" · "+(asset.kind==="video"?"Видео":"Кадр")),media,dl);
       if(onSaveAsset){const save=button("Сохранить в проект",async()=>{save.disabled=true;try{await onSaveAsset(asset);save.textContent="Сохранено";}catch(e){filmStatus.textContent=e.message||"Не удалось сохранить.";save.disabled=false;}});card.append(save);}
@@ -176,36 +188,45 @@
       // Download links remain available while processing. Montage only after film settles.
       montage.hidden=filmBusy||!filmAssets.some(a=>a.kind==="video");
     }
+    function canResume(quote){
+      const identity=q=>q&&JSON.stringify({format:q.format,draft:q.draft,ops:q.ops.map(({estimate,reserve,...op})=>op)});
+      return !!runRecord&&!!quote&&filmAssets.length>0&&filmAssets.length<quote.ops.length&&runRecord.mode===mode.value&&(!isClip()||runRecord.revision===trackRevision)&&identity(runRecord.quote)===identity(quote);
+    }
     async function startFilm(){
       if(filmBusy||busy||!plan||!runFilm||planMode!==mode.value||!clipValid())return;
       const frozen=normalizedPlan(plan),quote=filmQuote(frozen,catalog,filmFormat.value,filmQuality.value==="draft"),cap=Math.round(Number(budget.value)*1000000);
-      if(!quote||quote.reserve>cap||!Number.isSafeInteger(cap)||cap<=0||cap>10000000||isClip()&&frozen.shots.reduce((t,s)=>t+s.duration,0)<analysis.length)return;
-      if(filmAssets.length&&!window.confirm("Новый запуск заменит результаты этого запуска на экране. Скачайте или сохраните нужные файлы заранее. Продолжить?"))return;
-      if(!window.confirm("Создать "+frozen.shots.length+" сцен (P-Image → P-Video)? Оценка "+money(quote.estimate)+"; общий резерв "+money(quote.reserve)+". Первый созданный кадр будет отправляться как референс следующих сцен, каждый кадр — в генератор видео DeepInfra. "+(isClip()?"Музыка будет добавлена бесплатно на устройстве.":"Музыка не заказывается.")+" До завершения оставь вкладку открытой; скачай или сохрани готовые сцены. Начать?"))return;
-      runClip=isClip()?{music:track,analysis:structuredClone(analysis)}:null;montage.textContent=runClip?"Собрать клип в такт":"Собрать фильм";
-      filmBusy=true;stopRequested=false;approval=null;for(const u of urls)URL.revokeObjectURL(u);urls=[];filmAssets=[];filmResults.replaceChildren();filmLock();renderTotals();
+      if(!quote||quote.reserve>cap||!Number.isSafeInteger(cap)||cap<=0||cap>budgetLimit()||isClip()&&frozen.shots.reduce((t,s)=>t+s.duration,0)<analysis.length)return;
+      const resume=canResume(quote),remaining=resume?quote.ops.slice(filmAssets.length):quote.ops;
+      const estimateRemaining=remaining.reduce((n,x)=>n+x.estimate,0),reserveRemaining=remaining.reduce((n,x)=>n+x.reserve,0);
+      if(filmAssets.length&&!resume&&!window.confirm("Новый запуск заменит результаты этого запуска на экране. Скачайте или сохраните нужные файлы заранее. Продолжить?"))return;
+      if(!window.confirm((resume?"Продолжить с готовых сцен? Повторяются только незавершённые операции; неудачный запрос мог быть оплачен. ":"Создать "+frozen.shots.length+" сцен (P-Image → P-Video)? ")+"Оценка оставшихся операций "+money(estimateRemaining)+"; резерв "+money(reserveRemaining)+". Первый созданный кадр будет отправляться как референс следующих сцен, каждый кадр — в генератор видео DeepInfra. "+(isClip()?"Музыка будет добавлена бесплатно на устройстве.":"Музыка не заказывается.")+" До завершения оставь вкладку открытой. Для длинного клипа удобнее компьютер. Начать?"))return;
+      if(!resume){runClip=isClip()?{music:track,analysis:structuredClone(analysis)}:null;runRecord={mode:mode.value,revision:trackRevision,quote:structuredClone(quote)};for(const u of urls)URL.revokeObjectURL(u);urls=[];filmAssets=[];filmResults.replaceChildren();}
+      if(resume)runRecord.quote=structuredClone(quote);
+      montage.textContent=runClip?"Собрать клип в такт":"Собрать фильм";
+      filmBusy=true;stopRequested=false;approval=null;filmLock();renderTotals();
       try{
-        const result=await runFilm({plan:frozen,approved:quote,stopped:()=>stopRequested,onAsset:showAsset,onStep:op=>filmStatus.textContent="Сцена "+(op.scene+1)+"/"+frozen.shots.length+" · "+(op.kind==="image"?"создаём кадр":"оживляем кадр")+"… Оставь вкладку открытой."});
-        filmStatus.textContent=result.state==="ready"?(runClip?"Все сцены готовы. Собери клип в такт музыке.":"Все сцены готовы. Проверьте и соберите фильм в монтаже."):"Остановлено. Готовые сцены доступны для скачивания и монтажа.";
+        const result=await runFilm({plan:frozen,approved:quote,completedAssets:resume?[...filmAssets]:[],stopped:()=>stopRequested,onAsset:showAsset,onStep:op=>filmStatus.textContent="Сцена "+(op.scene+1)+"/"+frozen.shots.length+" · "+(op.kind==="image"?"создаём кадр":"оживляем кадр")+"… Оставь вкладку открытой."});
+        filmStatus.textContent=result.state==="ready"?(runClip?"Все сцены готовы. Собери клип в такт музыке.":"Все сцены готовы. Проверьте и соберите фильм в монтаже."):"Остановлено. Готовые сцены доступны для скачивания."+ (runClip?.analysis.full?" Для полного клипа нужны все сцены.":"");
       }catch(e){filmStatus.textContent=({quote_changed:"Цены изменились. Запуск остановлен, подтвердите новый резерв после обновления.",budget_unavailable:"Запуск остановлен: недостаточно резерва или есть незавершённый запрос.",film_memory_limit:"Достигнут лимит памяти. Скачайте готовые сцены."})[e.message]||"Создание остановлено: "+(e.message||"ошибка")+" Повтора не будет; готовые материалы сохранены на экране.";}
       finally{filmBusy=false;filmLock();await loadCatalog();renderTotals();}
     }
     function changed(){approval=null;renderTotals();if(plan&&onPlanChange)onPlanChange(structuredClone(plan));}
     function renderTotals(){
       const fq=filmQuote(plan,catalog,filmFormat.value,filmQuality.value==="draft"),fcap=Math.round(Number(budget.value)*1000000);
+      budget.max=String(budgetLimit()/1000000);
       const clip=isClip(),validPlan=planMode===mode.value&&clipValid();
       const enough=!clip||!!analysis&&plan?.shots?.reduce((t,s)=>t+s.duration,0)>=analysis.length;
-      filmTotals.textContent=!validPlan?"Создай сценарий для выбранного режима и трека.":!enough?"Увеличь суммарную длительность сцен.":fq?"Оценка "+(clip?"клипа ":"фильма ")+money(fq.estimate)+" · общий резерв "+money(fq.reserve)+(clip?" · монтаж и выбранная музыка без новых списаний.":" · без музыки."):"Нужны кадр и видео в каждой сцене и доступные цены.";
+      filmTotals.textContent=!validPlan?"Создай сценарий для выбранного режима и трека.":!enough?"Увеличь суммарную длительность сцен.":fq?"Оценка "+(clip?"клипа ":"фильма ")+money(fq.estimate)+" · общий резерв "+money(fq.reserve)+(fq.reserve>fcap?" · Увеличь допустимый резерв или выбери HD/черновик.":"")+(canResume(fq)?" · осталось "+money(fq.ops.slice(filmAssets.length).reduce((n,x)=>n+x.reserve,0))+" резерва":"")+(clip?" · монтаж и выбранная музыка без новых списаний.":" · без музыки."):"Нужны кадр и видео в каждой сцене и доступные цены.";
       if(clipEnabled){
         planButton.disabled=busy||filmBusy||!catalog?.prompt_available||clip&&(!analysis||analysisBusy);
         planButton.textContent=clip?"Сценарий под музыку":"Создать сценарий";
-        if(filmButton)filmButton.textContent=clip?"Создать клип":"Создать фильм";
+        if(filmButton)filmButton.textContent=canResume(fq)?"Продолжить с готовых сцен":clip?"Создать клип":"Создать фильм";
         for(const item of [mode,clipTarget,trackPick,upload,makeMusic,refreshMusic,usePosition])item.disabled=busy||filmBusy||analysisBusy;
       }
-      if(filmButton)filmButton.disabled=busy||filmBusy||!validPlan||!enough||!fq||!Number.isSafeInteger(fcap)||fcap<=0||fcap>10000000||fq.reserve>fcap;
+      if(filmButton)filmButton.disabled=busy||filmBusy||!validPlan||!enough||!fq||!Number.isSafeInteger(fcap)||fcap<=0||fcap>budgetLimit()||fq.reserve>fcap;
       const quote=estimate(plan,catalog), cap=Math.round(Number(budget.value)*1000000);
       totals.textContent=quote?"Оценка всех выбранных кадров и музыки: "+money(quote.estimate)+" · резерв "+money(quote.reserve)+" (без стоимости сценария)":"Оценка недоступна.";
-      const valid=quote&&Number.isSafeInteger(cap)&&cap>0&&cap<=10000000&&quote.reserve<=cap;
+      const valid=quote&&Number.isSafeInteger(cap)&&cap>0&&cap<=budgetLimit()&&quote.reserve<=cap;
       if(approve)approve.disabled=!valid||!validPlan||busy||filmBusy;
       approvalStatus.textContent=approval?"Бюджет плана подтверждён. Генерация каждого элемента остаётся отдельным ручным действием.":valid?"Подтвердите резерв, чтобы открыть передачу промптов в генераторы.":"Уменьшите число кадров или увеличьте допустимый резерв.";
       for(const b of panel.querySelectorAll("[data-handoff]"))b.disabled=!approval||!validPlan||busy||filmBusy||b.dataset.enabled!=="yes";
@@ -223,11 +244,12 @@
       panel.replaceChildren();
       if(!plan)return;
       panel.append(el("p","Проверьте сценарий и раскройте сцены, если хотите изменить детали.","notice"));
-      panel.append(label("Название",textinput(plan.title,100,v=>{plan.title=v;changed()})),label("Сценарий",textinput(plan.script,650,v=>{plan.script=v;changed()},true)));
+      panel.append(label("Название",textinput(plan.title,100,v=>{plan.title=v;changed()})),label("Сценарий",textinput(plan.script,6000,v=>{plan.script=v;changed()},true)));
       if(runFilm){
         filmButton=button(isClip()?"Создать клип":"Создать фильм",startFilm);filmButton.className="primary";montage.className="primary";
         if(filmAssets.length)montage.hidden=!filmAssets.some(a=>a.kind==="video");
-        filmPanel.replaceChildren(el("p",isClip()?"Кадры оживляются без звука. При монтаже сцены обрезаются под найденные акценты; выбранная музыка остаётся на устройстве. Точность ритма приблизительная. Экспорт Full HD; детализация зависит от исходных сцен.":"Для каждой сцены P-Image создаёт кадр, P-Video оживляет его. Первый кадр помогает сохранять визуальное единство, но точное совпадение не гарантируется. Музыку можно добавить позже в монтаже.", "notice"),label(isClip()?"Формат клипа":"Формат фильма",filmFormat),label("Режим видео",filmQuality),...(isClip()?[label("Качество исходных сцен",clipResolution)]:[]),filmTotals,label("Максимальный резерв, USD",budget),filmButton,stop,filmStatus,montage);
+        const bindPlan=button("Использовать сохранённый сценарий с этой музыкой",()=>{if(!isClip()||!analysis||analysisBusy||!restoredFull||plan.shots.reduce((n,s)=>n+s.duration,0)<analysis.length)return;clipPlan={revision:trackRevision};restoredFull=false;bindPlan.hidden=true;renderTotals();});bindPlan.hidden=!restoredFull||!isClip();
+        filmPanel.replaceChildren(bindPlan,el("p",isClip()?"Каждая сцена генерируется отдельно без звука. Весь трек монтируется под найденные акценты без повторного заказа музыки. Точность ритма приблизительная; синхронизация губ не предусмотрена. Экспорт Full HD; детализация зависит от исходных сцен. Для длинных клипов оставь вкладку открытой.":"Для каждой сцены P-Image создаёт кадр, P-Video оживляет его. Первый кадр помогает сохранять визуальное единство, но точное совпадение не гарантируется. Музыку можно добавить позже в монтаже.", "notice"),label(isClip()?"Формат клипа":"Формат фильма",filmFormat),label("Режим видео",filmQuality),...(isClip()?[label("Качество исходных сцен",clipResolution)]:[]),filmTotals,label("Максимальный резерв, USD",budget),filmButton,stop,filmStatus,montage);
         panel.append(filmPanel);
       }
       const manual=el("details",undefined,"card");manual.append(el("summary",isClip()?"Сценарий и тонкие настройки":"Ручная генерация и музыкальный план"));
@@ -259,25 +281,35 @@
       renderTotals();
     }
     budget.addEventListener("input",changed);
-    async function loadCatalog(){try{const r=await fetch(PATH,{credentials:"same-origin",cache:"no-store"});if(!r.ok)throw Error();catalog=await r.json();status.textContent=catalog.prompt_available?"Создание плана использует один текстовый запрос Flash. Резерв "+money(catalog.director_reserve||5000)+". Медиа не заказываются.":"ИИ-режиссёр недоступен, генерация плана отключена.";planButton.disabled=!catalog.prompt_available||busy;renderTotals()}catch{catalog=null;status.textContent="Не удалось загрузить цены и доступность. Платные запросы отключены.";planButton.disabled=true;}}
+    async function loadCatalog(){try{const r=await fetch(PATH,{credentials:"same-origin",cache:"no-store"});if(!r.ok)throw Error();catalog=await r.json();status.textContent=catalog.prompt_available?"Создание плана использует Flash. Резерв за часть "+money(catalog.director_reserve||5000)+". Медиа не заказываются.":"ИИ-режиссёр недоступен, генерация плана отключена.";planButton.disabled=!catalog.prompt_available||busy;renderTotals()}catch{catalog=null;status.textContent="Не удалось загрузить цены и доступность. Платные запросы отключены.";planButton.disabled=true;}}
     async function createPlan(){
       if(busy||filmBusy||!catalog?.prompt_available||idea.value.trim().length<5||isClip()&&(!analysis||analysisBusy))return;
+      const clip=isClip(),revision=trackRevision,snapshot=clip?structuredClone(analysis):null;
+      const chapters=clip&&snapshot.full?snapshot.chapters:[{start:0,end:clip?snapshot.length:0,shots:clip?sceneCount():Number(count.value),energy:snapshot?.energy,onsets:snapshot?.beats.length}];
+      const perRequest=catalog.director_reserve||5000,totalReserve=perRequest*chapters.length;
       const current=typeof getBudget==="function"?getBudget():null;
-      if(current&&(current.closed||current.running||(current.limit!==null&&current.reserved+(catalog.director_reserve||5000)>current.limit))){
+      if(current&&(current.closed||current.running||(current.limit!==null&&current.reserved+totalReserve>current.limit))){
         status.textContent="Есть незавершённая задача или недостаточно резерва.";return;
       }
-      if(!window.confirm("Создать сценарий через Flash? Резерв "+money(catalog.director_reserve||5000)+". Медиа не будут созданы."))return;
-      const clip=isClip(),revision=trackRevision,n=clip?sceneCount():Number(count.value),snapshot=clip?structuredClone(analysis):null;
+      if(!window.confirm("Создать сценарий через Flash? "+chapters.length+" текстовых запросов, общий резерв "+money(totalReserve)+". Медиа не будут созданы."))return;
       busy=true;planButton.disabled=true;approval=null;renderTotals();status.textContent="Создаём план…";
-      const requestSettings={shot_count:n,...(clip?{clip:{seconds:Math.max(5,Math.floor(snapshot.length)),energy:snapshot.energy,onsets:snapshot.beats.length}}:{})};
+      const original=idea.value.trim(),shots=[],scripts=[];let first=null,actual=0,costKnown=true,previous="";
       try {
-        const r=await fetch(PATH+"/prompt",{method:"POST",credentials:"same-origin",headers:{"Content-Type":"application/json","X-Velia-Request":"1"},body:JSON.stringify({request_id:crypto.randomUUID(),model:"director",idea:idea.value.trim(),settings:requestSettings})});
-        const data=await r.json();if(!r.ok||!Array.isArray(data.shots)||!data.music)throw Error("plan_failed");
-        planButton.className="chip";plan=normalizedPlan({title:data.title,script:data.script,shots:data.shots.map(s=>({...s,...(clip?{duration:snapshot.length<=n*5?5:10}:{}),image:true,video:true,resolution:clip?clipResolution.value:"720p"})),music:{...data.music,enabled:false,duration:30}});
-        planMode=clip?"clip":"film";clipPlan=clip?{revision}:null;
-        status.textContent="План готов. "+(Number.isSafeInteger(data.actual_cost)?"Списано за план "+money(data.actual_cost):Number.isSafeInteger(data.estimated_cost)?"Оценка стоимости плана "+money(data.estimated_cost):"Фактическая цена плана пока неизвестна.");
+        for(const [index,c] of chapters.entries()){
+          status.textContent="Сценарий: часть "+(index+1)+"/"+chapters.length+"…";
+          const requestSettings={shot_count:c.shots,...(clip?{clip:{seconds:Math.max(5,Math.min(45,Math.floor(c.end-c.start))),energy:c.energy,onsets:Math.min(205,c.onsets)},...(chapters.length>1?{chapter:{index:index+1,total:chapters.length,continuity:previous.slice(0,400)}}:{})}:{})};
+          const r=await fetch(PATH+"/prompt",{method:"POST",credentials:"same-origin",headers:{"Content-Type":"application/json","X-Velia-Request":"1"},body:JSON.stringify({request_id:crypto.randomUUID(),model:"director",idea:original,settings:requestSettings})});
+          const data=await r.json();if(!r.ok||!Array.isArray(data.shots)||data.shots.length!==c.shots||!data.music)throw Error("plan_failed");
+          const part=normalizedPlan({title:data.title,script:data.script,shots:data.shots.map(s=>({...s,...(clip?{duration:c.end-c.start<=c.shots*5?5:10}:{}),image:true,video:true,resolution:clip?clipResolution.value:"720p"})),music:{...data.music,enabled:false,duration:30}});
+          if(!first)first=part;shots.push(...part.shots);scripts.push(part.script);previous=part.script+"; last shot: "+part.shots.at(-1).title;
+          if(Number.isSafeInteger(data.actual_cost))actual+=data.actual_cost;else costKnown=false;
+        }
+        const script=chapters.length===1?first.script:scripts.map((v,i)=>(i+1)+". "+Math.round(chapters[i].start)+"–"+Math.round(chapters[i].end)+" сек · "+v).join("\n").slice(0,6000);
+        plan=normalizedPlan({...first,script,shots});
+        planMode=clip?"clip":"film";clipPlan=clip?{revision}:null;restoredFull=false;
+        status.textContent="План готов · "+shots.length+" сцен. "+(costKnown?"Списано за план "+money(actual):"Фактическая цена плана пока неизвестна.");
         renderPlan();changed();
-      }catch{status.textContent="Не удалось создать план. Повторного автоматического запроса не будет.";}
+      }catch{status.textContent="Не удалось завершить сценарий. Повторного автоматического запроса не будет. Медиа не заказаны.";}
       finally{busy=false;planButton.disabled=!catalog?.prompt_available;renderTotals();if(typeof onRefresh==="function")try{await onRefresh()}catch{}}
     }
     planButton=button("Создать сценарий",createPlan);planButton.disabled=true;planButton.className="primary";
@@ -287,8 +319,8 @@
     loadCatalog();
     return {stopFilm(){stopRequested=true;if(musicUrl)URL.revokeObjectURL(musicUrl);},refreshTracks(){if(isClip())return refreshTracks();},async openClip(asset){if(!clipEnabled||busy||filmBusy)throw Error("Киностудия занята.");mode.value="clip";updateMode();await setTrack(asset);},getPlan:()=>plan?structuredClone(plan):null,restorePlan(value){
       if(busy||filmBusy)throw Error("director_busy");
-      const restored=normalizedPlan(value);mode.value="film";planMode="film";clipPlan=null;plan=restored;approval=null;updateMode();renderPlan();
-      status.textContent="Раскадровка загружена с устройства. Подтвердите бюджет заново.";
+      const restored=normalizedPlan(value);restoredFull=restored.shots.length>5;mode.value=restoredFull?"clip":"film";planMode=mode.value;clipPlan=null;plan=restored;approval=null;updateMode();renderPlan();
+      status.textContent=restoredFull?"Раскадровка загружена. Выбери трек и нажми «Использовать сохранённый сценарий с этой музыкой»; цена проверяется заново.":"Раскадровка загружена с устройства. Подтвердите бюджет заново.";
       return structuredClone(restored);
     }};
   }

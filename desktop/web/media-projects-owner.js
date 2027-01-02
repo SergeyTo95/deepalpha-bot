@@ -19,7 +19,7 @@
   function projectAssets(s){return active(s)?s.assets.filter(a=>a.projectId===s.activeId).sort((a,b)=>b.created-a.created):[];}
   function bytes(s){return s.assets.reduce((sum,a)=>sum+(a.blob?.size||0),0);}
   function makeId() {return G.crypto?.randomUUID?.() || 'local-'+Date.now().toString(36)+'-'+Math.random().toString(36).slice(2);}
-  function cleanMeta(v){
+  function cleanMeta(v,maxBytes=MAX_META_BYTES){
     if (v===undefined||v===null) return {};
     // JSON-only snapshot, never store session credentials or full source blobs.
     function safe(x,depth=0) {
@@ -43,9 +43,10 @@
       throw Error('Некорректные настройки проекта.');
     }
     const value=safe(v), json=JSON.stringify(value);
-    if(!value||typeof value!=='object'||Array.isArray(value)||new TextEncoder().encode(json).length>MAX_META_BYTES)throw Error('Слишком большие настройки проекта.');
+    if(!value||typeof value!=='object'||Array.isArray(value)||new TextEncoder().encode(json).length>maxBytes)throw Error('Слишком большие настройки проекта.');
     return JSON.parse(json);
   }
+  const cleanPlan=v=>cleanMeta(v,Array.isArray(v?.shots)&&v.shots.length>5&&v.shots.length<=35?96*1024:MAX_META_BYTES);
   function apply(state, command, now=Date.now(), allocate=makeId){
     const s={...normalize(state),projects:[...normalize(state).projects],assets:[...normalize(state).assets]};
     let result=null;
@@ -72,7 +73,7 @@
         s.assets=s.assets.filter(a=>a.id!==command.id);break;
       case 'savePlan':{
         if(!command.plan||typeof command.plan!=='object'||Array.isArray(command.plan))throw Error('Некорректная раскадровка.');
-        const plan=cleanMeta(command.plan);
+        const plan=cleanPlan(command.plan);
         if(!active(s)){
           const init=apply(s,{type:'create',name:'Мой проект'},now,allocate);
           s.projects=init.state.projects;s.activeId=init.state.activeId;
@@ -170,7 +171,7 @@
         const rename=button('Переименовать',()=>{const v=G.prompt?.('Новое название проекта',p.name);if(v!==null&&v!==undefined&&v.trim())act({type:'rename',id:p.id,name:v});});
         const remove=button('Удалить проект',()=>{if(G.confirm?.('Удалить проект «'+p.name+'» и все его локальные файлы?'))act({type:'removeProject',id:p.id});});
         actions.append(rename,remove);
-        if(p.plan&&typeof onRestorePlan==='function')actions.append(button('Открыть раскадровку',async()=>{try{await onRestorePlan(cleanMeta(p.plan));say('Раскадровка открыта.');}catch(e){say(errorText(e),true);}}));
+        if(p.plan&&typeof onRestorePlan==='function')actions.append(button('Открыть раскадровку',async()=>{try{await onRestorePlan(cleanPlan(p.plan));say('Раскадровка открыта.');}catch(e){say(errorText(e),true);}}));
       }
       body.append(top,actions,el('p',state.assets.length+' / '+MAX_ASSETS+' файлов · '+(bytes(state)/1048576).toFixed(1)+' / 100 МБ','notice'));
       const assets=projectAssets(state);

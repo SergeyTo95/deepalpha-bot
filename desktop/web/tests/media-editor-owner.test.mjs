@@ -14,9 +14,9 @@ test('montage preserves scene order and bounds total duration',()=>{
   assert.equal(p.videoVolume,1);
   assert.equal(p.musicVolume,.3);
   assert.equal(p.fade,3);
-  assert.throws(()=>editor.plan([{duration:121,start:0,end:121}]),/двумя минутами/);
+  assert.throws(()=>editor.plan([{duration:301,start:0,end:301}]),/пятью минутами/);
   assert.throws(()=>editor.plan([]));
-  assert.throws(()=>editor.plan(Array.from({length:9},()=>({duration:1}))));
+  assert.throws(()=>editor.plan(Array.from({length:36},()=>({duration:1}))));
 });
 test('actual scene edge fade and framing',()=>{
   const p=editor.plan([{duration:3},{duration:3}],{transition:'fade'});
@@ -89,7 +89,7 @@ test('film handoff decodes every asset, preserves order and enforces real durati
   assert.equal(result[0].caption,'First');
   await assert.rejects(editor.prepareSequence([{...entries[0],end:7}],open),/длительность/);
   await assert.rejects(editor.prepareSequence([{...entries[0],kind:'music'}],open),/Недоступный/);
-  await assert.rejects(editor.prepareSequence(Array(9).fill(entries[0]),open),/8 сцен/);
+  await assert.rejects(editor.prepareSequence(Array(36).fill(entries[0]),open),/35 сцен/);
   assert.equal(cleaned,3);
   assert.equal(entries[0].duration,undefined);
 });
@@ -115,7 +115,76 @@ test('music clip keeps exact excerpt length and aligns transitions within availa
   assert.ok(result.clips.every(x=>x.end<=10&&x.end>=.25));
   const partial=editor.musicClipPlan(clips.slice(0,2),{length:30,beats:[9.8]});
   assert.equal(partial.total,20);assert.equal(editor.plan(partial.clips).total,20);
-  assert.throws(()=>editor.musicClipPlan(clips,{length:60,beats:[]}));
+  assert.throws(()=>editor.musicClipPlan(clips,{length:301,beats:[]}));
   const short=editor.musicClipPlan(clips.slice(0,2),{length:5.55,beats:[]});
   assert.ok(Math.abs(editor.plan(short.clips).total-5.55)<.001);
+});
+
+test('whole track chapters stay inside the model limits and cover the whole song',()=>{
+ for(const seconds of [5,45,45.1,61,179.33,299.99,300]){
+  const chapters=Array.from(editor.chapterLayout(seconds));
+  assert.ok(chapters.length<=7);
+  assert.equal(chapters[0].start,0);assert.equal(chapters.at(-1).end,seconds);
+  for(const [i,c] of chapters.entries()){
+   assert.ok(c.shots>=2&&c.shots<=5);assert.ok(c.end-c.start<=45.000001);
+   if(i)assert.equal(c.start,chapters[i-1].end);
+  }
+  const n=chapters.reduce((s,c)=>s+c.shots,0);
+  assert.ok(n<=35&&n*10>=seconds);
+  const result=editor.musicClipPlan(Array.from({length:n},(_,i)=>({duration:10,start:0,end:10,name:String(i)})),{length:seconds,beats:Array.from({length:Math.floor(seconds*2)},(_,i)=>i*.5)});
+  assert.ok(Math.abs(editor.plan(result.clips).total-seconds)<.00001);
+  assert.equal(result.clips.length,n);
+ }
+});
+test('long recorder uses only current and next decoder and the soundtrack clock',()=>{
+ assert.match(script,/preload\(0\);await pendingRecords.get\(0\);preload\(1\)/);
+ assert.match(script,/release\(r\);records\[i\]=null;preload\(i\+2\)/);
+ assert.match(script,/audio\.node\.currentTime-musicOffset-item\.offset/);
+ assert.match(script,/duration.*target==="full"/);
+});
+
+test('five-minute music export follows the original audio clock and releases completed video decoders',async()=>{
+ let now=0,playingAudio=null,activeVideos=0,peakVideos=0,videoPlays=0,recorderStops=0,progress=0;
+ const urlFiles=new Map();let key=0;
+ const URL={createObjectURL(blob){const url='local:'+ ++key;urlFiles.set(url,blob);return url;},revokeObjectURL(url){urlFiles.delete(url);}};
+ class Media extends EventTarget{
+  constructor(kind){super();this.kind=kind;this.readyState=4;this.duration=kind==='audio'?300:10;this.currentTime=0;this.videoWidth=720;this.videoHeight=1280;}
+  set src(url){this.url=url;if(this.kind==='video'){activeVideos++;peakVideos=Math.max(peakVideos,activeVideos);}
+   queueMicrotask(()=>this.dispatchEvent(new Event('loadedmetadata')));}
+  removeAttribute(){if(this.url&&this.kind==='video')activeVideos--;this.url=null;}
+  load(){}
+  async play(){if(this.kind==='audio')playingAudio=this;else videoPlays++;}
+  pause(){if(this.kind==='audio')playingAudio=null;}
+  get ended(){return this.kind==='audio'&&this.currentTime>=this.duration;}
+ }
+ const track=()=>({stop(){}});
+ class Stream{constructor(tracks=[]){this.tracks=tracks;}getTracks(){return this.tracks;}getVideoTracks(){return this.tracks;}getAudioTracks(){return this.tracks;}}
+ class Canvas{getContext(){return {fillRect(){},drawImage(){}};}toBlob(fn){fn(new Blob(['cover'],{type:'image/png'}));}captureStream(){return new Stream([track()]);}}
+ class Recorder{
+   static isTypeSupported(type){return type.startsWith('video/webm');}
+   constructor(stream,opts){this.mimeType=opts.mimeType;this.state='inactive';}
+   start(){this.state='recording';}
+   stop(){this.state='inactive';recorderStops++;this.ondataavailable?.({data:new Blob(['movie'])});this.onstop?.();}
+ }
+ const document=Object.assign(new EventTarget(),{hidden:false,createElement(tag){return tag==='canvas'?new Canvas():new Media(tag);}});
+ const gain=()=>({gain:{value:1},connect(){},disconnect(){}});
+ const ac={state:'running',async resume(){},async close(){this.state='closed';},createMediaStreamDestination(){return {stream:new Stream([track()])};},createGain:gain,createMediaElementSource:gain};
+ const browser=vm.createContext({Blob,URL,document,HTMLCanvasElement:Canvas,MediaRecorder:Recorder,MediaStream:Stream,AbortController,DOMException,
+  setTimeout,clearTimeout,performance:{now:()=>now},requestAnimationFrame(fn){return setImmediate(()=>{now+=100;if(playingAudio)playingAudio.currentTime=Math.min(300,now/1000);fn(now);});},cancelAnimationFrame:clearImmediate});
+ new vm.Script(script).runInContext(browser);
+ const source=Array.from({length:34},(_,i)=>({kind:'video',name:'shot '+i,duration:10,start:0,end:10,blob:new Blob(['fixture '+i],{type:'video/mp4'})}));
+ const analysis={length:300,beats:Array.from({length:299},(_,i)=>i+1),full:true}, adjusted=browser.VeliaMediaEditor.musicClipPlan(source,analysis);
+ const output=await browser.VeliaMediaEditor.exportMontage(adjusted.clips,{kind:'music',blob:new Blob(['audio fixture'],{type:'audio/wav'})},{musicLoop:false,videoVolume:0,musicVolume:1,fade:0,resolution:'1080p',aspectRatio:'9:16'},{audioContext:ac,progress:v=>{progress=v;}});
+ assert.equal(output.meta.duration,300);assert.equal(output.meta.width,1080);assert.equal(output.meta.height,1920);
+ assert.equal(recorderStops,1);assert.equal(videoPlays,34);assert.ok(peakVideos<=2);assert.equal(activeVideos,0);assert.equal(urlFiles.size,0);assert.equal(progress,1);
+});
+
+test('full-length handoff validates footage longer than final duration before rhythm trimming',async()=>{
+ const entries=Array.from({length:34},(_,i)=>({kind:'video',name:'shot '+i,blob:new Blob(['fixture'],{type:'video/mp4'})}));
+ const open=async()=>({duration:10,cleanup(){}});
+ await assert.rejects(editor.prepareSequence(entries,open),/пятью минутами/);
+ const source=await editor.prepareSequence(entries,open,true);
+ assert.equal(source.length,34);
+ const adjusted=editor.musicClipPlan(source,{length:300,beats:[],full:true});
+ assert.ok(Math.abs(editor.plan(adjusted.clips).total-300)<.00001);
 });

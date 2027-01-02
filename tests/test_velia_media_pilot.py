@@ -1361,3 +1361,19 @@ def test_music_clip_director_accepts_only_bounded_aggregate_audio_descriptors():
                 {**clip,"energy":["low","high",{"lyrics":"secret"}]},None]:
         with pytest.raises(PilotError,match="invalid_prompt_helper"):
             prompt_spec({**data,"settings":{"shot_count":4,"clip":bad}})
+
+
+def test_full_music_video_chapter_metadata_is_bounded_and_continues_story():
+    from uuid import uuid4
+    from desktop.media_pilot import prompt_spec, PilotError
+    clip={"seconds":44,"energy":["low","high","medium"],"onsets":80}
+    data={"request_id":str(uuid4()),"model":"director","idea":"Continue a coherent visual journey",
+          "settings":{"shot_count":5,"clip":clip,"chapter":{"index":2,"total":7,"continuity":"The prior scene enters the city."}}}
+    spec=prompt_spec(data)
+    assert spec["shot_count"]==5
+    assert "Do not resolve the overall story yet" in spec["messages"][0]["content"]
+    final=prompt_spec({**data,"settings":{**data["settings"],"chapter":{"index":7,"total":7,"continuity":"The final journey begins."}}})
+    assert "Resolve the overall story in the last chapter" in final["messages"][0]["content"]
+    for bad in [{"index":0,"total":7},{"index":8,"total":7},{"index":1,"total":8},{"index":True,"total":7},{"index":1,"total":1},{"index":1,"total":7,"track":"secret"}]:
+        with pytest.raises(PilotError):
+            prompt_spec({**data,"settings":{**data["settings"],"chapter":{"continuity":"",**bad}}})

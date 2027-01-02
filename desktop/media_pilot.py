@@ -818,7 +818,7 @@ def prompt_spec(data):
     if not isinstance(model, str) or not isinstance(settings, dict):
         raise PilotError("invalid_prompt_helper")
     if model == "director":
-        if set(settings) not in ({"shot_count"},{"shot_count","clip"}) or type(settings["shot_count"]) is not int or not 2<=settings["shot_count"]<=5:
+        if set(settings) not in ({"shot_count"},{"shot_count","clip"},{"shot_count","clip","chapter"}) or type(settings["shot_count"]) is not int or not 2<=settings["shot_count"]<=5:
             raise PilotError("invalid_prompt_helper")
         clip=settings.get("clip")
         if "clip" in settings and (not isinstance(clip,dict) or set(clip)!={"seconds","energy","onsets"}
@@ -826,6 +826,13 @@ def prompt_spec(data):
                 or type(clip["onsets"]) is not int or not 0<=clip["onsets"]<=205
                 or not isinstance(clip["energy"],list) or len(clip["energy"])!=3
                 or any(not isinstance(x,str) or x not in {"quiet","low","medium","high"} for x in clip["energy"])):
+            raise PilotError("invalid_prompt_helper")
+        chapter=settings.get("chapter")
+        if "chapter" in settings and (not clip or not isinstance(chapter,dict) or set(chapter)!={"index","total","continuity"}
+                or type(chapter["index"]) is not int or type(chapter["total"]) is not int
+                or not 2<=chapter["total"]<=7 or not 1<=chapter["index"]<=chapter["total"]
+                or not isinstance(chapter["continuity"],str) or len(chapter["continuity"])>400
+                or any(ord(c)<32 and c not in "\n\t" for c in chapter["continuity"])):
             raise PilotError("invalid_prompt_helper")
         guide = (
             "Develop a short ORIGINAL film concept as a shot-by-shot storyboard. Return only JSON with title (max 100 characters), "
@@ -844,6 +851,12 @@ def prompt_spec(data):
                       "Build a coherent mini-story from the user's visual idea. Do not recreate an existing music video, "
                       "claim to hear the music, invent lyrics, or request lip sync. Each scene should have a clear visual change "
                       "that an editor can cut on a musical accent. Silent video generation; music added locally.")
+        if chapter:
+            guide += (" This is ONE chapter of a full-length music video, not a standalone clip. "
+                      "Keep the overall story, recurring subjects and visual language consistent with the supplied concept and continuity summary. "
+                      "Each chapter has distinct shots and new story development. "
+                      + ("Establish the story." if chapter["index"]==1 else "Continue directly from the previous chapter.")
+                      + (" Resolve the overall story in the last chapter." if chapter["index"]==chapter["total"] else " Do not resolve the overall story yet; end on a transition to the next chapter."))
     elif model == "music":
         if set(settings) != {"duration", "instrumental"} or type(settings["duration"]) is not int or settings["duration"] not in MUSIC_DURATIONS or type(settings["instrumental"]) is not bool:
             raise PilotError("invalid_music_settings")
