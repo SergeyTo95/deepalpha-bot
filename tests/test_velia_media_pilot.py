@@ -1345,3 +1345,19 @@ def test_quality_route_owner_consent_provider_and_budget(tmp_path,monkeypatch,ca
             assert (await client.post(QUALITY_PATH,headers=h,json={**data,"request_id":str(uuid4())})).status==429
             assert len(fake.calls)==3 and "fake-quality-secret" not in caplog.text and "extracted-secret-text" not in caplog.text
     asyncio.run(run())
+
+def test_music_clip_director_accepts_only_bounded_aggregate_audio_descriptors():
+    from uuid import uuid4
+    from desktop.media_pilot import prompt_spec, PilotError
+    clip={"seconds":30,"energy":["low","high","medium"],"onsets":42}
+    data={"request_id":str(uuid4()),"model":"director","idea":"A sunrise to a city awakening",
+          "settings":{"shot_count":4,"clip":clip}}
+    spec=prompt_spec(data)
+    assert spec["shot_count"]==4
+    assert "music-video storyboard" in spec["messages"][0]["content"]
+    assert "Silent video generation" in spec["messages"][0]["content"]
+    for bad in [{**clip,"audio":"data:audio/wav;base64,AA"}, {**clip,"seconds":46},
+                {**clip,"seconds":False},{**clip,"onsets":206},{**clip,"energy":["low"]},
+                {**clip,"energy":["low","high",{"lyrics":"secret"}]},None]:
+        with pytest.raises(PilotError,match="invalid_prompt_helper"):
+            prompt_spec({**data,"settings":{"shot_count":4,"clip":bad}})

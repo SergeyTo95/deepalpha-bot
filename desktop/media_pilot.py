@@ -818,7 +818,14 @@ def prompt_spec(data):
     if not isinstance(model, str) or not isinstance(settings, dict):
         raise PilotError("invalid_prompt_helper")
     if model == "director":
-        if set(settings)!={"shot_count"} or type(settings["shot_count"]) is not int or not 2<=settings["shot_count"]<=5:
+        if set(settings) not in ({"shot_count"},{"shot_count","clip"}) or type(settings["shot_count"]) is not int or not 2<=settings["shot_count"]<=5:
+            raise PilotError("invalid_prompt_helper")
+        clip=settings.get("clip")
+        if "clip" in settings and (not isinstance(clip,dict) or set(clip)!={"seconds","energy","onsets"}
+                or type(clip["seconds"]) is not int or not 5<=clip["seconds"]<=45
+                or type(clip["onsets"]) is not int or not 0<=clip["onsets"]<=205
+                or not isinstance(clip["energy"],list) or len(clip["energy"])!=3
+                or any(not isinstance(x,str) or x not in {"quiet","low","medium","high"} for x in clip["energy"])):
             raise PilotError("invalid_prompt_helper")
         guide = (
             "Develop a short ORIGINAL film concept as a shot-by-shot storyboard. Return only JSON with title (max 100 characters), "
@@ -830,6 +837,13 @@ def prompt_spec(data):
             f"Allowed genre: {json.dumps(MUSIC_GENRES)}; mood: {json.dumps(MUSIC_MOODS)}; theme: {json.dumps(MUSIC_THEMES)}. "
             "Do not include URLs, reference media, costs or any other keys. Do not issue tool calls."
         )
+        if clip:
+            guide += (" This is a music-video storyboard. Use the supplied local aggregate rhythm and relative energy "
+                      "of the beginning, middle, and ending of the selected excerpt to pace the visual action and transitions. "
+                      "They are approximate descriptors, not audio, lyrics or semantic mood recognition. "
+                      "Build a coherent mini-story from the user's visual idea. Do not recreate an existing music video, "
+                      "claim to hear the music, invent lyrics, or request lip sync. Each scene should have a clear visual change "
+                      "that an editor can cut on a musical accent. Silent video generation; music added locally.")
     elif model == "music":
         if set(settings) != {"duration", "instrumental"} or type(settings["duration"]) is not int or settings["duration"] not in MUSIC_DURATIONS or type(settings["instrumental"]) is not bool:
             raise PilotError("invalid_music_settings")

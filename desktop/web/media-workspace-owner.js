@@ -71,6 +71,7 @@
       active=pane;showStudioFormat(pane==='create'?kind:pane);
       for(const id of ['create','projects','director','montage','mask'])document.getElementById('studio-pane-'+id).hidden=id!==pane;
       for(const button of buttons)button.setAttribute('aria-pressed',String(button.dataset.studioPane===pane));
+      if(pane==='director')Promise.resolve(directorApi?.refreshTracks?.()).catch(e=>display(e.message,true));
       if(pane==='montage')Promise.resolve(editorApi?.refreshAssets?.()).catch(e=>display(e.message,true));
       if(pane==='mask')Promise.resolve(maskApi?.refreshAssets?.()).catch(e=>display(e.message,true));
     };
@@ -234,6 +235,7 @@
       button('Сохранить в проект',async()=>{await saveResult(asset);display('Результат сохранён локально в выбранном проекте.');});
       if(kind==='video'){button('Продолжить сцену',()=>continueVideo(r));if(sceneSequence(r).length>1)button('Сохранить сцены в проект',async()=>{const chain=sceneSequence(r);if(!window.confirm('Сохранить '+chain.length+' связанных сцен в выбранный проект?'))return;for(const v of chain)await saveResult(assetOf('video',v));display('Сцены сохранены локально. Можно добавить их в монтаж.');});}
       if(kind==='music'&&r.ext==='mp3')button('Изменить фрагмент',()=>openRepaint(r));
+      if(kind==='music')button('Создать клип',async()=>{if(!idle()||!directorApi?.openClip)throw Error('Киностудия пока недоступна.');open('director');await directorApi.openClip(asset);});
       if(kind==='image')button('Изменить по описанию',async()=>{await beginImageEdit(r);$('editor').scrollIntoView({block:'nearest'});});
       if(kind==='image')button('Редактировать область',async()=>{if(!maskApi)throw Error('Редактор недоступен.');open('mask');await maskApi.openAsset(asset);});
       button('В монтаж',async()=>{open('montage');await editorApi?.refreshAssets?.();});
@@ -245,7 +247,7 @@
       } else display('Локальная история недоступна.',true);
       if(globalThis.VeliaMediaDirector)
         directorApi=VeliaMediaDirector.mount($('director-mount'),{
-          onUseScene,onUseMusic,onSaveAsset:saveResult,onReviewAsset:asset=>{restore(asset);const detail=$('result').querySelector('.quality-panel');if(detail){detail.open=true;detail.scrollIntoView({block:'nearest'});}},
+          onUseScene,onUseMusic,getMusicAssets:getAssets,onCreateMusic:onUseMusic,analyzeMusic:(asset,length,start)=>VeliaMediaEditor.analyzeMusic(asset,length,start),onSaveAsset:saveResult,onReviewAsset:asset=>{restore(asset);const detail=$('result').querySelector('.quality-panel');if(detail){detail.open=true;detail.scrollIntoView({block:'nearest'});}},
           runFilm:async args=>{
             if(!idle()||running)throw Error('Заверши текущую задачу перед запуском фильма.');
             busy=true;for(const b of buttons)b.disabled=true;sync();
@@ -261,13 +263,13 @@
               });
             }finally{busy=false;for(const b of buttons)b.disabled=false;try{await refresh();}catch{available=false;sync();}}
           },
-          onFilmMontage:async(assets,format)=>{
+          onFilmMontage:async(assets,format,clip)=>{
             if(!idle()||!editorApi?.loadSequence)throw Error('Монтаж пока недоступен.');
             const old=formatPreference;
             if(['16:9','9:16'].includes(format))formatPreference=format;
             open('montage');
-            try{await editorApi.loadSequence(assets);}catch(e){formatPreference=old;open('director');throw e;}
-            display('Сцены добавлены по порядку. Проверь ролик и нажми «Создать ролик».');
+            try{await editorApi.loadSequence(assets,clip);}catch(e){formatPreference=old;open('director');throw e;}
+            display(clip?'Музыка и сцены соединены. Проверь переходы и нажми «Создать ролик».':'Сцены добавлены по порядку. Проверь ролик и нажми «Создать ролик».');
           },onSavePlan:async plan=>{if(!projectApi)throw Error('Локальные проекты недоступны.');return projectApi.savePlan(plan);},getBudget:()=>({catalog,videoOptions,musicOptions,available,helperAvailable,reserved,limit,closed,running}),onRefresh:refresh});
       else display('Режиссёр недоступен.',true);
       if(globalThis.VeliaMediaEditor)

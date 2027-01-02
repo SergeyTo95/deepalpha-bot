@@ -56,6 +56,57 @@
     energies.forEach((energy,i)=>{const t=i*window/rate;if(i>1&&energy>Math.max(.012,average*1.9,prev*1.5)&&t-last>=.22){beats.push(t);last=t;}average=.92*average+.08*energy;prev=energy;});
     return beats;
   }
+  // Local analysis of a user-supplied or already generated audio file. Only
+  // aggregate rhythm and relative section energy are used for the storyboard;
+  // no audio, lyrics, fingerprints or melody are sent to a model.
+  async function analyzeMusic(asset,target=30,start=0){
+    if(!asset||asset.kind!=='music'||!(asset.blob instanceof Blob)||!asset.blob.size||asset.blob.size>32*1024*1024||!INPUT_TYPES.music.has(asset.blob.type.split(';')[0]))throw Error('Выбери MP3, WAV, M4A, OGG или WebM до 32 МБ.');
+    if(![15,30,45].includes(target)||!Number.isFinite(start)||start<0||start>295)throw Error('Неверная длительность или начало клипа.');
+    let opened,ac;
+    try{
+      opened=await openAsset(asset);
+      if(opened.duration<5||opened.duration>300)throw Error('Нужна музыка от 5 секунд до 5 минут.');
+      const AC=global.AudioContext||global.webkitAudioContext;
+      if(!AC)throw Error('Анализ музыки недоступен в этом браузере.');
+      ac=new AC();
+      const decoded=await ac.decodeAudioData(await asset.blob.arrayBuffer());
+      if(!Number.isFinite(decoded.duration)||decoded.duration<5||decoded.duration>300.1)throw Error('Неверная длительность аудио.');
+      const duration=Math.min(opened.duration,decoded.duration),offset=Math.min(start,Math.max(0,duration-5)),length=Math.min(target,duration-offset);
+      const raw=decoded.getChannelData(0),rate=decoded.sampleRate,first=Math.floor(offset*rate),samples=raw.subarray(first,Math.min(raw.length,first+Math.floor(length*rate))),end=samples.length;
+      const beats=detectOnsets(samples,rate).filter(t=>t>0&&t<length);
+      const levels=[];
+      for(let i=0;i<3;i++){
+        let sum=0,n=0;
+        for(let j=Math.floor(end*i/3);j<Math.floor(end*(i+1)/3);j+=8){sum+=samples[j]*samples[j];n++;}
+        levels.push(Math.sqrt(sum/Math.max(1,n)));
+      }
+      const peak=Math.max(...levels);
+      const energy=levels.map(v=>peak<.001?'quiet':v/peak>.85?'high':v/peak>.5?'medium':'low');
+      return {duration,start:offset,length,beats,energy};
+    }finally{opened?.cleanup();if(ac&&ac.state!=='closed')await ac.close().catch(()=>{});}
+  }
+  function musicClipPlan(clips,analysis){
+    if(!analysis||!Number.isFinite(analysis.length)||analysis.length<.25||analysis.length>45||!Array.isArray(analysis.beats))throw Error('Нужен анализ музыкальной дорожки.');
+    const normalized=clips.map(normalizeClip), capacities=normalized.map(n=>n.length);
+    const target=Math.min(analysis.length,capacities.reduce((a,b)=>a+b,0));
+    const beats=analysis.beats.filter(t=>Number.isFinite(t)&&t>0&&t<target);
+    let offset=0,matched=0;
+    const next=clips.map((c,i)=>{
+      const n=normalized[i],remaining=capacities.slice(i+1).reduce((a,b)=>a+b,0),after=clips.length-i-1;
+      const lower=Math.max(.25,target-offset-remaining),upper=Math.min(n.length,target-offset-after*.25);
+      if(lower>upper+.00001)throw Error('Не хватает кадров для музыкального клипа.');
+      const ideal=clamp((target-offset)/(after+1),lower,Math.max(lower,upper));
+      let length=ideal;
+      if(after){
+        const candidate=beats.map(t=>t-offset).filter(v=>v>=lower&&v<=upper&&Math.abs(v-ideal)<=1.25).sort((a,b)=>Math.abs(a-ideal)-Math.abs(b-ideal))[0];
+        if(candidate!==undefined){length=candidate;matched++;}
+      }else length=target-offset;
+      offset+=length;
+      return {...c,start:n.start,end:n.start+length,caption:n.caption};
+    });
+    plan(next);
+    return {clips:next,matched,total:target};
+  }
   function autoAssets(assets,imports=[],preferred=''){
     const isVisual=a=>a.kind==='image'||a.kind==='video';
     const created=a=>number(a.created??a.meta?.createdAt??a.createdAt,0);
@@ -186,7 +237,7 @@
       for(let i=0;i<records.length;i++){
         if(clips[i].kind==='video'&&timeline.timeline[i].end>records[i].duration+.01)throw new Error('Изменённая длительность файла. Добавь его заново.');
       }
-      if(music){audio=await openAsset(music,active);audio.node.loop=true;}
+      if(music){audio=await openAsset(music,active);audio.node.loop=opts.musicLoop!==false;const start=Number(opts.musicStart||0);if(!Number.isFinite(start)||start<0||start>=audio.duration)throw Error('Начало музыки вне дорожки.');if(start>.01){const seek=waitEvent(audio.node,'seeked',active);audio.node.currentTime=start;await seek;}}
       const canvas=document.createElement('canvas');
       const dim=dimensions(opts);canvas.width=dim.width;canvas.height=dim.height;
       const ctx=canvas.getContext('2d',{alpha:false});
@@ -272,7 +323,7 @@
     const head=mk('h2','Монтаж'),hint=mk('p','Соедини созданные сцены и свои файлы, добавь музыку и субтитры. Экспорт выполняется на устройстве, без токенов.');
     const assetSelect=select([]),musicSelect=select([]),scenes=mk('div'),status=mk('p'),preview=mk('video'),download=mk('a','Скачать видео'),coverDownload=mk('a','Скачать обложку (PNG)'),meter=mk('progress');
     status.setAttribute('role','status');preview.controls=true;preview.playsInline=true;preview.hidden=true;preview.style.maxWidth='100%';download.hidden=true;coverDownload.hidden=true;meter.max=1;meter.hidden=true;meter.style.width='100%';
-    let assets=[],local=[],clips=[],busy=false,abort=null,resultUrl=null,coverUrl=null,result=null,selectedMusicId='';
+    let assets=[],local=[],clips=[],busy=false,abort=null,resultUrl=null,coverUrl=null,result=null,selectedMusicId='',clipMusicId='',clipMusicAnalysis=null;
     const file=input('file','');file.accept='image/jpeg,image/png,image/webp,video/mp4,video/webm,audio/mpeg,audio/wav,audio/mp4,audio/ogg,audio/webm';file.multiple=true;
     const quality=select([['720p','HD · 720p'],['1080p','Full HD · 1080p']]);
     const formatHint=mk('small');
@@ -317,12 +368,26 @@
     });
     // Explicit handoff from the film storyboard. Decode/validate before changing the
     // scene list; no generation, publication, upload or export starts here.
-    const loadSequence=async orderedAssets=>{
+    const loadSequence=async (orderedAssets,clip=null)=>{
       if(busy)throw new Error('Дождись окончания монтажа.');
       busy=true;sync();
       try{
         const next=await prepareSequence(orderedAssets);
-        const timeline=plan(next);
+        if(clip){
+          if(!clip.music?.blob||clip.music.kind!=='music'||!clip.analysis)throw Error('Музыкальная дорожка недоступна.');
+          if(next.reduce((sum,a)=>sum+a.blob.size,0)+clip.music.blob.size>MAX_BYTES)throw Error('Сумма файлов превышает 160 МБ.');
+          const adjusted=musicClipPlan(next,clip.analysis);
+          // Keep this exact soundtrack in the editor, independent of gallery refresh.
+          local=local.filter(a=>String(a.id)!==String(clip.music.id)&&String(a.id)!==clipMusicId);
+          local.push(clip.music);assets=assets.filter(a=>String(a.id)!==String(clip.music.id));assets.push(clip.music);
+          if(![...musicSelect.options].some(o=>o.value===String(clip.music.id)))musicSelect.append(new Option(clip.music.name,String(clip.music.id)));
+          selectedMusicId=clipMusicId=String(clip.music.id);clipMusicAnalysis=clip.analysis;musicSelect.value=selectedMusicId;
+          clips=adjusted.clips;sound.value='0';musicVolume.value='100';fade.value='1';
+          transition.value=adjusted.matched?'cut':'fade';quality.value='1080p';updateFormat();
+          status.textContent='Клип '+adjusted.total.toFixed(1)+' сек · '+adjusted.matched+' переходов по ритмическим акцентам. Музыка добавлена. Проверь и нажми «Создать ролик».';
+          return {count:clips.length,total:adjusted.total,matched:adjusted.matched};
+        }
+        if(clipMusicId&&selectedMusicId===clipMusicId){selectedMusicId='';musicSelect.value='';sound.value='100';musicVolume.value='35';}clipMusicId='';clipMusicAnalysis=null;const timeline=plan(next);
         clips=next;
         status.textContent='Сцены фильма добавлены по порядку. Проверь монтаж и создай ролик.';
         return {count:next.length,total:timeline.total};
@@ -344,6 +409,11 @@
           if(!clips.length)throw Error('Добавь фото или видео для монтажа.');
         }
         const music=assets.find(a=>String(a.id)===selectedMusicId);
+        if(music&&selectedMusicId===clipMusicId&&clipMusicAnalysis){
+          const adjusted=musicClipPlan(clips,clipMusicAnalysis);clips=adjusted.clips;
+          transition.value=adjusted.matched?'cut':'fade';fade.value='1';
+          status.textContent='Музыкальные переходы: '+adjusted.matched+' · '+adjusted.total.toFixed(1)+' сек.';return;
+        }
         let beats=[],duration=0;
         if(music){
           opened=await openAsset(music);duration=opened.duration;
@@ -367,7 +437,7 @@
         const AC=global.AudioContext||global.webkitAudioContext;if(AC){ac=new AC();ac.resume().catch(()=>{});}
         busy=true;abort=new AbortController();sync();meter.value=0;status.textContent='Запись в реальном времени. Не закрывай вкладку.';
         const music=assets.find(a=>String(a.id)===selectedMusicId);
-        const out=await exportMontage(clips,music,{transition:transition.value,videoVolume:Number(sound.value)/100,musicVolume:Number(musicVolume.value)/100,fade:Number(fade.value),aspectRatio:globalFormat?.value,resolution:quality.value},{signal:abort.signal,audioContext:ac,progress:x=>{meter.value=x;}});
+        const out=await exportMontage(clips,music,{transition:transition.value,videoVolume:Number(sound.value)/100,musicVolume:Number(musicVolume.value)/100,musicLoop:!clipMusicId||selectedMusicId!==clipMusicId,musicStart:clipMusicId&&selectedMusicId===clipMusicId?clipMusicAnalysis?.start||0:0,fade:Number(fade.value),aspectRatio:globalFormat?.value,resolution:quality.value},{signal:abort.signal,audioContext:ac,progress:x=>{meter.value=x;}});
         if(resultUrl)URL.revokeObjectURL(resultUrl);result=out;resultUrl=URL.createObjectURL(out.blob);
         preview.src=resultUrl;preview.hidden=false;download.href=resultUrl;download.download=out.name;download.hidden=false;
         if(coverUrl)URL.revokeObjectURL(coverUrl);
@@ -406,5 +476,5 @@
     global.addEventListener('pagehide',()=>{abort?.abort();if(resultUrl)URL.revokeObjectURL(resultUrl);if(coverUrl)URL.revokeObjectURL(coverUrl);},{once:true});
     draw();refresh();return {refresh,refreshAssets:refresh,loadSequence,cancel:()=>abort?.abort()};
   }
-  global.VeliaMediaEditor={mount,plan,normalizeClip,alphaAt,fit,dimensions,mimeChoice,mimeCandidates,outputName,captionLayout,prepareSequence,detectOnsets,autoPlan,autoAssets,exportMontage};
+  global.VeliaMediaEditor={mount,plan,normalizeClip,alphaAt,fit,dimensions,mimeChoice,mimeCandidates,outputName,captionLayout,prepareSequence,detectOnsets,analyzeMusic,musicClipPlan,autoPlan,autoAssets,exportMontage};
 })(globalThis);

@@ -103,3 +103,19 @@ test('cover is a separate PNG capture of the first composed frame, before record
   assert.match(script,/coverDownload.hidden=!coverUrl/);
   assert.match(script,/canvas.toBlob.*'image\/png'/);
 });
+
+test('music clip keeps exact excerpt length and aligns transitions within available footage',()=>{
+  const clips=Array.from({length:4},(_,i)=>({duration:10,start:0,end:10,name:String(i)}));
+  const result=editor.musicClipPlan(clips,{length:30,beats:[7.2,15.1,22.8]});
+  assert.equal(result.total,30);
+  assert.equal(result.matched,3);
+  assert.equal(editor.plan(result.clips).total,30);
+  assert.deepEqual(Array.from(result.clips,x=>x.name),['0','1','2','3']);
+  assert.ok(Math.abs(result.clips[0].end-7.2)<.0001);
+  assert.ok(result.clips.every(x=>x.end<=10&&x.end>=.25));
+  const partial=editor.musicClipPlan(clips.slice(0,2),{length:30,beats:[9.8]});
+  assert.equal(partial.total,20);assert.equal(editor.plan(partial.clips).total,20);
+  assert.throws(()=>editor.musicClipPlan(clips,{length:60,beats:[]}));
+  const short=editor.musicClipPlan(clips.slice(0,2),{length:5.55,beats:[]});
+  assert.ok(Math.abs(editor.plan(short.clips).total-5.55)<.001);
+});
