@@ -5,7 +5,7 @@
   const mimeToExt = {'image/png':'png','image/jpeg':'jpg','image/webp':'webp','video/mp4':'mp4','video/webm':'webm','audio/mpeg':'mp3','audio/mp3':'mp3','audio/wav':'wav','audio/webm':'webm','audio/mp4':'m4a','audio/ogg':'ogg'};
   // No secrets, transport payloads or base64 source images in project history.
   function metadata(data) {
-    const fields = ['model','prompt','genre','mood','theme','duration','aspect_ratio','transparent_background','instrumental','description','language','arrangement','structure','ending','resolution','fps','scene_audio','bpm','tempo','vocal','vocal_character','instruments','lyrics','lyrics_mode','original_lyrics','lyrics_original','lyrics_own','lyrics_confirmed'];
+    const fields = ['model','prompt','genre','mood','theme','duration','draft','aspect_ratio','transparent_background','instrumental','description','language','arrangement','structure','ending','resolution','fps','scene_audio','bpm','tempo','vocal','vocal_character','instruments','lyrics','lyrics_mode','original_lyrics','lyrics_original','lyrics_own','lyrics_confirmed'];
     const settings={};
     for (const k of fields) {
       const v=data[k];
@@ -104,6 +104,7 @@
         if(input.duration!=null)setChoice($('video-duration'),input.duration);
         if(input.resolution)setChoice($('video-resolution'),input.resolution);
         if(input.fps!=null)setChoice($('video-fps'),input.fps);
+        if($('video-draft'))$('video-draft').checked=input.draft===true;
         if(validChoice($('model'),input.model))choices.video=input.model;
         else if(needsPVideo())choices.video='pvideo';
       }else if(validChoice($('model'),input.model))choices.image=input.model;
@@ -143,11 +144,12 @@
           if(source)removeSource();
           for(const key of ['duration','resolution','fps'])setChoice($('video-'+key),data[key]);
           $('scene-audio').checked=data.scene_audio===true;
+          if($('video-draft'))$('video-draft').checked=data.draft===true;
         }
         $('model').value=activeModel();
       }
       const old=results[asset.kind];if(old?.url)retainPrevious(asset.kind,old);
-      results[asset.kind]={id:asset.id,url:URL.createObjectURL(asset.blob),ext:extFor(asset.blob,asset.kind),blob:asset.blob,name:asset.name,meta:asset.meta||{},sceneAudio:data.scene_audio===true || asset.meta?.local===true,videoSettings:asset.kind==='video'&&data.duration&&data.resolution&&data.fps?{duration:data.duration,resolution:data.resolution,fps:data.fps,aspect_ratio:data.aspect_ratio}:null};
+      results[asset.kind]={id:asset.id,url:URL.createObjectURL(asset.blob),ext:extFor(asset.blob,asset.kind),blob:asset.blob,name:asset.name,meta:asset.meta||{},qualitySource:asset.qualitySource||null,sceneAudio:data.scene_audio===true || asset.meta?.local===true,videoSettings:asset.kind==='video'&&data.duration&&data.resolution&&data.fps?{duration:data.duration,resolution:data.resolution,fps:data.fps,draft:data.draft===true,aspect_ratio:data.aspect_ratio}:null};
       sync();renderPreview();
       display(asset.meta?.local?'Локальный монтаж открыт. Его можно скачать или снова использовать в монтаже.':asset.meta?.sourceRequired?'Результат открыт. Для повторной генерации из изображения добавь исходную картинку вручную.':'Сохранённый вариант открыт. Повторная генерация только вручную.');
     }
@@ -155,9 +157,11 @@
       if(!idle())throw Error('Подожди завершения текущего запроса.');
       sourceLoading=true;sync();
       try{
-        const image=await lastFrame(r.blob);sourceLoading=false;
-        open('create');switchMode('video');
+        const image=await lastFrame(r.blob);
+        const bitmap=await createImageBitmap(image);try{formatPreference=bitmap.width<bitmap.height?'9:16':'16:9';}finally{bitmap.close();}
+        sourceLoading=false;
         if(source)removeSource();
+        open('create');switchMode('video');showStudioFormat('video');
         await selectSource(image,'Последний кадр ролика',true);
         videoParent=r.meta?.assetId||r.id;
         $('prompt').value='Продолжи изображённую сцену естественным движением. Сохрани внешний вид персонажей, окружение, свет и композицию. Плавно развивай действие, без резких скачков.';
@@ -240,7 +244,31 @@
         Promise.resolve(VeliaMediaProjects.mount($('project-mount'),{namespace,onRestore:restore,onChange:changed,onRestorePlan:plan=>{if(!directorApi)throw Error('Режиссёр недоступен.');open('director');directorApi.restorePlan(plan);}})).then(api=>{projectApi=api;changed();}).catch(e=>display(e.message||'Локальная история недоступна.',true));
       } else display('Локальная история недоступна.',true);
       if(globalThis.VeliaMediaDirector)
-        directorApi=VeliaMediaDirector.mount($('director-mount'),{onUseScene,onUseMusic,onSavePlan:async plan=>{if(!projectApi)throw Error('Локальные проекты недоступны.');return projectApi.savePlan(plan);},getBudget:()=>({catalog,videoOptions,musicOptions,available,helperAvailable,reserved,limit,closed,running}),onRefresh:refresh});
+        directorApi=VeliaMediaDirector.mount($('director-mount'),{
+          onUseScene,onUseMusic,onSaveAsset:saveResult,onReviewAsset:asset=>{restore(asset);const detail=$('result').querySelector('.quality-panel');if(detail){detail.open=true;detail.scrollIntoView({block:'nearest'});}},
+          runFilm:async args=>{
+            if(!idle()||running)throw Error('Заверши текущую задачу перед запуском фильма.');
+            busy=true;for(const b of buttons)b.disabled=true;sync();
+            try{
+              return await VeliaMediaDirector.executeFilm({...args,
+                getCatalog:async()=>{const response=await fetch('/web-api/v1/media-pilot',{cache:'no-store',credentials:'same-origin'});if(!response.ok)throw Error('Не удалось проверить цену.');return response.json();},
+                prepare:async(blob,aspect)=>readDataUrl(await canvasImage(blob,aspect,'contain',aspect?4*1024*1024:400*1024)),
+                generate:async data=>{
+                  const response=await fetch('/web-api/v1/media-pilot',{method:'POST',credentials:'same-origin',headers:{'Content-Type':'application/json','X-Velia-Request':'1'},body:JSON.stringify(data)});
+                  if(!response.ok){const error=await response.json().catch(()=>({}));throw Error(error.error==='quote_changed'?'quote_changed':friendlyError(error.error));}
+                  return response.blob();
+                }
+              });
+            }finally{busy=false;for(const b of buttons)b.disabled=false;try{await refresh();}catch{available=false;sync();}}
+          },
+          onFilmMontage:async(assets,format)=>{
+            if(!idle()||!editorApi?.loadSequence)throw Error('Монтаж пока недоступен.');
+            const old=formatPreference;
+            if(['16:9','9:16'].includes(format))formatPreference=format;
+            open('montage');
+            try{await editorApi.loadSequence(assets);}catch(e){formatPreference=old;open('director');throw e;}
+            display('Сцены добавлены по порядку. Проверь ролик и нажми «Создать ролик».');
+          },onSavePlan:async plan=>{if(!projectApi)throw Error('Локальные проекты недоступны.');return projectApi.savePlan(plan);},getBudget:()=>({catalog,videoOptions,musicOptions,available,helperAvailable,reserved,limit,closed,running}),onRefresh:refresh});
       else display('Режиссёр недоступен.',true);
       if(globalThis.VeliaMediaEditor)
         editorApi=VeliaMediaEditor.mount($('montage-mount'),{getAssets,saveResult});
@@ -257,7 +285,7 @@
             }finally{busy=false;try{await refresh();}catch{available=false;}sync();}
           }});
     }catch(e){display(e.message||'Медиапроекты недоступны.',true);}
-    window.addEventListener('pagehide',()=>{if(repaintUrl)URL.revokeObjectURL(repaintUrl);editorApi?.cancel?.();projectApi?.destroy?.();},{once:true});open('create');renderPreview();
+    window.addEventListener('pagehide',()=>{if(repaintUrl)URL.revokeObjectURL(repaintUrl);directorApi?.stopFilm?.();editorApi?.cancel?.();projectApi?.destroy?.();},{once:true});open('create');renderPreview();
   }
   if(document.readyState==='loading')document.addEventListener('DOMContentLoaded',init,{once:true});else init();
 })();

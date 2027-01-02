@@ -1193,3 +1193,155 @@ def test_pimage_explicit_aspect_native_provider(aspect_ratio,size):
     with pytest.raises(PilotError,match='invalid_image_result'):validate_native_image(image_data(wrong)[0],'image/png',False,aspect_ratio)
     for patch in ({'aspect_ratio':'4:3'},{'aspect_ratio':None},{'model':'ming'}):
         with pytest.raises(PilotError):studio_spec({**payload,**patch})
+
+
+def test_draft_catalog_exact_pricing_and_quote_guard():
+    from uuid import uuid4
+    from desktop.media_pilot import studio_spec,VIDEO_DRAFT_OPTIONS,VIDEO_OPTIONS
+    base={"request_id":str(uuid4()),"model":"pvideo","prompt":"Gentle waves"}
+    assert len(VIDEO_DRAFT_OPTIONS)==8
+    for option in VIDEO_DRAFT_OPTIONS:
+        selection={k:option[k] for k in ("duration","resolution","fps")}
+        standard=studio_spec({**base,**selection})
+        draft=studio_spec({**base,**selection,"draft":True})
+        assert standard["draft"] is False and draft["draft"] is True
+        assert standard["estimate"]==draft["estimate"]*4 and standard["reserve"]==draft["reserve"]*4
+        assert option["estimate"]==draft["estimate"] and option["reserve"]==draft["reserve"]
+        assert studio_spec({**base,**selection,"draft":True,
+            "confirmed_estimate":option["estimate"],"confirmed_reserve":option["reserve"]})==draft
+    assert len(VIDEO_OPTIONS)==9 and all("draft" not in option for option in VIDEO_OPTIONS)
+    for extra in ({"draft":"true"},{"draft":1},{"draft":None},{"model":"fastwan","draft":True},
+                  {"model":"fastwan","draft":False},{"model":"pimage","draft":True},
+                  {"confirmed_estimate":25000},{"confirmed_reserve":50000},
+                  {"draft":True,"confirmed_estimate":100000,"confirmed_reserve":200000},
+                  {"confirmed_estimate":100000.0,"confirmed_reserve":200000}):
+        with pytest.raises(PilotError):
+            studio_spec({**base,**extra})
+    assert studio_spec({**base,"model":"pimage","confirmed_estimate":8000,"confirmed_reserve":30000})["estimate"]==8000
+    with pytest.raises(PilotError,match="quote_changed"):
+        studio_spec({**base,"model":"pimage","confirmed_estimate":8000,"confirmed_reserve":20000})
+
+
+def test_pvideo_draft_route_reservation_and_provider_flag(tmp_path):
+    import json
+    from uuid import uuid4
+    class Response:
+        status=200;content_length=None
+        def __init__(self,raw):self.raw=raw;self.content=self
+        async def __aenter__(self):return self
+        async def __aexit__(self,*_):pass
+        async def iter_chunked(self,_):yield self.raw
+    class Client:
+        def __init__(self):self.flags=[]
+        def post(self,url,**kwargs):
+            p=kwargs["json"]
+            assert url=="https://api.deepinfra.com/v1/inference/PrunaAI/p-video"
+            assert (p["duration"],p["resolution"],p["fps"],p["save_audio"])==(10,"1080p",24,False)
+            assert kwargs["allow_redirects"] is False
+            self.flags.append(p["draft"])
+            return Response(json.dumps({"video_url":"/model/inference/fixture.mp4",
+              "inference_status":{"cost":0.10 if p["draft"] else 0.40}}).encode())
+        def get(self,url,**kwargs):
+            assert kwargs["allow_redirects"] is False
+            return Response(b"\x00\x00\x00\x18ftypisomfixture")
+    async def run():
+        async def owner(r):return SimpleNamespace(user_id=1,owner_console=True) if r.headers.get("Owner")=="yes" else None
+        provider=Client()
+        app=web.Application()
+        setup_media_pilot(app,db=db(tmp_path),owner_session=owner,
+            same_origin=lambda r:r.headers.get("X-Velia-Request")=="1",provider=DeepInfraPilot(provider,"fake"))
+        async with TestClient(TestServer(app)) as client:
+            h={"Owner":"yes","X-Velia-Request":"1"}
+            draft={"request_id":str(uuid4()),"model":"pvideo","prompt":"Gentle waves",
+                   "duration":10,"resolution":"1080p","fps":24,"draft":True,
+                   "confirmed_estimate":100000,"confirmed_reserve":200000}
+            assert (await client.post(PATH,json=draft)).status==404
+            assert (await client.post(PATH,headers={"Owner":"yes"},json=draft)).status==403
+            assert (await client.post(PATH,headers=h,json={**draft,"confirmed_reserve":1})).status==409
+            assert not provider.flags
+            meta=await (await client.get(PATH,headers=h)).json()
+            assert any(x["draft"] and x["estimate"]==100000 for x in meta["video_draft_options"])
+            assert (await client.post(PATH,headers=h,json=draft)).status==200
+            assert (await client.post(PATH,headers=h,json=draft)).status==409
+            standard={**draft,"request_id":str(uuid4()),"draft":False,"confirmed_estimate":400000,"confirmed_reserve":800000}
+            assert (await client.post(PATH,headers=h,json=standard)).status==200
+            state=await (await client.get(PATH,headers=h)).json()
+            assert state["reserved"]==1000000 and provider.flags==[True,False]
+            assert sorted(job["actual"] for job in state["jobs"])==[100000,400000]
+    asyncio.run(run())
+
+
+def test_quality_route_owner_consent_provider_and_budget(tmp_path,monkeypatch,caplog):
+    import json
+    from uuid import uuid4
+    from PIL import Image
+    from io import BytesIO
+    from desktop.media_pilot import QUALITY_PATH,QUALITY_RESERVE
+    for k,v in {"VELIA_FREE_API_TIERS_ENABLED":"1","VELIA_FLASH_TIER_ROUTING_ENABLED":"1",
+        "VELIA_FLASH_TEXT_PROVIDER":"deepinfra","VELIA_FLASH_DEEPINFRA_API_KEY":"fake-quality-secret"}.items():
+        monkeypatch.setenv(k,v)
+    class Response:
+        status=200;content_length=None
+        def __init__(self,payload):self.payload=payload;self.content=self
+        async def __aenter__(self):return self
+        async def __aexit__(self,*_):pass
+        async def iter_chunked(self,_):yield self.payload
+    class Client:
+        def __init__(self):self.calls=[];self.output={"consistency":"match","lettering":"uncertain","artifacts":"difference"};self.cost=.0001
+        def post(self,url,**kwargs):
+            self.calls.append(url)
+            assert url=="https://api.deepinfra.com/v1/openai/chat/completions"
+            assert kwargs["allow_redirects"] is False
+            body=kwargs["json"]
+            assert body["model"]=="deepseek-ai/DeepSeek-V4.1-Flash-1214" and body["max_tokens"]==150
+            assert body["reasoning_effort"]=="none" and body["stream"] is False and "tools" not in body
+            assert len(body["messages"])==2
+            images=[p["image_url"]["url"] for p in body["messages"][1]["content"] if p["type"]=="image_url"]
+            assert len(images)==2
+            for data in images:
+                assert data.startswith("data:image/jpeg;base64,")
+                with Image.open(BytesIO(base64.b64decode(data.split(",")[1]))) as im:
+                    assert max(im.size)<=768 and not im.getexif()
+            return Response(json.dumps({"choices":[{"finish_reason":"stop","message":{"content":json.dumps(self.output)}}],
+                "inference_status":{"cost":self.cost},"usage":{"prompt_tokens":900,"completion_tokens":40}}).encode())
+    async def run():
+        async def owner(r):return SimpleNamespace(user_id=1,owner_console=True) if r.headers.get("Owner")=="yes" else None
+        fake=Client();app=web.Application()
+        setup_media_pilot(app,db=db(tmp_path),owner_session=owner,
+            same_origin=lambda r:r.headers.get("X-Velia-Request")=="1",provider=DeepInfraPilot(fake,"fake"))
+        webp=BytesIO();Image.new("RGB",(1000,1000),"red").save(webp,format="WEBP")
+        data={"request_id":str(uuid4()),"reference_image":mask_fixture((1024,1024)),
+            "result_image":"data:image/webp;base64,"+base64.b64encode(webp.getvalue()).decode(),
+            "consent":True,"confirmed_reserve":QUALITY_RESERVE}
+        async with TestClient(TestServer(app)) as client:
+            h={"Owner":"yes","X-Velia-Request":"1"}
+            assert (await client.post(QUALITY_PATH,json=data)).status==404
+            assert (await client.post(QUALITY_PATH,headers={"Owner":"yes"},json=data)).status==403
+            assert (await client.post(QUALITY_PATH,headers=h,json={**data,"consent":False})).status==403
+            assert (await client.post(QUALITY_PATH,headers=h,json={**data,"consent":1})).status==403
+            assert (await client.post(QUALITY_PATH,headers=h,json={**data,"confirmed_reserve":1})).status==409
+            assert (await client.post(QUALITY_PATH,headers=h,json={**data,"reference_image":"https://evil.example/photo"})).status==400
+            assert (await client.post(QUALITY_PATH,headers=h,json={**data,"extra":"secret"})).status==400
+            assert not fake.calls
+            meta=await (await client.get(PATH,headers=h)).json()
+            assert meta["quality_available"] and meta["quality_reserve"]==2000 and meta["quality_max_image_bytes"]==1048576
+            response=await client.post(QUALITY_PATH,headers=h,json=data)
+            assert response.status==200
+            out=await response.json()
+            assert out["consistency"]["status"]=="match" and out["lettering"]["status"]=="uncertain"
+            assert out["artifacts"]["status"]=="difference" and out["actual_cost"]==100 and out["estimated_cost"]==100
+            assert (await client.post(QUALITY_PATH,headers=h,json=data)).status==409
+            assert len(fake.calls)==1
+            # An unexpected output cannot disclose extracted text; settle failure and do not retry.
+            fake.output={"consistency":"match","lettering":"extracted-secret-text","artifacts":"difference"}
+            response=await client.post(QUALITY_PATH,headers=h,json={**data,"request_id":str(uuid4())})
+            assert response.status==502 and (await response.json())["error"]=="invalid_quality_result"
+            # Known cost above reserve uses the existing durable safety stop.
+            fake.cost=.003
+            response=await client.post(QUALITY_PATH,headers=h,json={**data,"request_id":str(uuid4())})
+            assert response.status==502 and (await response.json())["error"]=="provider_price_exceeded"
+            state=await (await client.get(PATH,headers=h)).json()
+            assert state["reserved"]==6000 and state["budget_closed"] and len(fake.calls)==3
+            assert (await client.post(QUALITY_PATH,headers=h,json={**data,"request_id":str(uuid4())})).status==429
+            assert len(fake.calls)==3 and "fake-quality-secret" not in caplog.text and "extracted-secret-text" not in caplog.text
+    asyncio.run(run())

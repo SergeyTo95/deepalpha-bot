@@ -118,18 +118,53 @@
       return {node,duration,cleanup};
     }catch(err){cleanup();throw err;}
   }
+  // Keep captions clear of the lower portrait interface overlays used by social apps.
+  // A portrait cover uses the same composed first frame as the video.
+  function captionLayout(width,height,lineCount){
+    const portrait=height>width, scale=portrait?width/720:1;
+    const font=(portrait?32:28)*scale,lineHeight=(portrait?40:36)*scale;
+    const h=lineHeight*Math.min(4,lineCount)+20*scale;
+    const y=portrait?height*.65-h:height-38-h;
+    return {font,lineHeight,h,y,x:width*.06,w:width*.88,textY:y+26*scale,textX:width/2,textWidth:width*.84};
+  }
+  async function prepareSequence(entries,open=openAsset){
+    if(!Array.isArray(entries)||!entries.length||entries.length>MAX_CLIPS)throw new Error('Добавь от 1 до 8 сцен.');
+    let bytes=0;const next=[];
+    for(const a of entries){
+      if(!a||!['image','video'].includes(a.kind)||!(a.blob instanceof Blob)||!a.blob.size||!INPUT_TYPES[a.kind].has(a.blob.type.split(';')[0]))throw new Error('Недоступный файл сцены.');
+      bytes+=a.blob.size;
+      if(bytes>MAX_BYTES)throw new Error('Сумма файлов превышает 160 МБ.');
+      const source=await open(a);
+      try{
+        const duration=a.kind==='image'?15:source.duration;
+        const start=a.start===undefined?0:a.start;
+        const end=a.end===undefined?Math.min(a.kind==='image'?5:10,duration):a.end;
+        if(!Number.isFinite(duration)||!Number.isFinite(start)||!Number.isFinite(end)||start<0||end>duration||end-start<.25||a.kind==='image'&&start!==0)throw new Error('Неверная длительность сцены.');
+        next.push({...a,name:String(a.name||'Сцена '+(next.length+1)).slice(0,160),duration,start,end,caption:String(a.caption||'').trim().slice(0,160)});
+      }finally{source.cleanup();}
+    }
+    plan(next);
+    return next;
+  }
+  function firstFrameCover(canvas){
+    return new Promise(resolve=>{
+      const timer=setTimeout(()=>resolve(null),3000);
+      try{canvas.toBlob(blob=>{clearTimeout(timer);resolve(blob?.type==='image/png'&&blob.size&&blob.size<=MAX_OUTPUT?blob:null);},'image/png');}
+      catch{clearTimeout(timer);resolve(null);}
+    });
+  }
   function drawFrame(ctx,canvas,record,item,t){
     const node=record.node,sz=fit(node.videoWidth||node.naturalWidth,node.videoHeight||node.naturalHeight,canvas.width,canvas.height);
     ctx.fillStyle='#05070e';ctx.fillRect(0,0,canvas.width,canvas.height);
     ctx.globalAlpha=alphaAt(item,t);ctx.drawImage(node,sz.x,sz.y,sz.w,sz.h);ctx.globalAlpha=1;
     if(item.caption){
-      ctx.font='600 28px system-ui, sans-serif';ctx.textAlign='center';ctx.textBaseline='middle';
+      const base=captionLayout(canvas.width,canvas.height,1);ctx.font='600 '+base.font+'px system-ui, sans-serif';ctx.textAlign='center';ctx.textBaseline='middle';
       const words=item.caption.split(/\s+/), lines=[];let line='';
       for(const word of words){const next=(line+' '+word).trim();if(line&&ctx.measureText(next).width>canvas.width*.84){lines.push(line);line=word;}else line=next;}
       if(line)lines.push(line);
-      const h=36*Math.min(4,lines.length)+20,y=canvas.height-38-h;
-      ctx.fillStyle='rgba(0,0,0,.72)';ctx.fillRect(canvas.width*.06,y,canvas.width*.88,h);
-      ctx.fillStyle='#fff';lines.slice(0,4).forEach((s,i)=>ctx.fillText(s,canvas.width/2,y+26+i*36,canvas.width*.84));
+      const layout=captionLayout(canvas.width,canvas.height,lines.length);
+      ctx.fillStyle='rgba(0,0,0,.72)';ctx.fillRect(layout.x,layout.y,layout.w,layout.h);
+      ctx.fillStyle='#fff';lines.slice(0,4).forEach((s,i)=>ctx.fillText(s,layout.textX,layout.textY+i*layout.lineHeight,layout.textWidth));
     }
   }
   async function exportMontage(clips,music,opts,{signal,progress,audioContext}={}){
@@ -172,8 +207,10 @@
         }
       }
       if(audio){audio.gain=audioContext.createGain();audio.gain.gain.value=timeline.musicVolume;audioContext.createMediaElementSource(audio.node).connect(audio.gain);audio.gain.connect(master);}
-      videoStream=canvas.captureStream(25);stream=new MediaStream([...videoStream.getVideoTracks(),...(dest?dest.stream.getAudioTracks():[])]);
       drawFrame(ctx,canvas,records[0],timeline.timeline[0],0);
+      const cover=await firstFrameCover(canvas);
+      if(active.aborted)throw abortError();
+      videoStream=canvas.captureStream(25);stream=new MediaStream([...videoStream.getVideoTracks(),...(dest?dest.stream.getAudioTracks():[])]);
       // A codec support probe is not a guarantee that the encoder will start.
       // Try another supported container only if no recording has begun.
       for(const candidate of mimeCandidates(global.MediaRecorder,Boolean(dest))){
@@ -213,7 +250,7 @@
       }
       recorder.stop();let finalizeTimer,blob;try{blob=await Promise.race([recordingResult,new Promise((_,reject)=>{finalizeTimer=setTimeout(()=>reject(new Error('Браузер не завершил запись.')),15000);})]);}finally{clearTimeout(finalizeTimer);}
       if(active.aborted||!blob.size)throw active.aborted?abortError():new Error('Экспорт создал пустой файл.');
-      return {kind:'video',name:outputName(blob.type),blob,meta:{duration:timeline.total,width:dim.width,height:dim.height,format:blob.type,local:true}};
+      return {kind:'video',name:outputName(blob.type),blob,cover,meta:{duration:timeline.total,width:dim.width,height:dim.height,format:blob.type,local:true}};
     }finally{
       if(frameId)cancelAnimationFrame(frameId);
       if(recorder&&recorder.state!=='inactive')recorder.stop();
@@ -233,14 +270,14 @@
     container.classList.add('card');
     container.replaceChildren();
     const head=mk('h2','Монтаж'),hint=mk('p','Соедини созданные сцены и свои файлы, добавь музыку и субтитры. Экспорт выполняется на устройстве, без токенов.');
-    const assetSelect=select([]),musicSelect=select([]),scenes=mk('div'),status=mk('p'),preview=mk('video'),download=mk('a','Скачать видео'),meter=mk('progress');
-    status.setAttribute('role','status');preview.controls=true;preview.playsInline=true;preview.hidden=true;preview.style.maxWidth='100%';download.hidden=true;meter.max=1;meter.hidden=true;meter.style.width='100%';
-    let assets=[],local=[],clips=[],busy=false,abort=null,resultUrl=null,result=null,selectedMusicId='';
+    const assetSelect=select([]),musicSelect=select([]),scenes=mk('div'),status=mk('p'),preview=mk('video'),download=mk('a','Скачать видео'),coverDownload=mk('a','Скачать обложку (PNG)'),meter=mk('progress');
+    status.setAttribute('role','status');preview.controls=true;preview.playsInline=true;preview.hidden=true;preview.style.maxWidth='100%';download.hidden=true;coverDownload.hidden=true;meter.max=1;meter.hidden=true;meter.style.width='100%';
+    let assets=[],local=[],clips=[],busy=false,abort=null,resultUrl=null,coverUrl=null,result=null,selectedMusicId='';
     const file=input('file','');file.accept='image/jpeg,image/png,image/webp,video/mp4,video/webm,audio/mpeg,audio/wav,audio/mp4,audio/ogg,audio/webm';file.multiple=true;
     const quality=select([['720p','HD · 720p'],['1080p','Full HD · 1080p']]);
     const formatHint=mk('small');
     const globalFormat=document.getElementById('media-format');
-    const updateFormat=()=>{const d=dimensions({aspectRatio:globalFormat?.value,resolution:quality.value});formatHint.textContent=d.width+' × '+d.height+' · MP4 при поддержке, иначе WebM';};
+    const updateFormat=()=>{const d=dimensions({aspectRatio:globalFormat?.value,resolution:quality.value});formatHint.textContent=(d.height>d.width?'Reels / Stories · ':'YouTube · ')+d.width+' × '+d.height+' · MP4 при поддержке, иначе WebM';};
     globalFormat?.addEventListener('change',updateFormat);quality.addEventListener('change',updateFormat);updateFormat();
     const transition=select([['cut','Склейка'],['fade','Плавный переход через затемнение']]);
     const sound=input('range','100');sound.min=0;sound.max=100;
@@ -278,6 +315,20 @@
       }catch(err){status.textContent=err.message;}
       finally{opened?.cleanup();busy=false;sync();draw();}
     });
+    // Explicit handoff from the film storyboard. Decode/validate before changing the
+    // scene list; no generation, publication, upload or export starts here.
+    const loadSequence=async orderedAssets=>{
+      if(busy)throw new Error('Дождись окончания монтажа.');
+      busy=true;sync();
+      try{
+        const next=await prepareSequence(orderedAssets);
+        const timeline=plan(next);
+        clips=next;
+        status.textContent='Сцены фильма добавлены по порядку. Проверь монтаж и создай ролик.';
+        return {count:next.length,total:timeline.total};
+      }catch(err){status.textContent=err.message;throw err;}
+      finally{busy=false;draw();}
+    };
     const refreshButton=btn('Обновить медиа',refresh),cancel=btn('Отменить монтаж',()=>abort?.abort());
     file.hidden=true;const pick=btn('＋ Добавить файлы',()=>file.click());pick.className='download';
     cancel.hidden=true;
@@ -319,7 +370,11 @@
         const out=await exportMontage(clips,music,{transition:transition.value,videoVolume:Number(sound.value)/100,musicVolume:Number(musicVolume.value)/100,fade:Number(fade.value),aspectRatio:globalFormat?.value,resolution:quality.value},{signal:abort.signal,audioContext:ac,progress:x=>{meter.value=x;}});
         if(resultUrl)URL.revokeObjectURL(resultUrl);result=out;resultUrl=URL.createObjectURL(out.blob);
         preview.src=resultUrl;preview.hidden=false;download.href=resultUrl;download.download=out.name;download.hidden=false;
-        status.textContent='Ролик готов · '+out.name.split('.').pop().toUpperCase()+' · '+out.meta.width+' × '+out.meta.height+'.';
+        if(coverUrl)URL.revokeObjectURL(coverUrl);
+        coverUrl=out.cover?URL.createObjectURL(out.cover):null;
+        coverDownload.hidden=!coverUrl;
+        if(coverUrl){coverDownload.href=coverUrl;coverDownload.download='velia-cover.png';}else{coverDownload.removeAttribute('href');}
+        status.textContent='Ролик готов · '+out.name.split('.').pop().toUpperCase()+' · '+out.meta.width+' × '+out.meta.height+'.'+(out.name.endsWith('.webm')?' Этот браузер экспортирует WebM; для MP4 попробуй другой браузер.':'');
       }catch(err){status.textContent=err.name==='AbortError'?'Монтаж отменён.':err.message||'Экспорт не завершился.';if(ac&&ac.state!=='closed')await ac.close().catch(()=>{});}
       finally{busy=false;abort=null;sync();}
     });
@@ -347,9 +402,9 @@
     const options=mk('details');options.className='source-box';
     options.append(mk('summary','Настроить вручную'),refreshButton,label('Выбрать сцену',assetSelect),add,label('Переходы',transition),label('Звук исходных видео',sound),label('Громкость музыки',musicVolume),label('Затухание звука',fade),mk('p','До 8 сцен, 2 минут и 160 МБ. Без платных запросов.'));
     const qualityRow=label('Качество экспорта',quality);
-    container.append(head,hint,file,pick,label('Музыкальная дорожка',musicSelect),automatic,status,scenes,options,qualityRow,formatHint,render,cancel,meter,preview,download,save);
-    global.addEventListener('pagehide',()=>{abort?.abort();if(resultUrl)URL.revokeObjectURL(resultUrl);},{once:true});
-    draw();refresh();return {refresh,refreshAssets:refresh,cancel:()=>abort?.abort()};
+    container.append(head,hint,file,pick,label('Музыкальная дорожка',musicSelect),automatic,status,scenes,options,qualityRow,formatHint,render,cancel,meter,preview,download,coverDownload,save);
+    global.addEventListener('pagehide',()=>{abort?.abort();if(resultUrl)URL.revokeObjectURL(resultUrl);if(coverUrl)URL.revokeObjectURL(coverUrl);},{once:true});
+    draw();refresh();return {refresh,refreshAssets:refresh,loadSequence,cancel:()=>abort?.abort()};
   }
-  global.VeliaMediaEditor={mount,plan,normalizeClip,alphaAt,fit,dimensions,mimeChoice,mimeCandidates,outputName,detectOnsets,autoPlan,autoAssets,exportMontage};
+  global.VeliaMediaEditor={mount,plan,normalizeClip,alphaAt,fit,dimensions,mimeChoice,mimeCandidates,outputName,captionLayout,prepareSequence,detectOnsets,autoPlan,autoAssets,exportMontage};
 })(globalThis);

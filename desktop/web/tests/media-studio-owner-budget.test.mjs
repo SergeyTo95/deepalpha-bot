@@ -149,3 +149,27 @@ test('music advanced input validates tempo, instruments and opt-in original lyri
   assert.match(script,/\.\.\.musicAdvancedInput\(\)/);
   assert.match(script,/if\(id==='music-lyrics'\)\$\('music-lyrics-original'\)\.checked=false/);
 });
+
+test('draft mode uses a separate quoted catalog and explicit draft field',()=>{
+ const elements={'video-draft':{checked:true},'video-duration':{value:'5'},'video-resolution':{value:'720p'},'video-fps':{value:'24'},'media-format':{value:'16:9'}};
+ const ctx=vm.createContext({$:id=>elements[id],kind:'video',catalog:{pvideo:{}},activeModel:()=> 'pvideo',videoOptions:[{model:'pvideo',duration:5,resolution:'720p',fps:24,estimate:100000,reserve:200000}],videoDraftOptions:[{model:'pvideo',duration:5,resolution:'720p',fps:24,estimate:25000,reserve:50000}]});
+ const defs=['videoSettings','draftVideo','quote'].map(name=>script.match(new RegExp('^function '+name+'\\(\\).*$','m'))[0]).join('\n');
+ new vm.Script(defs).runInContext(ctx);
+ assert.equal(vm.runInContext('quote().estimate',ctx),25000);
+ elements['video-draft'].checked=false;
+ assert.equal(vm.runInContext('quote().estimate',ctx),100000);
+ assert.match(script,/if\(draftVideo\(\)\)data.draft=true/);
+});
+test('local quality signals are bounded objective observations, not an identity score',()=>{
+ const ctx=vm.createContext({});
+ const start=script.indexOf('function qualityRatio('),end=script.indexOf('function qualityEvent(',start);
+ new vm.Script(script.slice(start,end)).runInContext(ctx);
+ assert.equal(vm.runInContext('qualityRatio(1080,1920,"9:16")',ctx),true);
+ assert.equal(vm.runInContext('qualityRatio(1920,1080,"9:16")',ctx),false);
+ assert.equal(vm.runInContext('qualityRatio(1024,1024,null)',ctx),null);
+ assert.equal(vm.runInContext('qualityDelta(new Uint8Array([0,0,0,255]),new Uint8Array([255,255,255,255]))',ctx),1);
+ assert.equal(vm.runInContext('qualityMotion([0,.001,.002]).nearlyStatic',ctx),true);
+ assert.equal(vm.runInContext('qualityMotion([.1,.6]).largeChanges',ctx),1);
+ assert.match(script,/consent:true/);
+ assert.match(script,/window.confirm\('Отправить референс/);
+});

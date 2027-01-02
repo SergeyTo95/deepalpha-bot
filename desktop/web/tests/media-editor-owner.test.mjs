@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import vm from 'node:vm';
 const script=readFileSync(new URL('../media-editor-owner.js',import.meta.url),'utf8');
-const ctx=vm.createContext({});
+const ctx=vm.createContext({Blob});
 new vm.Script(script).runInContext(ctx);
 const editor=ctx.VeliaMediaEditor;
 test('montage preserves scene order and bounds total duration',()=>{
@@ -61,4 +61,45 @@ test('auto selection follows linked video variants and prefers explicitly import
  assert.equal(Array.from(editor.autoAssets([b,c,a]),x=>x.id).join(','),'stored1,stored2');
  assert.equal(Array.from(editor.autoAssets([b,c,a],[c]),x=>x.id).join(','),'unrelated');
  assert.equal(Array.from(editor.autoAssets([a,c]),x=>x.id).join(','),'unrelated,stored1');
+});
+
+test('portrait captions are resolution proportional and above bottom overlays',()=>{
+  for(const lines of [1,2,4,8]){
+    const hd=editor.captionLayout(720,1280,lines), fhd=editor.captionLayout(1080,1920,lines);
+    for(const [box,w,h] of [[hd,720,1280],[fhd,1080,1920]]){
+      assert.ok(box.y>=0&&box.y+box.h<=h*.65);
+      assert.ok(box.textY+(Math.min(4,lines)-1)*box.lineHeight<box.y+box.h);
+      assert.ok(box.x>0&&box.x+box.w<w);
+    }
+    for(const key of ['font','lineHeight','h','y','textX','textY'])assert.ok(Math.abs(fhd[key]-hd[key]*1.5)<.0001);
+  }
+  const old=editor.captionLayout(1280,720,1);
+  assert.equal(old.font,28);assert.equal(old.y,626);assert.equal(old.h,56);
+});
+
+test('film handoff decodes every asset, preserves order and enforces real duration',async()=>{
+  const entries=[
+    {kind:'video',name:'second',blob:new Blob(['video'],{type:'video/mp4'}),start:1,end:4,caption:'First'},
+    {kind:'image',name:'first',blob:new Blob(['image'],{type:'image/png'}),end:3,caption:'Second'}
+  ];let opens=0,cleaned=0;
+  const open=async()=>{opens++;return {duration:6,cleanup(){cleaned++;}};};
+  const result=await editor.prepareSequence(entries,open);
+  assert.equal(Array.from(result,c=>c.name).join(','),'second,first');
+  assert.equal(editor.plan(result).total,6);assert.equal(opens,2);assert.equal(cleaned,2);
+  assert.equal(result[0].caption,'First');
+  await assert.rejects(editor.prepareSequence([{...entries[0],end:7}],open),/длительность/);
+  await assert.rejects(editor.prepareSequence([{...entries[0],kind:'music'}],open),/Недоступный/);
+  await assert.rejects(editor.prepareSequence(Array(9).fill(entries[0]),open),/8 сцен/);
+  assert.equal(cleaned,3);
+  assert.equal(entries[0].duration,undefined);
+});
+
+test('cover is a separate PNG capture of the first composed frame, before recording',()=>{
+  const draw=script.indexOf('drawFrame(ctx,canvas,records[0],timeline.timeline[0],0)');
+  const cover=script.indexOf('const cover=await firstFrameCover(canvas)');
+  const stream=script.indexOf('videoStream=canvas.captureStream(25)');
+  assert.ok(draw>=0&&draw<cover&&cover<stream);
+  assert.match(script,/coverDownload.download='velia-cover.png'/);
+  assert.match(script,/coverDownload.hidden=!coverUrl/);
+  assert.match(script,/canvas.toBlob.*'image\/png'/);
 });

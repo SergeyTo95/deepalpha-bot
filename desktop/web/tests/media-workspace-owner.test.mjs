@@ -9,12 +9,12 @@ new vm.Script(js).runInContext(context);
 const api=context.VeliaMediaWorkspace;
 const toJSON=x=>JSON.parse(JSON.stringify(x));
 test('private studio keeps generation settings but never source image or API secrets',()=>{
-  const input={request_id:'unique',model:'pvideo',prompt:'A fictional garden',duration:10,resolution:'720p',fps:24,
+  const input={request_id:'unique',model:'pvideo',draft:true,prompt:'A fictional garden',duration:10,resolution:'720p',fps:24,
     source_image:'data:image/png;base64,x',api_key:'secret',scene_audio:true,lyrics:'original text',lyrics_original:true,instruments:['guitar']};
   const result=toJSON(api.metadata(input));
   assert.equal(result.sourceRequired,true);
   assert.equal(result.settings.prompt,input.prompt);
-  assert.equal(result.settings.duration,10);
+  assert.equal(result.settings.duration,10);assert.equal(result.settings.draft,true);
   assert.deepEqual(result.settings.instruments,['guitar']);
   for(const k of ['source_image','api_key','request_id'])assert.equal(k in result.settings,false);
 });
@@ -32,7 +32,7 @@ test('workspace filters compatible media and merges current with saved assets',(
   assert.equal(api.extFor(mp4,'video'),'mp4');assert.equal(api.extFor(mp4,'music'),null);
   assert.equal(api.extFor(new Blob(['fixture'],{type:'video/webm;codecs=vp8'}),'video'),'webm');
 });
-test('main page keeps three creation tabs and five workspace destinations without automatic generation',()=>{
+test('main page keeps three creation tabs and five workspace destinations without unapproved generation',()=>{
   assert.equal((html.match(/role="tab" /g)||[]).length,3);
   for(const pane of ['create','projects','director','montage','mask']){
     assert.match(html,new RegExp('data-studio-pane="'+pane+'"'));
@@ -46,7 +46,10 @@ test('main page keeps three creation tabs and five workspace destinations withou
   const mask=js.slice(js.indexOf('          runEdit:async data=>'),js.indexOf('    }catch(e){display(e.message')) ;
   assert.match(mask,/fetch\('\/web-api\/v1\/media-pilot',\{method:'POST'/);
   assert.equal((mask.match(/fetch\(/g)||[]).length,1);
-  assert.doesNotMatch(js.replace(repaint,'').replace(mask,''),/fetch\(|\.submit\(|requestSubmit\(/);
+  const film=js.slice(js.indexOf('          runFilm:async args=>'),js.indexOf('          onFilmMontage:'));
+  assert.match(film,/VeliaMediaDirector.executeFilm/);assert.match(film,/busy=true/);
+  assert.equal((film.match(/fetch\(/g)||[]).length,2);
+  assert.doesNotMatch(js.replace(repaint,'').replace(mask,'').replace(film,''),/fetch\(|\.submit\(|requestSubmit\(/);
   assert.match(repaint,/fetch\('\/web-api\/v1\/media-pilot\/music-repaint\?digest=/);
   assert.match(repaint,/go.onclick=async/);
   assert.match(repaint,/consent.checked/);
