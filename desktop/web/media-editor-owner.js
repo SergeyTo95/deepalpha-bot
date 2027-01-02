@@ -239,7 +239,7 @@
     if(document.hidden)throw new Error('Открой вкладку монтажа.');
     const sum=clips.reduce((s,c)=>s+c.blob.size,0)+(music?.blob.size||0);
     if(sum>MAX_BYTES)throw new Error('Сумма файлов превышает 640 МБ.');
-    const records=[];let audio,stream,videoStream,dest,recorder,frameId,buffers=[],size=0,recordingResult,master;
+    const records=[];let audio,stream,videoStream,dest,recorder,frameId,buffers=[],size=0,recordingResult,master,completedTimeline=false;
     const cancellation=new AbortController();
     function abort(){cancellation.abort();}signal?.addEventListener('abort',abort,{once:true});
     if(signal?.aborted)abort();
@@ -296,7 +296,7 @@
           const pending=new Promise((resolve,reject)=>{
             attempt.ondataavailable=e=>{if(e.data?.size){size+=e.data.size;if(size>MAX_OUTPUT){abort();return;}buffers.push(e.data);}};
             attempt.onerror=()=>{abort();reject(new Error('Ошибка экспорта браузера.'));};
-            attempt.onstop=()=>resolve(new Blob(buffers,{type:attempt.mimeType||candidate}));
+            attempt.onstop=()=>{if(!completedTimeline){abort();reject(new Error('Браузер остановил запись до конца клипа.'));return;}resolve(new Blob(buffers,{type:attempt.mimeType||candidate}));};
           });
           pending.catch(()=>{});attempt.start(1000);recorder=attempt;recordingResult=pending;break;
         }catch{if(attempt){attempt.ondataavailable=attempt.onerror=attempt.onstop=null;if(attempt.state!=='inactive')attempt.stop();}}
@@ -331,9 +331,18 @@
         if(r.audioGain)r.audioGain.gain.value=0;
         release(r);records[i]=null;preload(i+2);
       }
+      completedTimeline=true;
+      if(recorder.state==='inactive')throw Error('Браузер остановил запись до конца клипа.');
       recorder.stop();let finalizeTimer,blob;try{blob=await Promise.race([recordingResult,new Promise((_,reject)=>{finalizeTimer=setTimeout(()=>reject(new Error('Браузер не завершил запись.')),15000);})]);}finally{clearTimeout(finalizeTimer);}
       if(active.aborted||!blob.size)throw active.aborted?abortError():new Error('Экспорт создал пустой файл.');
-      return {kind:'video',name:outputName(blob.type),blob,cover,meta:{duration:timeline.total,width:dim.width,height:dim.height,format:blob.type,local:true}};
+      let cleanup=null,verifiedDuration=timeline.total;
+      if(blob.type.includes('mp4')){
+        try{
+          const fixed=await global.VeliaMediaRemux.repair(blob,{expected:timeline.total,requireAudio:!!dest,signal:active});
+          blob=fixed.blob;cleanup=fixed.cleanup;verifiedDuration=fixed.duration;
+        }catch(error){error.rawRecording=blob;throw error;}
+      }
+      return {kind:'video',name:outputName(blob.type),blob,cover,cleanup,meta:{duration:verifiedDuration,width:dim.width,height:dim.height,format:blob.type,local:true}};
     }finally{
       if(frameId)cancelAnimationFrame(frameId);
       if(recorder&&recorder.state!=='inactive')recorder.stop();
@@ -355,7 +364,32 @@
     const head=mk('h2','Монтаж'),hint=mk('p','Соедини созданные сцены и свои файлы, добавь музыку и субтитры. Экспорт выполняется на устройстве, без токенов.');
     const assetSelect=select([]),musicSelect=select([]),scenes=mk('div'),status=mk('p'),preview=mk('video'),download=mk('a','Скачать видео'),coverDownload=mk('a','Скачать обложку (PNG)'),meter=mk('progress');
     status.setAttribute('role','status');preview.controls=true;preview.playsInline=true;preview.hidden=true;preview.style.maxWidth='100%';download.hidden=true;coverDownload.hidden=true;meter.max=1;meter.hidden=true;meter.style.width='100%';
-    let assets=[],local=[],clips=[],busy=false,abort=null,resultUrl=null,coverUrl=null,result=null,selectedMusicId='',clipMusicId='',clipMusicAnalysis=null;
+    let assets=[],local=[],clips=[],busy=false,abort=null,resultUrl=null,coverUrl=null,result=null,rawUrl=null,selectedMusicId='',clipMusicId='',clipMusicAnalysis=null;
+    const rawDownload=mk('a','Скачать исходную запись для восстановления (не проверена)');rawDownload.hidden=true;rawDownload.className='download';
+    function clearResult(){
+      if(resultUrl)URL.revokeObjectURL(resultUrl);if(coverUrl)URL.revokeObjectURL(coverUrl);if(rawUrl)URL.revokeObjectURL(rawUrl);if(result?.cleanup){const oldCleanup=result.cleanup;setTimeout(()=>void oldCleanup(),60000);}
+      resultUrl=coverUrl=rawUrl=null;result=null;download.hidden=coverDownload.hidden=rawDownload.hidden=preview.hidden=true;
+      preview.removeAttribute('src');download.removeAttribute('href');coverDownload.removeAttribute('href');rawDownload.removeAttribute('href');
+    }
+    function presentResult(out){
+      result=out;resultUrl=URL.createObjectURL(out.blob);preview.src=resultUrl;preview.hidden=false;download.href=resultUrl;download.download=out.name;download.hidden=false;
+      coverUrl=out.cover?URL.createObjectURL(out.cover):null;coverDownload.hidden=!coverUrl;
+      if(coverUrl){coverDownload.href=coverUrl;coverDownload.download='velia-cover.png';}
+      status.textContent='Ролик готов · '+out.name.split('.').pop().toUpperCase()+' · '+out.meta.duration.toFixed(1)+' сек · '+(out.blob.size/1024/1024).toFixed(1)+' МБ.'+
+        (out.meta.width?' '+out.meta.width+' × '+out.meta.height+'.':'')+(out.name.endsWith('.webm')?' Этот браузер экспортирует WebM; для MP4 попробуй другой браузер.':'');
+    }
+    const repairInput=input('file','');repairInput.accept='video/mp4,.mp4';repairInput.hidden=true;
+    const repairButton=btn('Исправить скачанный MP4',()=>repairInput.click());repairButton.className='chip';repairButton.hidden=!global.VeliaMediaRemux;
+    repairInput.addEventListener('change',async()=>{
+      const f=repairInput.files?.[0];repairInput.value='';if(busy||!f)return;
+      clearResult();busy=true;abort=new AbortController();sync();meter.value=0;
+      status.textContent='Исправляю MP4 на устройстве, без перекодирования и загрузки на сервер…';
+      try{
+        const fixed=await global.VeliaMediaRemux.repair(f,{signal:abort.signal,progress:v=>{meter.value=v;}});
+        presentResult({kind:'video',name:'velia-repaired.mp4',blob:fixed.blob,cleanup:fixed.cleanup,meta:{duration:fixed.duration,format:'video/mp4',local:true}});
+      }catch(err){status.textContent=err.name==='AbortError'?'Обработка отменена.':err.message||'Не удалось исправить MP4.';}
+      finally{busy=false;abort=null;sync();}
+    });
     const file=input('file','');file.accept='image/jpeg,image/png,image/webp,video/mp4,video/webm,audio/mpeg,audio/wav,audio/mp4,audio/ogg,audio/webm';file.multiple=true;
     const quality=select([['720p','HD · 720p'],['1080p','Full HD · 1080p']]);
     const formatHint=mk('small');
@@ -468,22 +502,20 @@
         plan(clips,{transition:transition.value});
         // Resume during the initiating click; browsers can deny later autoplay.
         const AC=global.AudioContext||global.webkitAudioContext;if(AC){ac=new AC();ac.resume().catch(()=>{});}
-        busy=true;abort=new AbortController();sync();meter.value=0;status.textContent='Запись в реальном времени. Не закрывай вкладку.';
+        clearResult();busy=true;abort=new AbortController();sync();meter.value=0;status.textContent='Запись в реальном времени. Не закрывай вкладку.';
         const music=assets.find(a=>String(a.id)===selectedMusicId);
         if(clipMusicAnalysis?.full&&selectedMusicId===clipMusicId&&Math.abs(plan(clips).total-clipMusicAnalysis.length)>.1)throw Error("Для полного клипа длительность сцен должна совпадать с треком. Нажми «Автомонтаж».");
-        const out=await exportMontage(clips,music,{transition:transition.value,videoVolume:Number(sound.value)/100,musicVolume:Number(musicVolume.value)/100,musicLoop:!clipMusicId||selectedMusicId!==clipMusicId,musicStart:clipMusicId&&selectedMusicId===clipMusicId?clipMusicAnalysis?.start||0:0,fade:Number(fade.value),aspectRatio:globalFormat?.value,resolution:quality.value},{signal:abort.signal,audioContext:ac,progress:x=>{meter.value=x;}});
-        if(resultUrl)URL.revokeObjectURL(resultUrl);result=out;resultUrl=URL.createObjectURL(out.blob);
-        preview.src=resultUrl;preview.hidden=false;download.href=resultUrl;download.download=out.name;download.hidden=false;
-        if(coverUrl)URL.revokeObjectURL(coverUrl);
-        coverUrl=out.cover?URL.createObjectURL(out.cover):null;
-        coverDownload.hidden=!coverUrl;
-        if(coverUrl){coverDownload.href=coverUrl;coverDownload.download='velia-cover.png';}else{coverDownload.removeAttribute('href');}
-        status.textContent='Ролик готов · '+out.name.split('.').pop().toUpperCase()+' · '+out.meta.width+' × '+out.meta.height+'.'+(out.name.endsWith('.webm')?' Этот браузер экспортирует WebM; для MP4 попробуй другой браузер.':'');
-      }catch(err){status.textContent=err.name==='AbortError'?'Монтаж отменён.':err.message||'Экспорт не завершился.';if(ac&&ac.state!=='closed')await ac.close().catch(()=>{});}
+        const out=await exportMontage(clips,music,{transition:transition.value,videoVolume:Number(sound.value)/100,musicVolume:Number(musicVolume.value)/100,musicLoop:!clipMusicId||selectedMusicId!==clipMusicId,musicStart:clipMusicId&&selectedMusicId===clipMusicId?clipMusicAnalysis?.start||0:0,fade:Number(fade.value),aspectRatio:globalFormat?.value,resolution:quality.value},{signal:abort.signal,audioContext:ac,progress:x=>{meter.value=x;if(x>=.999)status.textContent='Проверяю итоговый файл и завершаю упаковку…';}});
+        presentResult(out);
+      }catch(err){
+        status.textContent=err.name==='AbortError'?'Монтаж отменён.':err.message||'Экспорт не завершился.';
+        if(err.rawRecording instanceof Blob&&err.rawRecording.size){rawUrl=URL.createObjectURL(err.rawRecording);rawDownload.href=rawUrl;rawDownload.download='velia-unverified-recording.mp4';rawDownload.hidden=false;}
+        if(ac&&ac.state!=='closed')await ac.close().catch(()=>{});
+      }
       finally{busy=false;abort=null;sync();}
     });
-    const save=btn('Сохранить в проект',async()=>{if(!result||busy||!saveResult)return;try{await saveResult(result);status.textContent='Ролик сохранён в проект.';}catch(err){status.textContent=err.message||'Не удалось сохранить. Скачай ролик.';}});
-    function sync(){for(const el of [file,pick,assetSelect,musicSelect,transition,sound,musicVolume,fade,quality,refreshButton,automatic,render,add,save])el.disabled=busy;for(const el of scenes.querySelectorAll('button,input'))el.disabled=busy;add.disabled=busy||clips.length>=MAX_CLIPS;render.hidden=!clips.length;render.disabled=busy||!clips.length;automatic.disabled=busy||!clips.length&&!assets.some(a=>a.kind==='image'||a.kind==='video');save.hidden=!result||!saveResult||result.blob.size>48*1024*1024;cancel.hidden=!abort;meter.hidden=!abort;}
+    const save=btn('Сохранить в проект',async()=>{if(!result||busy||!saveResult)return;try{const {cleanup,...asset}=result;if(cleanup)asset.blob=new Blob([await asset.blob.arrayBuffer()],{type:asset.blob.type});await saveResult(asset);status.textContent='Ролик сохранён в проект.';}catch(err){status.textContent=err.message||'Не удалось сохранить. Скачай ролик.';}});
+    function sync(){for(const el of [file,pick,repairInput,repairButton,assetSelect,musicSelect,transition,sound,musicVolume,fade,quality,refreshButton,automatic,render,add,save])el.disabled=busy;for(const el of scenes.querySelectorAll('button,input'))el.disabled=busy;add.disabled=busy||clips.length>=MAX_CLIPS;render.hidden=!clips.length;render.disabled=busy||!clips.length;automatic.disabled=busy||!clips.length&&!assets.some(a=>a.kind==='image'||a.kind==='video');save.hidden=!result||!saveResult||result.blob.size>48*1024*1024;cancel.hidden=!abort;meter.hidden=!abort;}
     function draw(){
       scenes.replaceChildren();
       clips.forEach((c,i)=>{
@@ -506,8 +538,8 @@
     const options=mk('details');options.className='source-box';
     options.append(mk('summary','Настроить вручную'),refreshButton,label('Выбрать сцену',assetSelect),add,label('Переходы',transition),label('Звук исходных видео',sound),label('Громкость музыки',musicVolume),label('Затухание звука',fade),mk('p','До 35 сцен, 5 минут и 640 МБ. Без платных запросов.'));
     const qualityRow=label('Качество экспорта',quality);
-    container.append(head,hint,file,pick,label('Музыкальная дорожка',musicSelect),automatic,status,scenes,options,qualityRow,formatHint,render,cancel,meter,preview,download,coverDownload,save);
-    global.addEventListener('pagehide',()=>{abort?.abort();if(resultUrl)URL.revokeObjectURL(resultUrl);if(coverUrl)URL.revokeObjectURL(coverUrl);},{once:true});
+    container.append(head,hint,repairInput,repairButton,file,pick,label('Музыкальная дорожка',musicSelect),automatic,status,scenes,options,qualityRow,formatHint,render,cancel,meter,preview,download,coverDownload,rawDownload,save);
+    global.addEventListener('pagehide',()=>{abort?.abort();for(const url of [resultUrl,coverUrl,rawUrl])if(url)URL.revokeObjectURL(url);},{once:true});
     draw();refresh();return {refresh,refreshAssets:refresh,loadSequence,cancel:()=>abort?.abort()};
   }
   global.VeliaMediaEditor={mount,plan,normalizeClip,alphaAt,fit,dimensions,mimeChoice,mimeCandidates,outputName,captionLayout,prepareSequence,detectOnsets,analyzeMusic,chapterLayout,musicClipPlan,autoPlan,autoAssets,exportMontage};

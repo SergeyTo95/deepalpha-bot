@@ -1261,7 +1261,7 @@ class DeepInfraPilot:
             raise exc
 
 
-STUDIO_SCRIPTS = frozenset(("media-projects-owner.js", "media-director-owner.js", "media-editor-owner.js", "media-mask-owner.js", "media-workspace-owner.js"))
+STUDIO_SCRIPTS = frozenset(("media-projects-owner.js", "media-director-owner.js", "media-editor-owner.js", "media-remux-vendor.js", "media-remux-owner.js", "media-mask-owner.js", "media-workspace-owner.js"))
 
 
 def page(nonce, namespace=""):
