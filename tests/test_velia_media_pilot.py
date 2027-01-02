@@ -1074,3 +1074,122 @@ def test_music_repaint_provider_multipart_binary():
               "instrumental":True,"reserve":120000,"repaint":True,"input_audio":raw,"start":5,"end":20}
         assert await DeepInfraPilot(Client(),"fixture").generate_studio(spec)==(out,"audio/mpeg",60000)
     asyncio.run(run())
+
+
+def test_image_reference_and_transparency_owner_route(tmp_path):
+    import json
+    from uuid import uuid4
+    from PIL import Image
+    from io import BytesIO
+    from desktop.media_pilot import studio_spec
+    def rgba_fixture():
+        im=Image.new('RGBA',(256,256),(120,90,10,255))
+        im.putpixel((0,0),(1,2,3,0))
+        out=BytesIO();im.save(out,format='PNG')
+        return 'data:image/png;base64,'+base64.b64encode(out.getvalue()).decode()
+    class Response:
+        status=200;content_length=None
+        def __init__(self,payload): self.payload=payload;self.content=self
+        async def __aenter__(self):return self
+        async def __aexit__(self,*_):pass
+        async def iter_chunked(self,_):yield self.payload
+    class Client:
+        def __init__(self):self.calls=[]
+        def post(self,url,**kw):
+            self.calls.append((url,kw))
+            return Response(json.dumps({'images':[rgba_fixture()],'nsfw_content_detected':[False],'inference_status':{'cost':0.008}}).encode())
+    async def run():
+        async def owner(r):return SimpleNamespace(user_id=1,owner_console=True) if r.headers.get('Owner')=='yes' else None
+        fake=Client();app=web.Application()
+        setup_media_pilot(app,db=db(tmp_path),owner_session=owner,same_origin=lambda r:r.headers.get('Origin')=='https://velia.test',provider=DeepInfraPilot(fake,'fixture'))
+        headers={'Owner':'yes','Origin':'https://velia.test'}
+        data={'request_id':str(uuid4()),'model':'pimage','prompt':'Combine these references in a new scene', 'reference_images':[rgba_fixture()]+[source_fixture()]*9,'transparent_background':True}
+        async with TestClient(TestServer(app)) as client:
+            assert (await client.post(PATH,json=data)).status==404
+            for patch in ({'reference_images':[]},{'reference_images':[source_fixture()]*11},{'reference_images':['https://example.com/secret.png']},{'reference_images':[source_fixture(),None]},{'reference_images':[source_fixture()]*9+['x'*5_600_000]},{'transparent_background':1},{'model':'ming'}):
+                with pytest.raises(PilotError):studio_spec({**data,**patch})
+            assert (await client.post(PATH,json={**data,'reference_images':['https://example.com/file.png']},headers=headers)).status==400
+            meta=await (await client.get(PATH,headers=headers)).json()
+            assert meta['reserved']==0 and not fake.calls
+            assert meta['image_reference_option']['max_references']==10
+            assert meta['image_reference_option']['estimate']==8000
+            response=await client.post(PATH,json=data,headers=headers)
+            assert response.status==200 and response.content_type=='image/png'
+            with Image.open(BytesIO(await response.read())) as im:assert im.getpixel((0,0))==(1,2,3,0)
+            url,call=fake.calls[0]
+            assert url.endswith('/v1/inference/PrunaAI/p-image-2')
+            payload=call['json']
+            assert payload['background']=='transparent' and payload['megapixels']==1 and payload['aspect_ratio']=='1:1' and payload['mode']=='quality'
+            assert payload['output_format']=='png' and payload['enable_safety_filter'] and payload['enable_copyright_filter']
+            assert len(payload['images'])==10
+            raw,_=image_data(payload['images'][0]);assert Image.open(BytesIO(raw)).getpixel((0,0))==(1,2,3,0)
+            raw,_=image_data(payload['images'][1]);assert b'private metadata' not in raw
+            assert (await client.post(PATH,json=data,headers=headers)).status==409
+            status=await (await client.get(PATH,headers=headers)).json()
+            assert status['reserved']==30000 and status['jobs'][0]['actual']==8000 and len(fake.calls)==1
+            assert 'reference_images' not in str(status)
+    asyncio.run(run())
+
+
+def test_video_aspect_explicit_route_and_provider_payload():
+    import json
+    from uuid import uuid4
+    from desktop.media_pilot import studio_spec
+    class Response:
+        status=200;content_length=None
+        def __init__(self,body):self.body=body;self.content=self
+        async def __aenter__(self):return self
+        async def __aexit__(self,*_):pass
+        async def iter_chunked(self,_):yield self.body
+    class Client:
+        def __init__(self):self.calls=[]
+        def post(self,url,**kw):
+            self.calls.append(kw['json'])
+            return Response(json.dumps({'video_url':'https://api.pruna.ai/v1/predictions/delivery/test/output.mp4','inference_status':{'cost':0.1}}).encode())
+        def get(self,url,**kw):return Response(b'\x00\x00\x00\x18ftypisomfixture')
+    async def run():
+        base={'request_id':str(uuid4()),'model':'pvideo','prompt':'Continue motion from the last frame','aspect_ratio':'9:16'}
+        fake=Client();p=DeepInfraPilot(fake,'fixture')
+        await p.generate_studio(studio_spec(base))
+        assert fake.calls[-1]['aspect_ratio']=='9:16' and fake.calls[-1]['duration']==5
+        await p.generate_studio(studio_spec({**base,'source_image':mask_fixture((288,512))}))
+        assert 'aspect_ratio' not in fake.calls[-1] and 'image' in fake.calls[-1]
+        assert studio_spec({**base,'aspect_ratio':'16:9','source_image':mask_fixture((512,288))})['estimate']==100000
+        for update in ({'aspect_ratio':'1:1'},{'aspect_ratio':[]},{'model':'fastwan'},{'source_image':mask_fixture((512,288))}):
+            with pytest.raises(PilotError):studio_spec({**base,**update})
+        with pytest.raises(PilotError,match='invalid_source_aspect_ratio'):studio_spec({**base,'source_image':source_fixture()})
+    asyncio.run(run())
+
+
+def test_native_transparency_missing_fails_closed():
+    from desktop.media_pilot import validate_native_image
+    raw,mime=image_data(mask_fixture())
+    with pytest.raises(PilotError,match='invalid_image_result'):validate_native_image(raw,mime,True)
+    assert validate_native_image(raw,mime,False).startswith(b'\x89PNG')
+
+
+@pytest.mark.parametrize('aspect_ratio,size',[('1:1',(512,512)),('9:16',(576,1024)),('16:9',(1024,576))])
+def test_pimage_explicit_aspect_native_provider(aspect_ratio,size):
+    import json
+    from uuid import uuid4
+    from desktop.media_pilot import studio_spec,validate_native_image
+    class Response:
+        status=200;content_length=None
+        def __init__(self,body):self.body=body;self.content=self
+        async def __aenter__(self):return self
+        async def __aexit__(self,*_):pass
+        async def iter_chunked(self,_):yield self.body
+    class Client:
+        def post(self,url,**kw):
+            assert url.endswith('/v1/inference/PrunaAI/p-image-2')
+            p=kw['json'];assert p['aspect_ratio']==aspect_ratio and p['megapixels']==1
+            return Response(json.dumps({'images':[mask_fixture(size)],'nsfw_content_detected':[False],'inference_status':{'cost':.008}}).encode())
+    payload={'request_id':str(uuid4()),'model':'pimage','prompt':'Create a first frame','aspect_ratio':aspect_ratio}
+    spec=studio_spec(payload)
+    assert spec['estimate']==8000 and spec['reserve']==30000
+    raw,mime,cost=asyncio.run(DeepInfraPilot(Client(),'fixture').generate_studio(spec))
+    assert mime=='image/png' and cost==8000
+    wrong=mask_fixture((512,512) if aspect_ratio!='1:1' else (576,1024))
+    with pytest.raises(PilotError,match='invalid_image_result'):validate_native_image(image_data(wrong)[0],'image/png',False,aspect_ratio)
+    for patch in ({'aspect_ratio':'4:3'},{'aspect_ratio':None},{'model':'ming'}):
+        with pytest.raises(PilotError):studio_spec({**payload,**patch})

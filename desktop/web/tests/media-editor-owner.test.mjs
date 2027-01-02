@@ -28,7 +28,9 @@ test('actual scene edge fade and framing',()=>{
   assert.equal(f.h,720);assert.equal(f.x,(1280-f.w)/2);
 });
 test('export MIME is accurate, no unsupported format fallback claim',()=>{
-  assert.equal(editor.mimeChoice({isTypeSupported:x=>x==='video/mp4'}),'video/mp4');
+  assert.equal(editor.mimeChoice({isTypeSupported:()=>true}),'video/mp4;codecs=avc1.420028,mp4a.40.2');
+  assert.equal(editor.mimeChoice({isTypeSupported:x=>x==='video/mp4'}),'');
+  assert.equal(editor.mimeChoice({isTypeSupported:x=>x==='video/webm;codecs=vp8,opus'}),'video/webm;codecs=vp8,opus');
   assert.equal(editor.mimeChoice({isTypeSupported:()=>false}),'');
   assert.match(editor.outputName('video/mp4'),/mp4$/);
   assert.match(editor.outputName('video/webm;codecs=vp8'),/webm$/);
@@ -38,4 +40,25 @@ test('editor invokes browser local recorder and audio mix rather than inference'
   assert.match(script,/createMediaStreamDestination\(\)/);
   assert.match(script,/new MediaRecorder\(/);
   assert.doesNotMatch(script,/fetch\(|XMLHttpRequest|https?:\/\//);
+});
+
+test('portrait and landscape exports preserve selected HD or Full HD dimensions',()=>{
+  for(const [aspectRatio,resolution,w,h] of [['9:16','1080p',1080,1920],['9:16','720p',720,1280],['16:9','1080p',1920,1080],['16:9','720p',1280,720]]){
+    const d=editor.dimensions({aspectRatio,resolution});assert.equal(d.width,w);assert.equal(d.height,h);
+  }
+});
+test('auto montage uses local onset data and trims near cuts without changing captions/order',()=>{
+  const rate=4000,samples=new Float32Array(rate*4);
+  for(const time of [.5,1,1.5,2,2.5,3])samples.fill(.8,time*rate,time*rate+100);
+  const beats=editor.detectOnsets(samples,rate);assert.ok(beats.length>=5);
+  const a=editor.autoPlan([{duration:3,start:0,end:1.9,caption:'one'},{duration:3,start:0,end:1.2,caption:'two'}],beats,4);
+  assert.equal(a.matched,1);assert.ok(Math.abs(a.clips[0].end-2)<.1);assert.equal(a.clips[1].caption,'two');assert.equal(a.clips[1].end,1.2);
+  assert.equal(editor.autoPlan([{duration:3}],[],0).matched,0);
+});
+
+test('auto selection follows linked video variants and prefers explicitly imported clips',()=>{
+ const a={id:'stored1',kind:'video',created:2,meta:{assetId:'origin'}},b={id:'stored2',kind:'video',created:3,meta:{assetId:'child',variantOf:'origin'}},c={id:'unrelated',kind:'image',created:1};
+ assert.equal(Array.from(editor.autoAssets([b,c,a]),x=>x.id).join(','),'stored1,stored2');
+ assert.equal(Array.from(editor.autoAssets([b,c,a],[c]),x=>x.id).join(','),'unrelated');
+ assert.equal(Array.from(editor.autoAssets([a,c]),x=>x.id).join(','),'unrelated,stored1');
 });

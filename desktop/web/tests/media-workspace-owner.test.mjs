@@ -18,6 +18,12 @@ test('private studio keeps generation settings but never source image or API sec
   assert.deepEqual(result.settings.instruments,['guitar']);
   for(const k of ['source_image','api_key','request_id'])assert.equal(k in result.settings,false);
 });
+test('reference metadata records only reupload need and transparent setting, never uploaded references',()=>{
+  const data=toJSON(api.metadata({model:'pimage',reference_images:['data:image/webp;base64,SECRET'],transparent_background:true,aspect_ratio:'9:16'}));
+  assert.equal(data.sourceRequired,true);assert.equal(data.settings.transparent_background,true);assert.equal(data.settings.aspect_ratio,'9:16');
+  assert.equal(data.settings.reference_images,undefined);
+  assert.doesNotMatch(JSON.stringify(data),/SECRET/);
+});
 test('workspace filters compatible media and merges current with saved assets',()=>{
   const jpg=new Blob(['fixture'],{type:'image/jpeg'}),mp4=new Blob(['fixture'],{type:'video/mp4'});
   const assets=api.mergeAssets([{id:'a',kind:'image',name:'now',blob:jpg}],
@@ -34,7 +40,7 @@ test('main page keeps three creation tabs and five workspace destinations withou
   }
   for(const module of ['projects','director','editor','mask','workspace'])
     assert.match(html,new RegExp('/assets/media-'+module+'-owner\\.js" defer'));
-  assert.match(html,/meta:globalThis\.VeliaMediaWorkspace\?\.metadata\(data\)/);
+  assert.match(html,/\.\.\.\(globalThis\.VeliaMediaWorkspace\?\.metadata\(data\)/);
   assert.match(js,/lastFrame\(r.blob\)/);
   const repaint=js.slice(js.indexOf('    async function openRepaint('),js.indexOf('    const originalRender='));
   const mask=js.slice(js.indexOf('          runEdit:async data=>'),js.indexOf('    }catch(e){display(e.message')) ;

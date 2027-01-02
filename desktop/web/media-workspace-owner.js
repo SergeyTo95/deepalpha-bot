@@ -5,7 +5,7 @@
   const mimeToExt = {'image/png':'png','image/jpeg':'jpg','image/webp':'webp','video/mp4':'mp4','video/webm':'webm','audio/mpeg':'mp3','audio/mp3':'mp3','audio/wav':'wav','audio/webm':'webm','audio/mp4':'m4a','audio/ogg':'ogg'};
   // No secrets, transport payloads or base64 source images in project history.
   function metadata(data) {
-    const fields = ['model','prompt','genre','mood','theme','duration','instrumental','description','language','arrangement','structure','ending','resolution','fps','scene_audio','bpm','tempo','vocal','vocal_character','instruments','lyrics','lyrics_mode','original_lyrics','lyrics_original','lyrics_own','lyrics_confirmed'];
+    const fields = ['model','prompt','genre','mood','theme','duration','aspect_ratio','transparent_background','instrumental','description','language','arrangement','structure','ending','resolution','fps','scene_audio','bpm','tempo','vocal','vocal_character','instruments','lyrics','lyrics_mode','original_lyrics','lyrics_original','lyrics_own','lyrics_confirmed'];
     const settings={};
     for (const k of fields) {
       const v=data[k];
@@ -13,7 +13,7 @@
       else if (typeof v==='boolean' || (typeof v==='number' && Number.isFinite(v))) settings[k]=v;
       else if(Array.isArray(v) && v.length<=12 && v.every(x=>typeof x==='string' && x.length<=64)) settings[k]=v.slice();
     }
-    return {settings,sourceRequired:typeof data.source_image==='string',createdAt:Date.now()};
+    return {settings,sourceRequired:typeof data.source_image==='string'||Array.isArray(data.reference_images)&&data.reference_images.length>0,createdAt:Date.now()};
   }
   function extFor(blob, kind) {
     const mime=typeof blob?.type==='string'?blob.type.split(';')[0].toLowerCase():'';
@@ -68,7 +68,7 @@
     const buttons=Array.from(document.querySelectorAll('[data-studio-pane]'));
     const open=(pane)=>{
       if(!['create','projects','director','montage','mask'].includes(pane))return;
-      active=pane;
+      active=pane;showStudioFormat(pane==='create'?kind:pane);
       for(const id of ['create','projects','director','montage','mask'])document.getElementById('studio-pane-'+id).hidden=id!==pane;
       for(const button of buttons)button.setAttribute('aria-pressed',String(button.dataset.studioPane===pane));
       if(pane==='montage')Promise.resolve(editorApi?.refreshAssets?.()).catch(e=>display(e.message,true));
@@ -79,7 +79,7 @@
       if(!r?.blob||!extFor(r.blob,k))return null;
       return {id:r.id,kind:k,name:r.name||'VELIA '+({image:'картинка',video:'видео',music:'музыка'})[k],blob:r.blob,meta:r.meta||{}};
     }
-    const getAssets=async()=>{let saved=[];try{if(projectApi)saved=await projectApi.getAssets();}catch(e){display(e.message,true);}return mergeAssets(Object.entries(results).map(([k,r])=>assetOf(k,r)).filter(Boolean),saved);};
+    const getAssets=async()=>{let saved=[];try{if(projectApi)saved=await projectApi.getAssets();}catch(e){display(e.message,true);}return mergeAssets(Object.entries(results).flatMap(([k,r])=>[...priorResults[k],r].map(v=>assetOf(k,v))).filter(Boolean),saved);};
     const changed=()=>{if(active==='montage')Promise.resolve(editorApi?.refreshAssets?.()).catch(e=>display(e.message,true));if(active==='mask')Promise.resolve(maskApi?.refreshAssets?.()).catch(e=>display(e.message,true));};
     const saveResult=async (asset)=>{
       if(!projectApi)throw Error('Локальные проекты пока недоступны; можно скачать файл.');
@@ -137,15 +137,17 @@
       } else {
         if(typeof data.prompt==='string')$('prompt').value=data.prompt;
         if(validChoice($('model'),data.model))choices[asset.kind]=data.model;
+        if(asset.kind==='image'){clearReferences();$('transparent-image').checked=data.transparent_background===true;if(['1:1','16:9','9:16'].includes(data.aspect_ratio)){formatPreference=data.aspect_ratio;showStudioFormat('image')}}
         if(asset.kind==='video') {
+          if(['16:9','9:16'].includes(data.aspect_ratio)){formatPreference=data.aspect_ratio;showStudioFormat('video')}
           if(source)removeSource();
           for(const key of ['duration','resolution','fps'])setChoice($('video-'+key),data[key]);
           $('scene-audio').checked=data.scene_audio===true;
         }
         $('model').value=activeModel();
       }
-      const old=results[asset.kind];if(old?.url)URL.revokeObjectURL(old.url);
-      results[asset.kind]={id:asset.id,url:URL.createObjectURL(asset.blob),ext:extFor(asset.blob,asset.kind),blob:asset.blob,name:asset.name,meta:asset.meta||{},sceneAudio:data.scene_audio===true || asset.meta?.local===true,videoSettings:asset.kind==='video'&&data.duration&&data.resolution&&data.fps?{duration:data.duration,resolution:data.resolution,fps:data.fps}:null};
+      const old=results[asset.kind];if(old?.url)retainPrevious(asset.kind,old);
+      results[asset.kind]={id:asset.id,url:URL.createObjectURL(asset.blob),ext:extFor(asset.blob,asset.kind),blob:asset.blob,name:asset.name,meta:asset.meta||{},sceneAudio:data.scene_audio===true || asset.meta?.local===true,videoSettings:asset.kind==='video'&&data.duration&&data.resolution&&data.fps?{duration:data.duration,resolution:data.resolution,fps:data.fps,aspect_ratio:data.aspect_ratio}:null};
       sync();renderPreview();
       display(asset.meta?.local?'Локальный монтаж открыт. Его можно скачать или снова использовать в монтаже.':asset.meta?.sourceRequired?'Результат открыт. Для повторной генерации из изображения добавь исходную картинку вручную.':'Сохранённый вариант открыт. Повторная генерация только вручную.');
     }
@@ -157,8 +159,9 @@
         open('create');switchMode('video');
         if(source)removeSource();
         await selectSource(image,'Последний кадр ролика',true);
+        videoParent=r.meta?.assetId||r.id;
         $('prompt').value='Продолжи изображённую сцену естественным движением. Сохрани внешний вид персонажей, окружение, свет и композицию. Плавно развивай действие, без резких скачков.';
-        sync();display('Последний кадр загружен. Продолжение будет создано только после нажатия «Создать видео».');
+        sync();display('Последний кадр загружен. Напиши, что произойдёт дальше. После подтверждения создастся новая сцена, а предыдущая останется в версиях; точное совпадение персонажей зависит от модели.');
       }finally{sourceLoading=false;sync();}
     }
     let repaintUrl=null;
@@ -208,6 +211,11 @@
         finally{busy=false;for(const el of [from,to,desired,consent])el.disabled=false;try{await refresh();}catch(e){available=false;sync();}check();}
       };
     }
+    function sceneSequence(r){
+      const history=new Map(priorResults.video.map(v=>[v.meta?.assetId||v.id,v]));const seq=[r],seen=new Set([r.meta?.assetId||r.id]);let parent=r.meta?.variantOf;
+      while(parent&&history.has(parent)&&!seen.has(parent)&&seq.length<8){const v=history.get(parent);seq.unshift(v);seen.add(parent);parent=v.meta?.variantOf;}
+      return seq;
+    }
     const originalRender=renderPreview;
     renderPreview=function(){
       originalRender();
@@ -220,8 +228,9 @@
         };actions.append(el);
       };
       button('Сохранить в проект',async()=>{await saveResult(asset);display('Результат сохранён локально в выбранном проекте.');});
-      if(kind==='video')button('Продолжить сцену',()=>continueVideo(r));
+      if(kind==='video'){button('Продолжить сцену',()=>continueVideo(r));if(sceneSequence(r).length>1)button('Сохранить сцены в проект',async()=>{const chain=sceneSequence(r);if(!window.confirm('Сохранить '+chain.length+' связанных сцен в выбранный проект?'))return;for(const v of chain)await saveResult(assetOf('video',v));display('Сцены сохранены локально. Можно добавить их в монтаж.');});}
       if(kind==='music'&&r.ext==='mp3')button('Изменить фрагмент',()=>openRepaint(r));
+      if(kind==='image')button('Изменить по описанию',async()=>{await beginImageEdit(r);$('editor').scrollIntoView({block:'nearest'});});
       if(kind==='image')button('Редактировать область',async()=>{if(!maskApi)throw Error('Редактор недоступен.');open('mask');await maskApi.openAsset(asset);});
       button('В монтаж',async()=>{open('montage');await editorApi?.refreshAssets?.();});
     };

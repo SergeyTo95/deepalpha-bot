@@ -75,3 +75,21 @@ test('explicit storyboard saves replace one scoped plan and rename preserves it'
   assert.equal(g.state.projects.length,1);
   assert.equal(g.state.projects[0].plan.title,'Other plan');
 });
+
+test('multi-reference and continuation settings retain format without saving inline source pixels',()=>{
+  const data='data:image/jpeg;base64,ZmFrZQ==';
+  const m=cleanMeta({settings:{aspect_ratio:'9:16',reference_count:10,sourceRequired:true,
+    reference_images:[data],mask_image:data,sourceImage:data,input_audio:'data:audio/mpeg;base64,ZmFrZQ==',
+    unrelated:[data,'ok'],nested:{style_image:data}}});
+  assert.equal(m.settings.aspect_ratio,'9:16');
+  assert.equal(m.settings.reference_count,10);
+  assert.equal(m.settings.sourceRequired,true);
+  assert.equal(m.settings.reference_images,undefined);
+  assert.equal(m.settings.mask_image,undefined);
+  assert.equal(m.settings.sourceImage,undefined);
+  assert.equal(m.settings.input_audio,undefined);
+  assert.equal(m.settings.unrelated[0],null);
+  assert.equal(m.settings.unrelated[1],'ok');
+  assert.equal(m.settings.nested.style_image,undefined);
+  assert.ok(!JSON.stringify(m).includes('base64'));
+});

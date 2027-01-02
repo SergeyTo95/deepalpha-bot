@@ -36,9 +36,53 @@
     const scale=Math.min(cw/w,ch/h);
     return {x:(cw-w*scale)/2,y:(ch-h*scale)/2,w:w*scale,h:h*scale};
   }
-  function mimeChoice(M){
-    if(!M||typeof M.isTypeSupported!=='function')return '';
-    return ['video/webm;codecs=vp8,opus','video/webm','video/mp4'].find(x=>M.isTypeSupported(x))||'';
+  function dimensions(opts={}){
+    const full=opts.resolution==='1080p',portrait=opts.aspectRatio==='9:16';
+    return {width:portrait?(full?1080:720):(full?1920:1280),height:portrait?(full?1920:1280):(full?1080:720)};
+  }
+  function mimeCandidates(M,audio=true){
+    if(!M||typeof M.isTypeSupported!=='function')return [];
+    const types=audio?['video/mp4;codecs=avc1.420028,mp4a.40.2','video/mp4;codecs=avc1,mp4a.40.2','video/webm;codecs=vp8,opus','video/webm;codecs=vp9,opus','video/webm']:['video/mp4;codecs=avc1.420028','video/mp4;codecs=avc1','video/webm;codecs=vp8','video/webm;codecs=vp9','video/webm'];
+    return types.filter(x=>M.isTypeSupported(x));
+  }
+  function mimeChoice(M,audio=true){return mimeCandidates(M,audio)[0]||'';}
+  // Analyze transient energy offline; this is approximate onset alignment,
+  // not tempo metadata nor a music generation service.
+  function detectOnsets(samples,rate){
+    if(!samples?.length||!(rate>0))return [];
+    const window=Math.max(1,Math.round(rate*.025)),energies=[],maxSamples=Math.min(samples.length,rate*MAX_DURATION);
+    for(let i=0;i<maxSamples;i+=window){let sum=0,n=0;for(let j=i;j<Math.min(i+window,maxSamples);j+=4){sum+=samples[j]*samples[j];n++;}energies.push(Math.sqrt(sum/Math.max(n,1)));}
+    let average=0,prev=0,last=-1;const beats=[];
+    energies.forEach((energy,i)=>{const t=i*window/rate;if(i>1&&energy>Math.max(.012,average*1.9,prev*1.5)&&t-last>=.22){beats.push(t);last=t;}average=.92*average+.08*energy;prev=energy;});
+    return beats;
+  }
+  function autoAssets(assets,imports=[],preferred=''){
+    const isVisual=a=>a.kind==='image'||a.kind==='video';
+    const created=a=>number(a.created??a.meta?.createdAt??a.createdAt,0);
+    const candidates=(imports.some(isVisual)?imports.filter(isVisual):assets.filter(a=>isVisual(a)&&!a.meta?.local)).slice().sort((a,b)=>created(a)-created(b));
+    if(imports.some(isVisual))return candidates.slice(0,MAX_CLIPS);
+    const id=a=>String(a.meta?.assetId||a.id),indexed=new Map(candidates.map(a=>[id(a),a]));
+    const chain=leaf=>{const found=[],seen=new Set();let a=leaf;while(a?.kind==='video'&&!seen.has(id(a))){seen.add(id(a));found.unshift(a);a=indexed.get(String(a.meta?.variantOf||''));}return found;};
+    const preferredLeaf=candidates.find(a=>String(a.id)===String(preferred));
+    const ordered=[preferredLeaf,...candidates.slice().reverse()].filter(Boolean);
+    for(const leaf of ordered){const linked=chain(leaf);if(linked.length>1)return linked.slice(-MAX_CLIPS);}
+    return [...indexed.values()].sort((a,b)=>created(a)-created(b)).slice(0,MAX_CLIPS);
+  }
+  function autoPlan(clips,beats=[],musicDuration=0){
+    let offset=0,matched=0;
+    const next=clips.map((c,i)=>{
+      const n=normalizeClip(c);let length=n.length;
+      if(i<clips.length-1&&beats.length&&musicDuration>0){
+        const target=offset+length;let nearest=null,distance=.5;
+        for(const cycle of [Math.max(0,Math.floor(target/musicDuration)-1),Math.floor(target/musicDuration),Math.floor(target/musicDuration)+1])for(const onset of beats){
+          const time=cycle*musicDuration+onset,span=time-offset,error=Math.abs(time-target);
+          if(time<MAX_DURATION&&span>=.5&&span<=n.length+.5&&n.start+span<=c.duration&&error<=distance){nearest=span;distance=error;}
+        }
+        if(nearest!==null){length=nearest;matched++;}
+      }
+      offset+=length;return {...c,start:n.start,end:n.start+length,caption:n.caption};
+    });
+    plan(next);return {clips:next,matched};
   }
   function outputName(mime){return 'velia-montage.'+(String(mime).includes('mp4')?'mp4':'webm');}
   function stopTracks(stream){if(stream)for(const track of stream.getTracks())track.stop();}
@@ -68,7 +112,8 @@
     try{
       const loaded=waitEvent(node,asset.kind==='image'?'load':'loadedmetadata',signal);
       node.src=url;await loaded;
-      const duration=asset.kind==='image'?5:node.duration;
+      const reported=node.duration;
+      const duration=asset.kind==='image'?5:Number.isFinite(reported)?reported:asset.meta?.local&&Number.isFinite(asset.meta?.duration)?asset.meta.duration:reported;
       if(!Number.isFinite(duration)||duration<=0)throw new Error('Формат или длительность файла не поддерживаются.');
       return {node,duration,cleanup};
     }catch(err){cleanup();throw err;}
@@ -88,8 +133,8 @@
     }
   }
   async function exportMontage(clips,music,opts,{signal,progress,audioContext}={}){
-    const timeline=plan(clips,opts),type=mimeChoice(global.MediaRecorder);
-    if(!type||!global.HTMLCanvasElement?.prototype.captureStream)throw new Error('Этот браузер не поддерживает экспорт видео. Попробуй Chrome на компьютере.');
+    const timeline=plan(clips,opts);
+    if(!mimeChoice(global.MediaRecorder,Boolean(audioContext))||!global.HTMLCanvasElement?.prototype.captureStream)throw new Error('Этот браузер не поддерживает экспорт видео. Попробуй Chrome на компьютере.');
     if(document.hidden)throw new Error('Открой вкладку монтажа.');
     const sum=clips.reduce((s,c)=>s+c.blob.size,0)+(music?.blob.size||0);
     if(sum>MAX_BYTES)throw new Error('Сумма файлов превышает 160 МБ.');
@@ -108,7 +153,7 @@
       }
       if(music){audio=await openAsset(music,active);audio.node.loop=true;}
       const canvas=document.createElement('canvas');
-      canvas.width=1280;canvas.height=720;
+      const dim=dimensions(opts);canvas.width=dim.width;canvas.height=dim.height;
       const ctx=canvas.getContext('2d',{alpha:false});
       if(!ctx)throw new Error('Не удалось создать видеохолст.');
       // WebAudio routing sends source sound to recorder only, not speakers.
@@ -128,15 +173,22 @@
       }
       if(audio){audio.gain=audioContext.createGain();audio.gain.gain.value=timeline.musicVolume;audioContext.createMediaElementSource(audio.node).connect(audio.gain);audio.gain.connect(master);}
       videoStream=canvas.captureStream(25);stream=new MediaStream([...videoStream.getVideoTracks(),...(dest?dest.stream.getAudioTracks():[])]);
-      recorder=new MediaRecorder(stream,{mimeType:type,videoBitsPerSecond:4000000,audioBitsPerSecond:128000});
-      recordingResult=new Promise((resolve,reject)=>{
-        recorder.ondataavailable=e=>{if(e.data?.size){size+=e.data.size;if(size>MAX_OUTPUT){abort();return;}buffers.push(e.data);}};
-        recorder.onerror=()=>{abort();reject(new Error('Ошибка экспорта браузера.'));};
-        recorder.onstop=()=>resolve(new Blob(buffers,{type:recorder.mimeType||type}));
-      });
-      recordingResult.catch(()=>{}); // observed below, even when cancelling early
       drawFrame(ctx,canvas,records[0],timeline.timeline[0],0);
-      recorder.start(1000);
+      // A codec support probe is not a guarantee that the encoder will start.
+      // Try another supported container only if no recording has begun.
+      for(const candidate of mimeCandidates(global.MediaRecorder,Boolean(dest))){
+        let attempt;
+        try{
+          attempt=new MediaRecorder(stream,{mimeType:candidate,videoBitsPerSecond:opts.resolution==='1080p'?6500000:4000000,audioBitsPerSecond:128000});
+          const pending=new Promise((resolve,reject)=>{
+            attempt.ondataavailable=e=>{if(e.data?.size){size+=e.data.size;if(size>MAX_OUTPUT){abort();return;}buffers.push(e.data);}};
+            attempt.onerror=()=>{abort();reject(new Error('Ошибка экспорта браузера.'));};
+            attempt.onstop=()=>resolve(new Blob(buffers,{type:attempt.mimeType||candidate}));
+          });
+          pending.catch(()=>{});attempt.start(1000);recorder=attempt;recordingResult=pending;break;
+        }catch{if(attempt){attempt.ondataavailable=attempt.onerror=attempt.onstop=null;if(attempt.state!=='inactive')attempt.stop();}}
+      }
+      if(!recorder)throw new Error('Браузер не смог начать экспорт видео.');
       if(audio)await playMedia(audio.node,active);
       for(let i=0;i<records.length;i++){
         if(active.aborted)throw abortError();
@@ -161,7 +213,7 @@
       }
       recorder.stop();let finalizeTimer,blob;try{blob=await Promise.race([recordingResult,new Promise((_,reject)=>{finalizeTimer=setTimeout(()=>reject(new Error('Браузер не завершил запись.')),15000);})]);}finally{clearTimeout(finalizeTimer);}
       if(active.aborted||!blob.size)throw active.aborted?abortError():new Error('Экспорт создал пустой файл.');
-      return {kind:'video',name:outputName(blob.type),blob,meta:{duration:timeline.total,width:1280,height:720,format:blob.type,local:true}};
+      return {kind:'video',name:outputName(blob.type),blob,meta:{duration:timeline.total,width:dim.width,height:dim.height,format:blob.type,local:true}};
     }finally{
       if(frameId)cancelAnimationFrame(frameId);
       if(recorder&&recorder.state!=='inactive')recorder.stop();
@@ -185,12 +237,17 @@
     status.setAttribute('role','status');preview.controls=true;preview.playsInline=true;preview.hidden=true;preview.style.maxWidth='100%';download.hidden=true;meter.max=1;meter.hidden=true;meter.style.width='100%';
     let assets=[],local=[],clips=[],busy=false,abort=null,resultUrl=null,result=null,selectedMusicId='';
     const file=input('file','');file.accept='image/jpeg,image/png,image/webp,video/mp4,video/webm,audio/mpeg,audio/wav,audio/mp4,audio/ogg,audio/webm';file.multiple=true;
+    const quality=select([['720p','HD · 720p'],['1080p','Full HD · 1080p']]);
+    const formatHint=mk('small');
+    const globalFormat=document.getElementById('media-format');
+    const updateFormat=()=>{const d=dimensions({aspectRatio:globalFormat?.value,resolution:quality.value});formatHint.textContent=d.width+' × '+d.height+' · MP4 при поддержке, иначе WebM';};
+    globalFormat?.addEventListener('change',updateFormat);quality.addEventListener('change',updateFormat);updateFormat();
     const transition=select([['cut','Склейка'],['fade','Плавный переход через затемнение']]);
     const sound=input('range','100');sound.min=0;sound.max=100;
     const musicVolume=input('range','35');musicVolume.min=0;musicVolume.max=100;
     const fade=select([['0','Без затухания'],['1','1 секунда'],['3','3 секунды'],['5','5 секунд']]);
     const refresh=async()=>{
-      if(busy)return;
+      if(busy)return;updateFormat();
       try{
         const got=await getAssets?.();
         const unique=new Map();for(const a of [...(Array.isArray(got)?got:[]),...local])if(a?.id&&a?.blob instanceof Blob&&labelKind[a.kind])unique.set(String(a.id),a);assets=[...unique.values()];
@@ -199,7 +256,7 @@
         if([...assetSelect.options].some(o=>o.value===previous))assetSelect.value=previous;
         musicSelect.replaceChildren(new Option('Без музыки',''));
         for(const a of assets.filter(a=>a.kind==='music'))musicSelect.append(new Option(a.name,String(a.id)));
-        musicSelect.value=selectedMusicId;selectedMusicId=musicSelect.value;
+        musicSelect.value=selectedMusicId;selectedMusicId=musicSelect.value;sync();
       }catch(e){status.textContent=e.message||'Не удалось загрузить список медиа.';}
     };
     musicSelect.addEventListener('change',()=>{selectedMusicId=musicSelect.value;});
@@ -222,7 +279,34 @@
       finally{opened?.cleanup();busy=false;sync();draw();}
     });
     const refreshButton=btn('Обновить медиа',refresh),cancel=btn('Отменить монтаж',()=>abort?.abort());
+    file.hidden=true;const pick=btn('＋ Добавить файлы',()=>file.click());pick.className='download';
     cancel.hidden=true;
+    const automatic=btn('Автомонтаж',async()=>{
+      if(busy)return;busy=true;sync();
+      let ac,opened;const omitted=[];
+      try{
+        if(!clips.length){
+          // Prefer the files just imported; otherwise show the selected project's
+          // assets in chronological order before creating anything.
+          const candidates=autoAssets(assets,local,assetSelect.value);
+          for(const a of candidates){let source;try{source=await openAsset(a);const duration=a.kind==='image'?15:source.duration;clips.push({...a,duration,start:0,end:Math.min(a.kind==='image'?5:10,duration),caption:''});}catch{omitted.push(a.name);}finally{source?.cleanup();}}
+          if(!clips.length)throw Error('Добавь фото или видео для монтажа.');
+        }
+        const music=assets.find(a=>String(a.id)===selectedMusicId);
+        let beats=[],duration=0;
+        if(music){
+          opened=await openAsset(music);duration=opened.duration;
+          if(duration<=300){
+            const AC=global.AudioContext||global.webkitAudioContext;
+            if(AC){ac=new AC();const decoded=await ac.decodeAudioData(await music.blob.arrayBuffer());duration=decoded.duration;beats=detectOnsets(decoded.getChannelData(0),decoded.sampleRate);}
+          }
+        }
+        const adjusted=autoPlan(clips,beats,duration);clips=adjusted.clips;
+        transition.value=adjusted.matched?'cut':'fade';fade.value='1';
+        status.textContent=adjusted.matched?'Подстроено под ритмические акценты: '+adjusted.matched+' переходов. Можно поправить сцены перед экспортом.':music?'Ритмические акценты не найдены. Подготовлены плавные переходы.':'Подготовлены плавные переходы. Можно поправить сцены перед экспортом.';if(omitted.length)status.textContent+=' Не удалось открыть: '+omitted.join(', ').slice(0,180);
+      }catch(e){status.textContent='Автомонтаж: '+(e.message||'не удалось подготовить сцены.');}
+      finally{opened?.cleanup();if(ac&&ac.state!=='closed')await ac.close().catch(()=>{});busy=false;draw();}
+    });
     const render=btn('Создать ролик',async()=>{
       if(busy)return;
       let ac;
@@ -232,15 +316,15 @@
         const AC=global.AudioContext||global.webkitAudioContext;if(AC){ac=new AC();ac.resume().catch(()=>{});}
         busy=true;abort=new AbortController();sync();meter.value=0;status.textContent='Запись в реальном времени. Не закрывай вкладку.';
         const music=assets.find(a=>String(a.id)===selectedMusicId);
-        const out=await exportMontage(clips,music,{transition:transition.value,videoVolume:Number(sound.value)/100,musicVolume:Number(musicVolume.value)/100,fade:Number(fade.value)},{signal:abort.signal,audioContext:ac,progress:x=>{meter.value=x;}});
+        const out=await exportMontage(clips,music,{transition:transition.value,videoVolume:Number(sound.value)/100,musicVolume:Number(musicVolume.value)/100,fade:Number(fade.value),aspectRatio:globalFormat?.value,resolution:quality.value},{signal:abort.signal,audioContext:ac,progress:x=>{meter.value=x;}});
         if(resultUrl)URL.revokeObjectURL(resultUrl);result=out;resultUrl=URL.createObjectURL(out.blob);
         preview.src=resultUrl;preview.hidden=false;download.href=resultUrl;download.download=out.name;download.hidden=false;
-        status.textContent='Ролик готов · '+out.name.split('.').pop().toUpperCase()+' · 720p.';
+        status.textContent='Ролик готов · '+out.name.split('.').pop().toUpperCase()+' · '+out.meta.width+' × '+out.meta.height+'.';
       }catch(err){status.textContent=err.name==='AbortError'?'Монтаж отменён.':err.message||'Экспорт не завершился.';if(ac&&ac.state!=='closed')await ac.close().catch(()=>{});}
       finally{busy=false;abort=null;sync();}
     });
     const save=btn('Сохранить в проект',async()=>{if(!result||busy||!saveResult)return;try{await saveResult(result);status.textContent='Ролик сохранён в проект.';}catch(err){status.textContent=err.message||'Не удалось сохранить. Скачай ролик.';}});
-    function sync(){for(const el of [file,assetSelect,musicSelect,transition,sound,musicVolume,fade,refreshButton,render,add,save])el.disabled=busy;for(const el of scenes.querySelectorAll('button,input'))el.disabled=busy;add.disabled=busy||clips.length>=MAX_CLIPS;render.disabled=busy||!clips.length;save.hidden=!result||!saveResult;cancel.hidden=!abort;meter.hidden=!abort;}
+    function sync(){for(const el of [file,pick,assetSelect,musicSelect,transition,sound,musicVolume,fade,quality,refreshButton,automatic,render,add,save])el.disabled=busy;for(const el of scenes.querySelectorAll('button,input'))el.disabled=busy;add.disabled=busy||clips.length>=MAX_CLIPS;render.hidden=!clips.length;render.disabled=busy||!clips.length;automatic.disabled=busy||!clips.length&&!assets.some(a=>a.kind==='image'||a.kind==='video');save.hidden=!result||!saveResult;cancel.hidden=!abort;meter.hidden=!abort;}
     function draw(){
       scenes.replaceChildren();
       clips.forEach((c,i)=>{
@@ -259,9 +343,13 @@
       if(!clips.length)scenes.append(mk('p','Пока нет сцен. Выбери картинку или видео.'));
       sync();
     }
-    container.append(head,hint,label('Локальные файлы',file),refreshButton,label('Выбрать сцену',assetSelect),add,scenes,label('Переходы',transition),label('Звук исходных видео',sound),label('Музыкальная дорожка',musicSelect),label('Громкость музыки',musicVolume),label('Затухание звука',fade),mk('p','До 8 сцен, 2 минут и 160 МБ. Видео 720p, формат зависит от браузера.'),render,cancel,meter,status,preview,download,save);
+    automatic.className='primary';render.className='primary';
+    const options=mk('details');options.className='source-box';
+    options.append(mk('summary','Настроить вручную'),refreshButton,label('Выбрать сцену',assetSelect),add,label('Переходы',transition),label('Звук исходных видео',sound),label('Громкость музыки',musicVolume),label('Затухание звука',fade),mk('p','До 8 сцен, 2 минут и 160 МБ. Без платных запросов.'));
+    const qualityRow=label('Качество экспорта',quality);
+    container.append(head,hint,file,pick,label('Музыкальная дорожка',musicSelect),automatic,status,scenes,options,qualityRow,formatHint,render,cancel,meter,preview,download,save);
     global.addEventListener('pagehide',()=>{abort?.abort();if(resultUrl)URL.revokeObjectURL(resultUrl);},{once:true});
     draw();refresh();return {refresh,refreshAssets:refresh,cancel:()=>abort?.abort()};
   }
-  global.VeliaMediaEditor={mount,plan,normalizeClip,alphaAt,fit,mimeChoice,outputName,exportMontage};
+  global.VeliaMediaEditor={mount,plan,normalizeClip,alphaAt,fit,dimensions,mimeChoice,mimeCandidates,outputName,detectOnsets,autoPlan,autoAssets,exportMontage};
 })(globalThis);

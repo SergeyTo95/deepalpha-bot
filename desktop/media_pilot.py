@@ -34,6 +34,10 @@ MAX_SOURCE = 4 * 1024 * 1024
 MAX_PROVIDER_SOURCE = 1024 * 1024
 MAX_PROVIDER_ERROR = 8192
 MAX_SOURCE_JSON = MAX_SOURCE * 4 // 3 + 8192
+MAX_IMAGE_REFERENCES = 10
+MAX_REFERENCE_TOTAL = MAX_SOURCE * 4 // 3 + 640
+VIDEO_ASPECT_RATIOS = ("16:9", "9:16")
+IMAGE_ASPECT_RATIOS = ("1:1", "16:9", "9:16")
 # P-Image-2 precise/quality edit is billed at least the 1 MP tier;
 # that tier includes up to 1.2 MP. Never resize the selected source.
 IMAGE_MASK_MAX_PIXELS = 1_200_000
@@ -343,8 +347,10 @@ def studio_spec(data):
         fields.update(data.keys() & {"duration", "resolution", "fps"})
     if key=="pvideo" and "source_image" in data:
         fields.add("source_image")
-    if key=="pvideo" and "scene_audio" in data:
-        fields.add("scene_audio")
+    if key=="pvideo":
+        fields.update(data.keys() & {"scene_audio", "aspect_ratio"})
+    if key=="pimage":
+        fields.update(data.keys() & {"reference_images", "transparent_background", "aspect_ratio"})
     if key not in MODELS or set(data)!=fields:
         raise PilotError("invalid_model")
     prompt=data["prompt"]
@@ -371,8 +377,39 @@ def studio_spec(data):
         spec.update(duration=option["duration"],resolution=option["resolution"],fps=option["fps"])
     if key=="pvideo":
         spec["scene_audio"]=scene_audio
+    if key=="pvideo" and "aspect_ratio" in data:
+        ratio=data["aspect_ratio"]
+        if not isinstance(ratio,str) or ratio not in VIDEO_ASPECT_RATIOS:
+            raise PilotError("invalid_video_settings")
+        spec["aspect_ratio"]=ratio
     if "source_image" in data:
         spec["source_image"]=source_image(data["source_image"])
+        if "aspect_ratio" in spec:
+            raw,_=image_data(spec["source_image"])
+            with Image.open(BytesIO(raw)) as im:
+                expected=16/9 if spec["aspect_ratio"]=="16:9" else 9/16
+                if abs(im.width/im.height/expected-1)>0.03:
+                    raise PilotError("invalid_source_aspect_ratio")
+    if key=="pimage":
+        if "aspect_ratio" in data:
+            ratio=data["aspect_ratio"]
+            if not isinstance(ratio,str) or ratio not in IMAGE_ASPECT_RATIOS:
+                raise PilotError("invalid_image_settings")
+            spec["aspect_ratio"]=ratio
+        if "transparent_background" in data:
+            if type(data["transparent_background"]) is not bool:
+                raise PilotError("invalid_image_settings")
+            spec["transparent_background"]=data["transparent_background"]
+        if "reference_images" in data:
+            refs=data["reference_images"]
+            if (not isinstance(refs,list) or not 1<=len(refs)<=MAX_IMAGE_REFERENCES
+                    or not all(isinstance(ref,str) for ref in refs)
+                    or sum(map(len,refs))>MAX_REFERENCE_TOTAL):
+                raise PilotError("invalid_reference_images")
+            prepared=[source_image(ref,preserve_alpha=True) for ref in refs]
+            if sum(map(len,prepared))>MAX_REFERENCE_TOTAL:
+                raise PilotError("invalid_reference_images")
+            spec["reference_images"]=prepared
     return spec
 
 
@@ -591,7 +628,7 @@ def image_data(value):
     raise PilotError("invalid_image", 502)
 
 
-def source_image(value):
+def source_image(value, *, preserve_alpha=False):
     """Only bounded inline images. Re-encode pixels without metadata; no URL retrieval."""
     if not isinstance(value,str) or len(value)>MAX_SOURCE*4//3+64 or not value.startswith(
             ("data:image/png;base64,","data:image/jpeg;base64,","data:image/webp;base64,")):
@@ -604,10 +641,20 @@ def source_image(value):
             if im.width<16 or im.height<16 or max(im.size)>2048 or getattr(im,"n_frames",1)!=1:
                 raise PilotError("invalid_source_image")
             im.load()
-            oriented=ImageOps.exif_transpose(im).convert("RGB")
-            pixels=Image.new("RGB",oriented.size)
+            has_alpha=preserve_alpha and ("A" in im.getbands() or "transparency" in im.info)
+            oriented=ImageOps.exif_transpose(im).convert("RGBA" if has_alpha else "RGB")
+            pixels=Image.new(oriented.mode,oriented.size)
             pixels.paste(oriented)
             out=BytesIO()
+            if has_alpha:
+                # Retain alpha across successive edits; never silently flatten it.
+                for max_side in (max(pixels.size),1600,1280,1024,768,512):
+                    if max_side<max(pixels.size):
+                        pixels.thumbnail((max_side,max_side),Image.Resampling.LANCZOS)
+                    out=BytesIO();pixels.save(out,format="PNG",optimize=True)
+                    if out.tell()<=MAX_PROVIDER_SOURCE:
+                        return "data:image/png;base64,"+base64.b64encode(out.getvalue()).decode("ascii")
+                raise PilotError("source_optimization_failed")
             # Keep a small PNG lossless. For large photos, first try high-quality
             # JPEG at the original pixel dimensions, without cropping or upscaling.
             if mime=="image/png":
@@ -630,6 +677,30 @@ def source_image(value):
         raise PilotError(exc.code if exc.code=="source_optimization_failed" else "invalid_source_image") from None
     except (UnidentifiedImageError,Image.DecompressionBombError,OSError,ValueError,TypeError):
         raise PilotError("invalid_source_image") from None
+
+
+def validate_native_image(raw,mime,transparent,aspect_ratio=None):
+    """Reject unexpected output sizes and missing PNG transparency."""
+    try:
+        if mime!="image/png":
+            raise PilotError("invalid_image_result",502)
+        with Image.open(BytesIO(raw),formats=["PNG"]) as im:
+            if getattr(im,"n_frames",1)!=1 or im.width*im.height>IMAGE_MASK_MAX_PIXELS or min(im.size)<256:
+                raise PilotError("invalid_image_result",502)
+            if aspect_ratio:
+                w,h=map(int,aspect_ratio.split(":"))
+                if abs(im.width/im.height/(w/h)-1)>0.03:
+                    raise PilotError("invalid_image_result",502)
+            im.load()
+            if transparent and ("A" not in im.getbands() and "transparency" not in im.info or im.convert("RGBA").getchannel("A").getextrema()[0]>=255):
+                raise PilotError("invalid_image_result",502)
+            pixels=im.convert("RGBA" if "A" in im.getbands() or "transparency" in im.info else "RGB")
+            out=BytesIO();pixels.save(out,format="PNG",optimize=True)
+            if out.tell()>MAX_IMAGE:
+                raise PilotError("output_too_large",502)
+            return out.getvalue()
+    except (UnidentifiedImageError,Image.DecompressionBombError,OSError,ValueError,TypeError):
+        raise PilotError("invalid_image_result",502) from None
 
 
 def masked_image_inputs(source, mask):
@@ -870,14 +941,23 @@ class DeepInfraPilot:
 
     async def generate_studio(self,spec):
         key,model,kind,prompt=(spec[x] for x in ("key","model","kind","prompt"))
-        if key=="pimage":
-            # Exact public OpenAI Images example; no editing/extra references or arbitrary options.
+        native_image=key=="pimage" and (bool(spec.get("reference_images")) or spec.get("transparent_background") is True or "aspect_ratio" in spec)
+        if key=="pimage" and not native_image:
+            # Preserve the existing generation route for plain image requests.
             path="/v1/openai/images/generations"
             payload={"model":model,"prompt":prompt,"size":"1024x1024","n":1}
         else:
             path="/v1/inference/"+model
             payload={"prompt":prompt}
-            if key=="pimage-mask":
+            if native_image:
+                # Explicit 1 MP/quality tariff is independent of the number of references.
+                payload.update(mode="quality",megapixels=1,aspect_ratio=spec.get("aspect_ratio","1:1"),output_format="png",
+                               prompt_upsampling=False,enable_safety_filter=True,enable_copyright_filter=True)
+                if spec.get("reference_images"):
+                    payload["images"]=spec["reference_images"]
+                if spec.get("transparent_background"):
+                    payload["background"]="transparent"
+            elif key=="pimage-mask":
                 payload.update(images=[spec["source_image"]],mask_image=spec["mask_image"],mode="quality",
                                precision="high",output_format="png",prompt_upsampling=False,
                                enable_safety_filter=True,enable_copyright_filter=True)
@@ -893,7 +973,7 @@ class DeepInfraPilot:
             elif key=="fastwan":
                 payload.update(seconds=5,resolution="720p",orientation="landscape",seed=42)
             else:
-                payload.update(duration=spec.get("duration",5),resolution=spec.get("resolution","720p"),fps=spec.get("fps",24),aspect_ratio="16:9",draft=False,save_audio=spec.get("scene_audio",False),prompt_upsampling=False,seed=42)
+                payload.update(duration=spec.get("duration",5),resolution=spec.get("resolution","720p"),fps=spec.get("fps",24),aspect_ratio=spec.get("aspect_ratio","16:9"),draft=False,save_audio=spec.get("scene_audio",False),prompt_upsampling=False,seed=42)
                 if "source_image" in spec:
                     # P-Video's documented image parameter; inline binary/Data URL
                     # avoids public storage or arbitrary network fetching.
@@ -923,7 +1003,7 @@ class DeepInfraPilot:
             if cost is not None and cost > spec["reserve"]:
                 raise PilotError("provider_price_exceeded",502)
             if kind=="image":
-                if key=="pimage":
+                if key=="pimage" and not native_image:
                     rows=output.get("data")
                     value=rows[0].get("b64_json") if isinstance(rows,list) and len(rows)==1 and isinstance(rows[0],dict) else None
                 else:
@@ -932,6 +1012,11 @@ class DeepInfraPilot:
                         raise PilotError("provider_blocked",502)
                     value=rows[0] if isinstance(rows,list) and len(rows)==1 else None
                 raw,mime=image_data(value)
+                if native_image:
+                    if output.get("nsfw_content_detected") != [False]:
+                        raise PilotError("provider_result_unavailable",502)
+                    raw=await asyncio.to_thread(validate_native_image,raw,mime,spec.get("transparent_background",False),spec.get("aspect_ratio"))
+                    mime="image/png"
                 if key=="pimage-mask":
                     if output.get("nsfw_content_detected") != [False]:
                         raise PilotError("provider_result_unavailable",502)
@@ -1042,7 +1127,9 @@ def setup_media_pilot(app, *, db, owner_session, same_origin, provider=None):
                     for i,(_,k,e,r) in MODELS.items()]+[{"id":"music","kind":"music","estimate":30000,"reserve":60000}],
                     music_durations=list(MUSIC_DURATIONS),music_options=MUSIC_OPTIONS,music_languages=list(MUSIC_LANGUAGES),music_structures=sorted(MUSIC_STRUCTURES),music_endings=sorted(MUSIC_ENDINGS),video_options=VIDEO_OPTIONS,
                     prompt_available=prompt_available(),prompt_reserve=PROMPT_RESERVE,director_reserve=DIRECTOR_RESERVE,
-                    image_mask_option={"estimate":IMAGE_MASK_ESTIMATE,"reserve":IMAGE_MASK_RESERVE,"max_pixels":IMAGE_MASK_MAX_PIXELS})
+                    image_mask_option={"estimate":IMAGE_MASK_ESTIMATE,"reserve":IMAGE_MASK_RESERVE,"max_pixels":IMAGE_MASK_MAX_PIXELS},
+                    image_reference_option={"model":"pimage","max_references":MAX_IMAGE_REFERENCES,"max_total_encoded_bytes":MAX_REFERENCE_TOTAL,"estimate":8000,"reserve":30000,"transparent_background":True,"aspect_ratios":list(IMAGE_ASPECT_RATIOS)},
+                    video_aspect_ratios=list(VIDEO_ASPECT_RATIOS))
                 return web.json_response(result,headers=HEADERS)
             if not same_origin(request):
                 raise PilotError("invalid_origin",403)

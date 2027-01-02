@@ -24,13 +24,18 @@
     // JSON-only snapshot, never store session credentials or full source blobs.
     function safe(x,depth=0) {
       if(depth>8) throw Error('Настройки слишком сложные.');
-      if(x===null||typeof x==='boolean'||typeof x==='string') return x;
+      if(x===null||typeof x==='boolean') return x;
+      if(typeof x==='string') {
+        // Never persist an inline source or media payload as metadata, including in arrays.
+        if(/^data:(?:image|audio|video)\//i.test(x.trim())) return null;
+        return x;
+      }
       if(typeof x==='number'&&Number.isFinite(x)) return x;
       if(Array.isArray(x)){if(x.length>100) throw Error('Слишком много настроек.');return x.map(y=>safe(y,depth+1));}
       if(typeof x==='object'&&Object.prototype.toString.call(x)==='[object Object]'){
         const o=Object.create(null);
         for(const [k,y] of Object.entries(x)){
-          if(k==='__proto__'||k==='constructor'||k==='prototype'||/^(?:api.?key|token|authorization|password|secret|source.?image|blob|url)$/i.test(k)) continue;
+          if(k==='__proto__'||k==='constructor'||k==='prototype'||/^(?:api.?key|token|authorization|password|secret|source.?images?|reference.?images?|mask.?image|style.?image|input.?audio|blob|url)$/i.test(k)) continue;
           if(y!==undefined) o[k]=safe(y,depth+1);
         }
         return o;
