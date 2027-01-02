@@ -248,6 +248,24 @@
       if(globalThis.VeliaMediaDirector)
         directorApi=VeliaMediaDirector.mount($('director-mount'),{
           onUseScene,onUseMusic,getMusicAssets:getAssets,onCreateMusic:onUseMusic,analyzeMusic:(asset,length,start)=>VeliaMediaEditor.analyzeMusic(asset,length,start),onSaveAsset:saveResult,onReviewAsset:asset=>{restore(asset);const detail=$('result').querySelector('.quality-panel');if(detail){detail.open=true;detail.scrollIntoView({block:'nearest'});}},
+          reviewFrames:async({frames,anchor,reserve,stopped,onResult})=>{
+            if(!idle()||running)throw Error('Заверши текущую задачу.');
+            busy=true;for(const b of buttons)b.disabled=true;sync();
+            try{
+              const ref=await readDataUrl(await canvasImage(anchor.blob,null,'contain',400*1024));
+              for(const asset of frames){
+                if(stopped())break;
+                const response=await fetch('/web-api/v1/media-pilot',{cache:'no-store',credentials:'same-origin'});
+                if(!response.ok)throw Error('Не удалось проверить резерв.');
+                const c=await response.json();
+                if(!c.quality_available||c.quality_reserve!==reserve||c.budget_closed||c.jobs?.some(x=>x.state==='running')||c.limit!==null&&c.reserved+reserve>c.limit)throw Error('Проверка недоступна или изменился резерв.');
+                const result_image=await readDataUrl(await canvasImage(asset.blob,null,'contain',400*1024));
+                if(stopped())break;
+                const r=await fetch('/web-api/v1/media-pilot/quality',{method:'POST',credentials:'same-origin',headers:{'Content-Type':'application/json','X-Velia-Request':'1'},body:JSON.stringify({request_id:crypto.randomUUID(),reference_image:asset.id===anchor.id?null:ref,result_image,consent:true,confirmed_reserve:reserve,purpose:'storyboard'})});
+                const d=await r.json();if(!r.ok)throw Error('ИИ-проверка не завершилась.');onResult(asset,d);
+              }
+            }finally{busy=false;for(const b of buttons)b.disabled=false;try{await refresh();}catch{available=false;sync();}}
+          },
           runFilm:async args=>{
             if(!idle()||running)throw Error('Заверши текущую задачу перед запуском фильма.');
             busy=true;for(const b of buttons)b.disabled=true;sync();

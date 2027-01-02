@@ -98,13 +98,14 @@ test('full music clip UI sends bounded chapter plans and the complete user idea;
  const cat={...tariff(),prompt_available:true,director_reserve:5000,music_options:[],video_options:[{model:'pvideo',duration:10,resolution:'720p',fps:24,estimate:200000,reserve:400000}]};
  const original='A detailed cinematic story about a city at night. '+ 'A further scene of the city waking to a new day. '.repeat(35);
  assert.ok(original.length<1800&&original.length>1050);
- const shot=i=>({title:'Chapter shot '+i,image_prompt:'A specific forest scene '+i,video_prompt:'Slow camera move '+i,duration:10});
+ const nouns=['orchard blossoms sunrise','subway tunnel graffiti','desert dunes twilight','storm ocean waves','glass mountain summit','forest wildlife canopy','city plaza lanterns'];
+ const shot=(i,n)=>({title:'Shot '+n+' '+i,image_prompt:nouns[n]+' framing angle '+i,video_prompt:'Slow camera move '+i,duration:10});
  const old={document:globalThis.document,Option:globalThis.Option,window:globalThis.window,fetch:globalThis.fetch};
  Object.assign(globalThis,{document,Option,window:{confirm:s=>{confirms.push(s);return true;}},fetch:async(path,opts)=>{
   if(!opts?.method)return {ok:true,json:async()=>cat};
   assert.match(path,/\/prompt$/);const req=JSON.parse(opts.body);requests.push(req);
-  if(req.settings.chapter.index===2&&failSecond){failSecond=false;return {ok:false,json:async()=>({error:'invalid_prompt_result'})};}
-  return {ok:true,json:async()=>({title:'A journey',script:'Chapter summary '+requests.length,shots:Array.from({length:req.settings.shot_count},(_,i)=>shot(i)),music:{description:'Original ambient mood',genre:'ambient',mood:'calm',theme:'none'},actual_cost:1000})};
+  if(req.settings.chapter?.index===2&&failSecond){failSecond=false;return {ok:false,json:async()=>({error:'invalid_prompt_result'})};}
+  return {ok:true,json:async()=>({title:'A journey',script:req.settings.outline?'A recurring fictional heroine wears a silver jacket.':nouns[req.settings.chapter.index-1]+' moves forward',shots:Array.from({length:req.settings.shot_count},(_,i)=>shot(i,req.settings.outline?i:req.settings.chapter.index-1)),music:{description:'Original ambient mood',genre:'ambient',mood:'calm',theme:'none'},actual_cost:1000})};
  }});
  try{
   const root=new Element('div'),api=globalThis.VeliaMediaDirector.mount(root,{getMusicAssets:async()=>[],analyzeMusic:async(asset,target)=>{
@@ -117,16 +118,39 @@ test('full music clip UI sends bounded chapter plans and the complete user idea;
   const button=flat.find(n=>n.tag==='button'&&n.textContent==='Сценарий под музыку');
   assert.ok(button&&!button.disabled);
   await button.events.click();
-  assert.equal(requests.length,2);assert.equal(api.getPlan(),null);assert.equal(button.textContent,'Продолжить сценарий');
+  assert.equal(requests.length,3);assert.equal(api.getPlan(),null);assert.equal(button.textContent,'Продолжить сценарий');
   await button.events.click();
-  assert.equal(requests.length,8);assert.equal(api.getPlan().shots.length,34);assert.equal(confirms.length,2);
-  assert.match(confirms[0],/\$0\.035/);assert.match(confirms[1],/\$0\.030/);
-  assert.deepEqual(requests.map(r=>r.settings.chapter.index),[1,2,2,3,4,5,6,7]);
-  for(let i=0;i<requests.length;i++){
+  assert.equal(requests.length,9);assert.equal(api.getPlan().shots.length,34);assert.equal(confirms.length,2);
+  assert.match(confirms[0],/\$0\.040/);assert.match(confirms[1],/\$0\.030/);
+  assert.deepEqual(requests.map(r=>r.settings.chapter?.index),[undefined,1,2,2,3,4,5,6,7]);
+  assert.equal(requests[0].settings.outline.length,7);
+  for(let i=1;i<requests.length;i++){
    assert.equal(requests[i].idea,original.trim());
    assert.ok(requests[i].settings.clip.seconds<=45);
    assert.equal(requests[i].settings.chapter.total,7);
+   assert.ok(requests[i].settings.chapter.assignment.includes(nouns[requests[i].settings.chapter.index-1]));
+   assert.match(requests[i].settings.chapter.style,/silver jacket/);
    assert.equal(Object.keys(requests[i].settings.clip).sort().join(','),'energy,onsets,seconds');
   }
  }finally{Object.assign(globalThis,old);}
+});
+
+test('phased storyboard cannot order any video until a separate approved call, supports individual replacement',async()=>{
+ const plan=sample(),approved=filmQuote(plan,tariff(),'9:16',false,true),first=simulate();
+ assert.deepEqual(approved.ops.map(x=>x.kind),['image','image','video','video']);
+ assert.match(approved.ops[0].prompt,/no extra limbs/);
+ assert.match(approved.ops[2].prompt,/stable anatomy/);
+ await assert.rejects(executeFilm({...first,plan,approved,getCatalog:async()=>tariff(),through:4}),/storyboard_required/);
+ await assert.rejects(executeFilm({...first,plan,approved,getCatalog:async()=>tariff()}),/phase_required/);
+ const frames=await executeFilm({...first,plan,approved,getCatalog:async()=>tariff(),through:2});
+ assert.equal(frames.state,'storyboard');assert.deepEqual(first.sent.map(x=>x.model),['pimage','pimage']);
+ const repl=simulate(),updated=await executeFilm({...repl,plan,approved,getCatalog:async()=>tariff(),through:2,replaceScene:1,completedAssets:frames.assets});
+ assert.equal(repl.sent.length,1);assert.equal(updated.assets[0].id,frames.assets[0].id);assert.notEqual(updated.assets[1].id,frames.assets[1].id);
+ const clips=simulate(),complete=await executeFilm({...clips,plan,approved,getCatalog:async()=>tariff(),through:4,completedAssets:updated.assets});
+ assert.equal(complete.state,'ready');assert.deepEqual(clips.sent.map(x=>x.model),['pvideo','pvideo']);assert.equal(complete.assets.length,4);
+});
+test('duplicate detection distinguishes repeated scene descriptions from new events',()=>{
+ const {similarText}=globalThis.VeliaMediaDirector;
+ assert.equal(similarText('woman runs neon streets toward golden horizon','Woman runs neon streets toward golden horizon.'),1);
+ assert.ok(similarText('woman runs neon streets toward golden horizon','a forest fox burrows into the earth')<.3);
 });

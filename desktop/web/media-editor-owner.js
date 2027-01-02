@@ -24,7 +24,7 @@
     });
     if(total>MAX_DURATION+.0001)throw new Error('Монтаж ограничен пятью минутами. Обрежь сцены.');
     const transition=opts.transition==='fade';
-    timeline.forEach((item,i)=>{item.fade=transition&&timeline.length>1?Math.min(.35,item.length/3):0;item.fadeIn=i>0;item.fadeOut=i<timeline.length-1;});
+    timeline.forEach((item,i)=>{item.fade=transition&&timeline.length>1?Math.min(.35,item.length/3):0;item.fadeIn=i>0;item.fadeOut=i<timeline.length-1;item.blend=i>0&&(opts.transition==="blend"||opts.transition==="smart"&&!(clips[i-1].beatCut&&i%2===1))?Math.min(.32,item.length/3):0;});
     return {timeline,total,videoVolume:clamp(number(opts.videoVolume,1),0,1),musicVolume:clamp(number(opts.musicVolume,.3),0,1),fade:clamp(number(opts.fade,0),0,total/2)};
   }
   function alphaAt(item,t){
@@ -111,13 +111,13 @@
       const lower=Math.max(.25,target-offset-remaining),upper=Math.min(n.length,target-offset-after*.25);
       if(lower>upper+.00001)throw Error('Не хватает кадров для музыкального клипа.');
       const ideal=clamp((target-offset)/(after+1),lower,Math.max(lower,upper));
-      let length=ideal;
+      let length=ideal,beatCut=false;
       if(after){
         const candidate=beats.map(t=>t-offset).filter(v=>v>=lower&&v<=upper&&Math.abs(v-ideal)<=1.25).sort((a,b)=>Math.abs(a-ideal)-Math.abs(b-ideal))[0];
-        if(candidate!==undefined){length=candidate;matched++;}
+        if(candidate!==undefined){length=candidate;matched++;beatCut=true;}
       }else length=target-offset;
       offset+=length;
-      return {...c,start:n.start,end:n.start+length,caption:n.caption};
+      return {...c,start:n.start,end:n.start+length,caption:n.caption,beatCut};
     });
     plan(next);
     return {clips:next,matched,total:target};
@@ -252,6 +252,7 @@
       const canvas=document.createElement('canvas');
       const dim=dimensions(opts);canvas.width=dim.width;canvas.height=dim.height;
       const ctx=canvas.getContext('2d',{alpha:false});
+      const previousFrame=document.createElement("canvas");previousFrame.width=canvas.width;previousFrame.height=canvas.height;const prevCtx=previousFrame.getContext("2d",{alpha:false});
       if(!ctx)throw new Error('Не удалось создать видеохолст.');
       // WebAudio routing sends source sound to recorder only, not speakers.
       if(audioContext){
@@ -321,12 +322,13 @@
             if(audioClock&&now-lastAdvance>10000){active.removeEventListener("abort",aborted);reject(Error("Воспроизведение музыки остановилось. Попробуй повторить экспорт."));return;}
             if(audioClock&&audio.node.ended&&clockTime<item.length-.1){active.removeEventListener("abort",aborted);reject(Error("Музыкальная дорожка закончилась раньше видео."));return;}
             const t=clamp(audioClock&&audio.node.ended?item.length:clockTime,0,item.length),elapsed=item.offset+t;
-            try{drawFrame(ctx,canvas,r,item,t);if(r.audioGain)r.audioGain.gain.value=timeline.videoVolume*alphaAt(item,t);if(master){master.gain.value=timeline.fade?clamp((timeline.total-elapsed)/timeline.fade,0,1):1;}progress?.(elapsed/timeline.total);}
+            try{drawFrame(ctx,canvas,r,item,t);if(prevCtx&&item.blend&&t<item.blend){ctx.globalAlpha=1-clamp(t/item.blend,0,1);ctx.drawImage(previousFrame,0,0);ctx.globalAlpha=1;}if(r.audioGain)r.audioGain.gain.value=timeline.videoVolume*alphaAt(item,t);if(master){master.gain.value=timeline.fade?clamp((timeline.total-elapsed)/timeline.fade,0,1):1;}progress?.(elapsed/timeline.total);}
             catch(err){active.removeEventListener('abort',aborted);reject(err);return;}
             if(t>=item.length){active.removeEventListener('abort',aborted);resolve();}else frameId=requestAnimationFrame(tick);
           }
           frameId=requestAnimationFrame(tick);
         });
+        if(prevCtx&&timeline.timeline[i+1]?.blend)prevCtx.drawImage(canvas,0,0);
         if(clips[i].kind==='video')r.node.pause();
         if(r.audioGain)r.audioGain.gain.value=0;
         release(r);records[i]=null;preload(i+2);
@@ -396,7 +398,7 @@
     const globalFormat=document.getElementById('media-format');
     const updateFormat=()=>{const d=dimensions({aspectRatio:globalFormat?.value,resolution:quality.value});formatHint.textContent=(d.height>d.width?'Reels / Stories · ':'YouTube · ')+d.width+' × '+d.height+' · MP4 при поддержке, иначе WebM';};
     globalFormat?.addEventListener('change',updateFormat);quality.addEventListener('change',updateFormat);updateFormat();
-    const transition=select([['cut','Склейка'],['fade','Плавный переход через затемнение']]);
+    const transition=select([['cut','Склейка'],['smart','Ритм + мягкие переходы'],['blend','Мягкое смешение кадров'],['fade','Плавный переход через затемнение']]);
     const sound=input('range','100');sound.min=0;sound.max=100;
     const musicVolume=input('range','35');musicVolume.min=0;musicVolume.max=100;
     const fade=select([['0','Без затухания'],['1','1 секунда'],['3','3 секунды'],['5','5 секунд']]);
@@ -450,7 +452,7 @@
           if(![...musicSelect.options].some(o=>o.value===String(clip.music.id)))musicSelect.append(new Option(clip.music.name,String(clip.music.id)));
           selectedMusicId=clipMusicId=String(clip.music.id);clipMusicAnalysis=clip.analysis;musicSelect.value=selectedMusicId;
           clips=adjusted.clips;sound.value='0';musicVolume.value='100';fade.value=clip.analysis.full?'0':'1';
-          transition.value=adjusted.matched?'cut':'fade';quality.value='1080p';updateFormat();
+          transition.value='smart';quality.value='1080p';updateFormat();
           status.textContent='Клип '+adjusted.total.toFixed(1)+' сек · '+adjusted.matched+' переходов по ритмическим акцентам. Музыка добавлена. Проверь и нажми «Создать ролик».';
           return {count:clips.length,total:adjusted.total,matched:adjusted.matched};
         }
@@ -478,7 +480,7 @@
         const music=assets.find(a=>String(a.id)===selectedMusicId);
         if(music&&selectedMusicId===clipMusicId&&clipMusicAnalysis){
           const adjusted=musicClipPlan(clips,clipMusicAnalysis);clips=adjusted.clips;
-          transition.value=adjusted.matched?'cut':'fade';fade.value='1';
+          transition.value='smart';fade.value='1';
           status.textContent='Музыкальные переходы: '+adjusted.matched+' · '+adjusted.total.toFixed(1)+' сек.';return;
         }
         let beats=[],duration=0;

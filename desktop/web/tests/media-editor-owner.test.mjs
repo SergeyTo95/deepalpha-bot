@@ -188,3 +188,11 @@ test('full-length handoff validates footage longer than final duration before rh
  const adjusted=editor.musicClipPlan(source,{length:300,beats:[],full:true});
  assert.ok(Math.abs(editor.plan(adjusted.clips).total-300)<.00001);
 });
+
+test('smart transitions preserve exact timeline with alternating beat cuts and soft frame blends',()=>{
+ const clips=[{duration:10,beatCut:true},{duration:10,beatCut:true},{duration:10,beatCut:false},{duration:10}];
+ const p=editor.plan(clips,{transition:'smart'});
+ assert.equal(p.total,40);assert.equal(p.timeline[1].blend,0);
+ assert.ok(p.timeline[2].blend>0);assert.ok(p.timeline[3].blend>0);
+ assert.equal(p.timeline[2].offset,20);assert.equal(editor.alphaAt(p.timeline[2],0),1);
+});
