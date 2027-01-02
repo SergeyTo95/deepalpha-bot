@@ -1377,3 +1377,25 @@ def test_full_music_video_chapter_metadata_is_bounded_and_continues_story():
     for bad in [{"index":0,"total":7},{"index":8,"total":7},{"index":1,"total":8},{"index":True,"total":7},{"index":1,"total":1},{"index":1,"total":7,"track":"secret"}]:
         with pytest.raises(PilotError):
             prompt_spec({**data,"settings":{**data["settings"],"chapter":{"continuity":"",**bad}}})
+
+
+def test_clip_storyboard_accepts_visual_only_json_and_ignores_legacy_music():
+    import json
+    from uuid import uuid4
+    from desktop.media_pilot import prompt_spec, prompt_answer, PilotError
+    spec=prompt_spec({"request_id":str(uuid4()),"model":"director","idea":"A city awakens in the rain",
+          "settings":{"shot_count":2,"clip":{"seconds":20,"energy":["low","medium","high"],"onsets":10}}})
+    assert spec["clip_visual_only"] is True
+    assert "No music metadata" in spec["messages"][0]["content"]
+    shot={"title":"Opening shot","image_prompt":"Blue neon lights over an empty wet city","video_prompt":"Camera glides along the sidewalk"}
+    plan={"title":"A city awakens","script":"A woman discovers a blue light and brings her city back to life.","shots":[shot,shot]}
+    result=prompt_answer("director","```json\n"+json.dumps(plan)+"\n```",clip_visual_only=True)
+    assert result["music"]["description"]=="Existing soundtrack only"
+    assert result["shots"][0]["duration"]==10
+    assert prompt_answer("director",json.dumps({**plan,"music":{"genre":"unrecognized"}}),clip_visual_only=True)==result
+    with pytest.raises(PilotError):
+        prompt_answer("director",json.dumps(plan))
+    with pytest.raises(PilotError):
+        prompt_answer("director",json.dumps({**plan,"shots":[{**shot,"video_prompt":"https://example.com"},shot]}),clip_visual_only=True)
+    with pytest.raises(PilotError):
+        prompt_answer("director",json.dumps({**plan,"url":"https://example.com"}),clip_visual_only=True)

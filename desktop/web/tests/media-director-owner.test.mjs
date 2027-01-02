@@ -94,7 +94,7 @@ test('full music clip UI sends bounded chapter plans and the complete user idea;
  }
  const document={createElement:t=>new Element(t)};
  const Option=function(text,value){const n=new Element('option');n.textContent=text;n.value=value;return n;};
- const requests=[],confirms=[];
+ const requests=[],confirms=[];let failSecond=true;
  const cat={...tariff(),prompt_available:true,director_reserve:5000,music_options:[],video_options:[{model:'pvideo',duration:10,resolution:'720p',fps:24,estimate:200000,reserve:400000}]};
  const original='A detailed cinematic story about a city at night. '+ 'A further scene of the city waking to a new day. '.repeat(35);
  assert.ok(original.length<1800&&original.length>1050);
@@ -103,6 +103,7 @@ test('full music clip UI sends bounded chapter plans and the complete user idea;
  Object.assign(globalThis,{document,Option,window:{confirm:s=>{confirms.push(s);return true;}},fetch:async(path,opts)=>{
   if(!opts?.method)return {ok:true,json:async()=>cat};
   assert.match(path,/\/prompt$/);const req=JSON.parse(opts.body);requests.push(req);
+  if(req.settings.chapter.index===2&&failSecond){failSecond=false;return {ok:false,json:async()=>({error:'invalid_prompt_result'})};}
   return {ok:true,json:async()=>({title:'A journey',script:'Chapter summary '+requests.length,shots:Array.from({length:req.settings.shot_count},(_,i)=>shot(i)),music:{description:'Original ambient mood',genre:'ambient',mood:'calm',theme:'none'},actual_cost:1000})};
  }});
  try{
@@ -116,11 +117,13 @@ test('full music clip UI sends bounded chapter plans and the complete user idea;
   const button=flat.find(n=>n.tag==='button'&&n.textContent==='Сценарий под музыку');
   assert.ok(button&&!button.disabled);
   await button.events.click();
-  assert.equal(requests.length,7);assert.equal(api.getPlan().shots.length,34);assert.equal(confirms.length,1);
-  assert.match(confirms[0],/\$0\.035/);
+  assert.equal(requests.length,2);assert.equal(api.getPlan(),null);assert.equal(button.textContent,'Продолжить сценарий');
+  await button.events.click();
+  assert.equal(requests.length,8);assert.equal(api.getPlan().shots.length,34);assert.equal(confirms.length,2);
+  assert.match(confirms[0],/\$0\.035/);assert.match(confirms[1],/\$0\.030/);
+  assert.deepEqual(requests.map(r=>r.settings.chapter.index),[1,2,2,3,4,5,6,7]);
   for(let i=0;i<requests.length;i++){
    assert.equal(requests[i].idea,original.trim());
-   assert.equal(requests[i].settings.chapter.index,i+1);
    assert.ok(requests[i].settings.clip.seconds<=45);
    assert.equal(requests[i].settings.chapter.total,7);
    assert.equal(Object.keys(requests[i].settings.clip).sort().join(','),'energy,onsets,seconds');

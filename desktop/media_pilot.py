@@ -845,6 +845,18 @@ def prompt_spec(data):
             "Do not include URLs, reference media, costs or any other keys. Do not issue tool calls."
         )
         if clip:
+            # The soundtrack already exists. Asking Flash to invent and validate a
+            # second music specification introduces needless failure modes.
+            guide = (
+                "Develop an ORIGINAL visual storyboard for the user's music video. "
+                "Return one compact JSON object with exactly title, script, shots. "
+                "Use a title of 5-60 characters and a script of 30-450 characters. "
+                "Return exactly the requested number of shots. Each shot has only "
+                "title (5-60 characters), image_prompt and video_prompt (each 20-240 characters). "
+                "No music metadata, duration, URLs or extra keys. "
+                "Use concrete English visual prompts, coherent characters and distinct camera action. "
+                "Return JSON only, no markdown or analysis."
+            )
             guide += (" This is a music-video storyboard. Use the supplied local aggregate rhythm and relative energy "
                       "of the beginning, middle, and ending of the selected excerpt to pace the visual action and transitions. "
                       "They are approximate descriptors, not audio, lyrics or semantic mood recognition. "
@@ -897,20 +909,35 @@ def prompt_spec(data):
     from velia_free_models import cloud_text_allowed
     if not cloud_text_allowed(messages):
         raise PilotError("prompt_privacy_blocked",403)
-    return {"id":"prompt-"+rid,"model":model,"messages":messages,"reserve":DIRECTOR_RESERVE if model=="director" else PROMPT_RESERVE,**({"max_tokens":DIRECTOR_MAX_TOKENS,"shot_count":settings["shot_count"]} if model=="director" else {})}
+    return {"id":"prompt-"+rid,"model":model,"messages":messages,"reserve":DIRECTOR_RESERVE if model=="director" else PROMPT_RESERVE,**({"max_tokens":DIRECTOR_MAX_TOKENS,"shot_count":settings["shot_count"],"clip_visual_only":bool(settings.get("clip"))} if model=="director" else {})}
 
 
-def prompt_answer(model, content):
+def prompt_answer(model, content, *, clip_visual_only=False):
     if not isinstance(content,str):
         raise PilotError("invalid_prompt_result",502)
     content=content.strip()
     if model == "director":
+        if clip_visual_only:
+            # Some providers wrap otherwise valid JSON in a markdown fence.
+            # Accept only a complete single fenced object, not arbitrary prose.
+            fenced=re.fullmatch(r"```(?:json)?\s*(\{.*\})\s*```",content,re.S|re.I)
+            if fenced:
+                content=fenced.group(1)
         try:
             v=json.loads(content)
         except ValueError:
             raise PilotError("invalid_prompt_result",502) from None
         def valid_text(x, maximum):
             return isinstance(x,str) and 5<=len(x.strip())<=maximum and not re.search(r"https?://|www\.",x,re.I) and not any(ord(c)<32 and c not in "\n\t" for c in x)
+        if clip_visual_only and isinstance(v,dict) and set(v) in ({"title","script","shots"},{"title","script","shots","music"}):
+            # Clip montage controls time, and the supplied audio is not regenerated.
+            # A legacy music field is deliberately discarded, never used.
+            v={k:v[k] for k in ("title","script","shots")}
+            if isinstance(v["shots"],list):
+                v["shots"]=[{**{k:s[k] for k in ("title","image_prompt","video_prompt")},"duration":10}
+                            if isinstance(s,dict) and set(s) in ({"title","image_prompt","video_prompt"},{"title","image_prompt","video_prompt","duration"})
+                            else s for s in v["shots"]]
+            v["music"]={"description":"Existing soundtrack only","genre":"cinematic","mood":"uplifting","theme":"none"}
         if not isinstance(v,dict) or set(v)!={"title","script","shots","music"} or not valid_text(v["title"],100) or not valid_text(v["script"],650):
             raise PilotError("invalid_prompt_result",502)
         if not isinstance(v["shots"],list) or not 2<=len(v["shots"])<=5:
@@ -922,10 +949,11 @@ def prompt_answer(model, content):
         if not isinstance(music,dict) or set(music)!={"description","genre","mood","theme"} or not valid_text(music["description"],300) or not all(isinstance(music[k],str) for k in ("genre","mood","theme")) or music["genre"] not in MUSIC_GENRES or music["mood"] not in MUSIC_MOODS or music["theme"] not in MUSIC_THEMES:
             raise PilotError("invalid_prompt_result",502)
         # Validate using the same original-composition descriptor gate as actual music generation.
-        try:
-            music_description(music["description"],True)
-        except PilotError:
-            raise PilotError("invalid_prompt_result",502) from None
+        if not clip_visual_only:
+            try:
+                music_description(music["description"],True)
+            except PilotError:
+                raise PilotError("invalid_prompt_result",502) from None
         return v
     if model == "music":
         try:
@@ -1059,7 +1087,7 @@ class DeepInfraPilot:
             choices=output.get("choices")
             if not isinstance(choices,list) or len(choices)!=1 or choices[0].get("finish_reason")!="stop":
                 raise PilotError("invalid_prompt_result",502)
-            result=prompt_answer(spec["model"],choices[0]["message"]["content"])
+            result=prompt_answer(spec["model"],choices[0]["message"]["content"],clip_visual_only=spec.get("clip_visual_only",False))
             if spec["model"]=="director" and len(result["shots"])!=spec["shot_count"]:
                 raise PilotError("invalid_prompt_result",502)
             usage=output.get("usage")
@@ -1437,9 +1465,12 @@ def setup_media_pilot(app, *, db, owner_session, same_origin, provider=None):
                 state="ready";error=None
                 return web.json_response(result,headers=HEADERS)
             except PilotError as exc:
-                state="failed";error=exc.code;cost=exc.cost;raise
+                state="failed";error=exc.code;cost=exc.cost
+                LOG.warning("VELIA_MEDIA_PROMPT_FAILED code=%s model=%s",error,spec["model"])
+                raise
             except (ClientError,TimeoutError,ValueError,TypeError,KeyError,AttributeError):
                 error="prompt_provider_error"
+                LOG.warning("VELIA_MEDIA_PROMPT_FAILED code=%s model=%s",error,spec["model"])
                 raise PilotError(error,502)
             finally:
                 try:

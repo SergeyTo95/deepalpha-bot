@@ -106,6 +106,8 @@
     const idea=el("textarea");idea.maxLength=1800;idea.placeholder="Например, короткий рекламный фильм о кофе в космосе";
     let catalog=null, plan=null, busy=false, approval=null, filmBusy=false, stopRequested=false, filmAssets=[], urls=[];
     let track=null,analysis=null,analysisBusy=false,trackRevision=0,clipPlan=null,planMode="film",runClip=null,musicAssets=[],runRecord=null,restoredFull=false;
+    let partialPlan=null;
+    const canResumePlan=()=>isClip()&&partialPlan?.revision===trackRevision&&partialPlan.original===idea.value.trim()&&partialPlan.parts>0;
     const clipEnabled=typeof analyzeMusic==="function"&&typeof getMusicAssets==="function";
     const mode=select({film:"Фильм",clip:"Музыкальный клип"},"film",()=>{updateMode();});
     const clipTarget=select({full:"Вся песня (до 5 минут)",15:"15 секунд",30:"30 секунд",45:"45 секунд"},"full",()=>{if(track)void setTrack(track,analysis?.start||0);});
@@ -140,7 +142,7 @@
     async function setTrack(asset,start=0){
       if(busy||filmBusy)return;
       const revision=++trackRevision;
-      track=asset;approval=null;analysis=null;analysisBusy=!!asset;trackPick.value=asset&&musicAssets.some(a=>a.id===asset.id)?String(asset.id):"";
+      track=asset;approval=null;partialPlan=null;analysis=null;analysisBusy=!!asset;trackPick.value=asset&&musicAssets.some(a=>a.id===asset.id)?String(asset.id):"";
       if(musicUrl)URL.revokeObjectURL(musicUrl);musicUrl=null;previewMusic.removeAttribute("src");previewMusic.hidden=true;usePosition.hidden=true;
       trackLabel.textContent=asset?asset.name:"Музыка не выбрана.";
       clipStatus.textContent=asset?"Анализирую ритм и динамику на устройстве…":"Выбери музыку.";
@@ -219,7 +221,7 @@
       filmTotals.textContent=!validPlan?"Создай сценарий для выбранного режима и трека.":!enough?"Увеличь суммарную длительность сцен.":fq?"Оценка "+(clip?"клипа ":"фильма ")+money(fq.estimate)+" · общий резерв "+money(fq.reserve)+(fq.reserve>fcap?" · Увеличь допустимый резерв или выбери HD/черновик.":"")+(canResume(fq)?" · осталось "+money(fq.ops.slice(filmAssets.length).reduce((n,x)=>n+x.reserve,0))+" резерва":"")+(clip?" · монтаж и выбранная музыка без новых списаний.":" · без музыки."):"Нужны кадр и видео в каждой сцене и доступные цены.";
       if(clipEnabled){
         planButton.disabled=busy||filmBusy||!catalog?.prompt_available||clip&&(!analysis||analysisBusy);
-        planButton.textContent=clip?"Сценарий под музыку":"Создать сценарий";
+        planButton.textContent=clip?(canResumePlan()?"Продолжить сценарий":"Сценарий под музыку"):"Создать сценарий";
         if(filmButton)filmButton.textContent=canResume(fq)?"Продолжить с готовых сцен":clip?"Создать клип":"Создать фильм";
         for(const item of [mode,clipTarget,trackPick,upload,makeMusic,refreshMusic,usePosition])item.disabled=busy||filmBusy||analysisBusy;
       }
@@ -281,36 +283,53 @@
       renderTotals();
     }
     budget.addEventListener("input",changed);
+    idea.addEventListener("input",()=>{if(!busy){if(partialPlan&&partialPlan.original!==idea.value.trim())partialPlan=null;renderTotals();}});
     async function loadCatalog(){try{const r=await fetch(PATH,{credentials:"same-origin",cache:"no-store"});if(!r.ok)throw Error();catalog=await r.json();status.textContent=catalog.prompt_available?"Создание плана использует Flash. Резерв за часть "+money(catalog.director_reserve||5000)+". Медиа не заказываются.":"ИИ-режиссёр недоступен, генерация плана отключена.";planButton.disabled=!catalog.prompt_available||busy;renderTotals()}catch{catalog=null;status.textContent="Не удалось загрузить цены и доступность. Платные запросы отключены.";planButton.disabled=true;}}
     async function createPlan(){
       if(busy||filmBusy||!catalog?.prompt_available||idea.value.trim().length<5||isClip()&&(!analysis||analysisBusy))return;
       const clip=isClip(),revision=trackRevision,snapshot=clip?structuredClone(analysis):null;
       const chapters=clip&&snapshot.full?snapshot.chapters:[{start:0,end:clip?snapshot.length:0,shots:clip?sceneCount():Number(count.value),energy:snapshot?.energy,onsets:snapshot?.beats.length}];
-      const perRequest=catalog.director_reserve||5000,totalReserve=perRequest*chapters.length;
+      const original=idea.value.trim(),resume=clip&&canResumePlan(),completed=resume?partialPlan.parts:0;
+      const perRequest=catalog.director_reserve||5000,totalReserve=perRequest*(chapters.length-completed);
       const current=typeof getBudget==="function"?getBudget():null;
       if(current&&(current.closed||current.running||(current.limit!==null&&current.reserved+totalReserve>current.limit))){
         status.textContent="Есть незавершённая задача или недостаточно резерва.";return;
       }
-      if(!window.confirm("Создать сценарий через Flash? "+chapters.length+" текстовых запросов, общий резерв "+money(totalReserve)+". Медиа не будут созданы."))return;
-      busy=true;planButton.disabled=true;approval=null;renderTotals();status.textContent="Создаём план…";
-      const original=idea.value.trim(),shots=[],scripts=[];let first=null,actual=0,costKnown=true,previous="";
+      if(!window.confirm((resume?"Продолжить сценарий с готовых частей? Неудачный запрос мог быть оплачен. ":"Создать сценарий через Flash? ")+(chapters.length-completed)+" текстовых запросов, общий резерв "+money(totalReserve)+". Медиа не будут созданы."))return;
+      const saved=resume?partialPlan:null;
+      const shots=saved?[...saved.shots]:[],scripts=saved?[...saved.scripts]:[];
+      let first=saved?.first??null,actual=saved?.actual??0,costKnown=saved?.costKnown??true,previous=saved?.previous??"",parts=completed;
+      if(!resume)partialPlan=null;
+      if(clip)clipPlan=null;
+      busy=true;planButton.disabled=true;approval=null;idea.disabled=true;renderTotals();status.textContent="Создаём план…";
       try {
         for(const [index,c] of chapters.entries()){
+          if(index<completed)continue;
           status.textContent="Сценарий: часть "+(index+1)+"/"+chapters.length+"…";
           const requestSettings={shot_count:c.shots,...(clip?{clip:{seconds:Math.max(5,Math.min(45,Math.floor(c.end-c.start))),energy:c.energy,onsets:Math.min(205,c.onsets)},...(chapters.length>1?{chapter:{index:index+1,total:chapters.length,continuity:previous.slice(0,400)}}:{})}:{})};
           const r=await fetch(PATH+"/prompt",{method:"POST",credentials:"same-origin",headers:{"Content-Type":"application/json","X-Velia-Request":"1"},body:JSON.stringify({request_id:crypto.randomUUID(),model:"director",idea:original,settings:requestSettings})});
-          const data=await r.json();if(!r.ok||!Array.isArray(data.shots)||data.shots.length!==c.shots||!data.music)throw Error("plan_failed");
+          let data;try{data=await r.json();}catch{throw Error("prompt_provider_error");}
+          if(!r.ok)throw Error(typeof data?.error==="string"?data.error:"prompt_provider_error");
+          if(!Array.isArray(data.shots)||data.shots.length!==c.shots||!data.music)throw Error("invalid_prompt_result");
           const part=normalizedPlan({title:data.title,script:data.script,shots:data.shots.map(s=>({...s,...(clip?{duration:c.end-c.start<=c.shots*5?5:10}:{}),image:true,video:true,resolution:clip?clipResolution.value:"720p"})),music:{...data.music,enabled:false,duration:30}});
           if(!first)first=part;shots.push(...part.shots);scripts.push(part.script);previous=part.script+"; last shot: "+part.shots.at(-1).title;
           if(Number.isSafeInteger(data.actual_cost))actual+=data.actual_cost;else costKnown=false;
+          parts=index+1;
+          if(clip)partialPlan={revision,original,parts,shots:[...shots],scripts:[...scripts],first,actual,costKnown,previous};
         }
         const script=chapters.length===1?first.script:scripts.map((v,i)=>(i+1)+". "+Math.round(chapters[i].start)+"–"+Math.round(chapters[i].end)+" сек · "+v).join("\n").slice(0,6000);
-        plan=normalizedPlan({...first,script,shots});
-        planMode=clip?"clip":"film";clipPlan=clip?{revision}:null;restoredFull=false;
+        plan=normalizedPlan({...first,script,shots:clip?shots.map(s=>({...s,resolution:clipResolution.value})):shots});
+        planMode=clip?"clip":"film";clipPlan=clip?{revision}:null;restoredFull=false;partialPlan=null;
         status.textContent="План готов · "+shots.length+" сцен. "+(costKnown?"Списано за план "+money(actual):"Фактическая цена плана пока неизвестна.");
         renderPlan();changed();
-      }catch{status.textContent="Не удалось завершить сценарий. Повторного автоматического запроса не будет. Медиа не заказаны.";}
-      finally{busy=false;planButton.disabled=!catalog?.prompt_available;renderTotals();if(typeof onRefresh==="function")try{await onRefresh()}catch{}}
+      }catch(e){
+        const reason=({invalid_prompt_result:"Flash вернул некорректный сценарий.",invalid_local_director_plan:"Некорректная структура сценария.",prompt_provider_error:"Flash временно не ответил корректно.",prompt_unavailable:"Flash недоступен.",provider_price_exceeded:"Цена ответа превысила резерв.",prompt_privacy_blocked:"Запрос остановлен проверкой приватности."})[e.message]||"Не удалось завершить сценарий.";
+        status.textContent=reason+" "+(clip&&parts>0&&parts<chapters.length?parts+" из "+chapters.length+" частей готовы. Нажми «Продолжить сценарий», чтобы не повторять готовые части. ":"Можно повторить вручную. ")+"Медиа не заказаны.";
+        // The complete plan (if final assembly failed) cannot be resumed as an
+        // empty request; discard only that invalid checkpoint.
+        if(parts===chapters.length)partialPlan=null;
+      }
+      finally{busy=false;idea.disabled=false;planButton.disabled=!catalog?.prompt_available;renderTotals();if(typeof onRefresh==="function")try{await onRefresh()}catch{}}
     }
     planButton=button("Создать сценарий",createPlan);planButton.disabled=true;planButton.className="primary";
     container.append(heading,intro);
